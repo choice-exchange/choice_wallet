@@ -214,12 +214,12 @@ export function createDapps(h: DappHost) {
       const built = await w.build(u.account);
       const all = await grants();
       const known = (all[w.req.origin]?.approvals ?? 0) > 0;
-      let context: Record<string, unknown> = {
-        ...(built.context
+      let context = withExtra(
+        built.context
           ? { origin: w.req.origin, origin_known: known, ...(await h.sender.riskFacts(network, null)), ...built.context }
-          : await reviewContext(network, u.account, w.req.origin, known)),
-        ...built.extra,
-      };
+          : await reviewContext(network, u.account, w.req.origin, known),
+        built.extra,
+      );
       type Decoded = { digest: string; display: DappReview["display"]; risk: Risk };
       let d = await h.vault<Decoded>("decode", { request: built.request, context });
       if (!d.ok) return d;
@@ -227,9 +227,21 @@ export function createDapps(h: DappHost) {
       // whichever chain asked: it is weighed against Injective's balances and contracts, not
       // the asking chain's (run-5). The signed bytes, and so the digest, are the same.
       if (built.context && isObject((d.result.display as Record<string, unknown>)["injective_tx"])) {
-        context = { ...(await reviewContext(network, u.account, w.req.origin, known)), ...built.extra };
+        context = withExtra(await reviewContext(network, u.account, w.req.origin, known), built.extra);
         d = await h.vault<Decoded>("decode", { request: built.request, context });
         if (!d.ok) return d;
+      }
+      // What the account holds of each CW20 the request sends, burns or lets someone take, so
+      // the rules weigh it as they do bank coins (run-6: a site's review never carried it, so
+      // an allowance over the balance read as capped).
+      let reread = false;
+      const cw20 = cw20sOf(d.result.display).slice(0, MAX_REVIEW_TOKENS);
+      if (cw20.length > 0) {
+        const held = await cw20Held(network, u.account, cw20);
+        if (Object.keys(held).length > 0) {
+          context = withExtra(context, { balances: held });
+          reread = true;
+        }
       }
       // A second lock on the network: what was built must be for a chain of the network the
       // window names.
@@ -246,7 +258,7 @@ export function createDapps(h: DappHost) {
       // A site's swap is weighed as the wallet's own are: its minimum against Choice's prices.
       const swap = siteSwap(d.result.display);
       if (swap) more["site_swap"] = { lost_bps: await lostBps(network, swap) };
-      if (Object.keys(more).length > 0) {
+      if (reread || Object.keys(more).length > 0) {
         d = await h.vault<Decoded>("decode", { request: built.request, context: { ...context, ...more } });
         if (!d.ok) return d;
       }
@@ -308,6 +320,24 @@ export function createDapps(h: DappHost) {
       if (e instanceof Unreachable || e instanceof ChainError) return null;
       throw e;
     }
+  }
+
+  /** What `account` holds of each CW20 contract, by contract, where the LCD answered. */
+  async function cw20Held(network: NetworkId, account: AccountInfo, contracts: readonly string[]): Promise<Record<string, string>> {
+    const me = account.addresses[NETWORKS[network].cosmos];
+    const out: Record<string, string> = {};
+    if (!me) return out;
+    try {
+      const lcd = await h.sender.lcd(network);
+      const got = await Promise.all(contracts.map((c) => lcd.cw20Balance(c, me).catch(() => null)));
+      contracts.forEach((c, i) => {
+        const b = got[i];
+        if (typeof b === "bigint") out[c] = b.toString();
+      });
+    } catch (e) {
+      if (!(e instanceof Unreachable || e instanceof ChainError)) throw e;
+    }
+    return out;
   }
 
   async function reviewContext(network: NetworkId, account: AccountInfo, origin: string, known: boolean) {
@@ -480,6 +510,31 @@ export function createDapps(h: DappHost) {
 
 /** The tokens an approval screen names: what a Cosmos tx moves, what simulation says moves,
  *  the fee, and an EVM transfer's token. */
+const balancesIn = (c: unknown): Record<string, string> => (isObject(c) && isObject(c["balances"]) ? (c["balances"] as Record<string, string>) : {});
+
+/** A review context with a builder's extra facts added: its balances join the context's
+ *  rather than replace them. */
+function withExtra(base: Record<string, unknown>, extra: Record<string, unknown> | undefined): Record<string, unknown> {
+  return { ...base, ...extra, balances: { ...balancesIn(base), ...balancesIn(extra) } };
+}
+
+/** CW20 calls that spend the signer's own tokens, or let someone else take them. */
+const CW20_SPENDS: ReadonlySet<unknown> = new Set(["cw20_transfer", "cw20_send", "cw20_burn", "cw20_increase_allowance"]);
+
+/** The CW20 contracts a decoded Cosmos request (or the Injective transaction typed data
+ *  carries) spends from the signer: the tokens whose balance the rules weigh it against. A
+ *  call inside MsgExec spends the granter's, not the signer's, so it isn't one. */
+function cw20sOf(display: unknown): string[] {
+  const d = isObject(display) ? display : {};
+  const tx = d["injective_tx"];
+  const messages = d["kind"] === "cosmos_direct" || d["kind"] === "cosmos_amino" ? d["messages"] : isObject(tx) ? tx["messages"] : null;
+  const out = new Set<string>();
+  for (const m of Array.isArray(messages) ? messages : []) {
+    if (isObject(m) && m["type"] === "execute_contract" && typeof m["contract"] === "string" && isObject(m["call"]) && CW20_SPENDS.has(m["call"]["type"])) out.add(m["contract"]);
+  }
+  return [...out];
+}
+
 function reviewDenoms(network: NetworkId, display: DappReview["display"], changes: readonly Coin[]): string[] {
   // The fee's and the call's own tokens first, then what the simulation moves: the list is cut
   // at MAX_REVIEW_TOKENS, and a flood of moves mustn't leave those unnamed (run-5). An NFT is

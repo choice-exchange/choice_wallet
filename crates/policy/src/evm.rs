@@ -619,32 +619,50 @@ fn simulated(moves: &[crate::EvmTransfer], req: &TxRequest, ctx: &Context, out: 
     if !back.is_empty() {
         let to: std::collections::BTreeSet<&str> = gone.iter().map(|m| m.to.as_str()).collect();
         let to_text = to.iter().map(|t| short(t)).collect::<Vec<_>>().join(", ");
-        // What each token, once, nets out of the account (or in) is worth; None when any of
-        // it has no price (an NFT never has one).
+        // What each token, once, nets out of the account (or in) is worth at the host's
+        // prices, and whether some of it has none (an NFT never has one).
         let worth = |xs: &[&crate::EvmTransfer], amount: &dyn Fn(&crate::EvmTransfer) -> U256| {
             let mut seen = std::collections::BTreeSet::new();
-            let mut total = Some(0.0);
+            let (mut total, mut unpriced) = (0.0, false);
             for m in xs {
                 if seen.insert(key(m)) {
-                    let d = if m.nft { None } else { dollars(&m.token, &amount(m)) };
-                    total = total.zip(d).map(|(t, d)| t + d);
+                    match if m.nft { None } else { dollars(&m.token, &amount(m)) } {
+                        Some(d) => total += d,
+                        None => unpriced = true,
+                    }
                 }
             }
-            total
+            (total, unpriced)
         };
         let params = json!({ "to": to, "back": back.iter().map(|m| &m.token).collect::<Vec<_>>() });
-        // Where the host priced everything on both sides, what comes back is weighed against
-        // what leaves, as a site's swap minimum is: a trade far below it is how a drain looks.
-        if let (Some(out_usd), Some(in_usd)) = (worth(&gone, &net_out), worth(&back, &net_in))
-            && out_usd > 0.0
-        {
+        // What comes back is weighed against the priced part of what leaves, as a site's swap
+        // minimum is: a trade far below it is how a drain looks. Something unpriced leaving
+        // can only add to that loss, so it never cancels the weighing: else one Transfer log of
+        // a token without a price, which any contract in the call can emit, keeps a drain amber
+        // (run-6). Something unpriced coming back can't be counted, so then the wallet can't
+        // weigh it and says so.
+        let ((out_usd, out_unpriced), (in_usd, in_unpriced)) = (worth(&gone, &net_out), worth(&back, &net_in));
+        if out_usd > 0.0 && !in_unpriced {
             let lost_bps = ((out_usd - in_usd) / out_usd * 10_000.0).round() as i64;
             let both = format!(
-                "Simulated: about ${} leaves your account for {to_text} and about ${} comes back.",
+                "Simulated: about ${}{} leaves your account for {to_text} and about ${} comes back.",
                 usd(out_usd),
+                if out_unpriced {
+                    ", and more the wallet can't price,"
+                } else {
+                    ""
+                },
                 usd(in_usd)
             );
-            if lost_bps >= crate::swap::LOST_WARN_BPS {
+            if out_unpriced && lost_bps < crate::swap::LOST_WARN_BPS {
+                // A fair trade for the priced part, with something unpriced leaving as well.
+                out.push(finding(
+                    "simulated_trade",
+                    Level::Amber,
+                    format!("{both} The wallet can't weigh the rest."),
+                    params,
+                ));
+            } else if lost_bps >= crate::swap::LOST_WARN_BPS {
                 let level = if lost_bps >= crate::swap::LOST_RED_BPS {
                     Level::Red
                 } else {
@@ -661,7 +679,8 @@ fn simulated(moves: &[crate::EvmTransfer], req: &TxRequest, ctx: &Context, out: 
             }
             return;
         }
-        // A trade the wallet can't weigh: something leaves that it has no price for.
+        // A trade the wallet can't weigh: nothing priced leaves, or something comes back that
+        // it has no price for.
         out.push(finding(
             "simulated_trade",
             Level::Amber,
@@ -682,11 +701,21 @@ fn simulated(moves: &[crate::EvmTransfer], req: &TxRequest, ctx: &Context, out: 
         .iter()
         .map(|m| m.token.as_str())
         .collect::<std::collections::BTreeSet<_>>();
-    if let Some(m) = gone.iter().find(|m| m.to != called) {
-        let what = if m.to == zero {
-            "Some are burned".to_string()
-        } else {
-            format!("Some go to {}, not to the contract you call", short(&m.to))
+    // What the called contract passes on, in the same simulation, of a token it took from the
+    // account: routing a drain through the contract the user calls (a router pulling an
+    // allowance to itself and then sweeping it on) is the same drain as sending it there
+    // directly (run-6).
+    let forwarded = gone.iter().filter(|m| m.to == called).find_map(|m| {
+        moves
+            .iter()
+            .find(|f| f.from == called && f.to != me && f.token == m.token && (!m.nft || f.id == m.id))
+    });
+    if let Some(m) = gone.iter().find(|m| m.to != called).copied().or(forwarded) {
+        let what = match (m.to == zero, m.from == called) {
+            (true, false) => "Some are burned".to_string(),
+            (true, true) => "The contract you call burns them".to_string(),
+            (false, false) => format!("Some go to {}, not to the contract you call", short(&m.to)),
+            (false, true) => format!("The contract you call passes them to {}", short(&m.to)),
         };
         out.push(finding(
             "simulated_loss",
@@ -1883,6 +1912,25 @@ mod tests {
         let pay = grade_with(Some(vec![mv(&me, &router)]));
         assert_eq!(pay.level, Level::Amber);
         assert!(rules_of(&pay).contains(&"simulated_payment"));
+        // Run-6: the same drain routed through the contract called (a router pulling the
+        // allowance to itself, then sweeping it on, or burning it) is red as well, naming
+        // where it goes.
+        for (onward, says) in [
+            (mv(&router, &payee), "The contract you call passes them to 0xbbbb…bbbb."),
+            (mv(&router, &zero), "The contract you call burns them."),
+        ] {
+            let a = grade_with(Some(vec![mv(&me, &router), onward]));
+            assert_eq!(a.level, Level::Red);
+            let f = a.findings.iter().find(|f| f.rule == "simulated_loss").unwrap();
+            assert!(f.message.ends_with(says), "{}", f.message);
+        }
+        // What the contract passes on of another token, or back to the account, isn't that.
+        let mut other = mv(&router, &payee);
+        other.token = format!("0x{}", "66".repeat(20));
+        for onward in [other, mv(&router, &me)] {
+            let a = grade_with(Some(vec![mv(&me, &router), mv(&me, &router), onward]));
+            assert!(!rules_of(&a).contains(&"simulated_loss"), "{:?}", rules_of(&a));
+        }
         // A listed token comes back (a swap, a withdrawal to the account): a trade the wallet
         // can't weigh, amber, naming where the tokens go.
         let mut coin_back = mv(&router, &me);
@@ -2125,6 +2173,38 @@ mod tests {
         );
         assert_eq!(a.level, Level::Amber);
         assert!(msg(&a, "simulated_trade").ends_with("The wallet can't weigh one against the other."));
+        // Run-6: but something unpriced leaving beside a priced drain (one Transfer log of a
+        // token without a price, or of an NFT, which any contract in the call can emit) only
+        // adds to the loss. It never cancels the weighing.
+        let mut nft = t(&junk, &me, &attacker, "1");
+        (nft.nft, nft.id) = (true, Some("7".into()));
+        for extra in [t(&junk, &me, &attacker, "1"), nft] {
+            let a = grade(
+                vec![drain.clone(), extra, t(&usdt, &router, &me, "5000000")],
+                0,
+                &priced,
+            );
+            assert_eq!(
+                (a.level, rules_of(&a).contains(&"simulated_value_lost")),
+                (Level::Red, true)
+            );
+            assert_eq!(
+                msg(&a, "simulated_value_lost"),
+                "Simulated: about $100, and more the wallet can't price, leaves your account for 0xbbbb…bbbb and about $5.00 comes back. You would lose about 95% of it."
+            );
+        }
+        // A fair price for the priced part, with something unpriced leaving too: amber, unweighed.
+        let a = grade(
+            vec![
+                drain.clone(),
+                t(&junk, &me, &attacker, "1"),
+                t(&usdt, &router, &me, "99000000"),
+            ],
+            0,
+            &priced,
+        );
+        assert_eq!(a.level, Level::Amber);
+        assert!(msg(&a, "simulated_trade").ends_with("The wallet can't weigh the rest."));
     }
 
     #[test]

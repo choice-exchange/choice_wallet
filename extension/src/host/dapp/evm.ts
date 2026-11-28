@@ -11,7 +11,7 @@ import type { AccountInfo, NewChain, TokenInfo } from "@choice-wallet/ui/protoco
 
 import { cleanName } from "../addedchains";
 import { MAX_DETAILS, PERMIT2, permitsOf } from "../permit2";
-import { counterStuck, orderOf, unkept as seaportUnkept } from "../seaport";
+import { counterStuck, seaportOrder, unkept as seaportUnkept } from "../seaport";
 import { CHAIN_DISCONNECTED, INVALID_PARAMS, MAX_ARBITRARY, MAX_TYPED, no, quantity, UNAUTHORIZED, UNRECOGNIZED_CHAIN, UNSUPPORTED, type DappReply, type Named, type SiteCore } from "./shared";
 
 /** The least base-unit amount worth a dollar at `price` (USD per whole token, as a decimal
@@ -118,6 +118,10 @@ function approvedSpender(data: string): string | null {
   const w = data.slice(10, 74);
   return /^0{24}[0-9a-f]{40}$/.test(w) ? `0x${w.slice(24)}` : null;
 }
+
+/** Fungible-token calls the rules weigh against what the account holds of the token: the
+ *  approve family, transfer, transferFrom and their ERC-677 / ERC-1363 forms. */
+const FUNGIBLE_CALLS: ReadonlySet<string> = new Set(["0x095ea7b3", "0x39509351", "0xd73dd623", "0x3177029f", "0xcae9ca51", "0xa9059cbb", "0x23b872dd", "0x1296ee62", "0x4000aea0", "0xd8fbe994", "0xc1d34b89"]);
 
 /** Gas a dapp's EVM transaction may use, at most (Injective charges the whole limit). */
 const EVM_MAX_GAS = 10_000_000n;
@@ -575,10 +579,18 @@ export function createEvmSite(core: SiteCore) {
             const floors = await priceFloors(network, chain);
             if (Object.keys(floors).length > 0) funded = { ...funded, price_floors: floors };
           }
+          // What the account holds of the token an approval or transfer is for, by its address,
+          // so the rules weigh the amount against it as they do the wallet's own (run-6: a site's
+          // review never carried it, so an approval over the balance read as capped).
+          const held: Record<string, string> = {};
+          if (FUNGIBLE_CALLS.has(filled.tx.data.slice(0, 10).toLowerCase())) {
+            const [b] = await rpc.erc20Balances([filled.tx.to], from).catch(() => [null]);
+            if (typeof b === "bigint") held[filled.tx.to.toLowerCase()] = b.toString();
+          }
           // What comes back counts only in a token the wallet lists here: name them for the rules.
-          if (chain.kind === "injective") return { request, checkedBy: filled.checkedBy, ...sim, extra: { ...sim.extra, ...signatureContext(network, chain).extra, ...funded } };
+          if (chain.kind === "injective") return { request, checkedBy: filled.checkedBy, ...sim, extra: { ...sim.extra, ...signatureContext(network, chain).extra, ...funded, balances: held } };
           const extra = await elsewhere(network, chain, rpc, filled.tx.to, filled.held);
-          Object.assign(extra.context, funded);
+          Object.assign(extra.context, funded, { balances: { ...extra.context.balances, ...held } });
           // The tokens the simulation moves, named (a few: each is a read of the token).
           for (const c of sim.simulation?.ok ? sim.simulation.changes : []) {
             if (!c.denom.startsWith("evm:") || extra.tokens[c.denom] || Object.keys(extra.tokens).length >= 8) continue;
@@ -631,10 +643,12 @@ export function createEvmSite(core: SiteCore) {
         // signed, or it would go unseen by the swap and approval checks (run-5).
         if (permitsOf(typed) === "unreadable") throw new RangeError(`The wallet can't read this Permit2 permit exactly (at most ${MAX_DETAILS} tokens, every field a whole number), so it won't sign it.`);
         // Likewise a Seaport listing it couldn't keep to cancel later.
-        if (seaportUnkept(typed)) throw new RangeError("The wallet can't keep this Seaport listing to cancel it later (at most 100 items, every field in range), so it won't sign it.");
+        // A bulk signature lists every order in its tree, so each must be one it can keep (run-6).
+        if (seaportUnkept(typed, await me())) throw new RangeError("The wallet can't keep this Seaport listing to cancel it later (at most 100 orders and 100 items each, every field in range), so it won't sign it.");
         const named = signatureContext(network, chain);
-        // A Seaport order's payment is weighed against a dollar's worth (run-5).
-        const floors = orderOf(typed) ? await priceFloors(network, chain) : {};
+        // A Seaport order's payment is weighed against a dollar's worth (run-5), at whichever
+        // Seaport address it names (run-6).
+        const floors = seaportOrder(typed) ? await priceFloors(network, chain) : {};
         const add = Object.keys(floors).length > 0 ? { price_floors: floors } : {};
         return {
           request: { evm_typed_data: { chain: chain.caip2, signer: await me(), typed_data: typed } },

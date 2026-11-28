@@ -78,7 +78,7 @@ export type UiRequest =
    *  (its accounts with history found and added) or private key. */
   | { type: "add_wallet"; secret: NewSecret; created?: boolean }
   | { type: "rename_wallet"; wallet: string; name: string }
-  /** One wallet and its accounts off this device, after the password. */
+  /** One wallet and its accounts out of the wallet, after the password. */
   | { type: "remove_wallet"; wallet: string; password: string }
   | { type: "switch_account"; index: number }
   | { type: "rename_account"; index: number; name: string }

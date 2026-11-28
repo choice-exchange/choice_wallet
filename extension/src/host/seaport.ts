@@ -99,10 +99,8 @@ export function orderHash(m: Record<string, unknown>): string | null {
   return `0x${keccak([typeHash(ORDER), wa(offerer), wa(zone), offer, consideration, w(orderType), w(start), w(end), zoneHash, w(salt), conduitKey, w(counter)])}`;
 }
 
-/** The order a Seaport typed-data signature (Seaport 1.6's own address, `OrderComponents`)
- *  makes, its signer, and its chain (`eip155:<id>`); null for anything else, or one the vault
- *  couldn't cancel. */
-export function orderOf(typed: unknown): { chain: string; offerer: string; order: SeaportOrder } | null {
+/** Typed data, parsed; null when it isn't an object. */
+function parsed(typed: unknown): Record<string, unknown> | null {
   let td: unknown = typed;
   if (typeof td === "string") {
     try {
@@ -111,32 +109,73 @@ export function orderOf(typed: unknown): { chain: string; offerer: string; order
       return null;
     }
   }
-  if (!isObject(td) || !isObject(td["domain"]) || td["primaryType"] !== "OrderComponents" || !isObject(td["message"])) return null;
-  const domain = td["domain"];
-  if (domain["name"] !== "Seaport" || addr(domain["verifyingContract"]) !== SEAPORT.toLowerCase()) return null;
-  const id = uint(domain["chainId"]);
-  const m = td["message"];
-  const hash = orderHash(m);
-  const offerer = addr(m["offerer"]);
-  if (id === null || id === 0n || !hash || !offerer) return null;
-  const offer = (m["offer"] as Record<string, unknown>[]).slice(0, 3).map((i) => ({ kind: Number(uint(i["itemType"])), token: addr(i["token"])!, id: uint(i["identifierOrCriteria"])!.toString(), amount: uint(i["startAmount"])!.toString() }));
-  return { chain: `eip155:${id}`, offerer, order: { hash, order: m, end: seconds(uint(m["endTime"])!), counter: uint(m["counter"])!.toString(), offer } };
+  return isObject(td) && isObject(td["domain"]) && isObject(td["message"]) ? td : null;
 }
 
-/** A Seaport 1.6 order the wallet couldn't keep: it isn't signed, since on a chain where
- *  cancel-all does nothing it could then never be cancelled here. */
-export function unkept(typed: unknown): boolean {
-  let td: unknown = typed;
-  if (typeof td === "string") {
-    try {
-      td = JSON.parse(td);
-    } catch {
-      return false;
+/** A Seaport order signature at any Seaport address (what the rules weigh against a dollar's
+ *  worth, so the host fetches prices for it). */
+export function seaportOrder(typed: unknown): boolean {
+  const td = parsed(typed);
+  return !!td && (td["domain"] as Record<string, unknown>)["name"] === "Seaport" && (td["primaryType"] === "OrderComponents" || td["primaryType"] === "BulkOrder");
+}
+
+/** Seaport 1.6 caps a bulk signature's tree at this height. */
+const MAX_HEIGHT = 24;
+
+/** The orders a Seaport signature's message holds: the one `OrderComponents`, or every leaf of
+ *  a `BulkOrder`'s tree (each a pair of subtrees down to the orders); null for a tree that
+ *  isn't one. Any other struct makes no order Seaport takes. */
+function leavesOf(td: Record<string, unknown>): unknown[] | null {
+  const m = td["message"] as Record<string, unknown>;
+  if (td["primaryType"] === "OrderComponents") return [m];
+  if (td["primaryType"] !== "BulkOrder") return [];
+  const out: unknown[] = [];
+  const walk = (node: unknown, depth: number): boolean => {
+    if (!Array.isArray(node)) {
+      out.push(node);
+      return depth > 0;
     }
+    return depth < MAX_HEIGHT && node.length === 2 && node.every((n) => walk(n, depth + 1));
+  };
+  return walk(m["tree"], 0) ? out : null;
+}
+
+/** The orders a Seaport 1.6 signature (at Seaport 1.6's own address) makes for `signer`, and
+ *  its chain (`eip155:<id>`): one for an `OrderComponents`, one per leaf of a `BulkOrder`
+ *  (run-6: a bulk signature lists every order in its tree at once). A leaf naming another
+ *  offerer is none: Seaport takes a signature only from the order's offerer (a bulk tree's
+ *  padding names the zero address). null for anything else; "unkept" for one the wallet
+ *  couldn't keep to cancel (a leaf it can't read as the vault's cancel takes it, or more orders
+ *  than it keeps). */
+export function ordersOf(typed: unknown, signer: string): { chain: string; orders: SeaportOrder[] } | "unkept" | null {
+  const td = parsed(typed);
+  if (!td) return null;
+  const domain = td["domain"] as Record<string, unknown>;
+  if (domain["name"] !== "Seaport" || addr(domain["verifyingContract"]) !== SEAPORT.toLowerCase()) return null;
+  const leaves = leavesOf(td);
+  if (leaves === null) return "unkept";
+  if (leaves.length === 0) return null;
+  const id = uint(domain["chainId"]);
+  if (id === null || id === 0n) return "unkept";
+  const me = signer.toLowerCase();
+  const orders: SeaportOrder[] = [];
+  for (const m of leaves) {
+    const offerer = isObject(m) ? addr(m["offerer"]) : null;
+    if (!offerer) return "unkept";
+    if (offerer !== me) continue;
+    const o = m as Record<string, unknown>;
+    const hash = orderHash(o);
+    if (!hash) return "unkept";
+    const offer = (o["offer"] as Record<string, unknown>[]).slice(0, 3).map((i) => ({ kind: Number(uint(i["itemType"])), token: addr(i["token"])!, id: uint(i["identifierOrCriteria"])!.toString(), amount: uint(i["startAmount"])!.toString() }));
+    if (!orders.some((x) => x.hash === hash)) orders.push({ hash, order: o, end: seconds(uint(o["endTime"])!), counter: uint(o["counter"])!.toString(), offer });
   }
-  if (!isObject(td) || !isObject(td["domain"]) || td["primaryType"] !== "OrderComponents") return false;
-  const domain = td["domain"];
-  return domain["name"] === "Seaport" && addr(domain["verifyingContract"]) === SEAPORT.toLowerCase() && orderOf(td) === null;
+  return orders.length > MAX_RECORDS ? "unkept" : { chain: `eip155:${id}`, orders };
+}
+
+/** A Seaport 1.6 signature the wallet couldn't keep the orders of: it isn't signed, since on a
+ *  chain where cancel-all does nothing they could then never be cancelled here. */
+export function unkept(typed: unknown, signer: string): boolean {
+  return ordersOf(typed, signer) === "unkept";
 }
 
 const GET_COUNTER = "0xf07ec373";
@@ -167,15 +206,16 @@ export function createSeaport(local: Store, now: () => number = () => Math.floor
     return isObject(seaport_signed) ? (seaport_signed as Records) : {};
   }
 
-  /** Keep the order of a Seaport signature `owner` just made. */
+  /** Keep the orders of a Seaport signature `owner` just made. */
   async function record(owner: string, typed: unknown): Promise<void> {
-    const got = orderOf(typed);
-    if (!got || got.offerer !== owner.toLowerCase()) return;
+    const got = ordersOf(typed, owner);
+    if (!got || got === "unkept" || got.orders.length === 0) return;
+    const hashes = new Set(got.orders.map((o) => o.hash));
     await turn(async () => {
       const records = await all();
       const k = key(got.chain, owner);
       const at = now();
-      const kept = [...(records[k] ?? []).filter((o) => o.end >= at && o.hash !== got.order.hash), got.order];
+      const kept = [...(records[k] ?? []).filter((o) => o.end >= at && !hashes.has(o.hash)), ...got.orders];
       // Past the cap the oldest go, and until the last of them ends the wallet says it can't
       // tell they were all cancelled: an open listing is never dropped unsaid.
       const dropped = kept.slice(0, Math.max(0, kept.length - MAX_RECORDS));

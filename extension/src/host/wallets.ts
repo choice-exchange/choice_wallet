@@ -546,8 +546,10 @@ export function createWallets(h: WalletsHost) {
     if (typeof password !== "string" || typeof next !== "string") return err("bad_request", "Enter both passwords.");
     if ([...next].length < minimum) return err("weak_password", `Use at least ${minimum} characters.`);
     if (next === password) return err("same_password", "That's the password it has now.");
-    // A new vault key too: every secret is sealed again under it, so an old copy of the vault
-    // (with the old password) or an unlock key taken before opens nothing from now on.
+    // A new vault key too: every secret is sealed again under it, so an unlock key taken before
+    // opens nothing sealed from now on. Chrome's storage files may keep the old vault and its
+    // secrets until LevelDB compacts them, which the old password still opens (run-6): the
+    // screen says to move funds to a new phrase if someone learned it.
     const secrets = Object.fromEntries(s.wallets.filter((w) => w.secret).map((w) => [w.id, w.secret]));
     const r = await h.vault<{ vault: string; unlock_key: string; secrets: Record<string, string> }>("change_password", { vault: s.vault, password, new_password: next, secrets });
     if (!r.ok) return r.error.code === "wrong_password" ? err("wrong_password", "Wrong password.") : r;

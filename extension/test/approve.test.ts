@@ -15,7 +15,7 @@ import type { DappReview, NetworkId } from "../../ui/src/protocol";
 
 import { setAddedChains } from "@choice-wallet/chain";
 
-import { chain, ME, ME_EVM, ok, THEM, THEM_EVM, wallet } from "./fake";
+import { BASE_USDC, chain, ME, ME_EVM, ok, THEM, THEM_EVM, USDT_ERC20, wallet } from "./fake";
 
 const SITE = "https://app.example";
 // SHROOM's CW20 and the mainnet CW20 adapter (published contracts).
@@ -160,6 +160,37 @@ test("native coin attached to a token call is shown and named", async () => {
     assert.match(text, /You send 2 INJ/, text);
     assert.match(text, /0x1111111111111111111111111111111111111111/);
   }
+});
+
+// Run-6: a site's review never carried what the account holds of the token an approval or a
+// transfer is for, so an approval over the balance read as capped and a transfer of most of
+// it went unweighed. On Injective EVM, on another EVM chain, and for a CW20.
+test("a site's token approval or transfer is weighed against what the account holds of it", async () => {
+  const word = (n: bigint) => n.toString(16).padStart(64, "0");
+  const rules = (r: DappReview) => r.risk.findings.map((f) => f.rule);
+  const net = chain({ evm: { [USDT_ERC20]: 1_000_000n } });
+  net.state.base.usdc = 1_000_000n;
+  const { review, site } = await evmConnected(net);
+  const weigh = async (token: string) => {
+    const over = await review("eth_sendTransaction", [{ from: ME_EVM, to: token, data: `0x095ea7b3${THEM_WORD}${word(25_000_000_000n)}` }]);
+    assert.deepEqual([over.risk.level, rules(over).includes("allowance_over_balance")], ["red", true], JSON.stringify(over.risk));
+    const under = await review("eth_sendTransaction", [{ from: ME_EVM, to: token, data: `0x095ea7b3${THEM_WORD}${word(100_000n)}` }]);
+    assert.ok(rules(under).includes("allowance") && !rules(under).includes("allowance_over_balance"), JSON.stringify(under.risk));
+    const most = await review("eth_sendTransaction", [{ from: ME_EVM, to: token, data: `0xa9059cbb${THEM_WORD}${word(900_000n)}` }]);
+    assert.ok(rules(most).includes("most_of_balance"), JSON.stringify(most.risk));
+  };
+  await weigh(USDT_ERC20);
+  assert.deepEqual(await site("wallet_switchEthereumChain", [{ chainId: "0x2105" }]), { result: null });
+  await weigh(BASE_USDC);
+
+  const cosmos = await connected(chain({ cw20: { [CW]: 500n } }));
+  const allow = (amount: string) => amino([execute(CW, { increase_allowance: { spender: THEM, amount } }, [])]);
+  const over = await cosmos.review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: allow("1000") });
+  assert.deepEqual([over.risk.level, rules(over).includes("allowance_over_balance")], ["red", true], JSON.stringify(over.risk));
+  const under = await cosmos.review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: allow("100") });
+  assert.ok(!rules(under).includes("allowance_over_balance"), JSON.stringify(under.risk));
+  const most = await cosmos.review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([execute(CW, { transfer: { amount: "400", recipient: THEM } }, [])]) });
+  assert.ok(rules(most).includes("most_of_balance"), JSON.stringify(most.risk));
 });
 
 // Review: an NFT transfer that also sent coin showed only the coin; the NFT leaving the

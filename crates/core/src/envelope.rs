@@ -20,8 +20,9 @@
 //!   as the wallet it was sealed for: blobs can't be swapped between wallets undetected.
 //!
 //! Unlocking runs Argon2 once, however many wallets there are. A new password makes a new
-//! vault key and seals every secret again under it, so what was taken before opens nothing
-//! afterwards. Adding or removing a wallet touches only its own blob.
+//! vault key and seals every secret again under it, so a vault key taken before opens nothing
+//! sealed afterwards. A host whose storage keeps old values (Chrome's LevelDB) still holds the
+//! old vault, which the old password opens. Adding or removing a wallet touches only its own blob.
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};

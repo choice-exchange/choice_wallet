@@ -178,6 +178,7 @@ export function ChangePasswordView({ onDone, onBack }: { onDone: (s: Status) => 
     <PasswordStep
       title="Change password"
       lead="Enter the password you use now, then the new one."
+      warning={<Callout level="amber">If someone learned your old password, move your funds to a new recovery phrase.</Callout>}
       action="Change password"
       busy={busy}
       ready={ok}
@@ -192,13 +193,14 @@ export function ChangePasswordView({ onDone, onBack }: { onDone: (s: Status) => 
   );
 }
 
-/** Everything off this device: every wallet and account. */
+/** Every wallet and account out of the wallet. Chrome's storage files may keep copies until it
+ *  compacts them, which an extension can't force; removing the extension deletes them (run-6). */
 export function ResetView({ onRemoved, onBack }: { onRemoved: (s: Status) => void; onBack: () => void }) {
   const { run, error, busy } = useRequest();
   return (
     <PasswordStep
       title="Reset Choice Wallet"
-      lead="This takes every wallet off this device. Your funds stay on chain."
+      lead="This removes every wallet from Choice Wallet. To clear Chrome's copies too, then remove the extension."
       warning={<Callout level="red">Only your recovery phrases and keys bring them back. Check you have them first.</Callout>}
       action="Reset"
       danger
@@ -210,13 +212,14 @@ export function ResetView({ onRemoved, onBack }: { onRemoved: (s: Status) => voi
   );
 }
 
-/** One wallet and its accounts off this device. */
+/** One wallet and its accounts out of the wallet (Chrome's storage files may keep a copy, as
+ *  for a reset). */
 export function RemoveWalletView({ wallet, onRemoved, onBack }: { wallet: WalletInfo; onRemoved: (s: Status) => void; onBack: () => void }) {
   const { run, error, busy } = useRequest();
   return (
     <PasswordStep
       title={`Remove ${wallet.name}`}
-      lead="This takes the wallet and its accounts off this device. Their funds stay on chain."
+      lead="This removes the wallet and its accounts from Choice Wallet. Their funds stay on chain."
       warning={
         wallet.type === "ledger" ? (
           <Callout level="amber">Its keys stay on the Ledger. Add it again from the Ledger any time.</Callout>
