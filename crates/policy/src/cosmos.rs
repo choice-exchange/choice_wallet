@@ -655,11 +655,21 @@ fn message(
                     format!("Gives up control of {} for good.", ctx.token_name(denom)),
                     json!({ "denom": denom, "new_admin": new_admin }),
                 ));
-            } else if !same(sender, new_admin) {
+            } else if sender != new_admin {
+                // The module keeps the new admin as written and checks each later sender
+                // against that text, so the signer's own address in another form (in
+                // capitals, say) is control handed to no one (run-6).
                 out.push(finding(
                     "denom_admin",
                     Level::Red,
-                    format!("Hands control of {} to {}.", ctx.token_name(denom), short(new_admin)),
+                    if same(sender, new_admin) {
+                        format!(
+                            "Gives up control of {} for good: the chain keeps this form of your address, which can't use it.",
+                            ctx.token_name(denom)
+                        )
+                    } else {
+                        format!("Hands control of {} to {}.", ctx.token_name(denom), short(new_admin))
+                    },
                     json!({ "denom": denom, "new_admin": new_admin }),
                 ));
             }
@@ -1186,6 +1196,24 @@ mod tests {
         ] {
             assert_eq!(grade(std::slice::from_ref(&m)).level, Level::Red, "{m:?}");
         }
+        // Run-6: the denom's admin kept as the signer's own address, exactly as the sender
+        // writes it, is no change; the same address in capitals the module can't match, so
+        // it gives control up.
+        let admin = |new_admin: String| Msg::TokenfactoryChangeAdmin {
+            type_url: "/injective.tokenfactory.v1beta1.MsgChangeAdmin".into(),
+            sender: ME.into(),
+            denom: format!("factory/{ME}/x"),
+            new_admin,
+        };
+        assert_ne!(grade(&[admin(ME.into())]).level, Level::Red);
+        let upper = grade(&[admin(ME.to_uppercase())]);
+        assert_eq!(upper.level, Level::Red);
+        assert!(
+            upper
+                .findings
+                .iter()
+                .any(|f| f.rule == "denom_admin" && f.message.contains("for good"))
+        );
         // Pointing rewards back at yourself is fine.
         let a = grade(&[Msg::SetWithdrawAddress {
             delegator: ME.into(),
