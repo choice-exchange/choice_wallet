@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { orderHash, orderOf, unkept as seaportUnkept } from "../src/host/seaport";
+import { orderHash, ordersOf, unkept as seaportUnkept } from "../src/host/seaport";
 import { chain, CW, code, LUMA, ME_EVM, ok, THEM, wallet } from "./fake";
 
 type Summary = {
@@ -381,19 +381,48 @@ const seaportTyped = (message: object, verifyingContract = SEAPORT_ADDRESS) => (
   message,
 });
 
+/** A Seaport 1.6 bulk signature over `tree` (nested pairs down to orders). */
+const bulkTyped = (tree: unknown[], height = 1) => {
+  const t = seaportTyped({});
+  return { ...t, types: { ...t.types, BulkOrder: [{ name: "tree", type: `OrderComponents${"[2]".repeat(height)}` }] }, primaryType: "BulkOrder", message: { tree } };
+};
+/** Seaport's empty order, which pads a bulk tree. */
+const emptyOrder = { offerer: ZERO, zone: ZERO, offer: [], consideration: [], orderType: "0", startTime: "0", endTime: "0", zoneHash: H0, salt: "0", conduitKey: H0, counter: "0" };
+
 test("Seaport orders: hashed as Seaport hashes them, kept only when the wallet can cancel them", () => {
   assert.equal(orderHash(listingOrder), LISTING_HASH);
-  const got = orderOf(seaportTyped(listingOrder));
-  assert.deepEqual([got?.chain, got?.offerer, got?.order.hash, got?.order.end], ["eip155:1776", ME_EVM.toLowerCase(), LISTING_HASH, 1800000000]);
-  assert.deepEqual(got?.order.offer, [{ kind: 2, token: "0x4444444444444444444444444444444444444444", id: "7", amount: "1" }]);
+  const got = ordersOf(seaportTyped(listingOrder), ME_EVM);
+  assert.ok(got && got !== "unkept");
+  assert.deepEqual([got.chain, got.orders.map((o) => [o.hash, o.end])], ["eip155:1776", [[LISTING_HASH, 1800000000]]]);
+  assert.deepEqual(got.orders[0]?.offer, [{ kind: 2, token: "0x4444444444444444444444444444444444444444", id: "7", amount: "1" }]);
   // Another contract's "Seaport" isn't kept, and isn't refused either.
-  assert.equal(orderOf(seaportTyped(listingOrder, "0x00000000000000ADc04C56Bf30aC9d3c0aAF14dC")), null);
-  assert.equal(seaportUnkept(seaportTyped(listingOrder, "0x00000000000000ADc04C56Bf30aC9d3c0aAF14dC")), false);
+  assert.equal(ordersOf(seaportTyped(listingOrder, "0x00000000000000ADc04C56Bf30aC9d3c0aAF14dC"), ME_EVM), null);
+  assert.equal(seaportUnkept(seaportTyped(listingOrder, "0x00000000000000ADc04C56Bf30aC9d3c0aAF14dC"), ME_EVM), false);
   // One the vault couldn't cancel as it stands isn't signed.
   const many = { ...listingOrder, offer: Array.from({ length: 101 }, () => listingOrder.offer[0]) };
-  assert.equal(seaportUnkept(seaportTyped(many)), true);
-  assert.equal(seaportUnkept(seaportTyped({ ...listingOrder, salt: 1.5 })), true);
-  assert.equal(seaportUnkept(seaportTyped(listingOrder)), false);
+  assert.equal(seaportUnkept(seaportTyped(many), ME_EVM), true);
+  assert.equal(seaportUnkept(seaportTyped({ ...listingOrder, salt: 1.5 }), ME_EVM), true);
+  assert.equal(seaportUnkept(seaportTyped(listingOrder), ME_EVM), false);
+});
+
+test("Seaport bulk signatures: every order in the tree is kept, or the signature isn't made (run-6)", () => {
+  const second = { ...listingOrder, salt: "292" };
+  // Two orders of the signer's, and one padded with Seaport's empty order: each of the
+  // signer's kept, the padding (the zero address's) not.
+  const got = ordersOf(bulkTyped([[listingOrder, second], [emptyOrder, emptyOrder]], 2), ME_EVM);
+  assert.ok(got && got !== "unkept");
+  assert.deepEqual(got.orders.map((o) => o.hash), [LISTING_HASH, orderHash(second)]);
+  // One leaf the vault couldn't cancel, a tree that isn't pairs, or more orders than kept.
+  assert.equal(seaportUnkept(bulkTyped([listingOrder, { ...second, salt: 1.5 }]), ME_EVM), true);
+  assert.equal(seaportUnkept(bulkTyped([listingOrder, second, emptyOrder]), ME_EVM), true);
+  assert.equal(seaportUnkept({ ...bulkTyped([]), message: { tree: listingOrder } }, ME_EVM), true);
+  const leaves = Array.from({ length: 128 }, (_, i) => ({ ...listingOrder, salt: String(i) }));
+  const tree = (xs: unknown[]): unknown[] => (xs.length === 2 ? xs : [tree(xs.slice(0, xs.length / 2)), tree(xs.slice(xs.length / 2))]);
+  assert.equal(seaportUnkept(bulkTyped(tree(leaves), 7), ME_EVM), true);
+  assert.equal(seaportUnkept(bulkTyped(tree(leaves.slice(0, 64)), 6), ME_EVM), false);
+  // Another offerer's leaves make nothing for this signer.
+  const theirs = ordersOf(bulkTyped([{ ...listingOrder, offerer: ZERO }, emptyOrder]), ME_EVM);
+  assert.deepEqual(theirs && theirs !== "unkept" ? theirs.orders : theirs, []);
 });
 
 test("Seaport listings signed here: listed, and cancelled one by one where cancel-all does nothing", async () => {
@@ -446,6 +475,45 @@ test("Seaport listings signed here: listed, and cancelled one by one where cance
   net.state.seaport.status = {};
   net.state.seaport.counter = 5n;
   assert.equal(ok<Seaport>(await service.handle({ type: "approvals" })).seaport, undefined);
+});
+
+test("a site's Seaport bulk listing: each order kept, listed and cancellable where cancel-all does nothing (run-6)", async () => {
+  const net = chain();
+  net.state.seaport.stuck = true;
+  const { service, ui, local } = await wallet(net);
+  const site = (method: string, params?: unknown) => service.dapp("https://app.example", { method, params });
+  const window = async (seen: number) => {
+    for (let i = 0; i < 200 && ui.opened.length <= seen; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(ui.opened.length > seen, "no approval window opened");
+    return ui.opened.at(-1)!;
+  };
+  const connecting = site("eth_requestAccounts");
+  ok(await service.handle({ type: "dapp_answer", id: await window(0), approve: true }));
+  await connecting;
+  const second = { ...listingOrder, salt: "292", offer: [{ ...listingOrder.offer[0], identifierOrCriteria: "8" }] };
+  const asked = site("eth_signTypedData_v4", [ME_EVM, JSON.stringify(bulkTyped([listingOrder, second]))]);
+  const w = await window(1);
+  const r = ok<{ digest: string; risk: { level: string; confirm?: string } }>(await service.handle({ type: "dapp_review", id: w }));
+  assert.equal(r.risk.level, "red");
+  ok(await service.handle({ type: "dapp_answer", id: w, approve: true, digest: r.digest, ...(r.risk.confirm ? { confirm: r.risk.confirm } : {}) }));
+  assert.equal(typeof ((await asked) as { result?: unknown }).result, "string");
+  const kept = JSON.stringify(await local.get(["seaport_signed"]));
+  const SECOND = orderHash(second)!;
+  assert.ok(kept.includes(LISTING_HASH) && kept.includes(SECOND), kept);
+  const s = ok<{ seaport?: { signed: { hash: string; offer: { id: string }[] }[] } }>(await service.handle({ type: "approvals" }));
+  assert.deepEqual(s.seaport?.signed.map((o) => [o.hash, o.offer[0]?.id]).sort(), [[LISTING_HASH, "7"], [SECOND, "8"]].sort());
+  for (const order of [LISTING_HASH, SECOND]) {
+    const c = ok<{ risk: { level: string } }>(await service.handle({ type: "prepare_revoke_evm", kind: "seaport_order", contract: SEAPORT_ADDRESS, order }));
+    assert.equal(c.risk.level, "info");
+  }
+  // One leaf the wallet couldn't keep: the whole signature can't be reviewed, so not signed.
+  const refused = site("eth_signTypedData_v4", [ME_EVM, JSON.stringify(bulkTyped([listingOrder, { ...second, salt: 1.5 }]))]);
+  const rw = await window(2);
+  const rr = await service.handle({ type: "dapp_review", id: rw });
+  assert.equal(rr.ok, false);
+  assert.match(JSON.stringify(rr), /can't keep this Seaport listing/);
+  ok(await service.handle({ type: "dapp_answer", id: rw, approve: false }));
+  await refused;
 });
 
 test("Seaport cancel-all stays offered after its approval is taken back, where it works", async () => {
