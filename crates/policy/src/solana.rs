@@ -310,7 +310,19 @@ pub fn solana_transaction(r: &Read, signer: &Pubkey, c: &Cctp, ctx: &Context) ->
                 let token = mint.or_else(|| token_mint(r, ctx, source)).map(|m| b58(&m));
                 let params = json!({ "account": b58(source), "delegate": b58(delegate), "amount": amount.to_string(), "token": token });
                 let name = token.as_deref().map_or("this token", |t| ctx.token_name(t));
-                out.push(if *amount >= UNLIMITED_DELEGATE {
+                // What the account held before: an allowance of all of it or more is all of it.
+                // Only a simulation said so before (run-6), so a site that made the simulation
+                // fail kept an Approve above the balance amber; with no simulation and no
+                // balance read, nothing shows it is less than all.
+                let held = ctx
+                    .solana_token_accounts
+                    .get(&b58(source))
+                    .and_then(|t| t.amount.as_deref())
+                    .and_then(|a| a.parse::<u64>().ok());
+                let all = *amount >= UNLIMITED_DELEGATE
+                    || held.is_some_and(|b| *amount >= b)
+                    || (held.is_none() && !ctx.solana_simulated);
+                out.push(if all {
                     finding(
                         "solana_unlimited_delegate",
                         Level::Red,
@@ -895,6 +907,7 @@ mod tests {
                 SolanaTokenAccount {
                     owner: b58(&ME),
                     mint: mint.into(),
+                    amount: None,
                 },
             )]
             .into(),
@@ -1112,6 +1125,61 @@ mod tests {
         );
     }
 
+    /// Run-6: an Approve is weighed against what the account held, whether or not the site let
+    /// the simulation run. Before, only the simulated handover said "ALL", so a site that made
+    /// the simulation fail kept an Approve above the balance amber.
+    #[test]
+    fn an_approve_is_weighed_against_the_balance_without_a_simulation() {
+        let source = [3; 32];
+        let grade = |amount: u64, held: Option<&str>, simulated: bool| {
+            let r = tx(
+                &[ME],
+                vec![Instruction::TokenApprove {
+                    program: TOKEN.key(),
+                    source,
+                    delegate: THEM,
+                    owner: ME,
+                    amount,
+                    mint: None,
+                    decimals: None,
+                }],
+            );
+            let ctx = Context {
+                solana_token_accounts: [(
+                    b58(&source),
+                    SolanaTokenAccount {
+                        owner: b58(&ME),
+                        mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v".into(),
+                        amount: held.map(str::to_owned),
+                    },
+                )]
+                .into(),
+                solana_simulated: simulated,
+                ..Default::default()
+            };
+            let a = solana_transaction(&r, &ME, &MAINNET, &ctx);
+            let rule = a
+                .findings
+                .iter()
+                .find(|f| f.rule.starts_with("solana_") && f.rule.contains("delegate"))
+                .map(|f| f.rule);
+            (a.level, rule)
+        };
+        let all = (Level::Red, Some("solana_unlimited_delegate"));
+        let some = Some("solana_delegate");
+        for simulated in [false, true] {
+            // Above the balance, or all of it: all of it.
+            assert_eq!(grade(5_000_001, Some("5000000"), simulated), all);
+            assert_eq!(grade(5_000_000, Some("5000000"), simulated), all);
+            // Below it: some.
+            assert_eq!(grade(1_000_000, Some("5000000"), simulated).1, some);
+        }
+        // No balance read: with a simulation that ran, its handovers say the rest; without
+        // one, nothing shows it is less than all.
+        assert_eq!(grade(1_000_000, None, true).1, some);
+        assert_eq!(grade(1_000_000, None, false), all);
+    }
+
     /// Review: a readable small Approve hid the simulation's unlimited delegate, to another
     /// party or the same one, because any delegate finding on the account counted as said.
     #[test]
@@ -1136,6 +1204,8 @@ mod tests {
                     all: true,
                     ..Default::default()
                 }],
+                // Handovers come only from a simulation that ran.
+                solana_simulated: true,
                 ..Default::default()
             };
             let a = solana_transaction(&r, &ME, &MAINNET, &ctx);
@@ -1246,6 +1316,8 @@ mod tests {
                     amount: simulated.map(str::to_owned),
                     ..Default::default()
                 }],
+                // Handovers come only from a simulation that ran.
+                solana_simulated: true,
                 ..Default::default()
             };
             let a = solana_transaction(&r, &ME, &MAINNET, &ctx);
@@ -1354,6 +1426,7 @@ mod tests {
                 SolanaTokenAccount {
                     owner: b58(owner),
                     mint: b58(&usdc),
+                    amount: None,
                 },
             )]
             .into(),
@@ -1549,6 +1622,7 @@ mod tests {
                 SolanaTokenAccount {
                     owner: b58(&ME),
                     mint: "So11111111111111111111111111111111111111112".into(),
+                    amount: None,
                 },
             )]
             .into(),
@@ -1567,6 +1641,7 @@ mod tests {
                 SolanaTokenAccount {
                     owner: b58(&ME),
                     mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v".into(),
+                    amount: None,
                 },
             )]
             .into(),

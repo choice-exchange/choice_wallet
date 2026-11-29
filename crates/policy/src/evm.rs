@@ -501,6 +501,16 @@ pub fn evm_transaction(req: &TxRequest, chain: &EvmSide<'_>, ctx: &Context) -> A
             json!({}),
         ));
     }
+    // Its answer unreadable (run-6): read as the network being down before, so a site whose
+    // call made the answer too large kept an unread call amber.
+    if ctx.evm_simulation_unread && !ctx.evm_simulation_reverted && !req.tx.data.is_empty() {
+        out.push(finding(
+            "simulation_unread",
+            Level::Red,
+            "The simulation's answer couldn't be read, so nothing shows what this call would move once signed.".into(),
+            json!({}),
+        ));
+    }
     // The amount plus the most gas could cost, against the native balance.
     if let Some(bal) = balance(ctx, "native") {
         let max_gas = U256::product(u128::from(tx.gas_limit), tx.max_fee_per_gas);
@@ -517,7 +527,7 @@ pub fn evm_transaction(req: &TxRequest, chain: &EvmSide<'_>, ctx: &Context) -> A
 }
 
 /// Dollars for a review: whole above 100, else to the cent.
-fn usd(v: f64) -> String {
+pub(crate) fn usd(v: f64) -> String {
     if v >= 100.0 {
         format!("{:.0}", v)
     } else {
@@ -777,6 +787,21 @@ fn contract_call(
         return;
     }
     if let Some(n) = system_address(&tx.to) {
+        // A precompile takes coins from the bank balance, never as value: value sent with the
+        // call lands on the precompile's own address, where no key can spend it (run-6). The
+        // window shows it as the call's amount beside a deposit or stake sentence, so say so.
+        if !tx.value.is_zero() {
+            out.push(finding(
+                "precompile_value",
+                Level::Red,
+                format!(
+                    "Also sends {} {} to the precompile's own address, where no one can spend it. The call doesn't use it.",
+                    coin_units(&tx.value),
+                    ctx.token_name("native")
+                ),
+                json!({ "precompile": to, "value": tx.value.to_string() }),
+            ));
+        }
         if n == SWAP && network.is_some() {
             orderbook_swap(req, out, outflows);
             return;
@@ -1180,6 +1205,13 @@ fn contract_call(
                     "seaport_cancel_none",
                     Level::Amber,
                     "Cancels nothing: Seaport's counter doesn't move on this chain. Cancel listings one by one.".into(),
+                    json!({ "contract": to }),
+                ));
+            } else if ctx.seaport_counter_unknown {
+                out.push(finding(
+                    "seaport_cancel_unknown",
+                    Level::Amber,
+                    "May cancel nothing: the wallet couldn't check that Seaport's counter moves on this chain.".into(),
                     json!({ "contract": to }),
                 ));
             } else {
@@ -1833,6 +1865,22 @@ mod tests {
         let a = evm_transaction(&unread, &EvmSide::injective(&MAINNET), &failed);
         assert_eq!(a.level, Level::Red);
         assert!(rules_of(&a).contains(&"simulation_reverted"));
+        // Run-6: a simulation whose answer couldn't be read (too large, garbled, the node's
+        // error) shows nothing either: red for a call with data, nothing for a plain send.
+        let unreadable = Context {
+            evm_simulation_unread: true,
+            ..Default::default()
+        };
+        let a = evm_transaction(&unread, &EvmSide::injective(&MAINNET), &unreadable);
+        assert_eq!(
+            (a.level, rules_of(&a).contains(&"simulation_unread")),
+            (Level::Red, true)
+        );
+        let plain = req(EthAddress::from_bytes([0x77; 20]), vec![]);
+        assert!(
+            !rules_of(&evm_transaction(&plain, &EvmSide::injective(&MAINNET), &unreadable))
+                .contains(&"simulation_unread")
+        );
         // Any call with data is what its contract runs, not what the wallet reads: a token
         // transfer, or a Permit2-shaped call to a copy of Permit2, is red too (review).
         let t = req(
@@ -2634,6 +2682,17 @@ mod tests {
             &stuck,
         );
         assert_eq!((a.level, a.findings[0].rule), (Level::Amber, "seaport_cancel_none"));
+        // Run-6: where the host couldn't tell, it says it may cancel nothing.
+        let unknown = Context {
+            seaport_counter_unknown: true,
+            ..Context::default()
+        };
+        let a = evm_transaction(
+            &req(seaport, SEAPORT_INCREMENT_COUNTER.to_vec()),
+            &EvmSide::injective(&MAINNET),
+            &unknown,
+        );
+        assert_eq!((a.level, a.findings[0].rule), (Level::Amber, "seaport_cancel_unknown"));
         let off = grade(&req(
             collection,
             call(SET_APPROVAL_FOR_ALL, &[addr_word(*seaport.as_bytes()), [0u8; 32]]),
@@ -3002,6 +3061,21 @@ mod tests {
         };
         let a = grade(&deposit(addr_word(FROM), "1"));
         assert_eq!((a.level, a.findings[0].rule), (Level::Info, "precompile_call"));
+        // Run-6: value sent with a precompile call lands on its keyless address: red, beside
+        // the call's own reading, for a known precompile and an unknown one alike.
+        for to in [EXCHANGE, 0x6f] {
+            let mut d = deposit(addr_word(FROM), "1");
+            d.tx.to = precompile(to);
+            d.tx.value = U256::from_u128(400 * 10u128.pow(18));
+            let a = grade(&d);
+            assert_eq!(a.level, Level::Red, "{:?}", rules_of(&a));
+            let f = a.findings.iter().find(|f| f.rule == "precompile_value").unwrap();
+            assert!(
+                f.message.starts_with("Also sends 400 ") && f.message.contains("to the precompile's own address"),
+                "{}",
+                f.message
+            );
+        }
         let a = grade(&deposit(addr_word([0x44; 20]), "1"));
         assert_eq!(a.findings[0].rule, "exchange_for_other");
         // Dirty high bytes: the precompile still acts for the low 20 bytes' account.

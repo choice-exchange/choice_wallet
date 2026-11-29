@@ -17,7 +17,7 @@ import type { AccountInfo, ApprovalsSummary, EvmRevokeKind, Result, RevokeItem, 
 
 import { evmChains } from "./evmchains";
 import { PERMIT2, type Permit2Records } from "./permit2";
-import { counterStuck, type SeaportRecords } from "./seaport";
+import { cancelAllState, type SeaportRecords } from "./seaport";
 import { sourceOfChain, type createSender, type EvmDisplayLike } from "./send";
 import type { Store } from "./service";
 import { fail } from "./util";
@@ -36,21 +36,71 @@ const TYPE_URL = /^\/[A-Za-z0-9._]{1,127}$/;
 /** Standing permissions the wallet signs for sites but has no reader for yet: always named as
  *  not checked, so the screen never says nothing stands while one may (run-4). Every red rule
  *  for a standing authority the vault signs has a reader here or an entry in this list (run-5:
- *  Aave borrow allowances and forward requests were neither). Permit2 permits signed in this
- *  wallet are read (./permit2.ts); one signed with the same key elsewhere isn't. */
+ *  Aave borrow allowances and forward requests were neither; run-6: EIP-3009 authorizations,
+ *  other exchanges' orders, Safe transactions and Solana handovers were neither, so
+ *  `STANDING_RULES` now maps each rule, and a test fails on a red rule it doesn't place).
+ *  Permit2 permits signed in this wallet are read (./permit2.ts); one signed with the same key
+ *  elsewhere isn't. */
 export const NOT_READ_EVM = [
   "ERC-777 operators",
-  "Seaport listings signed outside this wallet",
-  "token permits signed but not used",
+  "Seaport listings signed outside this wallet or validated on chain",
+  "token permits and transfer authorizations (EIP-3009) signed but not used",
+  "orders signed for other exchanges not yet filled",
+  "Safe transactions signed but not executed",
   "Permit2 permits signed outside this wallet",
   "Permit2 allowances and permits at other Permit2 deployments",
   "meta-transactions and forward requests signed but not sent",
 ];
-const NOT_READ: string[] = [
-  "Solana token delegates, close and stake authorities",
+export const NOT_READ: readonly string[] = [
+  "Solana token delegates, close, stake and nonce authorities",
+  "Solana token accounts and accounts handed to another owner or program",
   "CW20 allowances on CW20s the wallet doesn't list or you no longer hold",
   ...NOT_READ_EVM,
+  "permissions given in requests the wallet couldn't read",
 ];
+
+/** Each policy rule that grades a standing authority red (one that stays after signing and
+ *  someone else can use later), and where the wallet answers for it: the Approvals section
+ *  that reads it, or the not-checked line that names it. */
+export const STANDING_RULES: Readonly<Record<string, string>> = {
+  unlimited_allowance: "section: ERC20 and CW20 allowances",
+  allowance_over_balance: "section: ERC20 and CW20 allowances",
+  credit_delegation: "section: Aave borrow allowances",
+  exchange_grant: "section: authz grants",
+  withdraw_address: "section: rewards address",
+  nft_approval_all: "section: NFT operators",
+  permit2_allowance: "section: Permit2 allowances",
+  permit2_rearms: "section: Permit2 allowances",
+  permit2_signature: "section: Permit2 permits signed here",
+  marketplace_listing: "section: Seaport listings signed here",
+  seaport_criteria: "section: Seaport listings signed here",
+  seaport_nothing_back: "section: Seaport listings signed here",
+  seaport_call: "Seaport listings signed outside this wallet or validated on chain",
+  token_operator: "ERC-777 operators",
+  permit: "token permits and transfer authorizations (EIP-3009) signed but not used",
+  unlimited_permit: "token permits and transfer authorizations (EIP-3009) signed but not used",
+  token_authorization: "token permits and transfer authorizations (EIP-3009) signed but not used",
+  order_receiver_other: "orders signed for other exchanges not yet filled",
+  safe_transaction: "Safe transactions signed but not executed",
+  forward_request: "meta-transactions and forward requests signed but not sent",
+  solana_unlimited_delegate: "Solana token delegates, close, stake and nonce authorities",
+  solana_close_authority: "Solana token delegates, close, stake and nonce authorities",
+  solana_stake_withdrawer: "Solana token delegates, close, stake and nonce authorities",
+  solana_stake_lockup: "Solana token delegates, close, stake and nonce authorities",
+  solana_nonce_authority: "Solana token delegates, close, stake and nonce authorities",
+  solana_token_account_owner: "Solana token accounts and accounts handed to another owner or program",
+  solana_assign: "Solana token accounts and accounts handed to another owner or program",
+  solana_allocate: "Solana token accounts and accounts handed to another owner or program",
+  solana_program_record: "Solana token accounts and accounts handed to another owner or program",
+  solana_compressed_tree: "Solana token accounts and accounts handed to another owner or program",
+  unknown_message: "permissions given in requests the wallet couldn't read",
+  arbitrary_tx: "permissions given in requests the wallet couldn't read",
+  hash_signature: "permissions given in requests the wallet couldn't read",
+  token_call_unreadable: "permissions given in requests the wallet couldn't read",
+  precompile_unknown: "permissions given in requests the wallet couldn't read",
+  solana_unreadable: "permissions given in requests the wallet couldn't read",
+  solana_unread_unsimulated: "permissions given in requests the wallet couldn't read",
+};
 /** CW721 collections, and their NFTs, whose approvals are asked. */
 const CW721_COLLECTIONS = 20;
 const CW721_TOKENS = 60;
@@ -226,15 +276,27 @@ export function createApprovals(sender: Sender, chains: ApprovalChains) {
     const { permit2_cancelled } = (await chains.session?.get(["permit2_cancelled"])) ?? {};
     return typeof permit2_cancelled === "object" && permit2_cancelled !== null ? (permit2_cancelled as Record<string, number>) : {};
   }
+  /** The nonces of the Permit2 allowance permits signed here for a pair, still unexpired. */
+  async function signedFor(caip2: string, owner: string, token: string, spender: string): Promise<Set<string>> {
+    const live = (await chains.permit2?.live(caip2, owner, null))?.permits ?? [];
+    return new Set(live.filter((p) => p.kind === "allowance" && p.token === token.toLowerCase() && p.spender === spender.toLowerCase()).map((p) => p.nonce));
+  }
+  /** Whether a permit signed here for the pair may still set its allowance: one at the pair's
+   *  nonce is usable now, and one past it once those before it are used, as far as one
+   *  cancel reaches. One signed after the cancel landed is that (run-6). */
+  const pendingAt = (signed: Set<string>, nonce: number) => [...signed].some((n) => Number(n) >= nonce && Number(n) < nonce + 65_536);
   /** The summary's Permit2 rows: whether each one's permits are cancelled already, which is
-   *  so only while the pair's nonce is the one the first step set (run-5): a permit used since
-   *  moved it on, and the next revoke cancels again. */
-  async function permit2Rows(network: NetworkId, chain: string, owner: string, rows: EvmPermissions["permit2"]) {
+   *  so only while the pair's nonce is the one the first step set (run-5) and no permit signed
+   *  here since may set it again (run-6): else the next revoke cancels again. */
+  async function permit2Rows(network: NetworkId, chain: string, caip2: string, owner: string, rows: EvmPermissions["permit2"]) {
     const marks = await cancelled();
-    return rows.map(({ nonce, ...p }) => {
-      const mark = marks[cancelKey(network, chain, owner, p.token, p.spender)];
-      return { ...p, token: evmDenom(p.token), ...(mark !== undefined && nonce === mark ? { permitsCancelled: true } : {}) };
-    });
+    return Promise.all(
+      rows.map(async ({ nonce, ...p }) => {
+        const mark = marks[cancelKey(network, chain, owner, p.token, p.spender)];
+        const done = mark !== undefined && nonce === mark && !pendingAt(await signedFor(caip2, owner, p.token, p.spender), nonce);
+        return { ...p, token: evmDenom(p.token), ...(done ? { permitsCancelled: true } : {}) };
+      }),
+    );
   }
 
   /** The Permit2 permits this account signed here on `caip2` that may still be used. */
@@ -265,8 +327,9 @@ export function createApprovals(sender: Sender, chains: ApprovalChains) {
     const live = chains.seaport ? await chains.seaport.live(caip2, owner, client) : { orders: [], unchecked: false };
     if (live.unchecked && !unchecked.includes("whether some Seaport listings signed here were filled or cancelled")) unchecked.push("whether some Seaport listings signed here were filled or cancelled");
     if (!held && !perms.seaportEver && live.orders.length === 0) return undefined;
-    // Whether cancel-all would cancel anything here: where it couldn't be told, it's offered.
-    const stuck = client ? (await counterStuck(client, owner)) === true : false;
+    // Whether cancel-all would cancel anything here: where it couldn't be told, it's offered,
+    // but not on Injective's EVM, where it never does (run-6).
+    const stuck = (await cancelAllState(client, owner, caip2)) === "stuck";
     return {
       ...(perms.seaportEver || held ? { ever: true as const } : {}),
       ...(stuck ? { stuck: true as const } : {}),
@@ -313,11 +376,17 @@ export function createApprovals(sender: Sender, chains: ApprovalChains) {
 
       const cw721 = await cw721Permissions(client, address, ((await chains.addedNfts?.(network)) ?? []).filter((a) => a.startsWith("inj1")), unchecked);
 
+      // Other EVM chains: those with a history index are picked above; the rest are named,
+      // since the screen can't check them at all (run-6: "pick one above" pointed at tabs
+      // they weren't among).
+      const tabs = await checkable(network);
+      const dark = evmChains(network).filter((c) => !tabs.some((t) => t.key === c.key)).map((c) => c.name);
+      if (tabs.length > 0) unchecked.push("other EVM chains (pick one above)");
+      if (dark.length > 0) unchecked.push(`permissions on ${dark.join(", ")} (add a history index in Settings to check them)`);
       // EVM permissions on Injective's EVM side: Blockscout finds, the contracts answer.
-      unchecked.push("other EVM chains (pick one above)");
       const perms = await evmPermissions(await sender.evmIndex(network), () => sender.evm(network), evm0x, unchecked, now());
       const erc20 = perms.erc20.map((e) => ({ ...e, token: evmDenom(e.token) }));
-      const permit2 = await permit2Rows(network, "", evm0x, perms.permit2);
+      const permit2 = await permit2Rows(network, "", NETWORKS[network].evm, evm0x, perms.permit2);
       const permit2Signed = await signedRows(`eip155:${net.evmChainId}`, evm0x, () => sender.evm(network), unchecked);
       const seaport = await seaportPart(`eip155:${net.evmChainId}`, evm0x, () => sender.evm(network), perms, unchecked);
       const borrow = perms.borrow.map((b) => ({ ...b, token: evmDenom(b.token) }));
@@ -348,7 +417,7 @@ export function createApprovals(sender: Sender, chains: ApprovalChains) {
           ...(permit2Signed.length > 0 ? { permit2Signed } : {}),
           ...(seaport ? { seaport } : {}),
           ...(borrow.length > 0 ? { borrow } : {}),
-          chains: await checkable(network),
+          chains: tabs,
           tokens,
           balances,
           names: contractNames(net, true),
@@ -401,7 +470,7 @@ export function createApprovals(sender: Sender, chains: ApprovalChains) {
           erc20: perms.erc20.map((e) => ({ ...e, token: evmDenom(e.token) })),
           nftOperators: perms.nftOperators,
           nftApprovals: perms.nftApprovals,
-          permit2: await permit2Rows(network, c.key, owner, perms.permit2),
+          permit2: await permit2Rows(network, c.key, c.caip2, owner, perms.permit2),
           ...(permit2Signed.length > 0 ? { permit2Signed } : {}),
           ...(seaport ? { seaport } : {}),
           ...(perms.borrow.length > 0 ? { borrow: perms.borrow.map((b) => ({ ...b, token: evmDenom(b.token) })) } : {}),
@@ -500,6 +569,7 @@ export function createApprovals(sender: Sender, chains: ApprovalChains) {
     const at = (d: EvmDisplayLike) => d.to.toLowerCase() === contract;
     let call: Record<string, unknown>;
     let expect: (d: EvmDisplayLike) => string | null;
+    let rules: Record<string, unknown> | undefined;
     const wrong = "The vault didn't read this as that revoke.";
     switch (kind) {
       case "erc20": {
@@ -541,9 +611,12 @@ export function createApprovals(sender: Sender, chains: ApprovalChains) {
         const key = cancelKey(network, other?.key ?? "", owner, token, spender);
         const marks = await cancelled();
         const mark = marks[key];
-        if (mark !== undefined && nonce === mark) {
-          // The first step landed and no permit was used since: the allowance goes now, and
-          // the mark with it, so a later revoke of the pair cancels again (run-5).
+        const caip2 = other ? other.caip2 : `eip155:${NETWORKS[network].evmChainId}`;
+        const signed = await signedFor(caip2, owner, token, spender);
+        if (mark !== undefined && nonce === mark && !pendingAt(signed, nonce)) {
+          // The first step landed, no permit was used since, and none signed here since may
+          // set the allowance again (run-6): the allowance goes now, and the mark with it, so a
+          // later revoke of the pair cancels again (run-5).
           const { [key]: _, ...rest } = marks;
           await chains.session?.set({ permit2_cancelled: rest });
           call = { type: "permit2_revoke", token, spender };
@@ -552,8 +625,6 @@ export function createApprovals(sender: Sender, chains: ApprovalChains) {
           // Permit2 sets the pair's nonce to the target: every permit below it is cancelled, but
           // one signed for exactly the target becomes usable. So the target is one no one can
           // know in advance, and never a nonce of a permit signed here (run-5).
-          const caip2 = other ? other.caip2 : `eip155:${NETWORKS[network].evmChainId}`;
-          const signed = new Set(((await chains.permit2?.live(caip2, owner, null))?.permits ?? []).filter((p) => p.kind === "allowance" && p.token === token && p.spender === spender).map((p) => p.nonce));
           // Past every permit signed here when one revoke can reach that far.
           const ahead = Math.max(0, ...[...signed].map(Number).filter((n) => n < nonce + 65_536).map((n) => n + 1 - nonce));
           const low = ahead < 65_536 ? Math.max(32_768, ahead) : 32_768;
@@ -590,7 +661,9 @@ export function createApprovals(sender: Sender, chains: ApprovalChains) {
         // Where the counter doesn't move (Injective's EVM), this would cancel nothing (run-5).
         const where = await evmSide(network, account, r.chain);
         if (!where.ok) return where;
-        if ((await counterStuck(where.result.rpc, where.result.owner)) === true) return fail("bad_request", "Seaport's cancel-all does nothing on this chain. Cancel each listing.");
+        const state = await cancelAllState(where.result.rpc, where.result.owner, where.result.caip2);
+        if (state === "stuck") return fail("bad_request", "Seaport's cancel-all does nothing on this chain. Cancel each listing.");
+        if (state === "unknown") rules = { seaport_counter_unknown: true };
         call = { type: "seaport_cancel_all" };
         expect = (d) => (at(d) && d.call["selector"] === "0x5b34b966" ? null : wrong);
         break;
@@ -609,10 +682,10 @@ export function createApprovals(sender: Sender, chains: ApprovalChains) {
       default:
         return fail("bad_request", "Unknown revoke.");
     }
-    if (r.chain === undefined) return sender.prepareEvmCall(network, account, { to: contract, amount: 0n, call, tokens: [], expect, ...(kind === "borrow" ? { erc20: contract } : {}) });
+    if (r.chain === undefined) return sender.prepareEvmCall(network, account, { to: contract, amount: 0n, call, tokens: [], expect, ...(rules ? { rules } : {}), ...(kind === "borrow" ? { erc20: contract } : {}) });
     const c = typeof r.chain === "string" ? chainByKey(network, r.chain) : undefined;
     if (!c || c.kind !== "evm") return fail("bad_request", "Not an EVM chain on this network.");
-    return sender.prepareSourceCall(network, account, sourceOfChain(c), { to: contract, amount: 0n, call, expect, ...(kind === "erc20" || kind === "borrow" ? { erc20: contract } : {}) });
+    return sender.prepareSourceCall(network, account, sourceOfChain(c), { to: contract, amount: 0n, call, expect, ...(rules ? { rules } : {}), ...(kind === "erc20" || kind === "borrow" ? { erc20: contract } : {}) });
   }
 
   return { summary, prepare, prepareErc20, prepareEvmRevoke };

@@ -40,6 +40,17 @@ export class Busy extends Unreachable {
   }
 }
 
+/** The answer is larger than the wallet reads (bytes, or values in it). It depends on the
+ *  request, not the endpoint, so no other endpoint is tried, and it isn't the network being
+ *  down: a site's request can make its simulation's answer this large (run-6). A write's
+ *  answer that is too large is still `Down`, since the write may have gone through. */
+export class TooLarge extends Unreachable {
+  override name = "TooLarge";
+  constructor() {
+    super(["the answer is larger than the wallet reads"]);
+  }
+}
+
 /** A write (a broadcast) went out to an endpoint, and no answer saying what became of it was
  *  read: it may be on its way. A caller follows its hash rather than call it failed, so a retry
  *  doesn't send it twice (run-5). */
@@ -146,7 +157,7 @@ async function bounded(res: Response, max: number, held: { bytes: number }, budg
     }
     if (size > max) {
       void reader.cancel().catch(() => {});
-      throw new Down("answer too large");
+      throw new TooLarge();
     }
     if (budget && budget.held > budget.cap) {
       void reader.cancel().catch(() => {});
@@ -251,11 +262,12 @@ export class Pool {
         status = res.status;
         text = await bounded(res, opts.write ? MAX_WRITE_ANSWER : (this.#opts.maxBytes ?? MAX_ANSWER), held, budget);
       } catch (e) {
-        if (e instanceof Down || e instanceof Busy) throw e;
+        if (e instanceof TooLarge && opts.write) throw new Down("answer too large");
+        if (e instanceof Down || e instanceof Busy || e instanceof TooLarge) throw e;
         throw new Down(e instanceof Error && e.name === "TimeoutError" ? "timed out" : `network error (${String(e)})`);
       }
       // Only a long answer can hold more values than the bound.
-      if (text.length > MAX_VALUES && values(text) > MAX_VALUES) throw new Down("answer too large");
+      if (text.length > MAX_VALUES && values(text) > MAX_VALUES) throw opts.write ? new Down("answer too large") : new TooLarge();
       try {
         return { status, body: JSON.parse(text) as unknown };
       } catch {

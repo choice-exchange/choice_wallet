@@ -339,7 +339,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     permit2Bitmap: {} as Record<string, bigint>,
     /** Seaport 1.6: ME's counter, whether incrementCounter() leaves it where it is (as on
      *  Injective's EVM, whose BLOCKHASH is zero), and orders' status by hash. */
-    seaport: { counter: 0n, stuck: false, status: {} as Record<string, { cancelled?: boolean; filled?: bigint; size?: bigint }> },
+    /** `probeFails`: the node errors on incrementCounter's eth_call (run-6). */
+    seaport: { counter: 0n, stuck: false, probeFails: false, status: {} as Record<string, { cancelled?: boolean; filled?: bigint; size?: bigint }> },
     /** Circle's Iris: its messages by burn hash, and the requests it saw (with their headers). */
     iris: {} as Record<string, unknown[]>,
     irisAsks: [] as { path: string; headers: Record<string, string> }[],
@@ -507,6 +508,7 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       // Seaport: getCounter(owner), incrementCounter() (as a call, its new counter), and
       // getOrderStatus(hash): isValidated, isCancelled, totalFilled, totalSize.
       if (data.startsWith("0xf07ec373")) return answer(word(data.slice(34, 74) === ME_EVM.slice(2).toLowerCase() ? state.seaport.counter : 0n));
+      if (data === "0x5b34b966" && state.seaport.probeFails) return { jsonrpc: "2.0", id: r.id, error: { code: -32000, message: "internal error" } };
       if (data === "0x5b34b966") return answer(word(state.seaport.stuck ? state.seaport.counter : state.seaport.counter + (1n << 128n)));
       if (data.startsWith("0x46423aa7")) {
         const st = state.seaport.status[`0x${data.slice(10)}`] ?? {};

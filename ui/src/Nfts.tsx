@@ -74,6 +74,7 @@ export function NftsView({ canSign, onOpen, onBack }: { canSign: boolean; onOpen
           {c.more && <p className="meta">More are held than listed here.</p>}
         </div>
       ))}
+      {list?.incomplete && <p className="meta warn">Some NFTs may not be listed here.</p>}
       {list?.evmDown && <p className="meta warn">EVM NFTs may be missing: no EVM endpoint answered.</p>}
       {list?.cwDown && <p className="meta warn">CW721 NFTs may be missing: no Injective endpoint answered.</p>}
       {adding ? (

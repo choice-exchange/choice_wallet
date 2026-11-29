@@ -132,6 +132,41 @@ test("ERC721: Blockscout names tokens, ownerOf says which are still held", async
   ]);
 });
 
+// Run-6: a flood of spam transfers pushed the account's held NFTs out of the index's newest
+// window with nothing said. The index is read further back, and a list it couldn't finish says so.
+test("ERC721: spam transfers don't push a held NFT out unsaid", async () => {
+  const COLLECTION = "0x1111111111111111111111111111111111111111";
+  const SPAM = "0x5555555555555555555555555555555555555555";
+  const ZERO = "0x0000000000000000000000000000000000000000";
+  const word = (hex: string) => hex.replace(/^0x/, "").padStart(64, "0");
+  const read = async (spam: number) => {
+    const all = [...Array.from({ length: spam }, (_, i) => ({ contractAddress: SPAM, tokenID: String(i), to: ME_EVM, from: ZERO })), { contractAddress: COLLECTION, tokenID: "7", to: ME_EVM, from: ZERO }];
+    const fetch: Fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.host === "index.example") {
+        const [page, offset] = [Number(url.searchParams.get("page")), Number(url.searchParams.get("offset"))];
+        return json(200, { status: "1", result: all.slice((page - 1) * offset, page * offset) });
+      }
+      type Req = { id: number; method: string; params: [{ to: string; data: string }] };
+      const body = JSON.parse(String(init?.body)) as Req | Req[];
+      const answer = (r: Req) => {
+        if (r.method === "eth_chainId") return { jsonrpc: "2.0", id: r.id, result: "0x6f0" };
+        const d = r.params[0].data;
+        const mine = r.params[0].to.toLowerCase() === COLLECTION && d.startsWith("0x6352211e") && BigInt(`0x${d.slice(10)}`) === 7n;
+        return { jsonrpc: "2.0", id: r.id, result: d.startsWith("0x6352211e") ? `0x${word(mine ? ME_EVM : "0x3333333333333333333333333333333333333333")}` : `0x${word("0")}` };
+      };
+      return json(200, Array.isArray(body) ? body.map(answer) : answer(body));
+    };
+    const seen: { incomplete?: boolean } = {};
+    const found = await erc721Collections(new EvmRpc(NETWORKS.mainnet, ["https://rpc.example"], fetch, 1000), new EvmIndex(["https://index.example"], fetch, 1000), ME_EVM, [], seen);
+    return { held: found.some((c) => c.address === COLLECTION), incomplete: seen.incomplete === true };
+  };
+  // 450 spam transfers newer than it: found on the third page, and the list is whole.
+  assert.deepEqual(await read(450), { held: true, incomplete: false });
+  // More than every page read: not found, and said to be incomplete.
+  assert.deepEqual(await read(1000), { held: false, incomplete: true });
+});
+
 // A live wallet held 82 NFTs of one collection; with metadata read for 60, the last 22 had no
 // link. Every NFT held gets its link.
 test("ERC721: every NFT held gets its metadata link, past 60 in a collection", async () => {

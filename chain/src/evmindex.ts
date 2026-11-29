@@ -13,6 +13,9 @@
 
 import { ChainError, Down, isObject, Pool, Unreachable, type Fetch } from "./pool.ts";
 
+/** Pages of NFT transfers read, newest first (a page is `limit` transfers). */
+const NFT_PAGES = 5;
+
 /** `keccak256("Approval(address,address,uint256)")`: ERC20 (3 topics) and ERC721 (4). */
 const APPROVAL = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925";
 /** `keccak256("ApprovalForAll(address,address,bool)")`: ERC721 and ERC1155 operators. */
@@ -184,61 +187,60 @@ export class EvmIndex {
     return { hashes, done: txs.length < limit && transfers.length < limit };
   }
 
-  /** ERC721 tokens Blockscout says came to `holder` (its latest `limit` NFT transfers):
-   *  places to look. Whether each is still held is for `ownerOf` to say. */
-  /** ERC1155 tokens `holder` was sent, newest first, each (contract, id) once; what is held
-   *  now comes from the contract. */
-  async nft1155Transfers(holder: string, limit = 200): Promise<{ contract: string; tokenId: string }[]> {
+  /** An NFT transfer list (`tokennfttx` or `token1155tx`), newest first, a page of `limit` at
+   *  a time, up to NFT_PAGES pages. `seen.incomplete` is set when older transfers weren't read:
+   *  the last page read was full, or a page failed. A newest-first window alone let a flood of
+   *  spam transfers push the account's held NFTs out unsaid (run-6). */
+  async #nftPages(holder: string, action: string, limit: number, seen?: { incomplete?: boolean }): Promise<unknown[]> {
     if (!/^0x[0-9a-fA-F]{40}$/.test(holder)) throw new RangeError(`not an address: ${holder}`);
-    const q = new URLSearchParams({ module: "account", action: "token1155tx", address: holder, page: "1", offset: String(limit), sort: "desc" });
-    try {
-      return (await this.pool.run(async (base) => {
-        const { status, body } = await this.pool.json(`${base}/api?${q}`);
-        if (status !== 200 || !isObject(body)) throw new Down(`HTTP ${status}`);
-        const result = body["result"];
-        if (!Array.isArray(result)) {
+    const out: unknown[] = [];
+    for (let page = 1; page <= NFT_PAGES; page++) {
+      const q = new URLSearchParams({ module: "account", action, address: holder, page: String(page), offset: String(limit), sort: "desc" });
+      let result: unknown[];
+      try {
+        result = (await this.pool.run(async (base) => {
+          const { status, body } = await this.pool.json(`${base}/api?${q}`);
+          if (status !== 200 || !isObject(body)) throw new Down(`HTTP ${status}`);
+          const r = body["result"];
+          if (Array.isArray(r)) return r;
           if (/no (token )?transfers found|no records found/i.test(String(body["message"] ?? ""))) return [];
           throw new Down(`index: ${String(body["message"] ?? "no result").slice(0, 80)}`);
-        }
-        const me = holder.toLowerCase();
-        const out = new Map<string, { contract: string; tokenId: string }>();
-        for (const t of result.slice(0, limit)) {
-          if (!isObject(t) || typeof t["contractAddress"] !== "string" || typeof t["tokenID"] !== "string" || typeof t["to"] !== "string") continue;
-          if (t["to"].toLowerCase() !== me || !/^0x[0-9a-fA-F]{40}$/.test(t["contractAddress"]) || !/^[0-9]{1,78}$/.test(t["tokenID"])) continue;
-          const key = `${t["contractAddress"].toLowerCase()} ${t["tokenID"]}`;
-          if (!out.has(key)) out.set(key, { contract: t["contractAddress"].toLowerCase(), tokenId: t["tokenID"] });
-        }
-        return [...out.values()];
-      })) as { contract: string; tokenId: string }[];
-    } catch (e) {
-      if (e instanceof Down || e instanceof ChainError || e instanceof Unreachable) return [];
-      throw e;
+        })) as unknown[];
+      } catch (e) {
+        // An index that's down or rate-limited leaves the rest to show, said to be partial.
+        if (!(e instanceof Down || e instanceof ChainError || e instanceof Unreachable)) throw e;
+        if (seen) seen.incomplete = true;
+        return out;
+      }
+      out.push(...result.slice(0, limit));
+      if (result.length < limit) return out;
     }
+    if (seen) seen.incomplete = true;
+    return out;
   }
 
-  async nftTransfers(holder: string, limit = 200): Promise<{ contract: string; tokenId: string }[]> {
-    if (!/^0x[0-9a-fA-F]{40}$/.test(holder)) throw new RangeError(`not an address: ${holder}`);
-    const q = new URLSearchParams({ module: "account", action: "tokennfttx", address: holder, page: "1", offset: String(limit), sort: "desc" });
-    try {
-      return (await this.pool.run(async (base) => {
-        const { status, body } = await this.pool.json(`${base}/api?${q}`);
-        if (status !== 200 || !isObject(body)) throw new Down(`HTTP ${status}`);
-        const result = body["result"];
-        if (!Array.isArray(result)) throw new Down(`index: ${String(body["message"] ?? "no result").slice(0, 80)}`);
-        const me = holder.toLowerCase();
-        const out = new Map<string, { contract: string; tokenId: string }>();
-        for (const t of result.slice(0, limit)) {
-          if (!isObject(t) || typeof t["contractAddress"] !== "string" || typeof t["tokenID"] !== "string" || typeof t["to"] !== "string") continue;
-          if (t["to"].toLowerCase() !== me || !/^0x[0-9a-fA-F]{40}$/.test(t["contractAddress"]) || !/^[0-9]{1,78}$/.test(t["tokenID"])) continue;
-          const key = `${t["contractAddress"].toLowerCase()} ${t["tokenID"]}`;
-          if (!out.has(key)) out.set(key, { contract: t["contractAddress"].toLowerCase(), tokenId: t["tokenID"] });
-        }
-        return [...out.values()];
-      })) as { contract: string; tokenId: string }[];
-    } catch (e) {
-      // An index that's down or rate-limited leaves the rest to show.
-      if (e instanceof Down || e instanceof ChainError || e instanceof Unreachable) return [];
-      throw e;
+  /** Each (contract, token ID) in `rows` sent to `holder`, newest first, once. */
+  #nftsTo(holder: string, rows: unknown[]): { contract: string; tokenId: string }[] {
+    const me = holder.toLowerCase();
+    const out = new Map<string, { contract: string; tokenId: string }>();
+    for (const t of rows) {
+      if (!isObject(t) || typeof t["contractAddress"] !== "string" || typeof t["tokenID"] !== "string" || typeof t["to"] !== "string") continue;
+      if (t["to"].toLowerCase() !== me || !/^0x[0-9a-fA-F]{40}$/.test(t["contractAddress"]) || !/^[0-9]{1,78}$/.test(t["tokenID"])) continue;
+      const key = `${t["contractAddress"].toLowerCase()} ${t["tokenID"]}`;
+      if (!out.has(key)) out.set(key, { contract: t["contractAddress"].toLowerCase(), tokenId: t["tokenID"] });
     }
+    return [...out.values()];
+  }
+
+  /** ERC1155 tokens `holder` was sent, newest first, each (contract, id) once; what is held
+   *  now comes from the contract. */
+  async nft1155Transfers(holder: string, limit = 200, seen?: { incomplete?: boolean }): Promise<{ contract: string; tokenId: string }[]> {
+    return this.#nftsTo(holder, await this.#nftPages(holder, "token1155tx", limit, seen));
+  }
+
+  /** ERC721 tokens Blockscout says came to `holder`: places to look. Whether each is still
+   *  held is for `ownerOf` to say. */
+  async nftTransfers(holder: string, limit = 200, seen?: { incomplete?: boolean }): Promise<{ contract: string; tokenId: string }[]> {
+    return this.#nftsTo(holder, await this.#nftPages(holder, "tokennfttx", limit, seen));
   }
 }

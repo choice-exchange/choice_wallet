@@ -53,7 +53,7 @@ const failed = (e: unknown) => e instanceof Down || e instanceof Unreachable || 
 /** `f` over each collection, at most `n` at a time, in order. One that fails is left out, so a
  *  collection whose contract answers too much (a 450 KB tokenURI, twenty times over) can't
  *  empty the list (run-4); when every one fails, the first failure is thrown. */
-async function eachCollection<T, R>(xs: readonly T[], n: number, f: (x: T) => Promise<R | null>): Promise<R[]> {
+async function eachCollection<T, R>(xs: readonly T[], n: number, f: (x: T) => Promise<R | null>, seen?: Seen): Promise<R[]> {
   let first: unknown;
   let ok = 0;
   const out = await mapLimited(xs, n, async (x) => {
@@ -68,8 +68,13 @@ async function eachCollection<T, R>(xs: readonly T[], n: number, f: (x: T) => Pr
     }
   });
   if (ok === 0 && first !== undefined) throw first;
+  if (first !== undefined && seen) seen.incomplete = true;
   return out.filter((c): c is R => c !== null);
 }
+
+/** Set when a list may be missing collections the account holds: the index had more than was
+ *  read, more collections than are shown, or a collection failed to answer (run-6). */
+export type Seen = { incomplete?: boolean };
 
 /** Metadata links, a batch of `URI_BATCH` at a time: a batch that fails leaves its NFTs
  *  shown by ID, not the collection gone. */
@@ -201,8 +206,11 @@ function safeUri(u: string): string | null {
 }
 
 /** Every CW721 collection of `owner`'s, from the index and the user's list. */
-export async function cw721Collections(lcd: Lcd, owner: string, added: readonly string[]): Promise<NftCollection[]> {
-  const candidates = [...new Set([...added.filter((a) => CONTRACT.test(a)), ...(await cw721Candidates(lcd, owner))])].slice(0, MAX_COLLECTIONS);
+export async function cw721Collections(lcd: Lcd, owner: string, added: readonly string[], seen?: Seen): Promise<NftCollection[]> {
+  const read = await cw721CandidatesRead(lcd, owner);
+  const all = [...new Set([...added.filter((a) => CONTRACT.test(a)), ...read.contracts])];
+  if (seen && (!read.complete || all.length > MAX_COLLECTIONS)) seen.incomplete = true;
+  const candidates = all.slice(0, MAX_COLLECTIONS);
   let budget = MAX_INFO;
   // One at a time, so the `nft_info` budget goes to the first collections. A candidate whose
   // answers fail on every endpoint is left out, as an EVM collection is: any contract that
@@ -228,7 +236,7 @@ export async function cw721Collections(lcd: Lcd, owner: string, added: readonly 
       got.forEach((n, j) => (items[i + j] = n));
     }
     return { address, standard: "cw721", ...info, items, more: held.more };
-  });
+  }, seen);
 }
 
 const call = (to: string, data: string) => ({ method: "eth_call", params: [{ to, data }, "latest"] });
@@ -245,14 +253,17 @@ const ownerOf = (r: unknown) => (typeof r === "string" && /^0x0{24}[0-9a-fA-F]{4
 
 /** ERC721 collections of `owner`'s: tokens Blockscout says came in, checked with `ownerOf`,
  *  and enumerable collections the user added (`tokenOfOwnerByIndex`). */
-export async function erc721Collections(rpc: EvmRpc, index: EvmIndex | null, owner: string, added: readonly string[]): Promise<NftCollection[]> {
+export async function erc721Collections(rpc: EvmRpc, index: EvmIndex | null, owner: string, added: readonly string[], seen?: Seen): Promise<NftCollection[]> {
   const me = owner.toLowerCase();
   const byCollection = new Map<string, Set<string>>();
   for (const a of added) if (EVM_ADDRESS.test(a)) byCollection.set(a.toLowerCase(), new Set());
   if (index) {
-    for (const t of await index.nftTransfers(owner)) {
+    for (const t of await index.nftTransfers(owner, undefined, seen)) {
       const c = t.contract.toLowerCase();
-      if (!byCollection.has(c) && byCollection.size >= MAX_COLLECTIONS) continue;
+      if (!byCollection.has(c) && byCollection.size >= MAX_COLLECTIONS) {
+        if (seen) seen.incomplete = true;
+        continue;
+      }
       byCollection.set(c, (byCollection.get(c) ?? new Set()).add(t.tokenId));
     }
   }
@@ -283,16 +294,19 @@ export async function erc721Collections(rpc: EvmRpc, index: EvmIndex | null, own
       items: held.map((tokenId, i) => ({ tokenId, name: "", uri: i < uris.length ? safeUri(abiText(uris[i], 2048)) : null })),
       more: count > BigInt(held.length) && count > BigInt(MAX_PER_COLLECTION),
     };
-  });
+  }, seen);
 }
 
 /** The ERC1155 tokens `owner` holds on an EVM chain: the index names what was ever sent to it,
  *  `balanceOf` says what is held now, `uri` (with its `{id}`) where the metadata is. */
-export async function erc1155Collections(rpc: EvmRpc, index: EvmIndex | null, owner: string): Promise<NftCollection[]> {
+export async function erc1155Collections(rpc: EvmRpc, index: EvmIndex | null, owner: string, seen?: Seen): Promise<NftCollection[]> {
   if (!index) return [];
   const byCollection = new Map<string, Set<string>>();
-  for (const t of await index.nft1155Transfers(owner)) {
-    if (!byCollection.has(t.contract) && byCollection.size >= MAX_COLLECTIONS) continue;
+  for (const t of await index.nft1155Transfers(owner, undefined, seen)) {
+    if (!byCollection.has(t.contract) && byCollection.size >= MAX_COLLECTIONS) {
+      if (seen) seen.incomplete = true;
+      continue;
+    }
     byCollection.set(t.contract, (byCollection.get(t.contract) ?? new Set()).add(t.tokenId));
   }
   let budget = MAX_INFO;
@@ -321,5 +335,5 @@ export async function erc1155Collections(rpc: EvmRpc, index: EvmIndex | null, ow
       }),
       more: false,
     };
-  });
+  }, seen);
 }
