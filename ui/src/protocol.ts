@@ -194,7 +194,9 @@ export type UiRequest =
   | { type: "prepare_subaccount_withdraw"; nonce: number }
   /** NFTs the account holds; a collection added by its contract; one NFT sent. */
   | { type: "nfts" }
-  | { type: "add_nft_collection"; address: string }
+  /** `tokenIds`: for an EVM collection that can't list what is held, the IDs held (whole
+   *  numbers, separated by commas or spaces). */
+  | { type: "add_nft_collection"; address: string; tokenIds?: string }
   | { type: "prepare_nft_send"; standard: NftStandard; collection: string; tokenId: string; to: string; amount?: string }
   | ({ type: "prepare_stake" } & StakeRequest)
   /** Sign and broadcast the prepared send whose review showed `digest`. `confirm` is the
@@ -951,6 +953,8 @@ export type DappRequest = {
   listed?: ListedChain;
   /** The name the site gave, when it isn't the list's. */
   siteName?: string;
+  /** For connect: a phishing blocklist names the site, so the wallet won't connect it. */
+  blocked?: true;
 };
 
 /** Governance: proposals in voting (with the count so far), the newest finished ones, how

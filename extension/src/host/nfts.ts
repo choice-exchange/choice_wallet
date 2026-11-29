@@ -1,9 +1,24 @@
 // NFTs for the account in use: CW721 collections on the Cosmos side and ERC721s on Injective
 // EVM (`@choice-wallet/chain`'s nfts.ts finds them and checks each with its contract), the
-// collections the user added by hand, and a send of one NFT, prepared like any other send
-// so the vault decodes and grades it before anything is signed.
+// collections and token IDs the user added by hand, and a send of one NFT, prepared like any
+// other send so the vault decodes and grades it before anything is signed.
 
-import { cw721Collections, cw721Info, erc1155Collections, erc721Collections, isObject, isTokenId, NETWORKS, type NetworkId, type NftCollection, type NftStandard } from "@choice-wallet/chain";
+import {
+  cw721Collections,
+  cw721Info,
+  erc1155Collections,
+  erc721Collections,
+  erc721Lists,
+  evmNftStandard,
+  isObject,
+  isTokenId,
+  NETWORKS,
+  notHeld,
+  type AddedIds,
+  type NetworkId,
+  type NftCollection,
+  type NftStandard,
+} from "@choice-wallet/chain";
 import type { AccountInfo, NftList, Result, SendReview } from "@choice-wallet/ui/protocol";
 
 import type { createSender } from "./send";
@@ -12,10 +27,25 @@ import { fail } from "./util";
 
 type Sender = ReturnType<typeof createSender>;
 
-/** Collections added by hand, per network. */
+/** Collections added by hand, per network (by contract, and by token ID, each). */
 const MAX_ADDED = 50;
+/** Token IDs added by hand, per collection. */
+const MAX_IDS = 100;
 const CONTRACT = /^inj1[02-9ac-hj-np-z]{38,58}$/;
 const EVM = /^0x[0-9a-fA-F]{40}$/;
+
+/** Token IDs added by hand: per network, by lowercase collection address. */
+type AddedTokens = Record<string, { standard: "erc721" | "erc1155"; ids: string[] }>;
+
+/** Token IDs as the user typed them (whole numbers, separated by commas or spaces), each in
+ *  its plain form; null when one isn't a uint256. */
+function tokenIdsOf(v: unknown): string[] | null {
+  if (v === undefined || v === null) return [];
+  if (typeof v !== "string") return null;
+  const parts = v.split(/[\s,]+/).filter((p) => p !== "");
+  if (parts.length > MAX_IDS || !parts.every((p) => /^[0-9]{1,78}$/.test(p) && BigInt(p) < 1n << 256n)) return null;
+  return [...new Set(parts.map((p) => BigInt(p).toString()))];
+}
 
 export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: string, params?: unknown): Promise<Result<T>> }) {
   async function added(network: NetworkId): Promise<string[]> {
@@ -24,11 +54,25 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
     return Array.isArray(list) ? list.filter((a): a is string => typeof a === "string") : [];
   }
 
+  async function addedTokens(network: NetworkId): Promise<AddedTokens> {
+    const { custom_nft_ids } = (await d.local.get(["custom_nft_ids"])) as { custom_nft_ids?: Partial<Record<NetworkId, unknown>> };
+    const all = custom_nft_ids?.[network];
+    const out: AddedTokens = {};
+    if (!isObject(all)) return out;
+    for (const [a, e] of Object.entries(all)) {
+      if (!EVM.test(a) || !isObject(e) || (e["standard"] !== "erc721" && e["standard"] !== "erc1155") || !Array.isArray(e["ids"])) continue;
+      out[a.toLowerCase()] = { standard: e["standard"], ids: e["ids"].filter((id): id is string => typeof id === "string" && /^[0-9]{1,78}$/.test(id)).slice(0, MAX_IDS) };
+    }
+    return out;
+  }
+
   /** Every collection the account holds an NFT in. Either side failing leaves the other to
    *  show, with a note; only both failing fails the list. */
   async function list(network: NetworkId, account: AccountInfo): Promise<Result<NftList>> {
     const net = NETWORKS[network];
     const mine = await added(network);
+    const tokens = Object.entries(await addedTokens(network));
+    const idsOf = (standard: "erc721" | "erc1155"): AddedIds => Object.fromEntries(tokens.filter(([, e]) => e.standard === standard).map(([a, e]) => [a, e.ids]));
     // Set by any reader that may have left a held collection out (run-6).
     const seen: { incomplete?: boolean } = {};
     // The three readers at once: each waits on its own index and endpoints, and one after
@@ -36,7 +80,7 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
     const evmSide = (async (): Promise<{ evm: NftCollection[]; evmDown: boolean }> => {
       try {
         const [rpc, index, owner] = [await d.sender.evm(network), await d.sender.evmIndex(network), account.addresses[net.evm] ?? ""];
-        const [erc721, erc1155] = await Promise.all([erc721Collections(rpc, index, owner, mine, seen), erc1155Collections(rpc, index, owner, seen)]);
+        const [erc721, erc1155] = await Promise.all([erc721Collections(rpc, index, owner, mine, seen, idsOf("erc721")), erc1155Collections(rpc, index, owner, seen, idsOf("erc1155"))]);
         return { evm: [...erc721, ...erc1155], evmDown: false };
       } catch {
         return { evm: [], evmDown: true };
@@ -59,24 +103,57 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
   }
 
   /** Add a collection by its contract: a CW721 (`inj1…`) that answers `contract_info`, or an
-   *  ERC721 (`0x…`) that says so through ERC-165. */
-  async function add(network: NetworkId, account: AccountInfo, address: unknown): Promise<Result<NftList>> {
+   *  EVM collection that says what it is through ERC-165. An ERC721 that lists what the
+   *  account holds is kept by contract; one that doesn't, and any ERC1155, by the token IDs
+   *  named, each checked as held now (run-6: adding such a collection brought nothing back). */
+  async function add(network: NetworkId, account: AccountInfo, address: unknown, tokenIds?: unknown): Promise<Result<NftList>> {
     if (typeof address !== "string") return fail("bad_request", "Enter a collection's contract address.");
     const a = address.trim();
-    try {
-      if (CONTRACT.test(a)) {
+    const ids = tokenIdsOf(tokenIds);
+    if (ids === null) return fail("bad_request", `Token IDs are whole numbers, at most ${MAX_IDS}, separated by commas.`);
+    if (CONTRACT.test(a)) {
+      // A CW721 lists what the account holds: no token IDs needed.
+      try {
         if (!(await cw721Info(await d.sender.lcd(network), a))) return fail("not_a_collection", "That contract isn't a CW721 collection.");
-      } else if (EVM.test(a)) {
-        // supportsInterface(0x80ac58cd), ERC721's interface ID.
-        const r = await (await d.sender.evm(network)).call("eth_call", [{ to: a, data: `0x01ffc9a780ac58cd${"0".repeat(56)}` }, "latest"]);
-        if (typeof r !== "string" || !/^0x0*1$/.test(r)) return fail("not_a_collection", "That contract isn't an ERC721 collection.");
-      } else {
-        return fail("bad_request", "Enter an inj1… or 0x… contract address.");
+      } catch (e) {
+        return d.sender.chainFailure(e);
+      }
+      return keep(network, account, a);
+    }
+    if (!EVM.test(a)) return fail("bad_request", "Enter an inj1… or 0x… contract address.");
+    const key = a.toLowerCase();
+    const me = account.addresses[NETWORKS[network].evm] ?? "";
+    let standard: "erc721" | "erc1155" | null;
+    try {
+      const rpc = await d.sender.evm(network);
+      standard = await evmNftStandard(rpc, a);
+      if (!standard) return fail("not_a_collection", "That contract isn't an ERC721 or ERC1155 collection.");
+      if (ids.length === 0) {
+        const lists = standard === "erc721" ? await erc721Lists(rpc, a, me) : "unlisted";
+        if (lists === "none") return fail("none_held", "This account holds none of this collection.");
+        if (lists === "unlisted") return fail("needs_token_id", "Enter a token ID: this collection can't list what you hold.");
+        return keep(network, account, key);
+      }
+      const missing = await notHeld(rpc, standard, a, me, ids);
+      if (missing.length > 0) {
+        const named = missing.slice(0, 3).map((id) => `#${id.length > 20 ? `${id.slice(0, 8)}…${id.slice(-8)}` : id}`).join(", ");
+        return fail("not_yours", `This account doesn't hold ${named}${missing.length > 3 ? " and more" : ""}.`);
       }
     } catch (e) {
       return d.sender.chainFailure(e);
     }
-    const key = EVM.test(a) ? a.toLowerCase() : a;
+    const { custom_nft_ids } = (await d.local.get(["custom_nft_ids"])) as { custom_nft_ids?: Partial<Record<NetworkId, AddedTokens>> };
+    const now = await addedTokens(network);
+    const was = now[key];
+    if (!was && Object.keys(now).length >= MAX_ADDED) return fail("too_many", `At most ${MAX_ADDED} collections added by token ID.`);
+    const merged = [...new Set([...(was?.standard === standard ? was.ids : []), ...ids])];
+    if (merged.length > MAX_IDS) return fail("too_many", `At most ${MAX_IDS} token IDs per collection.`);
+    await d.local.set({ custom_nft_ids: { ...(custom_nft_ids ?? {}), [network]: { ...now, [key]: { standard, ids: merged } } } });
+    return list(network, account);
+  }
+
+  /** Keep a collection by its contract, then list. */
+  async function keep(network: NetworkId, account: AccountInfo, key: string): Promise<Result<NftList>> {
     const { custom_nfts } = (await d.local.get(["custom_nfts"])) as { custom_nfts?: Partial<Record<NetworkId, string[]>> };
     const now = await added(network);
     if (!now.includes(key)) {

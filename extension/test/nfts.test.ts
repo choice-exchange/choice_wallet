@@ -1,8 +1,11 @@
-// NFTs: sending an ERC1155 token (Talis's editions on Injective EVM), checked as held first.
+// NFTs: sending an ERC1155 token (Talis's editions on Injective EVM), checked as held first,
+// and collections added by hand.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { chain, ok, THEM_EVM, wallet } from "./fake";
+import type { NftList } from "../../ui/src/protocol";
+
+import { chain, code, ME_EVM, ok, THEM_EVM, wallet } from "./fake";
 
 test("an ERC1155 send: how many, checked as held, read by the vault as that send", async () => {
   const net = chain();
@@ -17,4 +20,46 @@ test("an ERC1155 send: how many, checked as held, read by the vault as that send
   // More than is held, or one not held, is refused before anything is built.
   assert.equal((await service.handle({ type: "prepare_nft_send", standard: "erc1155", collection: NFT, tokenId: "7", to: THEM_EVM, amount: "4" })).ok, false);
   assert.equal((await service.handle({ type: "prepare_nft_send", standard: "erc1155", collection: NFT, tokenId: "8", to: THEM_EVM })).ok, false);
+});
+
+// Run-6: an ERC721 that doesn't enumerate, or any ERC1155, added by its contract brought
+// nothing back, so an NFT spam had pushed out of the index's window couldn't be seen or sent.
+test("NFTs added by hand: by contract when the collection lists what is held, else by token ID", async () => {
+  const net = chain();
+  const CATS = "0x1111111111111111111111111111111111111111"; // doesn't enumerate
+  const ENUM = "0x4444444444444444444444444444444444444444";
+  const EDITIONS = "0x7777777777777777777777777777777777777777";
+  const me = ME_EVM.toLowerCase();
+  net.state.erc721 = { [`${CATS} 7`]: me, [`${CATS} 8`]: THEM_EVM.toLowerCase(), [`${ENUM} 3`]: me };
+  net.state.erc721Enumerable = [ENUM];
+  net.state.erc1155 = { [`${EDITIONS} 5`]: 2n };
+  const { service, local } = await wallet(net);
+  const add = (address: string, tokenIds?: string) => service.handle({ type: "add_nft_collection", address, ...(tokenIds !== undefined ? { tokenIds } : {}) });
+  const items = (l: NftList, c: string) => l.collections.filter((x) => x.address === c).map((x) => x.items.map((n) => [n.tokenId, n.amount ?? "1"]));
+
+  // A collection that can't list what is held asks for the token ID.
+  assert.equal(code(await add(CATS)), "needs_token_id");
+  assert.equal(code(await add(EDITIONS)), "needs_token_id");
+  // One not held now is refused, by name; one that isn't a whole number too.
+  const not = await add(CATS, "7, 8");
+  assert.equal(code(not), "not_yours");
+  assert.match(not.ok ? "" : not.error.message, /#8\b/);
+  assert.equal(code(await add(CATS, "seven")), "bad_request");
+  assert.equal(code(await add(CATS, (1n << 256n).toString())), "bad_request");
+  // Held: listed.
+  assert.deepEqual(items(ok<NftList>(await add(CATS, "007")), CATS), [[["7", "1"]]]);
+  assert.deepEqual(items(ok<NftList>(await add(EDITIONS, "5")), EDITIONS), [[["5", "2"]]]);
+  // An enumerable collection, by contract alone; one holding none, or not a collection, says so.
+  assert.deepEqual(items(ok<NftList>(await add(ENUM)), ENUM), [[["3", "1"]]]);
+  net.state.erc721[`${ENUM} 3`] = THEM_EVM.toLowerCase();
+  assert.equal(code(await add(ENUM)), "none_held");
+  assert.equal(code(await add("0x5555555555555555555555555555555555555555")), "not_a_collection");
+
+  // Kept: the next list looks at them again, and sends from them are checked as held.
+  const list = ok<NftList>(await service.handle({ type: "nfts" }));
+  assert.deepEqual([items(list, CATS), items(list, EDITIONS)], [[[["7", "1"]]], [[["5", "2"]]]]);
+  const kept = (await local.get(["custom_nft_ids"]))["custom_nft_ids"] as Record<string, Record<string, unknown>>;
+  assert.deepEqual(kept["mainnet"], { [CATS]: { standard: "erc721", ids: ["7"] }, [EDITIONS]: { standard: "erc1155", ids: ["5"] } });
+  const send = ok<{ nft?: { standard: string } }>(await service.handle({ type: "prepare_nft_send", standard: "erc721", collection: CATS, tokenId: "7", to: THEM_EVM }));
+  assert.equal(send.nft?.standard, "erc721");
 });

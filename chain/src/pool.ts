@@ -126,7 +126,7 @@ export function siteBudget(origin: string): Budget {
 export const MAX_VALUES = 500_000;
 
 /** Commas, arrays and objects outside strings: a bound on how many values `text` parses into. */
-function values(text: string): number {
+export function values(text: string): number {
   let n = 0;
   let quoted = false;
   for (let i = 0; i < text.length; i++) {
@@ -172,6 +172,12 @@ async function bounded(res: Response, max: number, held: { bytes: number }, budg
     at += p.length;
   }
   return new TextDecoder().decode(all);
+}
+
+/** A response's text, read as a stream and cut off past `max` bytes (`TooLarge`), for a fetch
+ *  outside the pools (a blocklist). */
+export function readAtMost(res: Response, max: number): Promise<string> {
+  return bounded(res, max, { bytes: 0 }, null);
 }
 
 export class Pool {

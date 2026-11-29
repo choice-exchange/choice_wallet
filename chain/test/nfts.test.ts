@@ -8,7 +8,7 @@ import { EvmRpc } from "../src/evm.ts";
 import { EvmIndex } from "../src/evmindex.ts";
 import { Lcd } from "../src/lcd.ts";
 import { NETWORKS } from "../src/networks.ts";
-import { cw721Collections, CW721_PAGE, cw721Tokens, erc1155Collections, erc721Collections, isTokenId, MAX_PER_COLLECTION } from "../src/nfts.ts";
+import { cw721Collections, CW721_PAGE, cw721Tokens, erc1155Collections, erc721Collections, erc721Lists, evmNftStandard, isTokenId, MAX_PER_COLLECTION, notHeld } from "../src/nfts.ts";
 import type { Fetch } from "../src/pool.ts";
 
 const ME = "inj1npvwllfr9dqr8erajqqr6s0vxnk2ak55re90dz";
@@ -321,4 +321,85 @@ test("ERC721: a collection whose answers fail leaves the others listed", async (
   // Every collection failing: the failure, not an empty list.
   const down: Fetch = async (input, init) => (new URL(String(input)).host === "index.example" ? fetch(input, init) : new Response("down", { status: 503 }));
   await assert.rejects(erc721Collections(new EvmRpc(NETWORKS.mainnet, ["https://rpc.example"], down, 1000), new EvmIndex(["https://index.example"], down, 1000), ME_EVM, []));
+});
+
+/** An EVM endpoint where `answer(to, data)` is each call's result, or null for a revert; an
+ *  index whose transfers are `transfers` (Blockscout's shape), page by page. */
+function evmSide(answer: (to: string, data: string) => string | null, transfers: Record<string, string>[] = []) {
+  const fetch: Fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.host === "index.example") {
+      const [page, offset] = [Number(url.searchParams.get("page")), Number(url.searchParams.get("offset"))];
+      return json(200, { status: "1", result: transfers.slice((page - 1) * offset, page * offset) });
+    }
+    type Req = { id: number; method: string; params: [{ to: string; data: string }] };
+    const body = JSON.parse(String(init?.body)) as Req | Req[];
+    const one = (r: Req) => {
+      if (r.method === "eth_chainId") return { jsonrpc: "2.0", id: r.id, result: "0x6f0" };
+      const result = answer(r.params[0].to.toLowerCase(), r.params[0].data);
+      return result === null ? { jsonrpc: "2.0", id: r.id, error: { code: 3, message: "execution reverted" } } : { jsonrpc: "2.0", id: r.id, result };
+    };
+    return json(200, Array.isArray(body) ? body.map(one) : one(body));
+  };
+  return { rpc: new EvmRpc(NETWORKS.mainnet, ["https://rpc.example"], fetch, 1000), index: new EvmIndex(["https://index.example"], fetch, 1000) };
+}
+
+const w = (hex: string | bigint) => `0x${(typeof hex === "bigint" ? hex.toString(16) : hex.replace(/^0x/, "")).padStart(64, "0")}`;
+const SOMEONE = "0x3333333333333333333333333333333333333333";
+
+// Run-6: a non-enumerable ERC721 (or any ERC1155) whose transfer had left the index's window
+// couldn't be brought back: adding its collection listed nothing. The token IDs the user adds
+// are looked at whatever the index has, and come before its newest collections.
+test("NFTs: token IDs added by hand are listed when the index has lost them", async () => {
+  const CATS = "0x1111111111111111111111111111111111111111";
+  const EDITIONS = "0x2222222222222222222222222222222222222222";
+  const ZERO = "0x0000000000000000000000000000000000000000";
+  // 1,000 spam transfers from 1,000 collections: more than the index is read for, and more
+  // collections than are looked at.
+  const spam = Array.from({ length: 1000 }, (_, i) => ({ contractAddress: `0x9${String(i).padStart(39, "0")}`, tokenID: "1", tokenValue: "1", to: ME_EVM, from: ZERO }));
+  const { rpc, index } = evmSide((to, d) => {
+    // CATS doesn't enumerate: tokenOfOwnerByIndex reverts. It holds #7 for ME, #8 for someone else.
+    if (to === CATS && d.startsWith("0x6352211e")) return w(BigInt(`0x${d.slice(10)}`) === 7n ? ME_EVM : SOMEONE);
+    if (to === CATS && d.startsWith("0x2f745c59")) return null;
+    // EDITIONS: 2 of #5 held, none of #6.
+    if (to === EDITIONS && d.startsWith("0x00fdd58e")) return w(BigInt(`0x${d.slice(74)}`) === 5n ? 2n : 0n);
+    if (d.startsWith("0x6352211e")) return w(SOMEONE);
+    return w("0");
+  }, spam);
+  const seen: { incomplete?: boolean } = {};
+  const erc721 = await erc721Collections(rpc, index, ME_EVM, [], seen, { [CATS]: ["7", "8"] });
+  assert.deepEqual(erc721.map((c) => [c.address, c.items.map((n) => n.tokenId)]), [[CATS, ["7"]]]);
+  const erc1155 = await erc1155Collections(rpc, index, ME_EVM, seen, { [EDITIONS]: ["5", "6"] });
+  assert.deepEqual(erc1155.map((c) => [c.address, c.items.map((n) => [n.tokenId, n.amount])]), [[EDITIONS, [["5", "2"]]]]);
+  // The index's lost window is still said.
+  assert.equal(seen.incomplete, true);
+  // With no index at all, the IDs added still are.
+  assert.deepEqual((await erc1155Collections(rpc, null, ME_EVM, undefined, { [EDITIONS]: ["5"] })).map((c) => c.address), [EDITIONS]);
+});
+
+test("NFTs: a collection added by hand is told apart, and its IDs checked as held", async () => {
+  const CATS = "0x1111111111111111111111111111111111111111";
+  const ENUM = "0x4444444444444444444444444444444444444444";
+  const EDITIONS = "0x2222222222222222222222222222222222222222";
+  const TOKEN = "0x5555555555555555555555555555555555555555";
+  const { rpc } = evmSide((to, d) => {
+    if (d.startsWith("0x01ffc9a7")) {
+      const iface = d.slice(10, 18);
+      if (to === TOKEN) return null; // an ERC20: no ERC-165
+      return w((to === EDITIONS ? iface === "d9b67a26" : iface === "80ac58cd") ? "1" : "0");
+    }
+    if (d.startsWith("0x70a08231")) return w(to === CATS || to === ENUM ? "1" : "0");
+    if (d.startsWith("0x2f745c59")) return to === ENUM ? w(42n) : null;
+    if (d.startsWith("0x6352211e")) return w(BigInt(`0x${d.slice(10)}`) === 42n || BigInt(`0x${d.slice(10)}`) === 7n ? ME_EVM : SOMEONE);
+    if (d.startsWith("0x00fdd58e")) return w(BigInt(`0x${d.slice(74)}`) === 5n ? 1n : 0n);
+    return null;
+  });
+  assert.equal(await evmNftStandard(rpc, CATS), "erc721");
+  assert.equal(await evmNftStandard(rpc, EDITIONS), "erc1155");
+  assert.equal(await evmNftStandard(rpc, TOKEN), null);
+  assert.equal(await erc721Lists(rpc, ENUM, ME_EVM), "lists");
+  assert.equal(await erc721Lists(rpc, CATS, ME_EVM), "unlisted");
+  assert.equal(await erc721Lists(rpc, EDITIONS, ME_EVM), "none");
+  assert.deepEqual(await notHeld(rpc, "erc721", CATS, ME_EVM, ["7", "8"]), ["8"]);
+  assert.deepEqual(await notHeld(rpc, "erc1155", EDITIONS, ME_EVM, ["5", "6"]), ["6"]);
 });

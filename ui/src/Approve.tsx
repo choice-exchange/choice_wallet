@@ -183,7 +183,8 @@ export function ApproveView({ id }: { id: string }) {
   const net = NETWORKS[req.network];
   const account = signer;
   const risk = review?.risk;
-  const blocked = risk?.level === "blocked";
+  // A blocklisted site's connect, or a request the rules grade Blocked: nothing to approve.
+  const blocked = risk?.level === "blocked" || req.blocked === true;
   const needsWord = risk?.confirm !== undefined && typed.trim() !== risk.confirm;
   const yes = { connect: "Connect", switch: "Switch", add_chain: "Add and switch", sign: req.method === "evm_transaction" ? "Confirm" : "Sign" }[req.kind];
 
@@ -226,6 +227,7 @@ export function ApproveView({ id }: { id: string }) {
       }
     >
       {!req.origin.startsWith("https://") && <Callout level="amber">This page isn&apos;t https. Only for development on this machine.</Callout>}
+      {req.blocked && <Callout level="red">This site is on a phishing blocklist, so the wallet won&apos;t connect it.</Callout>}
       {!unlocked ? (
         <div className="surface-hero locked-note">
           <LockIcon size={22} />
