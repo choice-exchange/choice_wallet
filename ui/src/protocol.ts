@@ -41,8 +41,10 @@ export type { Nft, NftCollection, NftStandard } from "@choice-wallet/chain";
 import type { AddedChain, NftCollection, NftStandard, Proposal, VoteCast, VoteOptionName } from "@choice-wallet/chain";
 /** The account's NFTs by collection; `evmDown`: no EVM endpoint answered, so ERC721s may be
  *  missing. */
-/** `evmDown` or `cwDown`: that side's endpoints didn't answer, so its NFTs may be missing. */
-export type NftList = { collections: NftCollection[]; evmDown?: true; cwDown?: true };
+/** `evmDown` or `cwDown`: that side's endpoints didn't answer, so its NFTs may be missing.
+ *  `incomplete`: a reader left some out (more transfers or collections than it reads, or a
+ *  collection that didn't answer), so held NFTs may be missing too (run-6). */
+export type NftList = { collections: NftCollection[]; incomplete?: true; evmDown?: true; cwDown?: true };
 
 /** What a hardware wallet signs, as the vault gave it: the app (Ledger's Cosmos, Ethereum or
  *  Solana app), what kind of thing it is, the exact bytes (hex), and the path it signs at. */

@@ -207,6 +207,11 @@ pub struct Context {
     /// simulation), and nothing shows what it moves.
     #[serde(default)]
     pub evm_simulation_reverted: bool,
+    /// The user's node was asked to simulate a site's EVM transaction and its answer couldn't
+    /// be read: larger than the wallet reads, garbled, or the node's error. A site's call can
+    /// cause that (run-6), so it is graded as a simulation that shows nothing.
+    #[serde(default)]
+    pub evm_simulation_unread: bool,
     /// For a site's approval of a token to Permit2: who else Permit2 would let take it once
     /// funded, as the host found (standing Permit2 allowances, and Permit2 permits this wallet
     /// signed that may still be used), lowercase `0x…`.
@@ -220,6 +225,10 @@ pub struct Context {
     /// it cancels nothing (run-5).
     #[serde(default)]
     pub seaport_counter_stuck: bool,
+    /// The user's node couldn't say whether `incrementCounter()` moves the counter on this
+    /// chain (the probe failed): the review says it may cancel nothing (run-6).
+    #[serde(default)]
+    pub seaport_counter_unknown: bool,
     /// The addresses above in their forms, worked out once when the rules first need them.
     #[serde(skip)]
     pub(crate) address_forms: addresses::AddressForms,
@@ -286,6 +295,10 @@ pub struct SolanaTokenAccount {
     pub owner: String,
     /// The token (mint), base58.
     pub mint: String,
+    /// What it holds before the transaction, in base units (decimal), where the host read it:
+    /// an Approve is weighed against it whether or not the simulation ran (run-6).
+    #[serde(default)]
+    pub amount: Option<String>,
 }
 
 impl Context {

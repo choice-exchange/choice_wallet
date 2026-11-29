@@ -4,6 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { readdirSync, readFileSync } from "node:fs";
+
+import { chainList } from "@choice-wallet/chain";
+
+import { NOT_READ, STANDING_RULES } from "../src/host/approvals";
 import { orderHash, ordersOf, unkept as seaportUnkept } from "../src/host/seaport";
 import { chain, CW, code, LUMA, ME_EVM, ok, THEM, wallet } from "./fake";
 
@@ -40,6 +45,33 @@ function granted() {
   return net;
 }
 
+/** Red rules that grade one transaction's own effect, not a permission that stays after it. */
+const ONE_OFF_RED = new Set([
+  "bridge_fee_all", "bridge_gas_drop_wrong", "bridge_receive_elsewhere", "bridge_recipient_unusable", "bridge_token", "bridge_unknown_chain", "bridge_unreadable",
+  "chain_system_contract", "contract_admin", "contract_owner", "denom_admin", "token_minter", "transfer_stake",
+  "exchange_deposit_other", "exchange_subaccount_other", "order_unweighed", "precompile_value",
+  "memo_missing", "memo_unsupported", "sign_in_wrong_account", "sign_in_wrong_site",
+  "simulated_loss", "simulation_partial", "simulation_unread", "solana_close_elsewhere",
+  "swap_adapter", "swap_fee_elsewhere", "swap_no_minimum", "swap_recipient", "swap_unreadable", "swap_value", "swap_value_lost",
+]);
+
+// Run-6 (run-5's ask): a red rule for a standing authority was graded and signed while the
+// Approvals screen neither read it nor named it. Every red rule in the policy is placed: a
+// one-off, or a standing authority mapped to the section that reads it or a not-checked line.
+test("every red rule for a standing authority is read by Approvals or named as not checked", () => {
+  const dir = new URL("../../crates/policy/src/", import.meta.url);
+  const red = new Set<string>();
+  for (const f of readdirSync(dir).filter((n) => n.endsWith(".rs"))) {
+    for (const m of readFileSync(new URL(f, dir), "utf8").matchAll(/finding\(\s*"([a-z0-9_]+)",\s*Level::Red/g)) red.add(m[1]!);
+  }
+  assert.ok(red.size > 40, String(red.size));
+  const unplaced = [...red].filter((r) => !(r in STANDING_RULES) && !ONE_OFF_RED.has(r));
+  assert.deepEqual(unplaced, [], "classify each new red rule: STANDING_RULES (approvals.ts) or ONE_OFF_RED");
+  for (const [rule, where] of Object.entries(STANDING_RULES)) {
+    assert.ok(where.startsWith("section: ") || NOT_READ.includes(where), `${rule}: ${where}`);
+  }
+});
+
 test("approvals: grants, fee grants, rewards address, CW20 and ERC20 allowances", async () => {
   const net = granted();
   const { service } = await wallet(net);
@@ -48,17 +80,29 @@ test("approvals: grants, fee grants, rewards address, CW20 and ERC20 allowances"
   // What the wallet can't read yet is named, so the screen never says nothing stands (run-3).
   // Run-4: classes the wallet signs for but has no reader for are always named. Run-5: Aave
   // borrow allowances and forward requests too, which the vault signs (red) and nothing reads.
-  assert.deepEqual(s.unchecked, [
-    "Solana token delegates, close and stake authorities",
+  // Run-6: EIP-3009 authorizations, other exchanges' orders, Safe transactions, Solana
+  // handovers and unreadable requests too; and the EVM chains it can't check, by name.
+  const dark = s.unchecked.at(-1)!;
+  assert.deepEqual(s.unchecked.slice(0, -1), [
+    "Solana token delegates, close, stake and nonce authorities",
+    "Solana token accounts and accounts handed to another owner or program",
     "CW20 allowances on CW20s the wallet doesn't list or you no longer hold",
     "ERC-777 operators",
-    "Seaport listings signed outside this wallet",
-    "token permits signed but not used",
+    "Seaport listings signed outside this wallet or validated on chain",
+    "token permits and transfer authorizations (EIP-3009) signed but not used",
+    "orders signed for other exchanges not yet filled",
+    "Safe transactions signed but not executed",
     "Permit2 permits signed outside this wallet",
     "Permit2 allowances and permits at other Permit2 deployments",
     "meta-transactions and forward requests signed but not sent",
+    "permissions given in requests the wallet couldn't read",
     "other EVM chains (pick one above)",
   ]);
+  assert.match(dark, /^permissions on .*\bBase\b.*\(add a history index in Settings to check them\)$/);
+  assert.match(dark, /\bArbitrum\b/);
+  // Every EVM chain the vault signs for is a tab or named.
+  const tabs = (s as Summary & { chains: { key: string; name: string }[] }).chains;
+  for (const c of chainList("mainnet").filter((x) => x.kind === "evm")) assert.ok(tabs.some((t) => t.key === c.key) || dark.includes(c.name), c.name);
   assert.deepEqual(
     s.grants.map((g) => [g.grantee, g.msgTypeUrl]),
     [
@@ -192,7 +236,7 @@ test("approvals: NFT operators, NFT approvals and Permit2 allowances, read and r
   net.state.nftApproved = { [`${NFT} 7`]: OP };
   net.state.permit2Logs = [{ token: LUMA, spender: SPENDER }];
   net.state.permit2 = { [`${LUMA.toLowerCase()} ${SPENDER}`]: { amount: 2n ** 160n - 1n, expiration: 4_000_000_000 } };
-  const { service } = await wallet(net);
+  const { service, local } = await wallet(net);
   type Full = Summary & { nftOperators: { collection: string; operator: string }[]; nftApprovals: { collection: string; tokenId: string; approved: string }[]; permit2: { token: string; spender: string; amount: string }[]; chains: { key: string }[] };
   const s = ok<Full>(await service.handle({ type: "approvals" }));
   assert.deepEqual(s.nftOperators, [{ collection: NFT, operator: OP }], "a revoked operator isn't listed");
@@ -230,6 +274,14 @@ test("approvals: NFT operators, NFT approvals and Permit2 allowances, read and r
   assert.equal(await summary(), undefined);
   net.state.permit2[pair]!.nonce = target;
   assert.equal(await summary(), true);
+  // Run-6: a permit signed here since, at the nonce the cancel set, would set the allowance
+  // again: not said to be cancelled, and the revoke cancels again, past it.
+  await local.set({ permit2_signed: { [`eip155:1776 ${ME_EVM.toLowerCase()}`]: [{ token: LUMA.toLowerCase(), spender: SPENDER.toLowerCase(), kind: "allowance", nonce: String(target), deadline: 2_000_000_000, amount: "1" }] } });
+  assert.equal(await summary(), undefined);
+  const recancel = await cancel();
+  assert.deepEqual(recancel.risk.findings.map((f) => f.rule), ["permit2_cancel"]);
+  assert.ok(Number(recancel.risk.findings[0]!.params.nonce) > target);
+  await local.set({ permit2_signed: {} });
   // Run-5: a permit used since the cancel moved the nonce on: not cancelled any more, and the
   // revoke cancels again rather than skipping to the allowance.
   net.state.permit2[pair]!.nonce = target + 1;
@@ -451,7 +503,7 @@ test("Seaport listings signed here: listed, and cancelled one by one where cance
   type Seaport = { seaport?: { ever?: true; stuck?: true; signed: { hash: string; offer: { id: string }[]; ends: number }[] }; unchecked: string[] };
   const s = ok<Seaport>(await service.handle({ type: "approvals" }));
   assert.deepEqual([s.seaport?.stuck, s.seaport?.ever, s.seaport?.signed.map((o) => [o.hash, o.offer[0]?.id, o.ends])], [true, undefined, [[LISTING_HASH, "7", 1800000000]]]);
-  assert.ok(s.unchecked.includes("Seaport listings signed outside this wallet"));
+  assert.ok(s.unchecked.includes("Seaport listings signed outside this wallet or validated on chain"));
   // Cancel-all would cancel nothing here: refused, and a site's is said to do nothing.
   assert.equal((await service.handle({ type: "prepare_revoke_evm", kind: "seaport_cancel", contract: SEAPORT_ADDRESS })).ok, false);
   const all = site("eth_sendTransaction", [{ from: ME_EVM, to: SEAPORT_ADDRESS, data: "0x5b34b966" }]);
@@ -514,6 +566,35 @@ test("a site's Seaport bulk listing: each order kept, listed and cancellable whe
   assert.match(JSON.stringify(rr), /can't keep this Seaport listing/);
   ok(await service.handle({ type: "dapp_answer", id: rw, approve: false }));
   await refused;
+});
+
+// Run-6: the probe failing read as "it works", so cancel-all was offered and reviewed as
+// cancelling every listing on Injective's EVM, where it never does.
+test("on Injective EVM, Seaport cancel-all isn't offered when the counter probe fails", async () => {
+  const net = chain();
+  const NFT = "0x7777777777777777777777777777777777777777";
+  net.state.operatorLogs = [{ collection: NFT, operator: SEAPORT_ADDRESS }];
+  net.state.nftOperatorOn = { [`${NFT} ${SEAPORT_ADDRESS.toLowerCase()}`]: true };
+  net.state.seaport.probeFails = true;
+  const { service, ui } = await wallet(net);
+  const s = ok<{ seaport?: { ever?: true; stuck?: true } }>(await service.handle({ type: "approvals" }));
+  assert.equal(s.seaport?.stuck, true);
+  assert.equal((await service.handle({ type: "prepare_revoke_evm", kind: "seaport_cancel", contract: SEAPORT_ADDRESS })).ok, false);
+  // A site's incrementCounter is said to cancel nothing.
+  const site = (method: string, params?: unknown) => service.dapp("https://app.example", { method, params });
+  const window = async (seen: number) => {
+    for (let i = 0; i < 200 && ui.opened.length <= seen; i++) await new Promise((r) => setTimeout(r, 5));
+    return ui.opened.at(-1)!;
+  };
+  const connecting = site("eth_requestAccounts");
+  ok(await service.handle({ type: "dapp_answer", id: await window(0), approve: true }));
+  await connecting;
+  const all = site("eth_sendTransaction", [{ from: ME_EVM, to: SEAPORT_ADDRESS, data: "0x5b34b966" }]);
+  const w = await window(1);
+  const r = ok<{ risk: { level: string; findings: { rule: string }[] } }>(await service.handle({ type: "dapp_review", id: w }));
+  ok(await service.handle({ type: "dapp_answer", id: w, approve: false }));
+  await all;
+  assert.deepEqual([r.risk.level, r.risk.findings.map((f) => f.rule).filter((x) => x !== "site_new")], ["amber", ["seaport_cancel_none"]]);
 });
 
 test("Seaport cancel-all stays offered after its approval is taken back, where it works", async () => {

@@ -74,9 +74,13 @@ function raw(a: unknown): RawAccount | null {
 
 /** A token account's mint, owner, amount, delegate (and how much it may move) and close
  *  authority, from its bytes (both token programs keep the base layout first). Null for
- *  anything shorter. */
+ *  anything that isn't a token account, as spl-token's unpackAccount reads it: one is 165
+ *  bytes, or under Token-2022 longer with its type (2, an account) at byte 165. Token-2022
+ *  pads a mint with extensions to the same length and marks it 1 there, and 355 bytes is a
+ *  multisig: read as an account, a mint's authority passing on showed as nothing (run-6). */
 export function tokenAccountOf(a: RawAccount): { mint: string; owner: string; amount: bigint; delegate: string | null; delegated: bigint; closeAuthority: string | null } | null {
   if ((a.owner !== TOKEN_PROGRAM && a.owner !== TOKEN_2022_PROGRAM) || a.data.length < 165) return null;
+  if (a.data.length > 165 && (a.owner === TOKEN_PROGRAM || a.data.length === 355 || a.data[165] !== 2)) return null;
   const view = new DataView(a.data.buffer, a.data.byteOffset, a.data.length);
   const option = (at: number) => (view.getUint32(at, true) === 1 ? bytesToBase58(a.data.slice(at + 4, at + 36)) : null);
   return {

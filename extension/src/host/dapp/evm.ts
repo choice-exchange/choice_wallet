@@ -6,12 +6,12 @@
 // the site's to make (nothing is signed by it, and every request names its chain in the
 // approval window); moving the whole wallet between mainnet and the test networks asks first.
 
-import { addedKey, boundErc20, chainByKey, chainCoin, ChainError, chainList, CHAINS, checkAddedChain, copiedChainName, chainUsdc, erc20Meta, evmDenom, isObject, knownTokens, MIN_GAS_PRICE, NETWORKS, SEAPORT, siteBudget, Unconfirmed, Unreachable, type AnyChain, type EvmRpc, type NetworkId } from "@choice-wallet/chain";
+import { addedKey, boundErc20, Busy, chainByKey, chainCoin, ChainError, chainList, CHAINS, checkAddedChain, copiedChainName, chainUsdc, erc20Meta, evmDenom, isObject, knownTokens, MIN_GAS_PRICE, NETWORKS, SEAPORT, siteBudget, TooLarge, Unconfirmed, Unreachable, type AnyChain, type EvmRpc, type NetworkId } from "@choice-wallet/chain";
 import type { AccountInfo, NewChain, TokenInfo } from "@choice-wallet/ui/protocol";
 
 import { cleanName } from "../addedchains";
 import { MAX_DETAILS, PERMIT2, permitsOf } from "../permit2";
-import { counterStuck, seaportOrder, unkept as seaportUnkept } from "../seaport";
+import { cancelAllState, seaportOrder, unkept as seaportUnkept } from "../seaport";
 import { CHAIN_DISCONNECTED, INVALID_PARAMS, MAX_ARBITRARY, MAX_TYPED, no, quantity, UNAUTHORIZED, UNRECOGNIZED_CHAIN, UNSUPPORTED, type DappReply, type Named, type SiteCore } from "./shared";
 
 /** The least base-unit amount worth a dollar at `price` (USD per whole token, as a decimal
@@ -41,6 +41,16 @@ const NATIVE_MOVES = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 const TRANSFER_SINGLE = "0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62";
 /** keccak256("TransferBatch(address,address,address,uint256[],uint256[])"): ERC-1155. */
 const TRANSFER_BATCH = "0x4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d983b8c0526c8f7fb";
+/** ERC-6909 `Transfer(address caller, address indexed sender, address indexed receiver,
+ *  uint256 indexed id, uint256 amount)`: a multi-token's move (Uniswap v4's PoolManager
+ *  claims, say). Read as an ERC-1155 move is (run-6: dropped, so the review said "No balance
+ *  changes" while the account's tokens left). */
+const ERC6909_TRANSFER = "0x1b3d7edb2e9c0b0e7c525b20aaaef0f5940d2ed71663c7d39266ecafac728859";
+/** ERC-6909 `OperatorSet(owner, spender, approved)` and `Approval(owner, spender, id,
+ *  amount)`: a standing permission the wallet doesn't read. One the account gives marks the
+ *  simulation only partly read. */
+const ERC6909_OPERATOR_SET = "0xceb576d9f15e4e200fdb5096d64d5dfd667e16def20c1eefd14256d8e3faa267";
+const ERC6909_APPROVAL = "0xb3fd5071835887567a0671151121894ddccc2842f1d10bedad13e0d17cace9a7";
 const MAX_SIMULATED_LOGS = 512;
 /** The most moves read from one simulation (an ERC-1155 batch log holds up to 256): past it,
  *  the rest aren't read, and the simulation is only part of what it moves (run-5). */
@@ -48,7 +58,9 @@ const MAX_SIMULATED_MOVES = 4096;
 type EvmMove = { token: string; from: string; to: string; amount: string; nft: boolean; id?: string };
 /** A simulation as read: its moves, and whether that is all of them; or why it didn't run
  *  (`reverted`: the call itself failed in it). */
-type Simulated = { moves: EvmMove[]; partial: boolean } | { failed: string; reverted: boolean };
+/** `unread`: the simulation ran, or may have, and its answer couldn't be read (too large, garbled,
+ *  or the node's error): a site's request can cause that, so it is graded as a call nothing shows. */
+type Simulated = { moves: EvmMove[]; partial: boolean } | { failed: string; reverted: boolean; unread?: boolean };
 
 /** The words of a log's data, or null when it isn't whole 32-byte words. */
 function words(data: unknown): bigint[] | null {
@@ -352,7 +364,7 @@ export function createEvmSite(core: SiteCore) {
    *  logs than are read, or a transfer log naming the account didn't parse: the moves are then
    *  not all it does, and are never shown as all (run-4). */
   async function simulateMoves(rpc: EvmRpc, tx: { from: string; to: string; value: string; data: string }): Promise<Simulated | null> {
-    const unreadable = { failed: "The node's simulation couldn't be read.", reverted: false };
+    const unreadable = { failed: "The node's simulation couldn't be read.", reverted: false, unread: true };
     try {
       const out = await rpc.call("eth_simulateV1", [{ blockStateCalls: [{ calls: [{ from: tx.from, to: tx.to, value: tx.value, data: tx.data }] }], traceTransfers: true }, "latest"]);
       const block = Array.isArray(out) && isObject(out[0]) ? out[0] : null;
@@ -371,7 +383,13 @@ export function createEvmSite(core: SiteCore) {
         if (!isObject(log) || !Array.isArray(log["topics"])) continue;
         const topics = log["topics"].map((t) => String(t).toLowerCase());
         const kind = topics[0];
-        if (kind !== TRANSFER_TOPIC && kind !== TRANSFER_SINGLE && kind !== TRANSFER_BATCH) continue;
+        if (kind === ERC6909_OPERATOR_SET || kind === ERC6909_APPROVAL) {
+          // Its data is the approval or the amount: a revoke (0) gives nothing.
+          const w = words(log["data"]);
+          if (topics[1] === me && !(w && w.length === 1 && w[0] === 0n)) partial = true;
+          continue;
+        }
+        if (kind !== TRANSFER_TOPIC && kind !== TRANSFER_SINGLE && kind !== TRANSFER_BATCH && kind !== ERC6909_TRANSFER) continue;
         // A transfer log that names the account but can't be read means the moves aren't all.
         const unread = () => {
           if (topics.slice(1).includes(me)) partial = true;
@@ -392,6 +410,17 @@ export function createEvmSite(core: SiteCore) {
           moves.push({ token: token === NATIVE_MOVES ? "native" : token, from, to, amount: nft ? "1" : BigInt(data as string).toString(), nft, ...(nft ? { id: BigInt(topics[3]!).toString() } : {}) });
           continue;
         }
+        // ERC-6909: topics are [kind, sender, receiver, id]; the data is [caller, amount].
+        if (kind === ERC6909_TRANSFER) {
+          const [from, to] = [address(topics[1]), address(topics[2])];
+          const w = words(log["data"]);
+          if (!from || !to || topics.length !== 4 || !/^0x[0-9a-f]{64}$/.test(topics[3]!) || !w || w.length !== 2) {
+            unread();
+            continue;
+          }
+          moves.push({ token, from, to, amount: w[1]!.toString(), nft: true, id: BigInt(topics[3]!).toString() });
+          continue;
+        }
         // ERC-1155: topics are [kind, operator, from, to].
         const [from, to] = [address(topics[2]), address(topics[3])];
         const pairs = kind === TRANSFER_SINGLE ? (([w]) => (w && w.length === 2 ? [[w[0]!, w[1]!] as [bigint, bigint]] : null))([words(log["data"])]) : batchPairs(log["data"]);
@@ -406,7 +435,12 @@ export function createEvmSite(core: SiteCore) {
     } catch (e) {
       // A node without the method answers so; any other refusal is the simulation failing.
       if (e instanceof ChainError && (e.code === -32601 || (/eth_simulateV1/i.test(e.message) && /does not exist|not (found|supported|available)/i.test(e.message)))) return null;
-      if (e instanceof ChainError) return { failed: "The node couldn't simulate it.", reverted: false };
+      // Bad parameters are the wallet's request, not the site's; any other node error (a
+      // time limit, say) a site's call can cause (run-6).
+      if (e instanceof ChainError) return { failed: "The node couldn't simulate it.", reverted: false, ...(e.code === -32602 ? {} : { unread: true }) };
+      if (e instanceof TooLarge) return { failed: "The simulation moves more than the wallet can read.", reverted: false, unread: true };
+      // The site's own read budget full: its requests did that, not the network.
+      if (e instanceof Busy) return { failed: "The site is asking the wallet to read too much at once.", reverted: false, unread: true };
       if (e instanceof Unreachable) return { failed: "Couldn't reach the network to simulate it.", reverted: false };
       if (e instanceof SyntaxError || e instanceof RangeError) return unreadable;
       throw e;
@@ -555,7 +589,7 @@ export function createEvmSite(core: SiteCore) {
           const sim: { extra?: Record<string, unknown>; simulation?: { ok: true; changes: { denom: string; amount: string }[]; partial?: boolean } | { ok: false; error: string } } = !moves
             ? {}
             : "failed" in moves
-              ? { simulation: { ok: false, error: moves.failed }, ...(moves.reverted ? { extra: { evm_simulation_reverted: true } } : {}) }
+              ? { simulation: { ok: false, error: moves.failed }, ...(moves.reverted ? { extra: { evm_simulation_reverted: true } } : moves.unread ? { extra: { evm_simulation_unread: true } } : {}) }
               : {
                   extra: { evm_transfers: moves.moves, ...(moves.partial ? { evm_transfers_partial: true } : {}) },
                   simulation: { ok: true, changes: changesOf(moves.moves, from, coin), ...(moves.partial ? { partial: true } : {}) },
@@ -570,8 +604,10 @@ export function createEvmSite(core: SiteCore) {
           }
           // Seaport's cancel-all cancels nothing where its counter doesn't move (Injective's
           // EVM): the rules say so rather than "cancels every listing" (run-5).
-          if (filled.tx.to.toLowerCase() === SEAPORT.toLowerCase() && filled.tx.data.toLowerCase() === "0x5b34b966" && (await counterStuck(rpc, from)) === true) {
-            funded = { ...funded, seaport_counter_stuck: true };
+          if (filled.tx.to.toLowerCase() === SEAPORT.toLowerCase() && filled.tx.data.toLowerCase() === "0x5b34b966") {
+            const state = await cancelAllState(rpc, from, chain.caip2);
+            if (state === "stuck") funded = { ...funded, seaport_counter_stuck: true };
+            if (state === "unknown") funded = { ...funded, seaport_counter_unknown: true };
           }
           // What comes back is weighed against what leaves at the wallet's prices, and dust of
           // a listed token is nothing (review-3 left this open).

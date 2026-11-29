@@ -203,6 +203,40 @@ fn seaport_order(msg: &Value, signer: &EthAddress, ctx: &Context, talis: bool) -
         ));
         return out;
     }
+    // Where the host priced everything given and everything back, the two are weighed as a
+    // simulated transaction's are (run-6: a sliver of a priced token back for a lot given was
+    // amber here, red as a transaction). An NFT has no price, so a listing isn't weighed.
+    let usd = |i: &SeaportItem| {
+        let key = if i.kind == 0 { "native" } else { i.token.as_str() };
+        (i.kind <= 1)
+            .then(|| ctx.price_floors.get(key).and_then(|f| f.parse::<f64>().ok()))
+            .flatten()
+            .filter(|f| *f > 0.0)
+            .map(|f| i.amount.to_string().parse::<f64>().unwrap_or(f64::MAX) / f)
+    };
+    let total = |xs: &[&SeaportItem]| xs.iter().try_fold(0.0, |t, i| usd(i).map(|d| t + d));
+    if let (Some(out_usd), Some(in_usd)) = (total(&gives.iter().collect::<Vec<_>>()), total(&back))
+        && out_usd > 0.0
+    {
+        let lost_bps = ((out_usd - in_usd) / out_usd * 10_000.0).round() as i64;
+        if lost_bps >= crate::swap::LOST_WARN_BPS {
+            out.push(finding(
+                "seaport_value_lost",
+                if lost_bps >= crate::swap::LOST_RED_BPS {
+                    Level::Red
+                } else {
+                    Level::Amber
+                },
+                format!(
+                    "Gives about ${} for about ${} back. You would lose about {}% of it.",
+                    crate::evm::usd(out_usd),
+                    crate::evm::usd(in_usd),
+                    lost_bps / 100
+                ),
+                json!({ "out_usd": out_usd, "in_usd": in_usd, "lost_bps": lost_bps }),
+            ));
+        }
+    }
     let fees = if others.is_empty() {
         String::new()
     } else {
@@ -898,5 +932,38 @@ mod tests {
             read(json!([pay("50000000000000000", me)]), &floored).level,
             Level::Amber
         );
+
+        // Run-6: priced tokens given for a priced sliver back are weighed as a simulated
+        // transaction's are: 1000 USDT for 2 USDT is red, for 900 amber, for 990 a plain order.
+        let give_usdt = |amount: &str, back: Value| {
+            let offer = json!([{ "itemType": 1, "token": usdt, "identifierOrCriteria": "0", "startAmount": amount, "endAmount": amount }]);
+            typed_data(
+                &td(domain.clone(), "OrderComponents", types.clone(), order(offer, back)),
+                None,
+                &signer,
+                &floored,
+            )
+        };
+        let lost = |a: &Assessment| {
+            a.findings
+                .iter()
+                .find(|f| f.rule == "seaport_value_lost")
+                .map(|f| (f.level, f.message.clone()))
+        };
+        let a = give_usdt("1000000000", json!([token(usdt, "2000000", me)]));
+        assert_eq!(
+            lost(&a),
+            Some((
+                Level::Red,
+                "Gives about $1000 for about $2.00 back. You would lose about 99% of it.".to_owned()
+            ))
+        );
+        assert_eq!(a.level, Level::Red);
+        let a = give_usdt("1000000000", json!([token(usdt, "900000000", me)]));
+        assert_eq!((a.level, lost(&a).map(|l| l.0)), (Level::Amber, Some(Level::Amber)));
+        let a = give_usdt("1000000000", json!([token(usdt, "990000000", me)]));
+        assert_eq!((a.level, lost(&a)), (Level::Amber, None));
+        // An NFT listing isn't weighed: the wallet has no price for the NFT.
+        assert_eq!(lost(&read(json!([token(usdt, "2000000", me)]), &floored)), None);
     }
 }

@@ -297,6 +297,15 @@ const lcd = createServer((req, res) => {
       broadcasts.push(tx_bytes);
       return reply(200, { tx_response: { txhash: sha(tx_bytes), code: 0, raw_log: "" } });
     }
+    if (p === "/api" && url.searchParams.get("action") === "tokennfttx") {
+      // Blockscout's NFT transfers: a flood of spam, a full page on every page the wallet
+      // reads, so held NFTs may be past them and the list says so (run-6).
+      const offset = Number(url.searchParams.get("offset") ?? "0");
+      const page = Number(url.searchParams.get("page") ?? "1");
+      const spam = "0x5ba1000000000000000000000000000000005ba1";
+      return reply(200, { message: "OK", status: "1", result: Array.from({ length: offset }, (_, i) => ({ contractAddress: spam, tokenID: String((page - 1) * offset + i), to: me0x, from: "0x0000000000000000000000000000000000000000" })) });
+    }
+    if (p === "/api" && url.searchParams.get("action") === "token1155tx") return reply(200, { message: "No token transfers found", result: [], status: "0" });
     if (p === "/api" && url.searchParams.get("action") === "tokentx") {
       // Blockscout: the wallet's ERC20 transfers, newest first.
       if (url.searchParams.get("address")?.toLowerCase() !== me0x.toLowerCase() || url.searchParams.get("page") !== "1") return reply(200, { message: "No token transfers found", result: [], status: "0" });
@@ -938,6 +947,14 @@ try {
   await p.click("Liquidity");
   await p.waitText("No liquidity in Choice pools.");
   await p.click("Tokens");
+  await p.waitText("Manage");
+  // NFTs: the index has more transfers than the wallet reads (spam), so the list says some may
+  // be missing rather than drop held NFTs unsaid (run-6).
+  await p.waitText("CW721 and ERC721");
+  if (!(await p.eval(`(() => { const b = [...document.querySelectorAll("button.token")].find((x) => x.querySelector(".symbol")?.textContent === "NFTs"); b?.click(); return !!b; })()`))) throw new Error("no NFTs row");
+  await p.waitText("Some NFTs may not be listed here.", 30000);
+  await p.shot("16g3-nfts-partial");
+  await p.click("Back");
   await p.waitText("Manage");
   console.log("panes: Trading (a trading account, what's free, its long), Liquidity (none), back to Tokens");
 

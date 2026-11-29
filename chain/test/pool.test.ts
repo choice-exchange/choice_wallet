@@ -4,13 +4,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Busy, ChainError, Down, MAX_IN_FLIGHT, MAX_SITE_IN_FLIGHT, MAX_VALUES, Pool, siteBudget, Unconfirmed, Unreachable } from "../src/pool.ts";
+import { Busy, ChainError, Down, MAX_IN_FLIGHT, MAX_SITE_IN_FLIGHT, MAX_VALUES, Pool, siteBudget, TooLarge, Unconfirmed, Unreachable } from "../src/pool.ts";
 
-test("an answer bigger than the pool reads is the endpoint being down", async () => {
+// Run-6: an answer bigger than the pool reads depends on the request, not the endpoint, so it
+// isn't the endpoint being down: no other endpoint is asked, and a caller can tell it from the
+// network failing. A write's answer is still the endpoint's, since the write may have landed.
+test("an answer bigger than the pool reads is too large, not the endpoint being down", async () => {
   const answer = (body: string) => async () => new Response(body, { status: 200 });
   const pool = (body: string) => new Pool(["https://rpc.example"], { fetch: answer(body), identify: async () => {}, maxBytes: 1024 });
   assert.deepEqual(await pool(JSON.stringify({ ok: 1 })).json("https://rpc.example"), { status: 200, body: { ok: 1 } });
-  await assert.rejects(pool(`"${"x".repeat(2000)}"`).json("https://rpc.example"), (e) => e instanceof Down && /too large/.test(e.message));
+  await assert.rejects(pool(`"${"x".repeat(2000)}"`).json("https://rpc.example"), (e) => e instanceof TooLarge && e instanceof Unreachable && !(e instanceof Busy));
+  await assert.rejects(pool(`"${"x".repeat(1024 * 1024 + 8)}"`).json("https://rpc.example", {}, { write: true }), (e) => e instanceof Down && /too large/.test(e.message));
+  // Not tried again elsewhere.
+  let asked = 0;
+  const two = new Pool(["https://a.example", "https://b.example"], { fetch: async () => (asked++, new Response(`"${"x".repeat(2000)}"`, { status: 200 })), identify: async () => {}, maxBytes: 1024 });
+  await assert.rejects(two.run((base) => two.json(base)), (e) => e instanceof TooLarge);
+  assert.equal(asked, 1);
 });
 
 // Run-4: the cap is per answer, and parsing can multiply it. An answer that parses into more
@@ -19,7 +28,7 @@ test("an answer bigger than the pool reads is the endpoint being down", async ()
 test("an answer of too many values, or past what every pool holds at once, is refused", async () => {
   const pool = (body: () => BodyInit) => new Pool(["https://rpc.example"], { fetch: async () => new Response(body(), { status: 200 }), identify: async () => {} });
   const nested = `[${Array.from({ length: MAX_VALUES + 1 }, () => "[]").join(",")}]`;
-  await assert.rejects(pool(() => nested).json("https://rpc.example"), (e) => e instanceof Down && /too large/.test(e.message));
+  await assert.rejects(pool(() => nested).json("https://rpc.example"), (e) => e instanceof TooLarge);
   // As many characters inside one string: one value, read.
   const text = JSON.stringify(",".repeat(MAX_VALUES * 2));
   assert.equal(((await pool(() => text).json("https://rpc.example")).body as string).length, MAX_VALUES * 2);

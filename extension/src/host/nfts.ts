@@ -29,12 +29,14 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
   async function list(network: NetworkId, account: AccountInfo): Promise<Result<NftList>> {
     const net = NETWORKS[network];
     const mine = await added(network);
+    // Set by any reader that may have left a held collection out (run-6).
+    const seen: { incomplete?: boolean } = {};
     // The three readers at once: each waits on its own index and endpoints, and one after
     // another they took 20 s for a wallet of 100 NFTs. The EVM side never rejects.
     const evmSide = (async (): Promise<{ evm: NftCollection[]; evmDown: boolean }> => {
       try {
         const [rpc, index, owner] = [await d.sender.evm(network), await d.sender.evmIndex(network), account.addresses[net.evm] ?? ""];
-        const [erc721, erc1155] = await Promise.all([erc721Collections(rpc, index, owner, mine), erc1155Collections(rpc, index, owner)]);
+        const [erc721, erc1155] = await Promise.all([erc721Collections(rpc, index, owner, mine, seen), erc1155Collections(rpc, index, owner, seen)]);
         return { evm: [...erc721, ...erc1155], evmDown: false };
       } catch {
         return { evm: [], evmDown: true };
@@ -43,7 +45,7 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
     let cw: NftCollection[] = [];
     let cwFailure: unknown;
     try {
-      cw = await cw721Collections(await d.sender.lcd(network), account.addresses[net.cosmos] ?? "", mine);
+      cw = await cw721Collections(await d.sender.lcd(network), account.addresses[net.cosmos] ?? "", mine, seen);
     } catch (e) {
       // One side's failure doesn't take the other's collections with it (run-5).
       cwFailure = e;
@@ -52,7 +54,7 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
     if (cwFailure !== undefined && evmDown) return d.sender.chainFailure(cwFailure);
     return {
       ok: true,
-      result: { collections: [...cw, ...evm], ...(evmDown ? { evmDown: true as const } : {}), ...(cwFailure !== undefined ? { cwDown: true as const } : {}) },
+      result: { collections: [...cw, ...evm], ...(seen.incomplete ? { incomplete: true as const } : {}), ...(evmDown ? { evmDown: true as const } : {}), ...(cwFailure !== undefined ? { cwDown: true as const } : {}) },
     };
   }
 

@@ -6,7 +6,7 @@
 // Approvals lists those still open, each with a cancel. A listing signed with this key
 // elsewhere isn't known here, and Approvals says so.
 
-import { isObject, SEAPORT, type EvmRpc } from "@choice-wallet/chain";
+import { isObject, NETWORKS, SEAPORT, type EvmRpc } from "@choice-wallet/chain";
 import { keccak_256 } from "@noble/hashes/sha3";
 
 import type { Store } from "./service";
@@ -197,6 +197,16 @@ export async function counterStuck(rpc: EvmRpc, owner: string): Promise<boolean 
   } catch {
     return null;
   }
+}
+
+/** Whether Seaport's cancel-all would cancel anything for `owner` on the chain `caip2`, as
+ *  `rpc` answers: "moves" where the counter moves, "stuck" where it doesn't. Where the probe
+ *  can't answer: "stuck" on Injective's EVM, where BLOCKHASH is zero (run-6: it failed open
+ *  to "cancels every listing"), and "unknown" elsewhere, which the review says. */
+export async function cancelAllState(rpc: EvmRpc | null, owner: string, caip2: string): Promise<"moves" | "stuck" | "unknown"> {
+  const probe = rpc ? await counterStuck(rpc, owner) : null;
+  if (probe !== null) return probe ? "stuck" : "moves";
+  return Object.values(NETWORKS).some((n) => n.evm === caip2) ? "stuck" : "unknown";
 }
 
 /** `turn`: the queue the account records share, so a pruning never undoes a record. */

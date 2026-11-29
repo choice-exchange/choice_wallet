@@ -506,6 +506,8 @@ export function createSender(d: SendDeps) {
        *  token it vouches for, so the review reads approve(spender, n) on it as an allowance
        *  only, not also as NFT #n. */
       erc20?: string;
+      /** Facts for the rules only the caller has (Seaport's counter unchecked, say). */
+      rules?: Record<string, unknown>;
     },
   ): Promise<Result<SendReview>> {
     const net = NETWORKS[network];
@@ -557,7 +559,7 @@ export function createSender(d: SendDeps) {
       if (!built.ok) return built;
       const decoded = await d.vault<Pick<SendReview, "digest" | "display" | "risk">>("decode", {
         request: built.result.request,
-        context: { balances: { native: injHeld.toString() }, ...(spec.erc20 ? { erc20_contracts: [spec.erc20] } : {}), ...(await d.riskFacts(network, null)) },
+        context: { balances: { native: injHeld.toString() }, ...(spec.erc20 ? { erc20_contracts: [spec.erc20] } : {}), ...(await d.riskFacts(network, null)), ...spec.rules },
       });
       if (!decoded.ok) return decoded;
       const { digest, display, risk } = decoded.result;
@@ -597,6 +599,8 @@ export function createSender(d: SendDeps) {
       /** The token the wallet vouches for as an ERC20: of its own revoke of an allowance it
        *  listed, or of its own approval (the pinned USDC). */
       erc20?: string;
+      /** Facts for the rules only the caller has. */
+      rules?: Record<string, unknown>;
     },
   ): Promise<Result<SendReview>> {
     const net = NETWORKS[network];
@@ -666,7 +670,7 @@ export function createSender(d: SendDeps) {
       const from_site = (await d.endpointFrom?.(network, source.key)) ?? null;
       const decoded = await d.vault<Pick<SendReview, "digest" | "display" | "risk">>("decode", {
         request: built.result.request,
-        context: { ...facts, ...(from_site ? { endpoint_from: from_site } : {}), ...(spec.erc20 ? { erc20_contracts: [spec.erc20] } : {}), balances: { native: held.toString(), ...(spec.usdcHeld === undefined || !source.usdc ? {} : { [source.usdc]: spec.usdcHeld.toString() }) } },
+        context: { ...facts, ...spec.rules, ...(from_site ? { endpoint_from: from_site } : {}), ...(spec.erc20 ? { erc20_contracts: [spec.erc20] } : {}), balances: { native: held.toString(), ...(spec.usdcHeld === undefined || !source.usdc ? {} : { [source.usdc]: spec.usdcHeld.toString() }) } },
       });
       if (!decoded.ok) return decoded;
       const { digest, display, risk } = decoded.result;

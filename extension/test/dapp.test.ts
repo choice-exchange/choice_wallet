@@ -337,6 +337,31 @@ test("a site's EVM transaction is simulated: what leaves the account is shown an
   const blind = await review(null);
   assert.equal(blind.simulation, undefined);
   assert.equal(blind.risk.level, "amber");
+  // Run-6: the drain routed through the router called (pulled to it, then paid on) is red too.
+  const forwarded = await review([move(ME_EVM, router), move(router, payee)]);
+  assert.equal(forwarded.risk.level, "red");
+  assert.ok(rules(forwarded).includes("simulated_loss"), rules(forwarded).join());
+  // Run-6: an ERC-6909 move out of the account is read (it was dropped, and the review said
+  // "No balance changes"): to someone else, red. An operator it gives marks the read partial.
+  const word = (n: bigint) => n.toString(16).padStart(64, "0");
+  const claim = `0x${"64".repeat(20)}`;
+  const six = (from: string, to: string) => ({ address: claim, topics: ["0x1b3d7edb2e9c0b0e7c525b20aaaef0f5940d2ed71663c7d39266ecafac728859", topic(from), topic(to), `0x${word(7n)}`], data: `0x${word(BigInt(router))}${word(3_000_000_000n)}` });
+  const moved6909 = await review([six(ME_EVM, payee)]);
+  assert.equal(moved6909.risk.level, "red");
+  assert.ok(rules(moved6909).includes("simulated_loss"), rules(moved6909).join());
+  assert.deepEqual(moved6909.simulation?.changes, [{ denom: `nft:${claim}:7`, amount: "-3000000000" }]);
+  const operator = { address: claim, topics: ["0xceb576d9f15e4e200fdb5096d64d5dfd667e16def20c1eefd14256d8e3faa267", topic(ME_EVM), topic(payee)], data: `0x${word(1n)}` };
+  const given = await review([operator] as unknown as ReturnType<typeof move>[]);
+  assert.ok(rules(given).includes("simulation_partial"), rules(given).join());
+  const revoked = await review([{ ...operator, data: `0x${word(0n)}` }] as unknown as ReturnType<typeof move>[]);
+  assert.ok(!rules(revoked).includes("simulation_partial"), rules(revoked).join());
+  // Run-6: an answer larger than the wallet reads is the site's doing, not the network down:
+  // red, nothing shows what the call moves.
+  const flood = Array.from({ length: 130_000 }, () => ({ address: usdc, topics: [] as string[], data: "0x" }));
+  const huge = await review(flood as unknown as ReturnType<typeof move>[]);
+  assert.equal(huge.risk.level, "red", JSON.stringify(huge.risk));
+  assert.ok(rules(huge).includes("simulation_unread"), rules(huge).join());
+  assert.equal(huge.simulation?.ok, false);
 });
 
 // Run-5: a call that fails in the user's node's simulation is shown failing, not dropped:
@@ -661,6 +686,39 @@ test("a small Solana approve doesn't hide a larger simulated allowance", async (
   assert.deepEqual(view.approvals, [{ token: `spl:${SOL_USDC}`, spender: THEM_SOL, amount: "4999999", via: "token" }]);
   ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
   assert.equal(((await signing) as Reply).error?.code, 4001);
+});
+
+// Run-6: an Approve above the token account's balance is "ALL" whether or not the site lets
+// the simulation run. Before, only the simulated handover said so, and a failing simulation
+// left it amber "move some".
+test("a Solana approve over the balance is red even when the site makes the simulation fail", async () => {
+  const net = chain();
+  const { page, window, service } = await setup(net);
+  const site = page(SITE);
+  const asked = site("solana_connect", {});
+  ok(await service.handle({ type: "dapp_answer", id: (await window()).id, approve: true }));
+  await asked;
+  const token = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+  const keys = [ME_SOL, ME_SOL_USDC, SOL_USDC, THEM_SOL, token].map(base58Decode);
+  const approve = (amount: bigint) => {
+    const data = new Uint8Array(10);
+    data[0] = 13; // ApproveChecked
+    new DataView(data.buffer).setBigUint64(1, amount, true);
+    data[9] = 6;
+    const message = Uint8Array.from([...[1, 0, 3, 5], ...keys.flatMap((k) => [...k]), ...new Uint8Array(32).fill(9), ...[1, 4, 4, 1, 2, 3, 0, data.length, ...data]]);
+    return Uint8Array.from([1, ...new Uint8Array(64), ...message]);
+  };
+  net.state.solana.simulateErr = { InstructionError: [0, { Custom: 1 }] };
+  // ME_SOL_USDC holds 5 USDC on the fake.
+  for (const [amount, rule, level] of [[6_000_000n, "solana_unlimited_delegate", "red"], [5_000_000n, "solana_unlimited_delegate", "red"], [1_000_000n, "solana_delegate", undefined]] as const) {
+    const signing = site("solana_signTransaction", { account: ME_SOL, transaction: hexOf(approve(amount)) });
+    const w = await window();
+    const review = ok<DappReview>(await service.handle({ type: "dapp_review", id: w.id }));
+    assert.ok(review.risk.findings.some((f) => f.rule === rule), `${amount}: ${JSON.stringify(review.risk)}`);
+    if (level) assert.equal(review.risk.level, level);
+    ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+    assert.equal(((await signing) as Reply).error?.code, 4001);
+  }
 });
 
 // Run-2 C3: a native stake account the account controls is as much its own as a token

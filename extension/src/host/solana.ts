@@ -542,7 +542,9 @@ export function createSolana(d: SolanaDeps) {
     const ownWritten = written.includes(owner);
     const watched = [owner, ...written.filter((a) => a !== owner)];
     const before = await r.rawAccounts(watched);
-    const accounts: Record<string, { owner: string; mint: string }> = {};
+    // Each token account it writes: who owns it, its token, and what it held before (an
+    // Approve is weighed against that whether or not the simulation runs, run-6).
+    const accounts: Record<string, { owner: string; mint: string; amount?: string }> = {};
     const moved = new Map<string, bigint>();
     /** Control passing to someone else, for the vault's rules (Context.solana_handovers). */
     const handovers: { kind: string; account?: string; mint?: string; to: string; all?: boolean; amount?: string }[] = [];
@@ -645,7 +647,7 @@ export function createSolana(d: SolanaDeps) {
             return;
           }
           // Named by who owns it now, before the transaction.
-          accounts[a] = { owner: t.owner, mint: t.mint };
+          accounts[a] = { owner: t.owner, mint: t.mint, ...(t0 ? { amount: t0.amount.toString() } : {}) };
           // What the account holds before and after, by ownership: a token account it owned
           // before but not after is its whole balance leaving.
           const had = t0?.owner === owner ? t0.amount : 0n;
@@ -673,7 +675,7 @@ export function createSolana(d: SolanaDeps) {
     // Every token account it writes, named, so the review can say whose it is.
     watched.forEach((a, i) => {
       const t = before[i] ? tokenAccountOf(before[i]!) : null;
-      if (t && !accounts[a]) accounts[a] = { owner: t.owner, mint: t.mint };
+      if (t && !accounts[a]) accounts[a] = { owner: t.owner, mint: t.mint, amount: t.amount.toString() };
     });
     const sol: TokenInfo = { denom: SOL, symbol: "SOL", name: "Solana", decimals: 9, known: true, chain: net.solana.caip2 };
     const mints = [...new Set(Object.values(accounts).map((t) => t.mint))];

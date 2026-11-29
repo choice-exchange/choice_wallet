@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { base58ToBytes, bytesToBase58 } from "../src/encoding.ts";
-import { STAKE_PROGRAM, stakeAccountOf, TOKEN_PROGRAM, tokenAccountOf } from "../src/solana.ts";
+import { STAKE_PROGRAM, stakeAccountOf, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, tokenAccountOf } from "../src/solana.ts";
 import { joinSolanaTransaction, lookupTableAddresses, nonceAccountOf, readSolanaMessage, splitSolanaTransaction } from "../src/solanaWire.ts";
 
 // Messages compiled by @solana/web3.js (the vault's vectors), signed by the "abandon …
@@ -58,6 +58,20 @@ test("a lookup table's addresses, and a token account's mint, owner and amount",
   new DataView(data.buffer).setBigUint64(64, 1_500_000n, true);
   assert.deepEqual(tokenAccountOf({ lamports: 2_039_280n, owner: TOKEN_PROGRAM, data }), { mint: bytesToBase58(b), owner: V["owner"], amount: 1_500_000n, delegate: null, delegated: 0n, closeAuthority: null });
   assert.equal(tokenAccountOf({ lamports: 1n, owner: "11111111111111111111111111111111", data }), null);
+  // Run-6: read as spl-token's unpackAccount reads it. A Token-2022 account with extensions
+  // (type 2 at byte 165) is one; a Token-2022 mint with extensions (type 1), a multisig (355
+  // bytes) and anything longer than 165 bytes under the original program aren't.
+  const extended = (type: number, length = 200) => {
+    const d = new Uint8Array(length);
+    d.set(data, 0);
+    d[165] = type;
+    return d;
+  };
+  assert.equal(tokenAccountOf({ lamports: 1n, owner: TOKEN_2022_PROGRAM, data: extended(2) })?.amount, 1_500_000n);
+  assert.equal(tokenAccountOf({ lamports: 1n, owner: TOKEN_2022_PROGRAM, data: extended(1) }), null);
+  assert.equal(tokenAccountOf({ lamports: 1n, owner: TOKEN_2022_PROGRAM, data: extended(2, 355) }), null);
+  assert.equal(tokenAccountOf({ lamports: 1n, owner: TOKEN_PROGRAM, data: extended(2) }), null);
+  assert.equal(tokenAccountOf({ lamports: 1n, owner: TOKEN_2022_PROGRAM, data })?.amount, 1_500_000n);
 });
 
 // Run-2 C3: a stake account's staker, withdrawer and lockup, so a review can tell when they
