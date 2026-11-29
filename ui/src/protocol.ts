@@ -409,6 +409,7 @@ export type EvmDisplay = {
     | { type: "approve"; spender: string; amount: string }
     | { type: "permit2_approve"; token: string; spender: string; amount: string; expiration: number }
     | EvmSwapCall
+    | EvmOrderbookSwapCall
     | EvmBridgeCall
     | EvmBridgeReceiveCall;
   /** The chain it is signed on: its name, and its gas coin. */
@@ -463,6 +464,19 @@ export type EvmBridgeCall = {
 
 /** A swap through Choice's aggregator or router, as the vault reads its calldata. The zero
  *  address is native INJ. */
+/** A sale through Injective's swap precompile (0x…68), as the vault read it. The host adds the
+ *  market's two tokens from its LCD (`token_in_denom`, `token_out_denom`), where it read them. */
+export type EvmOrderbookSwapCall = {
+  type: "orderbook_swap";
+  token_in: string;
+  market: string;
+  amount_in: string;
+  minimum_out: string;
+  recipient: string;
+  token_in_denom?: string;
+  token_out_denom?: string;
+};
+
 export type EvmSwapCall = {
   type: "swap";
   executor: "aggregator" | "router";

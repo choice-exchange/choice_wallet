@@ -45,6 +45,8 @@ const SOLANA_GENESIS = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 export const INJ = 10n ** 18n;
 export const GAS_PRICE = 160_000_000n;
 export const USDT = "peggy0xdAC17F958D2ee523a2206206994597C13D831ec7";
+/** The INJ/USDT spot market's ID (mainnet's). */
+export const INJ_USDT_MARKET = "0xa508cb32923323679f29a032c70342c147c17d0145625922b0ef22e955c844c0";
 export const SCAM = "factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqe2hm49/usdt";
 
 export function memory(): Store & { data: Map<string, unknown> } {
@@ -577,6 +579,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       return json(200, Array.isArray(body) ? body.map(one) : one(body));
     }
     if (url.host === "chainlist.org" && p === "/rpcs.json") return state.directory ? json(200, state.directory) : new Response("down", { status: 503 });
+    // A spot market: INJ/USDT (run-6, the swap precompile's sales).
+    if (p === `/injective/exchange/v2/spot/markets/${INJ_USDT_MARKET}`) return json(200, { market: { ticker: "INJ/USDT", base_denom: "inj", quote_denom: USDT, market_id: INJ_USDT_MARKET } });
     if (url.host === "icons.llamao.fi") {
       state.logos.push(p);
       return p === "/icons/chains/rsz_binance.jpg" ? new Response(TINY_PNG, { status: 200, headers: { "content-type": "image/png" } }) : new Response("no", { status: 404 });

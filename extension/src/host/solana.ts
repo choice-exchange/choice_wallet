@@ -554,6 +554,16 @@ export function createSolana(d: SolanaDeps) {
     /** It changed an account whose meaning for this one the wallet can't read (run-5). */
     let partial = false;
     const ownerKey = base58ToBytes(owner);
+    // A position held as an NFT (Raydium's CLMM, Orca's Whirlpools) is a record naming the
+    // NFT's mint, not the account, and the account passes the NFT read-only to withdraw from it,
+    // to any token accounts the caller names (run-6). So the mints of the NFTs the account holds
+    // among the accounts the transaction reads count as its own keys in another program's record.
+    const readOnly = [...new Set([...keys.keys.filter((_, i) => !keys.writable[i]), ...keys.lookups.flatMap((l, i) => l.readonly.map((j) => tables[i]!.addresses[j] ?? ""))])].filter((a) => a && a !== owner && !written.includes(a));
+    const read = readOnly.length <= SIMULATE_MAX_ACCOUNTS ? await r.rawAccounts(readOnly).catch(() => []) : [];
+    const heldNfts = [...before, ...read].flatMap((a) => {
+      const t = a ? tokenAccountOf(a) : null;
+      return t && t.owner === owner && t.amount === 1n ? [base58ToBytes(t.mint)] : [];
+    });
     try {
       const sim = await r.simulateWith(bytesToBase64(wire), ownWritten ? watched : watched.slice(1));
       const after = ownWritten ? sim.after : [before[0] ?? null, ...sim.after];
@@ -634,7 +644,11 @@ export function createSolana(d: SolanaDeps) {
             }
             const was = pre ? keyAt(pre.data, ownerKey) : -1;
             const is = post ? keyAt(post.data, ownerKey) : -1;
-            if (was < 0 && is < 0) return;
+            if (was < 0 && is < 0) {
+              // A record naming an NFT the account holds: a position of its, changed.
+              if (heldNfts.some((m) => (pre && keyAt(pre.data, m) >= 0) || (post && keyAt(post.data, m) >= 0))) partial = true;
+              return;
+            }
             partial = true;
             // Still where it was, the record still names the account (a position it adds to,
             // say). Gone from there, it names someone else now, even if the key is elsewhere in

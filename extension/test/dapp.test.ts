@@ -11,7 +11,7 @@ import type { DappReview } from "../../ui/src/protocol";
 import { shown } from "../../ui/src/review";
 
 import { cw721Moves } from "../src/host/dapp/cosmos";
-import { BASE_USDC, base58Decode, bs58, callVault, chain, CHOICE_ROUTES, code, ERC20, exchangeDeposits, handle, INJ, ME, ME_EVM, ME_SOL, ME_SOL_USDC, ok, PASSWORD, PHRASE, SOL_USDC, solTransfer, THEM, THEM_EVM, THEM_SOL, USDT_ERC20, wallet } from "./fake";
+import { BASE_USDC, base58Decode, bs58, callVault, chain, CHOICE_ROUTES, code, ERC20, exchangeDeposits, handle, INJ, INJ_USDT_MARKET, ME, ME_EVM, ME_SOL, ME_SOL_USDC, ok, PASSWORD, PHRASE, SOL_USDC, solTransfer, THEM, THEM_EVM, THEM_SOL, USDT, USDT_ERC20, wallet } from "./fake";
 
 const SITE = "https://app.example";
 const OTHER = "https://other.example";
@@ -366,6 +366,43 @@ test("a site's EVM transaction is simulated: what leaves the account is shown an
 
 // Run-5: a call that fails in the user's node's simulation is shown failing, not dropped:
 // red when the wallet can't read the call (it may act otherwise once signed).
+// Run-6 (run-4 C1's 0x68 half): a site's sale straight through Injective's swap precompile
+// showed only a selector and was amber at any minimum. It is shown as a swap, its market's
+// tokens read from the LCD, and its minimum weighed at Choice's prices (INJ $8, USDT $1).
+test("a site's sale through the swap precompile is shown and its minimum weighed", async () => {
+  const net = chain();
+  const { page, window, service } = await setup(net);
+  const site = page(SITE);
+  const asked = site("eth_requestAccounts");
+  ok(await service.handle({ type: "dapp_answer", id: (await window()).id, approve: true }));
+  await asked;
+  const word = (n: bigint) => n.toString(16).padStart(64, "0");
+  const market = Buffer.from(INJ_USDT_MARKET);
+  const sell = (minOut: bigint) =>
+    `0x8d90dc37${word(0n)}${word(192n)}${word(10n ** 19n)}${word(minOut)}${"0".repeat(24)}${ME_EVM.slice(2).toLowerCase()}${word(9_999_999_999n)}${word(BigInt(market.length))}${market.toString("hex").padEnd(192, "0")}`;
+  const review = async (minOut: bigint) => {
+    const sending = site("eth_sendTransaction", [{ from: ME_EVM, to: "0x0000000000000000000000000000000000000068", data: sell(minOut) }]);
+    const w = await window();
+    const r = ok<DappReview>(await service.handle({ type: "dapp_review", id: w.id }));
+    ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+    await sending;
+    return r;
+  };
+  const rules = (r: DappReview) => r.risk.findings.map((f) => f.rule);
+  // 10 INJ ($80) for at least 1 base unit of USDT: red.
+  const dust = await review(1n);
+  assert.equal(dust.risk.level, "red", JSON.stringify(dust.risk));
+  assert.ok(rules(dust).includes("swap_value_lost"), rules(dust).join());
+  // For at least 79 USDT: about 1% under, the plain amber.
+  const fair = await review(79_000_000n);
+  assert.ok(!rules(fair).includes("swap_value_lost"), rules(fair).join());
+  assert.equal(fair.risk.findings.find((f) => f.rule === "orderbook_swap")?.message, "Sells on the INJ orderbook directly, at the minimum shown.");
+  // Shown as a swap: 10 INJ in, at least 79 USDT out, on the INJ orderbook.
+  const view = shown(fair.display as Parameters<typeof shown>[0], "mainnet", undefined, fair.risk.findings);
+  assert.deepEqual(view.swaps.map((s) => [s.from, s.minimum, s.venues]), [[{ denom: "inj", amount: (10n ** 19n).toString() }, { denom: USDT, amount: "79000000" }, ["INJ orderbook"]]]);
+  assert.ok(fair.tokens[USDT], "the window names USDT");
+});
+
 test("a site's EVM call that fails in simulation says so", async () => {
   const net = chain();
   const { page, window, service } = await setup(net);
@@ -925,6 +962,34 @@ test("a Solana transaction that changes another program's record of the account 
   // A pool account that never named the account, as every swap writes: as before.
   const pool = await review(POOL, new Uint8Array(64).fill(6));
   assert.deepEqual([pool.level, pool.partial], ["amber", false], JSON.stringify(pool));
+
+  // Run-6: a CLMM position held as an NFT (Raydium's personal position, Orca's Position) names
+  // the NFT's mint, not the account, and the account passes the NFT read-only to withdraw from
+  // it to any token accounts the caller names. Emptied, it's only partly read, never "No
+  // balance changes".
+  const NFT_MINT = new Uint8Array(32).fill(0x61);
+  const NFT_ACCOUNT = bs58(new Uint8Array(32).fill(0x62));
+  const POSITION = bs58(new Uint8Array(32).fill(0x63));
+  const nft = new Uint8Array(165);
+  nft.set(NFT_MINT, 0);
+  nft.set(base58Decode(ME_SOL), 32);
+  new DataView(nft.buffer).setBigUint64(64, 1n, true);
+  nft[108] = 1;
+  net.state.solana.accounts[NFT_ACCOUNT] = raw("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", nft);
+  const position = (liquidity: number) => Uint8Array.from([7, 1, ...NFT_MINT, ...new Uint8Array(32).fill(0x53), ...new Uint8Array(16).fill(liquidity)]);
+  net.state.solana.accounts[POSITION] = raw(unread, position(9));
+  const withdraw = () => {
+    const keys = [ME_SOL, POSITION, NFT_ACCOUNT, unread].map(base58Decode);
+    const message = Uint8Array.from([1, 0, 2, keys.length, ...keys.flatMap((k) => [...k]), ...new Uint8Array(32).fill(9), 1, 3, 3, 0, 2, 1, 1, 7]);
+    return Buffer.from(Uint8Array.from([1, ...new Uint8Array(64), ...message])).toString("hex");
+  };
+  net.state.solana.simulateAfter = (a: string, r: unknown) => (a === POSITION ? raw(unread, position(0)) : r);
+  const signing = site("solana_signTransaction", { account: ME_SOL, transaction: withdraw() });
+  const w = await window();
+  const emptied = ok<DappReview>(await service.handle({ type: "dapp_review", id: w.id }));
+  ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+  assert.equal(((await signing) as Reply).error?.code, 4001);
+  assert.equal((emptied.simulation as { partial?: boolean }).partial, true, JSON.stringify(emptied.simulation));
 });
 
 // Run-2 NV2: the review compares what a site's transaction writes before and after a
