@@ -543,6 +543,24 @@ fn contract_display(entry: &Entry, r: &TxRequest, selector: Option<[u8; 4]>) -> 
             })),
         });
     }
+    // Injective's swap precompile: what it sells, on which market, and the least it takes
+    // back, so the window shows them (run-6; the host names the market's tokens).
+    let to = tx.to.as_bytes();
+    if entry.injective.is_some()
+        && to[..19].iter().all(|&b| b == 0)
+        && to[19] == 0x68
+        && let Some(s) = choice_wallet_policy::read_orderbook_swap(&tx.data)
+    {
+        return json!({
+            "type": "orderbook_swap",
+            "token_in": hex_addr(&s.token_in),
+            // A market ID is 0x and 64 hex digits; whatever else a site wrote, shown short.
+            "market": s.market.chars().filter(char::is_ascii_graphic).take(66).collect::<String>(),
+            "amount_in": s.amount_in.to_string(),
+            "minimum_out": s.minimum_out.to_string(),
+            "recipient": hex_addr(&s.recipient),
+        });
+    }
     if let Some((network, local)) = entry.bridge {
         let c = &network.cctp;
         if let Some(read) = cctp::burn(c, &tx.to, tx.value, &tx.data) {

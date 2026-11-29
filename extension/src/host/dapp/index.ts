@@ -256,13 +256,19 @@ export function createDapps(h: DappHost) {
         Object.assign(more, { memo_addresses: facts.memo_addresses, memo_unchecked: facts.memo_unchecked });
       }
       // A site's swap is weighed as the wallet's own are: its minimum against Choice's prices.
-      const swap = siteSwap(d.result.display);
-      if (swap) more["site_swap"] = { lost_bps: await lostBps(network, swap) };
+      // A sale through the swap precompile names only its market: the market's tokens come
+      // from the user's LCD, for the window and the weighing (run-6).
+      const sale = await orderbookSale(network, d.result.display);
+      const swap = sale ?? siteSwap(d.result.display);
+      if (swap) more["site_swap"] = { lost_bps: swap.to ? await lostBps(network, { ...swap, to: swap.to }) : null };
       if (reread || Object.keys(more).length > 0) {
         d = await h.vault<Decoded>("decode", { request: built.request, context: { ...context, ...more } });
         if (!d.ok) return d;
       }
       const { digest, display, risk } = d.result;
+      // The sale's tokens, for the window's swap card (the signed bytes are the request's).
+      const call = (display as { call?: unknown }).call;
+      if (sale && isObject(call)) Object.assign(call, { token_in_denom: sale.from, ...(sale.to ? { token_out_denom: sale.to } : {}) });
       // What a Ledger can't sign is said before the user reads the whole request.
       const kind = (display as { kind?: unknown }).kind;
       if (u.account.account.derivation === "ledger" && (kind === "cosmos_direct" || kind === "evm_typed_data" || kind === "solana_message")) {
@@ -296,11 +302,39 @@ export function createDapps(h: DappHost) {
     return { from: denom(a), to: denom(b), amountIn: n, minimum: m };
   }
 
-  /** A swap token's decimals as the wallet pins them: native INJ, or a token on the wallet's
-   *  list matched by its pinned ERC20 pair. Null for any other token: its decimals would come
-   *  from an endpoint or the token itself, which may not decide whether a loss is shown (run-4). */
+  /** A sale through the swap precompile: its tokens as bank denoms (what it sells, and the
+   *  market's other side, from the user's LCD). `to` is null when the market couldn't be read
+   *  or doesn't trade what it sells. */
+  async function orderbookSale(network: NetworkId, display: unknown): Promise<{ from: string; to: string | null; amountIn: string; minimum: string } | null> {
+    const d = isObject(display) ? display : {};
+    const call = isObject(d["call"]) ? d["call"] : null;
+    if (d["kind"] !== "evm_transaction" || !call || call["type"] !== "orderbook_swap") return null;
+    const [tokenIn, market, amountIn, minimum] = [call["token_in"], call["market"], call["amount_in"], call["minimum_out"]];
+    if (typeof tokenIn !== "string" || typeof market !== "string" || typeof amountIn !== "string" || typeof minimum !== "string") return null;
+    const a = tokenIn.toLowerCase();
+    const from = /^0x0{40}$/.test(a) ? "inj" : (knownTokens(network).find((k) => boundErc20(network, k.denom)?.toLowerCase() === a)?.denom ?? null);
+    let to: string | null = null;
+    if (from && /^0x[0-9a-fA-F]{64}$/.test(market)) {
+      try {
+        const body = await (await h.sender.lcd(network)).get(`/injective/exchange/v2/spot/markets/${market}`);
+        const m = isObject(body) && isObject(body["market"]) ? body["market"] : null;
+        const [base, quote] = [m?.["base_denom"], m?.["quote_denom"]];
+        if (typeof base === "string" && typeof quote === "string") to = base === from ? quote : quote === from ? base : null;
+      } catch (e) {
+        if (!(e instanceof Unreachable || e instanceof ChainError)) throw e;
+      }
+    }
+    return from ? { from, to, amountIn, minimum } : { from: evmDenom(tokenIn), to: null, amountIn, minimum };
+  }
+
+  /** A swap token's decimals as the wallet pins them: native INJ, a token on the wallet's list
+   *  by its bank denom, or one matched by its pinned ERC20 pair. Null for any other token: its
+   *  decimals would come from an endpoint or the token itself, which may not decide whether a
+   *  loss is shown (run-4). */
   function pinnedDecimals(network: NetworkId, denom: string): number | null {
     if (denom === "inj") return knownToken(network, "inj")?.decimals ?? null;
+    const listed = knownTokens(network).find((k) => k.denom === denom);
+    if (listed) return listed.decimals;
     const a = evmAddress(denom)?.toLowerCase();
     if (!a) return null;
     const t = knownTokens(network).find((k) => boundErc20(network, k.denom)?.toLowerCase() === a);
@@ -550,6 +584,8 @@ function reviewDenoms(network: NetworkId, display: DappReview["display"], change
     const key = (a: unknown) => (typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a) && !/^0x0{40}$/.test(a) ? `evm:${a.toLowerCase()}` : null);
     const keys = c["type"] === "swap" ? [key(c["token_in"]), key(c["token_out"])] : c["type"] === "approve" ? [key(d["to"])] : c["type"] === "permit2_approve" ? [key(c["token"])] : [];
     for (const k of keys) if (k) out.add(k);
+    // A precompile sale's tokens, as the host named them.
+    if (c["type"] === "orderbook_swap") for (const k of [c["token_in_denom"], c["token_out_denom"]]) if (typeof k === "string") out.add(k);
   }
   const injTx = d["injective_tx"];
   if (isObject(injTx) && Array.isArray(injTx["messages"])) {

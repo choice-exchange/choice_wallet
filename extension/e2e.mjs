@@ -297,6 +297,10 @@ const lcd = createServer((req, res) => {
       broadcasts.push(tx_bytes);
       return reply(200, { tx_response: { txhash: sha(tx_bytes), code: 0, raw_log: "" } });
     }
+    // INJ/USDT, the market a site's sale through the swap precompile names (run-6).
+    if (p === "/injective/exchange/v2/spot/markets/0xa508cb32923323679f29a032c70342c147c17d0145625922b0ef22e955c844c0") {
+      return reply(200, { market: { ticker: "INJ/USDT", base_denom: "inj", quote_denom: USDT, market_id: "0xa508cb32923323679f29a032c70342c147c17d0145625922b0ef22e955c844c0" } });
+    }
     if (p === "/api" && url.searchParams.get("action") === "tokennfttx") {
       // Blockscout's NFT transfers: a flood of spam, a full page on every page the wallet
       // reads, so held NFTs may be past them and the list says so (run-6).
@@ -952,7 +956,8 @@ try {
   // be missing rather than drop held NFTs unsaid (run-6).
   await p.waitText("CW721 and ERC721");
   if (!(await p.eval(`(() => { const b = [...document.querySelectorAll("button.token")].find((x) => x.querySelector(".symbol")?.textContent === "NFTs"); b?.click(); return !!b; })()`))) throw new Error("no NFTs row");
-  await p.waitText("Some NFTs may not be listed here.", 30000);
+  // Up to five pages of the index and a check of each NFT named: under load this has taken 47 s.
+  await p.waitText("Some NFTs may not be listed here.", 90000);
   await p.shot("16g3-nfts-partial");
   await p.click("Back");
   await p.waitText("Manage");
@@ -1343,6 +1348,32 @@ try {
     console.log(`changed events: the connected site heard ${heard}, a site that never connected heard none`);
     await wallet.close();
     await stranger.close();
+  }
+  // A sale straight through Injective's swap precompile (run-6): shown as a swap on the INJ
+  // orderbook, its market's tokens named, and its minimum of 1 base unit of USDT weighed red.
+  {
+    // On the fake node: the real ones answer for mainnet, where this market isn't allowlisted
+    // for swaps (2026-11-30), and the e2e never asks a real chain about a transaction.
+    const evmTo = async (urls) => {
+      await settings(p);
+      await settingsLoaded();
+      await p.fill("textarea", 1, urls);
+      await p.click("Save");
+      await p.waitText("Manage", 15000);
+    };
+    await evmTo(lcdUrl);
+    const word = (n) => n.toString(16).padStart(64, "0");
+    const market = Buffer.from("0xa508cb32923323679f29a032c70342c147c17d0145625922b0ef22e955c844c0");
+    const data = `0x8d90dc37${word(0n)}${word(192n)}${word(5n * 10n ** 17n)}${word(1n)}${"0".repeat(24)}${addrs[1].slice(2).toLowerCase()}${word(9_999_999_999n)}${word(BigInt(market.length))}${market.toString("hex").padEnd(192, "0")}`;
+    await ask("eth_sendTransaction", [{ from: addrs[1], to: "0x0000000000000000000000000000000000000068", data }]);
+    a = await approval();
+    for (const t of ["YOU SWAP", "0.5 INJ", "YOU GET AT LEAST", "USDT", "INJ orderbook", "you could lose"]) await a.waitText(t, 30000);
+    await a.shot("18a-site-orderbook-sale");
+    await sleep(900);
+    await a.click("Reject");
+    if ((await answer()).code !== 4001) throw new Error("the orderbook sale wasn't rejected");
+    console.log("site: a sale through the swap precompile shown as a swap on the INJ orderbook, its minimum weighed red");
+    await evmTo("https://sentry.evm-rpc.injective.network\nhttps://injective-evm-rpc.publicnode.com");
   }
   const message = `0x${Buffer.from("Sign in to the test dapp").toString("hex")}`;
   await ask("personal_sign", [message, addrs[1]]);

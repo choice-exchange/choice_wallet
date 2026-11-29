@@ -35,7 +35,7 @@ export type SwapLine = {
   recipient: string;
   feeBps: number;
   venues: string[];
-  executor: "aggregator" | "router";
+  executor: "aggregator" | "router" | "precompile";
 };
 
 /** An allowance a swap needs first, for its amount. */
@@ -171,6 +171,25 @@ export function shown(display: SendReview["display"], network: NetworkId, swap?:
             feeBps: c.fee_bps,
             venues,
             executor: c.executor,
+          },
+        ],
+      };
+    }
+    // A sale straight through Injective's swap precompile (run-6: shown only as a selector).
+    if (d.call.type === "orderbook_swap") {
+      const c = d.call;
+      return {
+        ...base,
+        sends: attached,
+        others: [],
+        swaps: [
+          {
+            from: { denom: c.token_in_denom ?? key(c.token_in), amount: c.amount_in },
+            minimum: { denom: c.token_out_denom ?? `market ${c.market}`, amount: c.minimum_out },
+            recipient: c.recipient,
+            feeBps: 0,
+            venues: ["INJ orderbook"],
+            executor: "precompile",
           },
         ],
       };

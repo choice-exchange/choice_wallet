@@ -297,21 +297,33 @@ fn uint_arg(data: &[u8], i: usize) -> Option<U256> {
 /// The precompile at `to`, if it's one of Injective's system addresses (0x…00 to 0x…ff).
 /// Another wallet chain's own system contract that moves the caller's funds with no
 /// allowance and no value attached (to an L1 address, an IBC channel, a HyperCore account),
-/// which the rules don't read: by chain ID. Read as unread calls, red (run-3).
-fn chain_system_contract(chain_id: u64, to: &EthAddress) -> Option<&'static str> {
+/// which the rules don't read: by chain ID. Read as unread calls, red (run-3). `pinned`: the
+/// chain is one the wallet ships (CCTP names it); on any other, an added chain, the OP-stack
+/// predeploys are matched too, since most added EVM chains are OP-stack ones (run-6).
+fn chain_system_contract(chain_id: u64, to: &EthAddress, pinned: bool) -> Option<&'static str> {
     let b = to.as_bytes();
     let low = |n: u16| b[..18].iter().all(|&x| x == 0) && u16::from_be_bytes([b[18], b[19]]) == n;
     let predeploy = |n: u8| b[0] == 0x42 && b[1..19].iter().all(|&x| x == 0) && b[19] == n;
+    // The predeploys that send funds or messages off the chain: to L1, and (Superchain
+    // interop, run-6) to another OP chain, burning the caller's tokens or ETH with no allowance.
+    // The interop ones have no implementation on the shipped chains yet (read 2026-11-30), so
+    // a call there reverts today; they are named for when it doesn't.
+    let op_stack = || match () {
+        () if predeploy(0x07) => Some("the L2 cross-domain messenger"),
+        () if predeploy(0x10) => Some("the L2 standard bridge"),
+        () if predeploy(0x14) => Some("the L2 ERC-721 bridge"),
+        () if predeploy(0x16) => Some("the L2-to-L1 message passer"),
+        () if predeploy(0x23) => Some("the L2-to-L2 cross-domain messenger"),
+        () if predeploy(0x24) => Some("the Superchain ETH bridge"),
+        () if predeploy(0x28) => Some("the Superchain token bridge"),
+        () => None,
+    };
+    if !pinned {
+        return op_stack();
+    }
     match chain_id {
-        // OP-stack chains (OP, Base, Unichain, World Chain, Ink, and their test networks):
-        // the predeploys that send funds or messages to L1.
-        10 | 11_155_420 | 8453 | 84_532 | 130 | 1301 | 480 | 4801 | 57_073 | 763_373 => match () {
-            () if predeploy(0x07) => Some("the L2 cross-domain messenger"),
-            () if predeploy(0x10) => Some("the L2 standard bridge"),
-            () if predeploy(0x14) => Some("the L2 ERC-721 bridge"),
-            () if predeploy(0x16) => Some("the L2-to-L1 message passer"),
-            () => None,
-        },
+        // OP-stack chains (OP, Base, Unichain, World Chain, Ink, and their test networks).
+        10 | 11_155_420 | 8453 | 84_532 | 130 | 1301 | 480 | 4801 | 57_073 | 763_373 => op_stack(),
         // Arbitrum: ArbSys (withdrawEth, sendTxToL1), ArbRetryableTx, the L2 gateway router,
         // and the gateways it routes to: called directly, a gateway's outboundTransfer burns
         // the caller's bridged tokens with no allowance too (run-4).
@@ -776,7 +788,7 @@ fn contract_call(
     let to = tx.to.to_checksum_hex();
     let choice = network.map(|n| &n.choice);
     if network.is_none()
-        && let Some(name) = chain_system_contract(tx.chain_id, &tx.to)
+        && let Some(name) = chain_system_contract(tx.chain_id, &tx.to, chain.cctp.is_some())
     {
         out.push(finding(
             "chain_system_contract",
@@ -803,7 +815,7 @@ fn contract_call(
             ));
         }
         if n == SWAP && network.is_some() {
-            orderbook_swap(req, out, outflows);
+            orderbook_swap(req, ctx, out, outflows);
             return;
         }
         out.push(system_call(req, n, selector, network.is_some()));
@@ -1323,22 +1335,41 @@ pub(crate) fn erc20_allowance(
 /// whatever `minOut` is (an order larger than the book fills partly), and the wallet can't
 /// weigh the minimum against prices here: amber at best, red for someone else as recipient or
 /// no minimum, and red unread.
-fn orderbook_swap(req: &TxRequest, out: &mut Vec<Finding>, outflows: &mut Outflows) {
+/// A call to Injective's swap precompile (0x…68), `swapExactInputV1(tokenIn, marketId,
+/// amountIn, minOut, recipient, deadline)`, read in its canonical encoding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderbookSwap {
+    /// The token sold: the zero address for INJ (from the bank balance), else its ERC20.
+    pub token_in: EthAddress,
+    /// The spot market's ID, as the call names it.
+    pub market: String,
+    /// What it sells, in the token's base units.
+    pub amount_in: U256,
+    /// The least the swap may return, in the other token's base units.
+    pub minimum_out: U256,
+    /// Who the swap pays.
+    pub recipient: EthAddress,
+}
+
+/// `data` read as an orderbook swap, or `None` for any other call or encoding.
+pub fn read_orderbook_swap(data: &[u8]) -> Option<OrderbookSwap> {
     use abi::Ty::{Bytes, Word};
-    let data = req.tx.data.as_slice();
-    let read = (data.first_chunk::<4>() == Some(&SWAP_EXACT_INPUT))
-        .then(|| abi::decode(&[Word, Bytes, Word, Word, Word, Word], &data[4..]).ok())
-        .flatten()
-        .and_then(|v| {
-            let market = String::from_utf8(v[1].bytes().ok()?.to_vec()).ok()?;
-            Some((
-                v[0].address().ok()?,
-                market,
-                v[2].uint().ok()?,
-                v[3].uint().ok()?,
-                v[4].address().ok()?,
-            ))
-        });
+    if data.first_chunk::<4>() != Some(&SWAP_EXACT_INPUT) {
+        return None;
+    }
+    let v = abi::decode(&[Word, Bytes, Word, Word, Word, Word], &data[4..]).ok()?;
+    Some(OrderbookSwap {
+        token_in: v[0].address().ok()?,
+        market: String::from_utf8(v[1].bytes().ok()?.to_vec()).ok()?,
+        amount_in: v[2].uint().ok()?,
+        minimum_out: v[3].uint().ok()?,
+        recipient: v[4].address().ok()?,
+    })
+}
+
+fn orderbook_swap(req: &TxRequest, ctx: &Context, out: &mut Vec<Finding>, outflows: &mut Outflows) {
+    let read = read_orderbook_swap(req.tx.data.as_slice())
+        .map(|s| (s.token_in, s.market, s.amount_in, s.minimum_out, s.recipient));
     let Some((token_in, market, amount_in, min_out, recipient)) = read else {
         out.push(finding(
             "precompile_unknown",
@@ -1384,10 +1415,32 @@ fn orderbook_swap(req: &TxRequest, out: &mut Vec<Finding>, outflows: &mut Outflo
             params.clone(),
         ));
     }
+    // Its minimum weighed against Choice's prices, as a site's swap through Choice is (run-6:
+    // run-4 C1's 0x68 half; a sale at a minimum of 1 was amber, the same sale as a 0x65 order
+    // red). The orderbook fills a sale against resting bids down to the minimum.
+    let lost = ctx.site_swap.as_ref().and_then(|s| s.lost_bps);
+    match lost {
+        Some(l) if l >= crate::swap::LOST_WARN_BPS && !min_out.is_zero() => out.push(finding(
+            "swap_value_lost",
+            if l >= crate::swap::LOST_RED_BPS {
+                Level::Red
+            } else {
+                Level::Amber
+            },
+            format!("At the minimum shown, you could lose {}% of what you swap.", l / 100),
+            json!({ "lost_bps": l }),
+        )),
+        _ => {}
+    }
     out.push(finding(
         "orderbook_swap",
         Level::Amber,
-        "Sells on the INJ orderbook directly, at the minimum shown: the wallet can't check it against prices.".into(),
+        if lost.is_some() {
+            "Sells on the INJ orderbook directly, at the minimum shown.".into()
+        } else {
+            "Sells on the INJ orderbook directly, at the minimum shown: the wallet can't check it against prices."
+                .into()
+        },
         params,
     ));
 }
@@ -2326,6 +2379,25 @@ mod tests {
         );
         // Base's predeploy address means nothing on Arbitrum.
         assert!(!rules_of(&on(42_161, bridge, 42_161)).contains(&"chain_system_contract"));
+        // Run-6: the Superchain interop bridges on an OP chain, and every OP-stack predeploy
+        // on an added chain (one the wallet doesn't pin, so no CCTP), are red too.
+        let mut token_bridge = bridge;
+        token_bridge[19] = 0x28;
+        assert!(rules_of(&on(10, token_bridge, 10)).contains(&"chain_system_contract"));
+        let added = |to: [u8; 20]| {
+            let mut r = req(EthAddress::from_bytes(to), vec![1, 2, 3, 4]);
+            r.tx.chain_id = 7_777_777;
+            evm_transaction(
+                &r,
+                &EvmSide {
+                    injective: None,
+                    cctp: None,
+                },
+                &Context::default(),
+            )
+        };
+        assert!(rules_of(&added(bridge)).contains(&"chain_system_contract"));
+        assert!(!rules_of(&added(weth)).contains(&"chain_system_contract"));
         // Run-4: the gateways the router routes to burn the caller's tokens when called
         // directly; Arbitrum Sepolia has its own router, and One's means nothing there.
         for g in [
@@ -2449,6 +2521,36 @@ mod tests {
             x
         };
         assert!(rules_of(&evm_transaction(&d, &EvmSide::injective(&MAINNET), &ctx)).contains(&"most_of_balance"));
+        // Run-6 (run-4 C1's 0x68 half): its minimum weighed at the host's prices. A minimum of
+        // 1 that loses 99.99% is red, as the same sale as a 0x65 order is; 1% is the plain
+        // amber; unweighed it says it can't check.
+        let weighed = |lost_bps: Option<i64>| {
+            let ctx = Context {
+                site_swap: Some(crate::SiteSwap { lost_bps }),
+                ..Context::default()
+            };
+            evm_transaction(&d, &EvmSide::injective(&MAINNET), &ctx)
+        };
+        let a = weighed(Some(9_999));
+        assert_eq!((a.level, rules_of(&a).contains(&"swap_value_lost")), (Level::Red, true));
+        let a = weighed(Some(100));
+        assert_eq!(
+            (a.level, rules_of(&a).contains(&"swap_value_lost")),
+            (Level::Amber, false)
+        );
+        let says = |a: &Assessment| {
+            a.findings
+                .iter()
+                .find(|f| f.rule == "orderbook_swap")
+                .unwrap()
+                .message
+                .clone()
+        };
+        assert_eq!(says(&a), "Sells on the INJ orderbook directly, at the minimum shown.");
+        assert!(says(&weighed(None)).ends_with("the wallet can't check it against prices."));
+        // The reader the vault's display uses reads the same call.
+        let read = read_orderbook_swap(&d.tx.data).unwrap();
+        assert_eq!((read.market.as_str(), read.minimum_out), ("m", U256::from_u128(1)));
         // Unread forms, and an unknown Injective precompile: red.
         assert_eq!(grade(&req(precompile(SWAP), vec![1, 2, 3, 4])).level, Level::Red);
         assert_eq!(grade(&req(precompile(0x69), vec![1, 2, 3, 4])).level, Level::Red);

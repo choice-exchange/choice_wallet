@@ -58,14 +58,35 @@ jobs:
           if [ "$status" != ahead ] && [ "$status" != identical ]; then
             echo "::error::v$version's commit $commit is not on $main"; exit 1
           fi
+          # And a reviewed state: the result of a pull request merged into it, not a commit
+          # inside one. A rebase or merge commit puts a PR's own commits on the default branch
+          # too, though its reviewer approved only the net diff, and the release.yml of such a
+          # commit can drop the release environment (run-6).
+          merged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" \
+            --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$commit\" and .base.ref == \"$main\")] | length")
+          if [ "$merged" -lt 1 ]; then
+            echo "::error::v$version's commit $commit is not the result of a pull request merged into $main"; exit 1
+          fi
           gh release download "v$version" --dir release --pattern "choice-wallet-$version.zip" --pattern SHA256SUMS
           # Attested by release.yml at that very commit, for this version's tag, on GitHub's
           # runners: any other workflow, or a copy of this one at another commit, can attest a
           # zip too (run-4, run-5).
-          gh attestation verify "release/choice-wallet-$version.zip" --repo "$GITHUB_REPOSITORY" \
+          attested=$(gh attestation verify "release/choice-wallet-$version.zip" --repo "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
             --source-ref "refs/tags/v$version" --source-digest "$commit" --signer-digest "$commit" \
-            --deny-self-hosted-runners
+            --deny-self-hosted-runners --format json)
+          # The run that attested it passed the release environment's review, by someone other
+          # than who pushed the tag: that gate is in release.yml's own copy, which the tagged
+          # commit chooses, so it is checked here from the run itself (run-6).
+          uri=$(jq -r '[.. | objects | .runInvocationURI? // empty] | first // ""' <<<"$attested")
+          run=$(sed -nE 's#^https://github\.com/[^/]+/[^/]+/actions/runs/([0-9]+)/attempts/[0-9]+$#\1#p' <<<"$uri")
+          if [ -z "$run" ]; then echo "::error::v$version's attestation names no workflow run"; exit 1; fi
+          actor=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .triggering_actor.login)
+          approved=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/approvals" \
+            --jq "[.[] | select(.state == \"approved\" and .user.login != \"$actor\" and any(.environments[]; .name == \"release\"))] | length")
+          if [ "$approved" -lt 1 ]; then
+            echo "::error::v$version was built by run $run with no approval of the release environment by a second maintainer"; exit 1
+          fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Compare
