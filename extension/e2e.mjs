@@ -75,6 +75,8 @@ const indexed = (hash, height, time, from, to, amount) => ({
 // key) 2 LUMA, an ERC20 with no bank form, that only Blockscout finds; plus a zero-value
 // USDT "transfer" out of the wallet to a look-alike (address poisoning), which must not show.
 let me0x = ""; // the wallet's 0x address, once the e2e has read it
+/** An ERC721 collection that doesn't enumerate, on the fake EVM node (run-6). */
+const CATS = "0xca7500000000000000000000000000000000ca75";
 const ROUTER = "0x4444444444444444444444444444444444444444";
 /** Seaport 1.6, and a Talis collection approved to it (Approvals names it). */
 const SEAPORT = "0x0000000000000068F116a894984e2DB1123eB395";
@@ -173,6 +175,17 @@ const lcd = createServer((req, res) => {
             return ok({ status: "0x1" });
           case "eth_call": {
             const data = String(r.params[0].data);
+            // An ERC721 that doesn't enumerate (run-6): only ERC-165's ERC721 answer, ownerOf
+            // (#7 is this account's), balanceOf, a name; anything else reverts.
+            if (String(r.params[0].to).toLowerCase() === CATS) {
+              const text = (t) => `0x${w(32)}${w(t.length)}${Buffer.from(t).toString("hex").padEnd(64, "0")}`;
+              if (data.startsWith("0x01ffc9a7")) return ok(`0x${w(data.slice(10, 18) === "80ac58cd" ? 1 : 0)}`);
+              if (data.startsWith("0x6352211e")) return BigInt(`0x${data.slice(10)}`) === 7n ? ok(`0x${me0x.slice(2).toLowerCase().padStart(64, "0")}`) : { jsonrpc: "2.0", id: r.id, error: { code: 3, message: "execution reverted" } };
+              if (data.startsWith("0x70a08231")) return ok(`0x${w(1)}`);
+              if (data === "0x06fdde03") return ok(text("Test Cats"));
+              if (data === "0x95d89b41") return ok(text("CAT"));
+              return { jsonrpc: "2.0", id: r.id, error: { code: 3, message: "execution reverted" } };
+            }
             if (data.startsWith("0xdd62ed3e") && data.toLowerCase().includes("28b5a0e9c621a5badaa536219b3a228c8168cf5d")) return ok(`0x${w(sent.includes(CCTP_APPROVED) ? 10n ** 30n : 0n)}`);
             if (data.startsWith("0xdd62ed3e")) return ok(`0x${w(sent.includes(PERMIT2_APPROVED) ? 10n ** 30n : 0n)}`);
             // isApprovedForAll(me, Seaport) on the Talis collection.
@@ -1102,6 +1115,27 @@ try {
   await toWallet(p);
   await (await serviceWorker()).eval(`chrome.storage.local.remove("seaport_signed")`);
   console.log("approvals: an NFT collection's operator named Seaport; a listing signed here cancelled on its own where cancel-all moves nothing; an Aave borrow allowance");
+  // NFTs, on the mock EVM endpoint: an ERC721 that doesn't enumerate, its NFT past the index's
+  // spam. Added by contract alone it asks for the token ID; with an ID not held it says so; with
+  // the ID held (ownerOf checks it) it is listed (run-6).
+  await p.waitText("CW721 and ERC721");
+  if (!(await p.eval(`(() => { const b = [...document.querySelectorAll("button.token")].find((x) => x.querySelector(".symbol")?.textContent === "NFTs"); b?.click(); return !!b; })()`))) throw new Error("no NFTs row");
+  await p.waitText("Some NFTs may not be listed here.", 90000);
+  await p.click("Add a collection");
+  await p.fill('input[aria-label="Collection contract"]', 0, CATS);
+  await p.click("Add");
+  await p.waitText("Enter a token ID: this collection can't list what you hold.", 30000);
+  await p.fill('input[aria-label="Token IDs"]', 0, "8");
+  await p.click("Add");
+  await p.waitText("This account doesn't hold #8.", 30000);
+  await p.fill('input[aria-label="Token IDs"]', 0, "7");
+  await p.click("Add");
+  await p.waitText("TEST CATS · CAT", 90000); // the heading is uppercase on screen
+  await p.waitText("#7");
+  await p.shot("16h5-nfts-by-token-id");
+  await p.click("Back");
+  await p.waitText("Manage");
+  console.log("nfts: an ERC721 that doesn't enumerate asks for a token ID, refuses one not held, lists the one held past the index's spam");
   /** Pick a token in the swap picker once its row is there (the list loads with the screen). */
   const pickToken = async (denom) => {
     const sel = JSON.stringify(`.token[title="${denom}"]`);
@@ -1315,8 +1349,31 @@ try {
   const seenApprovals = new Set();
   await ask("eth_chainId");
   if ((await answer()).ok !== "0x6f0") throw new Error("eth_chainId");
+  // A site on a phishing blocklist: its connect window says so, and Connect stays off (run-6:
+  // the Blocked grade had no source). Keplr's list is put on disk an hour and a half old, naming
+  // this site: the first connect reads it, and the wallet fetches both real lists from GitHub
+  // behind it, on which this site is nowhere.
+  const worker = await serviceWorker();
+  const staleAt = Date.now() - 90 * 60_000;
+  await worker.eval(`chrome.storage.local.set({ cache_blocklist_keplr: { list: { at: ${staleAt}, v: ["127.0.0.1"] } } })`);
   await ask("eth_requestAccounts");
   let a = await approval();
+  await a.waitText("This site is on a phishing blocklist, so the wallet won't connect it.", 30000);
+  await sleep(900); // past the buttons' wake-up: Connect stays off
+  if (!(await a.eval(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Connect")?.disabled === true`))) throw new Error("Connect is on for a blocklisted site");
+  await a.shot("17-site-blocked");
+  await a.click("Reject");
+  if ((await answer()).code !== 4001) throw new Error("a blocklisted site's connect wasn't rejected");
+  let lists = [0, 0, 0];
+  for (let t = 0; t < 60000; t += 250) {
+    lists = await worker.eval(`chrome.storage.local.get(["cache_blocklist_keplr", "cache_blocklist_metamask"]).then((r) => [r.cache_blocklist_keplr?.list?.at ?? 0, r.cache_blocklist_keplr?.list?.v?.length ?? 0, r.cache_blocklist_metamask?.list?.v?.block?.length ?? 0])`);
+    if (lists[0] > staleAt && lists[2] > 0) break;
+    await sleep(250);
+  }
+  if (!(lists[0] > staleAt && lists[1] >= 100 && lists[2] >= 1000)) throw new Error(`the blocklists weren't fetched: ${JSON.stringify(lists)}`);
+  console.log(`blocklists: a listed site's connect refused; then Keplr's (${lists[1]} hosts) and MetaMask's (${lists[2]}) fetched whole from GitHub`);
+  await ask("eth_requestAccounts");
+  a = await approval();
   await a.waitText("wants to connect");
   await a.click("Reject");
   const rejected = await answer();

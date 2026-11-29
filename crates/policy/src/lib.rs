@@ -349,7 +349,7 @@ fn site(ctx: &Context) -> Vec<Finding> {
         out.push(finding(
             "site_blocked",
             Level::Blocked,
-            "This site is on the blocklist.".into(),
+            "This site is on a phishing blocklist.".into(),
             params,
         ));
     } else if !ctx.origin_known {

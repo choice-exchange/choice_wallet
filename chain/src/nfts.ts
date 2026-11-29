@@ -7,7 +7,11 @@
 // directly: CW721 `tokens { owner }` page by page until a short page (a query with the
 // default page size silently drops the rest), ERC721 `ownerOf` for each token named, and
 // `tokenOfOwnerByIndex` for an enumerable collection added by hand. Names, symbols and
-// metadata are the collection creator's words, cleaned like token names.
+// metadata are the collection creator's words, cleaned like token names. An EVM collection
+// that can't list what an owner holds (an ERC721 that doesn't enumerate, any ERC1155) is
+// added with the token IDs the user names: they are always looked at, whatever the index has
+// (run-6: spam pushed such an NFT out of the index's window, and adding its collection
+// brought nothing back).
 
 import { word, type EvmRpc } from "./evm.ts";
 import type { EvmIndex } from "./evmindex.ts";
@@ -251,12 +255,56 @@ function abiText(r: unknown, max: number): string {
 }
 const ownerOf = (r: unknown) => (typeof r === "string" && /^0x0{24}[0-9a-fA-F]{40}$/.test(r) ? `0x${r.slice(26).toLowerCase()}` : null);
 
-/** ERC721 collections of `owner`'s: tokens Blockscout says came in, checked with `ownerOf`,
- *  and enumerable collections the user added (`tokenOfOwnerByIndex`). */
-export async function erc721Collections(rpc: EvmRpc, index: EvmIndex | null, owner: string, added: readonly string[], seen?: Seen): Promise<NftCollection[]> {
+/** Token IDs the user added by hand, by lowercase collection address. */
+export type AddedIds = Readonly<Record<string, readonly string[]>>;
+
+/** Collections to look at, the user's first (so the index's newest can't push them past the
+ *  cap), each with the token IDs the user named. */
+function seeded(addresses: readonly string[], ids: AddedIds): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const a of addresses) if (EVM_ADDRESS.test(a)) out.set(a.toLowerCase(), new Set());
+  for (const [a, list] of Object.entries(ids)) {
+    if (!EVM_ADDRESS.test(a)) continue;
+    const named = out.get(a.toLowerCase()) ?? new Set<string>();
+    for (const id of list) if (UINT.test(id)) named.add(id);
+    out.set(a.toLowerCase(), named);
+  }
+  return out;
+}
+
+/** What an EVM contract says it is through ERC-165: an ERC721 or ERC1155 collection, or
+ *  neither. */
+export async function evmNftStandard(rpc: EvmRpc, address: string): Promise<"erc721" | "erc1155" | null> {
+  const supports = (iface: string) => call(address, `0x01ffc9a7${iface}${"0".repeat(56)}`);
+  const [a, b] = await rpc.batch([supports("80ac58cd"), supports("d9b67a26")]);
+  const yes = (r: unknown) => typeof r === "string" && /^0x0*1$/.test(r);
+  return yes(a) ? "erc721" : yes(b) ? "erc1155" : null;
+}
+
+/** Whether an ERC721 lists what `owner` holds: `none` when it holds none, `lists` when
+ *  `tokenOfOwnerByIndex` names one it holds, else `unlisted` (it doesn't enumerate). */
+export async function erc721Lists(rpc: EvmRpc, address: string, owner: string): Promise<"none" | "lists" | "unlisted"> {
+  const [bal, first] = await rpc.batch([call(address, `0x70a08231${word(owner)}`), call(address, `0x2f745c59${word(owner)}${u256(0n)}`)]);
+  if (!(typeof bal === "string" && /^0x[0-9a-fA-F]{1,64}$/.test(bal) && BigInt(bal) > 0n)) return "none";
+  if (typeof first !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(first)) return "unlisted";
+  const [held] = await rpc.batch([call(address, `0x6352211e${first.slice(2)}`)]);
+  return ownerOf(held) === owner.toLowerCase() ? "lists" : "unlisted";
+}
+
+/** Of `ids`, those `owner` doesn't hold now: ERC721 `ownerOf`, ERC1155 `balanceOf`. */
+export async function notHeld(rpc: EvmRpc, standard: "erc721" | "erc1155", address: string, owner: string, ids: readonly string[]): Promise<string[]> {
   const me = owner.toLowerCase();
-  const byCollection = new Map<string, Set<string>>();
-  for (const a of added) if (EVM_ADDRESS.test(a)) byCollection.set(a.toLowerCase(), new Set());
+  const r = await rpc.batch(ids.map((id) => call(address, standard === "erc721" ? `0x6352211e${u256(BigInt(id))}` : `0x00fdd58e${word(owner)}${u256(BigInt(id))}`)));
+  const has = (x: unknown) => (standard === "erc721" ? ownerOf(x) === me : typeof x === "string" && /^0x[0-9a-fA-F]{1,64}$/.test(x) && BigInt(x) > 0n);
+  return ids.filter((_, i) => !has(r[i]));
+}
+
+/** ERC721 collections of `owner`'s: tokens Blockscout says came in, the token IDs the user
+ *  added, both checked with `ownerOf`, and enumerable collections the user added
+ *  (`tokenOfOwnerByIndex`). */
+export async function erc721Collections(rpc: EvmRpc, index: EvmIndex | null, owner: string, added: readonly string[], seen?: Seen, ids: AddedIds = {}): Promise<NftCollection[]> {
+  const me = owner.toLowerCase();
+  const byCollection = seeded(added, ids);
   if (index) {
     for (const t of await index.nftTransfers(owner, undefined, seen)) {
       const c = t.contract.toLowerCase();
@@ -297,18 +345,20 @@ export async function erc721Collections(rpc: EvmRpc, index: EvmIndex | null, own
   }, seen);
 }
 
-/** The ERC1155 tokens `owner` holds on an EVM chain: the index names what was ever sent to it,
- *  `balanceOf` says what is held now, `uri` (with its `{id}`) where the metadata is. */
-export async function erc1155Collections(rpc: EvmRpc, index: EvmIndex | null, owner: string, seen?: Seen): Promise<NftCollection[]> {
-  if (!index) return [];
-  const byCollection = new Map<string, Set<string>>();
-  for (const t of await index.nft1155Transfers(owner, undefined, seen)) {
-    if (!byCollection.has(t.contract) && byCollection.size >= MAX_COLLECTIONS) {
+/** The ERC1155 tokens `owner` holds on an EVM chain: the index names what was ever sent to it
+ *  and the user names token IDs by hand, `balanceOf` says what is held now, `uri` (with its
+ *  `{id}`) where the metadata is. */
+export async function erc1155Collections(rpc: EvmRpc, index: EvmIndex | null, owner: string, seen?: Seen, ids: AddedIds = {}): Promise<NftCollection[]> {
+  const byCollection = seeded([], ids);
+  for (const t of index ? await index.nft1155Transfers(owner, undefined, seen) : []) {
+    const c = t.contract.toLowerCase();
+    if (!byCollection.has(c) && byCollection.size >= MAX_COLLECTIONS) {
       if (seen) seen.incomplete = true;
       continue;
     }
-    byCollection.set(t.contract, (byCollection.get(t.contract) ?? new Set()).add(t.tokenId));
+    byCollection.set(c, (byCollection.get(c) ?? new Set()).add(t.tokenId));
   }
+  if (byCollection.size === 0) return [];
   let budget = MAX_INFO;
   return eachCollection([...byCollection], COLLECTIONS_PARALLEL, async ([address, named]): Promise<NftCollection | null> => {
     const ids = [...named].filter((id) => UINT.test(id)).slice(0, MAX_PER_COLLECTION);

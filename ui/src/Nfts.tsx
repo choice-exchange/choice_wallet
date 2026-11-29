@@ -31,14 +31,18 @@ export function NftsView({ canSign, onOpen, onBack }: { canSign: boolean; onOpen
   const { value: list, error: problem, update } = useKept({ type: "nfts" });
   const [adding, setAdding] = useState(false);
   const [address, setAddress] = useState("");
+  const [tokenIds, setTokenIds] = useState("");
+  // An EVM collection may not list what is held: then it is added by the token IDs held.
+  const evm = address.trim().startsWith("0x");
 
   async function add(e: FormEvent) {
     e.preventDefault();
-    const r = await run({ type: "add_nft_collection", address: address.trim() });
+    const r = await run({ type: "add_nft_collection", address: address.trim(), ...(evm && tokenIds.trim() ? { tokenIds: tokenIds.trim() } : {}) });
     if (r) {
       update(r);
       setAdding(false);
       setAddress("");
+      setTokenIds("");
     }
   }
 
@@ -88,8 +92,19 @@ export function NftsView({ canSign, onOpen, onBack }: { canSign: boolean; onOpen
             value={address}
             onChange={(e) => setAddress(e.target.value)}
           />
+          {evm && (
+            <input
+              className="input mono"
+              placeholder="Token IDs (optional)"
+              aria-label="Token IDs"
+              spellCheck={false}
+              inputMode="numeric"
+              value={tokenIds}
+              onChange={(e) => setTokenIds(e.target.value)}
+            />
+          )}
           {error && <p className="error">{error}</p>}
-          <span className="meta">A CW721 or ERC721 collection's contract.</span>
+          <span className="meta">A CW721, ERC721 or ERC1155 collection&apos;s contract.</span>
           <div className="add-token-actions">
             <button type="button" className="btn btn-quiet" onClick={() => setAdding(false)}>
               Cancel

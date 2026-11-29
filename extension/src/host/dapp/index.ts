@@ -128,10 +128,16 @@ export function createDapps(h: DappHost) {
     w.resolve(reply);
   }
 
+  /** Whether a phishing blocklist names `origin`. */
+  const onBlocklist = async (origin: string) => (await h.blocked?.(origin)) === true;
+
   async function connect(origin: string, then: () => Promise<DappReply>): Promise<DappReply> {
-    if ((await isConnected(origin)) && (await h.unlocked())) return then();
+    // A site on a blocklist isn't connected, nor answered as one: its window says why.
+    const blocked = await onBlocklist(origin);
+    if (!blocked && (await isConnected(origin)) && (await h.unlocked())) return then();
     return ask(
       {
+        check: async () => ((await onBlocklist(origin)) ? fail("blocked", "This site is on a phishing blocklist. The wallet won't connect it.") : { ok: true, result: null }),
         approve: async () => {
           let fresh = false;
           await changeGrants((all) => {
@@ -145,7 +151,7 @@ export function createDapps(h: DappHost) {
           return then();
         },
       },
-      { origin, network: await h.network(), kind: "connect" },
+      { origin, network: await h.network(), kind: "connect", ...(blocked ? { blocked: true as const } : {}) },
     );
   }
 
@@ -214,12 +220,17 @@ export function createDapps(h: DappHost) {
       const built = await w.build(u.account);
       const all = await grants();
       const known = (all[w.req.origin]?.approvals ?? 0) > 0;
-      let context = withExtra(
-        built.context
-          ? { origin: w.req.origin, origin_known: known, ...(await h.sender.riskFacts(network, null)), ...built.context }
-          : await reviewContext(network, u.account, w.req.origin, known),
-        built.extra,
-      );
+      // Set last, so nothing a request's builder adds can clear it.
+      const origin_blocked = await onBlocklist(w.req.origin);
+      let context: Record<string, unknown> = {
+        ...withExtra(
+          built.context
+            ? { origin: w.req.origin, origin_known: known, ...(await h.sender.riskFacts(network, null)), ...built.context }
+            : await reviewContext(network, u.account, w.req.origin, known),
+          built.extra,
+        ),
+        origin_blocked,
+      };
       type Decoded = { digest: string; display: DappReview["display"]; risk: Risk };
       let d = await h.vault<Decoded>("decode", { request: built.request, context });
       if (!d.ok) return d;
@@ -227,7 +238,7 @@ export function createDapps(h: DappHost) {
       // whichever chain asked: it is weighed against Injective's balances and contracts, not
       // the asking chain's (run-5). The signed bytes, and so the digest, are the same.
       if (built.context && isObject((d.result.display as Record<string, unknown>)["injective_tx"])) {
-        context = withExtra(await reviewContext(network, u.account, w.req.origin, known), built.extra);
+        context = { ...withExtra(await reviewContext(network, u.account, w.req.origin, known), built.extra), origin_blocked };
         d = await h.vault<Decoded>("decode", { request: built.request, context });
         if (!d.ok) return d;
       }

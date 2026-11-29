@@ -6,7 +6,7 @@ We build and audit Choice Wallet in house, in the open. This file covers what we
 
 | Threat | In scope | Defence |
 | --- | --- | --- |
-| Phishing site asks for a harmful signature | Yes | Decode, simulate and risk rules; friction scaled to risk |
+| Phishing site asks for a harmful signature | Yes | Decode, simulate and risk rules; friction scaled to risk. A site on MetaMask's or Keplr's phishing blocklist can't connect, and its requests are Blocked, with no way to sign them (run-6: the Blocked grade had no source). The lists are fetched whole from GitHub, so it learns nothing about the sites visited; a new phishing site is on neither until someone lists it |
 | Dapp or our own UI misdescribes a request | Yes | The vault decodes the exact bytes it signs. Non-canonical bytes are refused |
 | Request for the wrong chain (testnet/mainnet replay) | Yes | Chain ID checked against the connected chain before signing. On Solana, which has no chain ID, a site's transaction is signed only when its blockhash is one the reviewed cluster holds, or its durable nonce account there holds that value; it is simulated with its own blockhash |
 | Web page sends privileged messages (unlock, approve, export) | Yes | The service worker accepts them only from its own extension pages (`sender.id`, `sender.url`) |

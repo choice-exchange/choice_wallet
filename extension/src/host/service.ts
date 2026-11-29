@@ -26,6 +26,7 @@ import { createNfts } from "./nfts";
 import { createRescue } from "./rescue";
 import { createContacts } from "./contacts";
 import { createStaking } from "./staking";
+import { createBlocklist } from "./blocklist";
 import { createBridge } from "./bridge";
 import { createSolana } from "./solana";
 import { createPermit2 } from "./permit2";
@@ -82,7 +83,7 @@ export const AUTO_LOCK_MINUTES = 15;
 const LOCK_CHOICES = [5, 15, 60, 240];
 /** Local storage that belongs to the wallet, not the device: removing the wallet clears it.
  *  Endpoints, the network and other settings stay. */
-const WALLET_KEYS = ["vault", "wallets", "keystore", "kind", "accounts", "active_account", "connections", "custom_tokens", "custom_nfts", "rescue", "token_filter", "address_book", "watch", "watch_own", "bridge_transfers", "chain_sent", "votes_cast", "solana_rent", "site_chains", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow"];
+const WALLET_KEYS = ["vault", "wallets", "keystore", "kind", "accounts", "active_account", "connections", "custom_tokens", "custom_nfts", "custom_nft_ids", "rescue", "token_filter", "address_book", "watch", "watch_own", "bridge_transfers", "chain_sent", "votes_cast", "solana_rent", "site_chains", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow"];
 
 /** What a reset keeps: the device's settings, and caches of public data (token details,
  *  pairs, prices). Everything else in local storage goes. */
@@ -368,11 +369,14 @@ export function createService(d: Deps) {
     return out;
   }
 
+  // Phishing blocklists, fetched whole and matched here (./blocklist.ts).
+  const blocklist = createBlocklist(d.local, d.fetch);
   const dapps = createDapps({
     vault: d.vault,
     local: d.local,
     turn: records,
     sender,
+    blocked: blocklist.blocked,
     permit2,
     seaport,
     chainPrices: (n) => evmChains.prices(n),
@@ -849,7 +853,7 @@ export function createService(d: Deps) {
         if (r.type === "prepare_rescue_grant") return rescue.prepareGrant(a.net, a.account);
         if (r.type === "prepare_rescue") return rescue.prepare(a.net, a.account);
         if (r.type === "nfts") return nfts.list(a.net, a.account);
-        if (r.type === "add_nft_collection") return nfts.add(a.net, a.account, r.address);
+        if (r.type === "add_nft_collection") return nfts.add(a.net, a.account, r.address, r.tokenIds);
         if (r.type === "prepare_nft_send") return nfts.prepare(a.net, a.account, r);
         if (r.type === "confirm_send") return sender.confirm(a.key, wallets.signer, r);
         if (r.type === "ledger_signed") return sender.deviceSigned(r);

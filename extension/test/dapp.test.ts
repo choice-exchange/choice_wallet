@@ -11,7 +11,7 @@ import type { DappReview } from "../../ui/src/protocol";
 import { shown } from "../../ui/src/review";
 
 import { cw721Moves } from "../src/host/dapp/cosmos";
-import { BASE_USDC, base58Decode, bs58, callVault, chain, CHOICE_ROUTES, code, ERC20, exchangeDeposits, handle, INJ, INJ_USDT_MARKET, ME, ME_EVM, ME_SOL, ME_SOL_USDC, ok, PASSWORD, PHRASE, SOL_USDC, solTransfer, THEM, THEM_EVM, THEM_SOL, USDT, USDT_ERC20, wallet } from "./fake";
+import { BASE_USDC, base58Decode, BLOCKED_COSMOS_SITE, BLOCKED_SITE, bs58, callVault, chain, CHOICE_ROUTES, code, ERC20, exchangeDeposits, handle, INJ, INJ_USDT_MARKET, ME, ME_EVM, ME_SOL, ME_SOL_USDC, ok, PASSWORD, PHRASE, SOL_USDC, solTransfer, THEM, THEM_EVM, THEM_SOL, USDT, USDT_ERC20, wallet } from "./fake";
 
 const SITE = "https://app.example";
 const OTHER = "https://other.example";
@@ -172,6 +172,61 @@ test("a request whose window can't be tracked ends, and the site's next one gets
   void page(SITE)("personal_sign", ["0x03", ME_EVM]);
   for (let i = 0; i < 100 && ui.opened.length === before; i++) await new Promise((r) => setTimeout(r, 5));
   assert.equal(ui.opened.length, before + 1);
+});
+
+// Run-6: DESIGN.md promised a Blocked grade for blocklisted sites, and nothing set it. A site
+// on MetaMask's or Keplr's phishing list isn't connected, and its requests are graded Blocked.
+test("a site on a phishing blocklist isn't connected, and its requests are Blocked", async () => {
+  const net = chain();
+  const { service, page, window } = await setup(net);
+  // MetaMask's list names drainer.example: its subdomain's window says so, and can't approve.
+  let asked = page(BLOCKED_SITE)("eth_requestAccounts");
+  let w = await window();
+  assert.deepEqual([w.req.kind, (w.req as { blocked?: boolean }).blocked], ["connect", true]);
+  assert.equal(code(await service.handle({ type: "dapp_answer", id: w.id, approve: true })), "blocked");
+  ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+  assert.equal((await asked).error?.code, 4001);
+  // Keplr's list, for a Cosmos site's connect.
+  asked = page(BLOCKED_COSMOS_SITE)("choice_enable", { chainIds: ["injective-1"] });
+  w = await window();
+  assert.deepEqual([w.req.kind, (w.req as { blocked?: boolean }).blocked], ["connect", true]);
+  ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+  await asked;
+  assert.deepEqual(ok(await service.handle({ type: "connections" })), []);
+  // MetaMask's allowlist exempts a host from its list.
+  asked = page("https://safe.drainer.example")("eth_requestAccounts");
+  w = await window();
+  assert.equal((w.req as { blocked?: boolean }).blocked, undefined);
+  ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+  await asked;
+
+  // A site connected while no list could be had, then listed: its signature request is graded
+  // Blocked and can't be signed, and asking for the account again opens a window that says why.
+  const fresh = chain();
+  fresh.state.blocklists.down = true;
+  const s = await setup(fresh);
+  asked = s.page(SITE)("eth_requestAccounts");
+  w = await s.window();
+  assert.equal((w.req as { blocked?: boolean }).blocked, undefined);
+  ok(await s.service.handle({ type: "dapp_answer", id: w.id, approve: true }));
+  assert.deepEqual(await asked, { result: [ME_EVM.toLowerCase()] });
+  fresh.state.blocklists.down = false;
+  fresh.state.blocklists.keplr.push("app.example");
+  const signing = s.page(SITE)("personal_sign", ["0x6869", ME_EVM]);
+  w = await s.window();
+  const review = ok<DappReview>(await s.service.handle({ type: "dapp_review", id: w.id }));
+  assert.equal(review.risk.level, "blocked");
+  assert.ok(review.risk.findings.some((f) => f.rule === "site_blocked" && f.level === "blocked"));
+  assert.equal(code(await s.service.handle({ type: "dapp_answer", id: w.id, approve: true, digest: review.digest })), "blocked");
+  ok(await s.service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+  assert.equal((await signing).error?.code, 4001);
+  asked = s.page(SITE)("eth_requestAccounts");
+  w = await s.window();
+  assert.deepEqual([w.req.kind, (w.req as { blocked?: boolean }).blocked], ["connect", true]);
+  ok(await s.service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+  assert.equal((await asked).error?.code, 4001);
+  // Each list was fetched whole: never a question about one site.
+  assert.ok(fresh.state.blocklists.asks >= 2);
 });
 
 test("personal_sign: the window shows the text; the page gets the vault's signature for exactly it", async () => {

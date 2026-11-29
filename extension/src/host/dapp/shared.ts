@@ -51,6 +51,9 @@ export interface DappHost {
   chainPrices?(network: NetworkId): Promise<Map<string, string>>;
   /** The EVM history index for a chain (`injective`, or another EVM chain's key); null when off. */
   evmIndexFor?(network: NetworkId, key: string): Promise<EvmIndex | null>;
+  /** Whether a phishing blocklist names the site (../blocklist.ts): it isn't connected, and
+   *  its requests are graded Blocked. */
+  blocked?(origin: string): Promise<boolean>;
   network(): Promise<NetworkId>;
   setNetwork(n: NetworkId): Promise<void>;
   /** The account in use, its wallet's sealed secret and ID, and the unlock key, while

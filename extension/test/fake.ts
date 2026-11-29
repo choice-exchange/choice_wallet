@@ -46,6 +46,10 @@ export const INJ = 10n ** 18n;
 export const GAS_PRICE = 160_000_000n;
 export const USDT = "peggy0xdAC17F958D2ee523a2206206994597C13D831ec7";
 /** The INJ/USDT spot market's ID (mainnet's). */
+/** Sites the fake blocklists name: under MetaMask's list, and on Keplr's. */
+export const BLOCKED_SITE = "https://app.drainer.example";
+export const BLOCKED_COSMOS_SITE = "https://injective-claim.example";
+const BLOCKLIST_FILLER = Array.from({ length: 1000 }, (_, i) => `filler-${i}.example`);
 export const INJ_USDT_MARKET = "0xa508cb32923323679f29a032c70342c147c17d0145625922b0ef22e955c844c0";
 export const SCAM = "factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqe2hm49/usdt";
 
@@ -326,6 +330,9 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     nftApproved: {} as Record<string, string>,
     /** ERC1155 balances ME holds, by "collection id". */
     erc1155: {} as Record<string, bigint>,
+    /** ERC721 owners (lowercase), by "collection id"; the collections that enumerate. */
+    erc721: {} as Record<string, string>,
+    erc721Enumerable: [] as string[],
     erc20Allowance: {} as Record<string, bigint>,
     /** What other accounts (inj1…) received, newest first (indexed txs), and whose were asked. */
     deposits: {} as Record<string, unknown[]>,
@@ -393,6 +400,9 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     /** chainlist.org's list (null: it doesn't answer), and the logo hosts asked. */
     directory: CHAIN_DIRECTORY as unknown[] | null,
     logos: [] as string[],
+    /** The phishing blocklists on GitHub: MetaMask's names BLOCKED_SITE's domain, Keplr's
+     *  BLOCKED_COSMOS_SITE; `down` answers 503. Filler makes each a list, not a broken publish. */
+    blocklists: { metamask: [...BLOCKLIST_FILLER, "drainer.example"], allow: ["safe.drainer.example"], keplr: [...BLOCKLIST_FILLER.slice(0, 100), "injective-claim.example"], down: false, asks: 0 },
     /** Injective's MessageTransmitterV2: the nonces it has used (minted). */
     usedNonces: new Set<string>(),
     /** BridgeReceiver's INJ top-up: wei, its fee in USDC, paused. */
@@ -492,6 +502,31 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     }
     if (r.method === "eth_getTransactionReceipt") return answer(state.evmSent.length ? { status: "0x1" } : null);
     const { to, data } = r.params[0]!;
+    // ERC721 collections (`erc721`, owners by "collection id"), and ERC-165 for them and for
+    // the ERC1155 ones.
+    const at = to.toLowerCase();
+    const is721 = Object.keys(state.erc721).some((k) => k.startsWith(`${at} `));
+    const is1155 = Object.keys(state.erc1155).some((k) => k.startsWith(`${at} `));
+    if (r.method === "eth_call" && data.startsWith("0x01ffc9a7") && (is721 || is1155)) {
+      const iface = data.slice(10, 18);
+      return answer(`0x${(is721 ? iface === "80ac58cd" || (iface === "780e9d63" && state.erc721Enumerable.includes(at)) : iface === "d9b67a26") ? "1".padStart(64, "0") : "0".repeat(64)}`);
+    }
+    if (r.method === "eth_call" && is721) {
+      const owned = (who: string) => Object.entries(state.erc721).filter(([k, o]) => k.startsWith(`${at} `) && o === who).map(([k]) => BigInt(k.split(" ")[1]!)).sort((a, b) => (a < b ? -1 : 1));
+      const reverted = { jsonrpc: "2.0", id: r.id, error: { code: 3, message: "execution reverted" } };
+      if (data.startsWith("0x6352211e")) {
+        const o = state.erc721[`${at} ${BigInt(`0x${data.slice(10)}`)}`];
+        return o ? answer(`0x${o.slice(2).padStart(64, "0")}`) : reverted;
+      }
+      if (data.startsWith("0x70a08231")) return answer(`0x${owned(`0x${data.slice(34, 74)}`).length.toString(16).padStart(64, "0")}`);
+      if (data.startsWith("0x2f745c59")) {
+        const id = state.erc721Enumerable.includes(at) ? owned(`0x${data.slice(34, 74)}`)[Number(BigInt(`0x${data.slice(74)}`))] : undefined;
+        return id === undefined ? reverted : answer(`0x${id.toString(16).padStart(64, "0")}`);
+      }
+      if (data === "0x06fdde03") return answer(abiString("Test Cats"));
+      if (data === "0x95d89b41") return answer(abiString("CAT"));
+      return reverted;
+    }
     if (r.method === "eth_call" && to.toLowerCase() === PERMIT2.toLowerCase() && data.startsWith("0x927da105")) {
       // allowance(owner, token, spender): ME's, by token and spender.
       const token = `0x${data.slice(98, 138)}`;
@@ -579,6 +614,12 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       return json(200, Array.isArray(body) ? body.map(one) : one(body));
     }
     if (url.host === "chainlist.org" && p === "/rpcs.json") return state.directory ? json(200, state.directory) : new Response("down", { status: 503 });
+    if (url.host === "raw.githubusercontent.com") {
+      state.blocklists.asks++;
+      if (state.blocklists.down) return new Response("down", { status: 503 });
+      if (p === "/MetaMask/eth-phishing-detect/main/src/config.json") return json(200, { version: 2, tolerance: 1, fuzzylist: [], whitelist: state.blocklists.allow, blacklist: state.blocklists.metamask });
+      if (p === "/chainapsis/phishing-block-list/main/block-list.txt") return new Response(state.blocklists.keplr.join("\n"));
+    }
     // A spot market: INJ/USDT (run-6, the swap precompile's sales).
     if (p === `/injective/exchange/v2/spot/markets/${INJ_USDT_MARKET}`) return json(200, { market: { ticker: "INJ/USDT", base_denom: "inj", quote_denom: USDT, market_id: INJ_USDT_MARKET } });
     if (url.host === "icons.llamao.fi") {
