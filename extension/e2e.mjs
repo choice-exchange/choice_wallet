@@ -555,7 +555,7 @@ try {
   await p.eval(`document.querySelectorAll("input[type=password]")[1].focus()`);
   await p.press("Enter");
   await p.waitText("You're all set");
-  await p.waitText("Your safety words");
+  if (await p.eval(`document.body.innerText.includes("safety words")`)) throw new Error("the safety words show without being turned on");
   await p.shot("04b-done");
   await p.click("Open my wallet");
   await p.waitText("Account 1");
@@ -596,16 +596,39 @@ try {
   console.log("addresses", addrs);
   me0x = addrs[1];
 
-  // 2. Lock, wrong password, unlock.
+  // 2. Lock, wrong password, unlock. The safety words show only while turned on in Settings.
   await settings(p);
   await p.click("Lock now");
-  await p.waitText("Unlock");
+  await p.waitText("Welcome back");
+  if (await p.eval(`document.body.innerText.includes("safety words")`)) throw new Error("the unlock screen shows safety words without being asked to");
+  await p.shot("06c-unlock");
+  await p.fill("input[type=password]", 0, "correct horse battery staple");
+  await p.click("Unlock");
+  await p.waitText("Account 1");
+  const turnWords = async () => {
+    await settings(p);
+    await p.waitText("Show safety words");
+    await p.eval(`[...document.querySelectorAll("[role=switch]")].find((b) => b.textContent === "Show safety words").click()`);
+  };
+  await turnWords();
+  const safety = await p.eval(`document.querySelector(".safety strong").textContent`);
+  await p.eval(`document.querySelector(".safety").scrollIntoView({ block: "center" })`);
+  await p.shot("06d-settings-words");
+  await p.click("Save");
+  await p.waitText("Account 1");
+  await settings(p);
+  await p.click("Lock now");
+  await p.waitText("Your safety words: " + safety);
+  await p.shot("06e-unlock-words");
   await p.fill("input[type=password]", 0, "wrong password!");
   await p.click("Unlock");
   await p.waitText("Wrong password.");
   await p.shot("07-wrong-password");
   await p.fill("input[type=password]", 0, "correct horse battery staple");
   await p.click("Unlock");
+  await p.waitText("Account 1");
+  await turnWords();
+  await p.click("Save");
   await p.waitText("Account 1");
 
   // 3. A fresh page while unlocked goes straight home (the unlock key is in session storage).
@@ -1509,6 +1532,7 @@ try {
   a = await approval();
   await a.waitText("wants to connect");
   await a.waitText(addrs[0]);
+  if (await a.eval(`document.body.innerText.includes("safety words")`)) throw new Error("an approval window shows safety words that are off");
   await a.shot("17-site-connect");
   await sleep(900); // the buttons wake after 800 ms in front
   await a.click("Connect");

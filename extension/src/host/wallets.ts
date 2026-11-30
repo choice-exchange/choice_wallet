@@ -149,7 +149,7 @@ export function createWallets(h: WalletsHost) {
   /** This install's anti-phishing phrase, made once: three random words. Only the wallet's
    *  pages read it (sites never get a status; content scripts can't read local storage). */
   let making: Promise<string> | null = null;
-  async function phrase(): Promise<string> {
+  async function words(): Promise<string> {
     const { anti_phishing } = await h.local.get(["anti_phishing"]);
     if (typeof anti_phishing === "string" && anti_phishing) return anti_phishing;
     making ??= (async () => {
@@ -159,6 +159,12 @@ export function createWallets(h: WalletsHost) {
       return words;
     })().finally(() => (making = null));
     return making;
+  }
+
+  /** The safety words, when they're turned on. */
+  async function phrase(): Promise<string> {
+    const { safety_words } = await h.local.get(["safety_words"]);
+    return safety_words === true ? words() : "";
   }
 
   async function status(): Promise<Status> {
@@ -632,6 +638,7 @@ export function createWallets(h: WalletsHost) {
     chain,
     unlockKey,
     noteLock,
+    words,
     create: serial(create),
     unlock: serial(unlock),
     addWallet: serial(addWallet),

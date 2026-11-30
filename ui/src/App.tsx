@@ -522,7 +522,7 @@ function SetPassword({
   );
 }
 
-/** Made or restored. The place to meet the safety words, before they matter. */
+/** Made or restored, with the safety words if they're turned on. */
 function Done({ status, created, onOpen }: { status: Status; created: boolean; onOpen: () => void }) {
   const n = status.accounts.length;
   return (

@@ -7,7 +7,7 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import { useBackend } from "./backend";
 import { GlobeIcon, LockIcon } from "./icons";
-import { BackBar, Callout, Screen, Segmented } from "./kit";
+import { BackBar, Callout, Screen, Segmented, Switch } from "./kit";
 import type { Connection, NetworkId, NotifyMode, Settings, Status } from "./protocol";
 import { useRequest } from "./request";
 import { ChangePasswordView, ResetView, RevealView, type SecurityView } from "./Security";
@@ -55,6 +55,7 @@ export function SettingsView({
   const [prices, setPrices] = useState(true);
   const [lockAfter, setLockAfter] = useState("15");
   const [notify, setNotify] = useState<NotifyMode>("active");
+  const [safetyWords, setSafetyWords] = useState(false);
   const [security, setSecurity] = useState<SecurityView | null>(null);
   const backend = useBackend();
   const [sites, setSites] = useState<Connection[]>([]);
@@ -77,6 +78,7 @@ export function SettingsView({
       setPrices(s.prices);
       setLockAfter(String(s.autoLock));
       setNotify(s.notify);
+      setSafetyWords(s.safetyWords);
     });
   }, []);
 
@@ -104,6 +106,7 @@ export function SettingsView({
         prices,
         autoLock: Number(lockAfter),
         notify,
+        safetyWords,
       })
     ) {
       onDone();
@@ -231,6 +234,20 @@ export function SettingsView({
         </div>
         {settings && <Segmented label="Lock after" options={LOCK_AFTER} value={lockAfter as (typeof LOCK_AFTER)[number][0]} onChange={setLockAfter} />}
         <span className="meta">Locks after this long without use.</span>
+        {settings && (
+          <>
+            <Switch label="Show safety words" checked={safetyWords} onChange={setSafetyWords} />
+            <span className="meta">
+              Three words that only the real wallet knows, shown when you unlock or approve something. If they&apos;re wrong or missing, the window is a fake. They aren&apos;t your recovery phrase.
+            </span>
+            {safetyWords && (
+              <div className="surface safety">
+                <span className="eyebrow">Your safety words</span>
+                <strong>{settings.words}</strong>
+              </div>
+            )}
+          </>
+        )}
         <button type="button" className="btn" onClick={onLock}>
           <LockIcon /> Lock now
         </button>

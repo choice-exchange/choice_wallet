@@ -118,6 +118,7 @@ export type UiRequest =
       prices?: boolean;
       autoLock?: number;
       notify?: NotifyMode;
+      safetyWords?: boolean;
     }
   | { type: "balances"; poll?: boolean }
   /** What the account in use showed last (balances, staking, the first page of activity),
@@ -249,8 +250,9 @@ export type Status = {
   active: number;
   /** The chains the user added, on both networks' lists. */
   added: AddedChain[];
-  /** This install's anti-phishing phrase: three random words the wallet's own screens show
-   *  (unlock, approvals), so a page drawing a look-alike can't. Never given to sites. */
+  /** This install's safety words (anti-phishing): three random words the wallet's own screens
+   *  show (unlock, approvals), so a page drawing a look-alike can't. Never given to sites.
+   *  Empty unless turned on in Settings. */
   phrase: string;
 };
 
@@ -919,6 +921,10 @@ export type Settings = {
   autoLock: number;
   /** Notifications for tokens in and out, and the wallet's own transactions landing. */
   notify: NotifyMode;
+  /** Show the safety words on the unlock and approval screens (off unless turned on), and
+   *  the words. */
+  safetyWords: boolean;
+  words: string;
 };
 
 /** What an account holds on one EVM chain (`chain` is its key). */

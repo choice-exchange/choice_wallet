@@ -88,7 +88,7 @@ const WALLET_KEYS = ["vault", "wallets", "keystore", "kind", "accounts", "active
 
 /** What a reset keeps: the device's settings, and caches of public data (token details,
  *  pairs, prices). Everything else in local storage goes. */
-const DEVICE_KEYS = new Set(["network", "chain", "endpoints", "evm_endpoints", "evm_index", "solana_endpoints", "chain_endpoints", "chain_history", "added_chains", "auto_lock", "notify", "prices", "dev_reopen", "cache_tokens", "cache_erc20", "cache_pairs", "cache_prices", "cache_solana_tokens", "choice_seen", "anti_phishing"]);
+const DEVICE_KEYS = new Set(["network", "chain", "endpoints", "evm_endpoints", "evm_index", "solana_endpoints", "chain_endpoints", "chain_history", "added_chains", "auto_lock", "notify", "prices", "dev_reopen", "cache_tokens", "cache_erc20", "cache_pairs", "cache_prices", "cache_solana_tokens", "choice_seen", "anti_phishing", "safety_words"]);
 /** Solana token descriptions, one item per mint, before they moved into a bounded cache:
  *  removed on the next start (run-2 C12). */
 const OLD_SOLANA_TOKENS = "solana_token:";
@@ -474,6 +474,8 @@ export function createService(d: Deps) {
         prices: await showPrices(),
         autoLock: await lockAfter(),
         notify: await notifyMode(),
+        safetyWords: ((await d.local.get(["safety_words"])) as { safety_words?: unknown }).safety_words === true,
+        words: await wallets.words(),
       },
     };
   }
@@ -519,7 +521,8 @@ export function createService(d: Deps) {
     return next;
   }
 
-  async function saveSettings(net: unknown, lcd: unknown, evm: unknown, evmIndex: unknown, prices: unknown, autoLock: unknown, notify?: unknown, solana?: unknown, chain?: unknown): Promise<UiResponse<Settings>> {
+  async function saveSettings(net: unknown, lcd: unknown, evm: unknown, evmIndex: unknown, prices: unknown, autoLock: unknown, notify?: unknown, solana?: unknown, chain?: unknown, safetyWords?: unknown): Promise<UiResponse<Settings>> {
+    if (safetyWords !== undefined && typeof safetyWords !== "boolean") return err("bad_request", "safetyWords must be true or false.");
     if (!isNetworkId(net)) return err("bad_request", "Unknown network.");
     if (notify !== undefined && !NOTIFY_MODES.includes(notify as NotifyMode)) return err("bad_request", `notify must be one of ${NOTIFY_MODES.join(", ")}.`);
     if (prices !== undefined && typeof prices !== "boolean") return err("bad_request", "prices must be true or false.");
@@ -571,6 +574,7 @@ export function createService(d: Deps) {
       ...(prices === undefined ? {} : { prices }),
       ...(autoLock === undefined ? {} : { auto_lock: autoLock }),
       ...(notify === undefined ? {} : { notify }),
+      ...(safetyWords === undefined ? {} : { safety_words: safetyWords }),
     });
     if (autoLock !== undefined && (await unlockKey()) !== undefined) await touch();
     if (notify !== undefined) {
@@ -723,7 +727,7 @@ export function createService(d: Deps) {
         return { ok: true, result: await status() };
       }
       case "save_settings":
-        return saveSettings(r.network, r.lcd, r.evm, r.evmIndex, r.prices, r.autoLock, r.notify, r.solana, r.chain);
+        return saveSettings(r.network, r.lcd, r.evm, r.evmIndex, r.prices, r.autoLock, r.notify, r.solana, r.chain, r.safetyWords);
       case "seen":
         await watcher.seen();
         return { ok: true, result: null };

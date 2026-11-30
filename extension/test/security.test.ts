@@ -227,11 +227,12 @@ test("a background check waiting on the network writes nothing after a reset", a
 // its name.
 test("reset keeps the device's settings and nothing else of the wallet's", async () => {
   const { service, local } = await wallet();
-  await local.set({ some_future_record: { about: "an account" }, cache_unindexed: { x: 1 }, auto_lock: 60, endpoints: { mainnet: ["https://example.org"] }, cache_solana_tokens: {}, "solana_token:mainnet:abc": { symbol: "X" } });
+  await local.set({ anti_phishing: "abandon ability able", safety_words: true, some_future_record: { about: "an account" }, cache_unindexed: { x: 1 }, auto_lock: 60, endpoints: { mainnet: ["https://example.org"] }, cache_solana_tokens: {}, "solana_token:mainnet:abc": { symbol: "X" } });
   ok(await service.handle({ type: "reset", password: PASSWORD }));
   // Run-2 C12: Solana token descriptions live in one bounded cache, kept; the old
   // one-item-per-mint records go.
-  assert.deepEqual([...local.data.keys()].sort(), ["anti_phishing", "auto_lock", "cache_solana_tokens", "endpoints"]);
+  assert.deepEqual([...local.data.keys()].sort(), ["anti_phishing", "auto_lock", "cache_solana_tokens", "endpoints", "safety_words"]);
+  assert.equal(local.data.get("anti_phishing"), "abandon ability able");
 });
 
 // Run-2 C12: Solana token descriptions are one bounded item now; an older version's
@@ -254,19 +255,39 @@ test("an old keystore left beside the vault is removed on the next use", async (
   assert.ok(!local.data.has("keystore") && !local.data.has("kind"));
 });
 
-// SECURITY.md promises an anti-phishing phrase: a page drawing a look-alike unlock screen or
-// approval window can't know it. One per install, the same every time, kept by reset.
-test("each install has an anti-phishing phrase, kept across lock and reset", async () => {
-  const { service } = await wallet();
-  const phrase = ok<Status>(await service.handle({ type: "status" })).phrase;
-  assert.match(phrase, /^[a-z]+ [a-z]+ [a-z]+$/);
+// The safety words (anti-phishing): a page drawing a look-alike unlock screen or approval
+// window can't know them. Off unless turned on; one set per install, kept by reset.
+test("each install has its safety words, shown only once turned on, kept across lock and reset", async () => {
+  const { service, local } = await wallet();
+  type Set = { safetyWords: boolean; words: string };
+  const shown = async () => ok<Status>(await service.handle({ type: "status" })).phrase;
+  const turn = async (safetyWords: unknown) => service.handle({ type: "save_settings", network: "mainnet", safetyWords });
+  assert.equal(await shown(), "");
+  const { safetyWords, words } = ok<Set>(await service.handle({ type: "settings" }));
+  assert.equal(safetyWords, false);
+  assert.match(words, /^[a-z]+ [a-z]+ [a-z]+$/);
+  // Only true is on: anything else stored or sent isn't.
+  for (const odd of ["true", 1, null]) assert.equal(code(await turn(odd)), "bad_request");
+  local.data.set("safety_words", "true");
+  assert.equal(await shown(), "");
+
+  assert.deepEqual(ok<Set>(await turn(true)).safetyWords, true);
+  assert.equal(await shown(), words);
+  // Saving something else leaves the choice as it is.
+  ok(await service.handle({ type: "save_settings", network: "mainnet", prices: false }));
+  assert.equal(await shown(), words);
   ok(await service.handle({ type: "lock" }));
-  assert.equal(ok<Status>(await service.handle({ type: "status" })).phrase, phrase);
+  assert.equal(await shown(), words);
   ok(await service.handle({ type: "reset", password: PASSWORD }));
-  assert.equal(ok<Status>(await service.handle({ type: "status" })).phrase, phrase);
+  assert.equal(await shown(), words);
+  // Off and on again: the same words.
+  ok(await turn(false));
+  assert.equal(await shown(), "");
+  ok(await turn(true));
+  assert.equal(await shown(), words);
   // Another install has its own.
   const other = await wallet();
-  assert.notEqual(ok<Status>(await other.service.handle({ type: "status" })).phrase, phrase);
+  assert.notEqual(ok<Set>(await other.service.handle({ type: "settings" })).words, words);
 });
 
 // Run-3: a lock that lands while a password change runs stays a lock: the change doesn't
