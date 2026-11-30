@@ -14,6 +14,7 @@
 // into a vault as "Recovery phrase 1" (or "Imported key 1"), keeping the account list.
 
 import { addedChains, CHAINS, chainByKey, cleanText, NETWORKS, type NetworkId } from "@choice-wallet/chain";
+import { ALL_CHAINS } from "@choice-wallet/ui/protocol";
 import type { AccountInfo, NewSecret, Result, Status, WalletInfo } from "@choice-wallet/ui/protocol";
 
 import type { Store } from "./service";
@@ -137,9 +138,11 @@ export function createWallets(h: WalletsHost) {
     return typeof unlock_key === "string" ? unlock_key : undefined;
   }
 
-  /** The chain picked on Home, if the network has it; Injective otherwise. */
+  /** The chain picked on Home, if the network has it (Injective otherwise); every chain
+   *  together until one is picked. */
   async function chain(): Promise<Status["chain"]> {
     const { chain } = await h.local.get(["chain"]);
+    if (chain === undefined || chain === ALL_CHAINS) return ALL_CHAINS;
     return chainByKey(await h.network(), chain) ? (chain as string) : "injective";
   }
 
@@ -572,6 +575,21 @@ export function createWallets(h: WalletsHost) {
     if (!s.vault) return err("locked", "Unlock the wallet first.");
     const bad = await checkPassword(s.vault, password);
     if (bad) return bad;
+    return erase(walletKeys);
+  }
+
+  /** The same, for a forgotten password: only while locked, so someone at an unlocked wallet
+   *  still needs the password to reset it, and only with the typed word. It opens nothing:
+   *  no secret is read. A keystore from before vaults can go this way too. */
+  async function forgotten(confirm: unknown, walletKeys: readonly string[]): Promise<UiResponse<Status>> {
+    const s = await stored();
+    if (!s.vault && !s.keystore) return err("no_wallet", "There is no wallet on this device.");
+    if (confirm !== "ERASE") return err("bad_request", "Type ERASE to confirm.");
+    if ((await unlockKey()) !== undefined) return err("unlocked", "The wallet is unlocked. Reset it in Settings.");
+    return erase(walletKeys);
+  }
+
+  async function erase(walletKeys: readonly string[]): Promise<UiResponse<Status>> {
     await h.session.remove(["unlock_key", "pending_send", "pending_device", "permit2_cancelled", "swap_quote"]);
     await h.local.remove([...walletKeys]);
     h.cancelLock();
@@ -627,6 +645,7 @@ export function createWallets(h: WalletsHost) {
     reveal,
     changePassword: serial(changePassword),
     reset: serial(reset),
+    forgotten: serial(forgotten),
     inUse,
     signer,
   };

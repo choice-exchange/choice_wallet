@@ -178,6 +178,11 @@ export function createEvmChains(d: EvmChainsDeps) {
     return out.filter((h): h is ChainHoldings => h !== null);
   }
 
+  /** A transaction landed on a chain: its holdings are read again, not shown from the minute's copy. */
+  function landed(network: NetworkId, key: string): void {
+    for (const id of heldCache.keys()) if (id.startsWith(`${network} ${key} `)) heldCache.delete(id);
+  }
+
   /** The user's history indexes for a chain (empty: off), or its defaults. */
   async function historyEndpoints(network: NetworkId, key: string): Promise<readonly string[]> {
     const { chain_history } = (await d.local.get(["chain_history"])) as { chain_history?: ChainEndpoints };
@@ -274,7 +279,7 @@ export function createEvmChains(d: EvmChainsDeps) {
     return { ok: true, result: { items: items as ActivityItem[], tokens, next: done ? null : page + 1, indexed: urls.length > 0, ...(indexDown ? { indexDown: true as const } : {}) } };
   }
 
-  return { endpoints, endpointFrom, rpc, prices, holdings, all, historyEndpoints, recordSent, activity };
+  return { endpoints, endpointFrom, rpc, prices, holdings, all, landed, historyEndpoints, recordSent, activity };
 }
 
 function priced(b: Balance, prices: Map<string, string>): Balance {

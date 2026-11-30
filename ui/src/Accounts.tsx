@@ -235,13 +235,13 @@ function AddWalletView({ onDone, onBack }: { onDone: (s: Status) => void; onBack
 
   switch (step.name) {
     case "backup":
-      return <Backup phrase={step.phrase} title="Add a wallet" step="Step 1 of 2" onNext={() => go({ name: "confirm", phrase: step.phrase })} onBack={() => go({ name: "choose" })} />;
+      return <Backup phrase={step.phrase} title="Add a wallet" steps={2} onNext={() => go({ name: "confirm", phrase: step.phrase })} onBack={() => go({ name: "choose" })} />;
     case "confirm":
       return (
         <Confirm
           phrase={step.phrase}
           title="Add a wallet"
-          step="Step 2 of 2"
+          steps={2}
           busy={busy}
           error={error}
           onDone={() => add({ mnemonic: step.phrase }, true)}

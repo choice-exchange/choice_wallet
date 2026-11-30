@@ -113,7 +113,7 @@ export function Phrase({ phrase }: { phrase: string | undefined }) {
   if (!phrase) return null;
   return (
     <p className="meta phrase-line">
-      Your phrase: <strong>{phrase}</strong>. Wrong or missing? Not Choice Wallet.
+      Your safety words: <strong>{phrase}</strong>. If they're wrong or missing, this isn't Choice Wallet.
     </p>
   );
 }

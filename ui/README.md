@@ -31,9 +31,9 @@ mount(document.getElementById("root"), backend);
 
 ## Look
 
-Choice's visual language, with the Choice app's own tokens (ground `#08090b`, gold
-`#fdc70c`, Montserrat, three text tiers, gold-tinted buttons), so the wallet and the
-exchange read as one product. Dark only, like the exchange. See the header of
+Choice's gold (`#fdc70c`) and Montserrat, made friendlier than the exchange: a warm charcoal
+ground (`#131214`), soft cards, one solid gold action per screen, sentence-case labels, and
+technical settings kept under Advanced. Dark only. See the header of
 [src/styles.css](src/styles.css).
 
 Everything it shows ships with it; nothing is loaded from the network at runtime:

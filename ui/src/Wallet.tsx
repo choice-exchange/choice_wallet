@@ -1,7 +1,7 @@
-// The unlocked wallet: three tabs (Wallet, Activity, Settings), and the flows that open
+// The unlocked wallet: four tabs (Home, Swap, Stake, Activity), and the flows that open
 // over them full screen (receive, a token, send, convert, manage tokens).
 
-import { chainByKey, chainList, formatShort, NETWORKS, usdValue } from "@choice-wallet/chain";
+import { chainByKey, chainList, formatShort, formatUnits, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { AccountMark, AccountsView, isWatch } from "./Accounts";
@@ -9,23 +9,26 @@ import { AddChainView } from "./AddChain";
 import { GovernanceView } from "./Governance";
 import { ApprovalsView } from "./Approvals";
 import { BridgeView, newBridgeDraft, type BridgeDraft } from "./Bridge";
-import { ChainPill, ChainSheet, chainName, type ChainRow } from "./Chains";
+import { AllHome } from "./AllHome";
+import { ChainMark, ChainPill, ChainSheet, chainName, type ChainRow } from "./Chains";
+import { everywhere, type Part } from "./everywhere";
 import { ContactsView, type Draft } from "./Contacts";
 import { ActivityPane } from "./Activity";
 import { merge, type ActivityState } from "./activityState";
 import { Kept, KeptContext } from "./kept";
 import { useBackend } from "./backend";
-import { chainTotal, EvmHome, holdsLine, InjectiveHome, SolanaHome, solanaTotal } from "./Home";
-import { CheckIcon, ChevronDownIcon, CopyIcon, GlobeIcon, SettingsIcon, StakeIcon, SwapIcon, WalletIcon } from "./icons";
-import { formatUsd, PillTabs, Screen, shortAddress } from "./kit";
+import { ago, chainTotal, EvmHome, holdsLine, InjectiveHome, SolanaHome, solanaTotal } from "./Home";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CopyIcon, SettingsIcon, StakeIcon, SwapIcon, WalletIcon } from "./icons";
+import { BackBar, formatUsd, PillTabs, Screen } from "./kit";
 import { NftsView, NftView } from "./Nfts";
 import { LiquidityPane, TradingPane } from "./Inventory";
 import { RescueView } from "./Rescue";
-import type { ActivityPage, Balance, ChainHoldings, ChainView, NetworkId, Nft, NftCollection, Replies, SendReview, Sent, StakingSummary, Status, TokenFilter } from "./protocol";
+import { ALL_CHAINS } from "./protocol";
+import type { ActivityPage, Balance, ChainHoldings, Coin, TokenInfo, ChainView, NetworkId, Nft, NftCollection, Replies, SendReview, Sent, StakingSummary, Status, TokenFilter } from "./protocol";
 import { newDraft, SwapView, type SwapDraft } from "./Swap";
 import { Receive } from "./Receive";
 import { useRequest } from "./request";
-import { Review, SendForm, SentView } from "./Send";
+import { Review, SendForm, SentView, type SendDraft } from "./Send";
 import { SettingsView } from "./Settings";
 import { StakingView } from "./Staking";
 import { ConvertForm, TokenView } from "./Token";
@@ -34,20 +37,22 @@ import { applyFilter, DEFAULT_FILTER } from "./tokenFilter";
 import { TokenMark } from "./TokenMark";
 import { TokensView } from "./Tokens";
 
-type Tab = "wallet" | "swap" | "bridge" | "stake";
+/** Bridge has no button in the tab bar: it opens from Home. */
+type Tab = "wallet" | "swap" | "bridge" | "stake" | "activity";
 /** The Wallet tab's panes, under its pills: Trading and Liquidity are Injective's. */
-type Pane = "tokens" | "trading" | "liquidity" | "activity";
+type Pane = "tokens" | "trading" | "liquidity";
 
 /** A flow opened over the tabs; "home" is the tabs themselves. */
 type View =
   | { name: "home" }
   | { name: "accounts" }
-  | { name: "receive" }
+  /** `chain`: whose address, once chosen (Home showing every chain asks first). */
+  | { name: "receive"; chain?: ChainView }
   | { name: "token"; denom: string }
-  | { name: "send"; denom?: string }
+  | { name: "send"; denom?: string; draft?: SendDraft }
   | { name: "convert"; denom: string }
   | { name: "review"; review: SendReview; entered: string; back: View; validators?: Record<string, string>; rewards?: Record<string, string>; proposals?: Record<string, string>; quote?: string; bridgeQuote?: string; done?: string }
-  | { name: "sent"; sent: Sent; converting: boolean; done?: string; save?: Draft; next?: string; nextBridge?: string; bridge?: { from: string; to: string; waitMs: number } }
+  | { name: "sent"; sent: Sent; converting: boolean; summary?: { amount: string; to: string }; done?: string; save?: Draft; next?: string; nextBridge?: string; bridge?: { from: string; to: string; waitMs: number } }
   | { name: "settings" }
   | { name: "approvals" }
   | { name: "rescue" }
@@ -62,17 +67,17 @@ const COSMOS = "cosmos:injective-1";
 const REFRESH_MS = 15_000;
 
 const TABS: readonly (readonly [Tab, string, typeof WalletIcon])[] = [
-  ["wallet", "Wallet", WalletIcon],
+  ["wallet", "Home", WalletIcon],
   ["swap", "Swap", SwapIcon],
-  ["bridge", "Bridge", GlobeIcon],
   ["stake", "Stake", StakeIcon],
+  ["activity", "Activity", ClockIcon],
 ];
 
 function TabBar({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
   return (
     <nav className="tabbar" aria-label="Sections">
       {TABS.map(([t, label, Icon]) => (
-        <button key={t} type="button" aria-current={t === tab ? "page" : undefined} onClick={() => onTab(t)}>
+        <button key={t} type="button" aria-current={t === tab || (t === "wallet" && tab === "bridge") ? "page" : undefined} onClick={() => onTab(t)}>
           <Icon size={20} />
           <span>{label}</span>
         </button>
@@ -98,6 +103,10 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const [chains, setChains] = useState<ChainHoldings[] | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [staking, setStaking] = useState<StakingSummary | null>(null);
+  /** The last staking read failed: with none kept, the staked INJ isn't known. */
+  const [stakingDown, setStakingDown] = useState(false);
+  /** Whose history Activity shows while Home shows every chain. */
+  const [history, setHistory] = useState<ChainView>("injective");
   const [swapDraft, setSwapDraft] = useState<SwapDraft>(() => newDraft(NETWORKS[status.network].feeDenom));
   const [swapNote, setSwapNote] = useState<string | null>(null);
   const [bridgeDraft, setBridgeDraft] = useState<BridgeDraft>(newBridgeDraft);
@@ -124,6 +133,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const solAddress = account?.addresses[NETWORKS[status.network].solana.caip2];
   /** The chain Home shows: the one picked, when this account has a key there. */
   const picked = chainByKey(status.network, status.chain);
+  /** Home shows every chain together. What opens from it is Injective's unless it says. */
+  const showAll = status.chain === ALL_CHAINS;
   const chain: ChainView = picked && picked.kind !== "injective" && account?.addresses[picked.caip2] ? picked.key : "injective";
   /** Home is on an EVM chain beside Injective: which, and what the account holds there. */
   const evmChain = picked?.kind === "evm" && chain === picked.key ? picked : undefined;
@@ -144,6 +155,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     setSolana(null);
     setChains(null);
     setStaking(null);
+    setStakingDown(false);
+    setHistory("injective");
     setReadAt(null);
     setSavedActivity(null);
     activity.current = null;
@@ -209,7 +222,14 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     let live = true;
     // Staking loads beside the balances; if it fails the wallet still shows.
     // A failure keeps what's on screen (the saved summary, or the last answer).
-    void backend.send({ type: "staking", poll }).then((r) => live && r.ok && setStaking(r.result));
+    void backend.send({ type: "staking", poll }).then(
+      (r) => {
+        if (!live) return;
+        setStakingDown(!r.ok);
+        if (r.ok) setStaking(r.result);
+      },
+      () => live && setStakingDown(true),
+    );
     void saving.current.then(() => run({ type: "balances", poll })).then((r) => {
       if (live && r) {
         setBalances(r.balances);
@@ -237,9 +257,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       tab={tab}
       onTab={(t) => {
         if (t === "wallet" && tab !== "wallet") setRefresh((n) => n + 1);
-        // A bridge not started yet goes from the chain on screen, as each chain's Bridge
-        // button did.
-        if (t === "bridge" && tab !== "bridge" && !bridgeDraft.amount) openBridge(chain);
         setTab(t);
       }}
     />
@@ -324,9 +341,26 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     ...evmRows.filter((r) => r.held).map((r) => r.row),
     ...evmRows.filter((r) => !r.held).map((r) => r.row),
   ];
-  // Every chain together, when each one's total is in USD.
-  const everyUsd = totalUsd !== undefined && (!solAddress || solTotal?.usd !== undefined) && chains !== null && evmRows.every((r) => !r.row.address || r.usd !== undefined);
-  const allUsd = everyUsd ? formatUsd(totalUsd + (solTotal?.usd ?? 0) + evmRows.reduce((t, r) => t + (r.usd ?? 0), 0)) : undefined;
+  // Every chain together. One that didn't answer reports zeros, so it counts as missing.
+  const stakedUsd = injPrice && prices ? usdValue(stakedAll.toString(), 18, injPrice) : undefined;
+  const parts: Part[] = [
+    { chain: "injective", name: chainName("injective", status.network), state: balances !== null ? "ready" : error ? "down" : "loading", balances: sorted?.shown ?? [] },
+    ...(evmDown ? [{ chain: "injective", name: "Injective's EVM tokens", state: "down" as const, balances: [] }] : []),
+    ...(staking === null ? [{ chain: "injective", name: "staked INJ", state: stakingDown ? ("down" as const) : ("loading" as const), balances: [] }] : []),
+    ...(solAddress
+      ? [{ chain: "solana", name: chainName("solana", status.network), state: balances === null ? (error ? ("down" as const) : ("loading" as const)) : !solana || solana.down ? ("down" as const) : ("ready" as const), balances: solana?.balances ?? [] }]
+      : []),
+    ...chainList(status.network)
+      .filter((c) => c.kind === "evm" && account?.addresses[c.caip2])
+      .map((c): Part => {
+        const h = chains?.find((x) => x.chain === c.key);
+        return { chain: c.key, name: chainName(c.key, status.network), state: chains === null ? (error ? "down" : "loading") : !h || h.down ? "down" : "ready", balances: h?.balances ?? [] };
+      }),
+  ];
+  const all = everywhere(parts, prices, { held: stakedAll > 0n, ...(stakedUsd !== undefined ? { usd: stakedUsd } : {}) });
+  const allUsd = all.usd === undefined ? undefined : formatUsd(all.usd);
+  /** Chains to read history on: Injective, Solana, and wherever something is held. */
+  const histories = chainRows.filter((r) => r.address && (r.chain === "injective" || r.chain === "solana" || all.holdings.some((h) => h.chain === r.chain)));
 
   /** The next step of a swap, once the last one landed; back to the form if its quote ran out. */
   async function nextSwapStep(quote: string) {
@@ -367,6 +401,13 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
 
   /** The bridge form, from `from` (empty: wherever the USDC is), to Injective unless that's
    *  where it starts. */
+  /** Home's Bridge: one not started yet goes from the chain on screen. */
+  function goBridge() {
+    // With every chain shown, it starts wherever the USDC is.
+    if (!bridgeDraft.amount) openBridge(showAll ? "" : chain);
+    else setTab("bridge");
+  }
+
   function openBridge(from: string) {
     setBridgeDraft((d) => ({ ...d, from, to: d.to && d.to !== from ? d.to : from === "injective" ? "" : "injective" }));
     setTab("bridge");
@@ -380,13 +421,35 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       case "accounts":
         return <AccountsView status={status} onStatus={(s) => onStatus(s)} onBack={home} />;
       case "receive":
+        // Funds sent on the wrong chain can be lost: which one is the first question.
+        if (showAll && !view.chain) {
+          return (
+            <Screen top={<BackBar title="Receive" onBack={home} />}>
+              <h1 className="page-title">Which network?</h1>
+              <p className="lead">Pick the one you&apos;re sending from. Tokens sent on a different network can be lost.</p>
+              <div className="token-list">
+                {chainRows
+                  .filter((r) => r.address)
+                  .map((r) => (
+                    <button key={r.chain} className="token" onClick={() => setView({ name: "receive", chain: r.chain })}>
+                      <ChainMark chain={r.chain} network={status.network} />
+                      <span className="name">
+                        <span className="symbol">{chainName(r.chain, status.network)}</span>
+                      </span>
+                      <ChevronRightIcon size={16} />
+                    </button>
+                  ))}
+              </div>
+            </Screen>
+          );
+        }
         return (
           <Receive
             addresses={account?.addresses ?? {}}
             network={status.network}
-            chain={chain}
+            chain={view.chain ?? chain}
             ledger={account?.account.derivation === "ledger"}
-            onBack={home}
+            onBack={() => (showAll ? setView({ name: "receive" }) : home())}
             onBridgeIn={() => openBridge("")}
           />
         );
@@ -421,15 +484,20 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
         return (
           <SendForm
             balances={
-              chain === "solana"
+              showAll
+                ? all.holdings.map((h) => h.balance)
+                : chain === "solana"
                 ? (solana?.balances ?? []).filter((b) => BigInt(b.amount) > 0n)
                 : evmChain
                   ? (evmHeld?.balances ?? []).filter((b) => BigInt(b.amount) > 0n)
                   : (sorted?.shown ?? [])
             }
+            network={status.network}
+            prices={prices}
             accounts={status.accounts.filter((_, i) => i !== status.active)}
             denom={view.denom}
-            onReview={(review, entered, denom) => setView({ name: "review", review, entered, back: { name: "send", denom } })}
+            draft={view.draft}
+            onReview={(review, entered, draft) => setView({ name: "review", review, entered, back: { name: "send", denom: draft.denom, draft } })}
             onBack={home}
           />
         );
@@ -499,6 +567,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 ...(crossing?.step === "burn" ? { bridge: { from: crossing.fromKey, to: crossing.to, waitMs: crossing.toKey === "injective" && crossing.delivery === "anyone" && status.network === "mainnet" ? 60_000 : 0 } } : {}),
                 ...(crossing?.step === "receive" ? { done: "Minted" } : {}),
                 ...(save ? { save } : {}),
+                ...(sentTo?.sends.length === 1 && sentTo.sends[0]!.coins.length === 1 ? { summary: summaryOf(sentTo.sends[0]!, view.review.tokens) } : {}),
               });
             }}
             onCancel={() => setView(view.back)}
@@ -512,6 +581,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             onSave={view.save ? () => setView({ name: "contacts", prefill: view.save! }) : undefined}
             onNext={view.next ? () => void nextSwapStep(view.next!) : view.nextBridge ? () => void nextBridgeStep(view.nextBridge!) : undefined}
             converting={view.converting}
+            summary={view.summary}
             bridge={view.bridge}
             finishAfterMs={view.bridge?.waitMs ?? 0}
             onFinish={view.bridge ? () => void finishBridge(view.bridge!.from, view.sent.hash) : undefined}
@@ -595,6 +665,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             <StakingView
               key={`${address} ${status.network}`}
               initial={staking}
+              balance={balances?.find((b) => b.denom === "inj")}
+              prices={prices}
               canSign={!watch}
               onReview={(review, validators, rewards) => setView({ name: "review", review, entered: "", back: { name: "home" }, validators, rewards, done: "Confirmed" })}
               tabs={tabs}
@@ -605,9 +677,10 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
         if (tab === "swap" && chain !== "injective") {
           return (
             <Screen tabs={tabs} top={<span className="title">Swap</span>}>
-              <div className="surface-hero">
+              <div className="empty-card">
                 <TokenMark denom="inj" symbol="INJ" known />
-                <p className="lead">Swaps run on Injective. Bring USDC over from {chainName(chain, status.network)} to swap it.</p>
+                <strong>Swaps happen on Injective</strong>
+                <span>Bring USDC over from {chainName(chain, status.network)} to swap it.</span>
               </div>
               <button
                 className="btn btn-gold"
@@ -626,6 +699,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             <SwapView
               key={`${address} ${status.network}`}
               network={status.network}
+              prices={prices}
               canSign={!watch}
               draft={swapDraft}
               onDraft={setSwapDraft}
@@ -638,27 +712,24 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             />
           );
         }
-        // The Wallet tab: the chain's figure, Send and Receive, and its panes under pills.
-        const panes: readonly (readonly [Pane, string])[] =
-          chain === "injective"
-            ? [
-                ["tokens", "Tokens"],
-                ["trading", "Trading"],
-                ["liquidity", "Liquidity"],
-                ["activity", "Activity"],
-              ]
-            : [
-                ["tokens", "Tokens"],
-                ["activity", "Activity"],
-              ];
-        const shownPane: Pane = panes.some(([p]) => p === pane) ? pane : "tokens";
-        const pills = <PillTabs label="Wallet" options={panes} value={shownPane} onChange={setPane} />;
-        const paneBody =
-          shownPane === "activity" ? (
-            chain === "solana" ? (
+        if (tab === "activity") {
+          /** Whose history is on screen. */
+          const seen = !showAll ? chain : histories.some((r) => r.chain === history) ? history : "injective";
+          return (
+            <Screen tabs={tabs} top={<span className="title">Activity</span>}>
+              {showAll && histories.length > 1 && (
+                <div className="pill-tabs chain-tabs" role="tablist" aria-label="Network">
+                  {histories.map((r) => (
+                    <button key={r.chain} type="button" role="tab" aria-selected={r.chain === seen} className={r.chain === seen ? "pill pill-gold" : "pill"} onClick={() => setHistory(r.chain)}>
+                      {chainName(r.chain, status.network)}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {seen === "solana" ? (
               <ActivityPane key={`${address} solana`} network={status.network} chain="solana" />
-            ) : evmChain ? (
-              <ActivityPane key={`${address} ${evmChain.key}`} network={status.network} chain={evmChain.key} />
+            ) : seen !== "injective" ? (
+              <ActivityPane key={`${address} ${seen}`} network={status.network} chain={seen} />
             ) : (
               // This session's, or else the copy saved on disk (shown, then read again).
               <ActivityPane
@@ -668,8 +739,23 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 kept={activity.current ?? (savedActivity ? merge(null, savedActivity, 1, 0) : null)}
                 onKeep={(s) => (activity.current = s)}
               />
-            )
-          ) : shownPane === "trading" ? (
+            )}
+            </Screen>
+          );
+        }
+        // Home: the chain's figure, the actions, and its panes under pills.
+        const panes: readonly (readonly [Pane, string])[] =
+          chain === "injective"
+            ? [
+                ["tokens", "Tokens"],
+                ["trading", "Trading"],
+                ["liquidity", "Liquidity"],
+              ]
+            : [["tokens", "Tokens"]];
+        const shownPane: Pane = panes.some(([p]) => p === pane) ? pane : "tokens";
+        const pills = panes.length > 1 ? <PillTabs label="Home" options={panes} value={shownPane} onChange={setPane} /> : null;
+        const paneBody =
+          shownPane === "trading" ? (
             <TradingPane canSign={!watch} onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "home" }, done: "Confirmed" })} />
           ) : shownPane === "liquidity" ? (
             <LiquidityPane />
@@ -691,9 +777,17 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                     <span className="account-name">{account?.name}</span>
                     <ChevronDownIcon size={16} />
                   </button>
-                  <CopyAddress address={chain !== "injective" ? (account?.addresses[picked?.caip2 ?? ""] ?? address) : address} />
+                  {showAll ? (
+                    // Which address depends on the chain: Receive asks.
+                    <button className="address-copy" onClick={() => setView({ name: "receive" })}>
+                      <span>My addresses</span>
+                      <ChevronRightIcon size={12} />
+                    </button>
+                  ) : (
+                    <CopyAddress address={chain !== "injective" ? (account?.addresses[picked?.caip2 ?? ""] ?? address) : address} />
+                  )}
                 </div>
-                <ChainPill chain={chain} network={status.network} onClick={() => setPicking(true)} />
+                <ChainPill chain={showAll ? ALL_CHAINS : chain} network={status.network} onClick={() => setPicking(true)} />
                 {/* Lock is in Settings ("Lock now"), and the wallet locks itself when idle. */}
                 <button className="icon-btn" aria-label="Settings" onClick={() => setView({ name: "settings" })}>
                   <SettingsIcon />
@@ -703,12 +797,12 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             overlay={
               picking && (
                 <ChainSheet
-                  chain={chain}
+                  chain={showAll ? ALL_CHAINS : chain}
                   network={status.network}
                   rows={chainRows}
                   {...(allUsd ? { all: allUsd } : {})}
                   onPick={(c) => void pickChain(c)}
-                  onTestnet={(on) => void pickChain(chain, on ? "testnet" : "mainnet")}
+                  onTestnet={(on) => void pickChain(showAll ? ALL_CHAINS : chain, on ? "testnet" : "mainnet")}
                   onAdd={() => {
                     setPicking(false);
                     setView({ name: "add_chain" });
@@ -718,7 +812,30 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               )
             }
           >
-            {chain === "solana" && solAddress ? (
+            {showAll ? (
+              <AllHome
+                all={all}
+                network={status.network}
+                prices={prices}
+                watch={watch}
+                staked={stakedAll > 0n ? { amount: stakedAll.toString(), usd: stakedUsd } : null}
+                hidden={sorted?.hidden.length ?? 0}
+                error={error}
+                note={error && balances !== null && readAt !== null ? `Couldn't update. Showing balances from ${ago(readAt)}.` : null}
+                onSend={() => setView({ name: "send" })}
+                onReceive={() => setView({ name: "receive" })}
+                onSwap={() => setTab("swap")}
+                onBridge={goBridge}
+                onHolding={(h) => setView(h.chain === "injective" ? { name: "token", denom: h.balance.denom } : { name: "send", denom: h.balance.denom })}
+                onStake={() => setTab("stake")}
+                onTokens={() => setView({ name: "tokens" })}
+                onNfts={() => setView({ name: "nfts" })}
+                onTrading={() => {
+                  setPane("trading");
+                  void pickChain("injective");
+                }}
+              />
+            ) : chain === "solana" && solAddress ? (
               <SolanaHome
                 network={status.network}
                 holdings={solana ?? null}
@@ -726,7 +843,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 watch={watch}
                 onSend={(denom) => setView({ name: "send", ...(denom ? { denom } : {}) })}
                 onReceive={() => setView({ name: "receive" })}
-                onBridge={() => openBridge("solana")}
+                onSwap={() => setTab("swap")}
+                onBridge={goBridge}
                 pills={pills}
                 pane={paneBody}
               />
@@ -738,6 +856,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 watch={watch}
                 onSend={(denom) => setView({ name: "send", ...(denom ? { denom } : {}) })}
                 onReceive={() => setView({ name: "receive" })}
+                onSwap={() => setTab("swap")}
+                {...(evmChain.added ? {} : { onBridge: goBridge })}
                 pills={pills}
                 pane={paneBody}
               />
@@ -756,6 +876,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 evmDown={evmDown}
                 onSend={() => setView({ name: "send" })}
                 onReceive={() => setView({ name: "receive" })}
+                onSwap={() => setTab("swap")}
+                onBridge={goBridge}
                 onStake={() => setTab("stake")}
                 onTokens={() => setView({ name: "tokens" })}
                 onToken={(denom) => setView({ name: "token", denom })}
@@ -769,6 +891,13 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       }
     }
   }
+}
+
+/** A send in words, from the vault's decode. */
+function summaryOf(s: { to: string; coins: Coin[] }, tokens: Record<string, TokenInfo>): { amount: string; to: string } {
+  const c = s.coins[0]!;
+  const t = tokens[c.denom];
+  return { amount: t ? `${formatUnits(c.amount, t.decimals)} ${t.symbol}` : `${c.amount} ${shortDenom(c.denom)}`, to: s.to };
 }
 
 /** The account's address under its name: copies on a click. */
@@ -787,7 +916,7 @@ function CopyAddress({ address }: { address: string }) {
         })
       }
     >
-      <span className="mono">{copied ? "Copied" : shortAddress(address)}</span>
+      <span>{copied ? "Copied" : "Copy address"}</span>
       {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
     </button>
   );

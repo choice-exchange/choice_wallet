@@ -91,6 +91,9 @@ export type UiRequest =
   | { type: "reveal_secret"; password: string; wallet?: string; index?: number }
   | { type: "change_password"; password: string; new_password: string }
   | { type: "reset"; password: string }
+  /** The password is forgotten: the same reset without it, taken only while the wallet is
+   *  locked, with the word the user typed. */
+  | { type: "forgot_password"; confirm: "ERASE" }
   | { type: "settings" }
   /** Switch to `network`, with these LCD, EVM and Blockscout endpoints for it (`null`: the
    *  defaults; left out: unchanged; an empty Blockscout list turns it off). */
@@ -230,6 +233,8 @@ export type RecipientCheck = { contact?: Contact; mine?: string; takesMemo: bool
 /** The chain the wallet shows: Injective (its inj1 and 0x forms), or the account's Solana key. */
 /** A chain by its key in `CHAINS` (chain/src/chains.ts): "injective", "solana", "base"… */
 export type ChainView = string;
+/** Every chain together: what Home shows until a chain is picked. Never a chain's key. */
+export const ALL_CHAINS = "all";
 
 export type Status = {
   hasWallet: boolean;
@@ -1012,6 +1017,7 @@ export type Replies = {
   change_password: Status;
   remove_wallet: Status;
   reset: Status;
+  forgot_password: Status;
   settings: Settings;
   pick_chain: Status;
   chain_search: ListedChain[];

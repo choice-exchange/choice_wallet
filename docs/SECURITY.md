@@ -63,6 +63,8 @@ The vault is `choice-wallet-core`, `choice-wallet-cosmos`, `choice-wallet-inject
 - Zeroize is best-effort once a secret crosses into JavaScript: passwords and pasted phrases arrive as JS strings, which can't be wiped. Going out, a response holding a secret (a phrase, a private key, the unlock key) is written once into a wiped buffer sized for it, and the WASM copy is wiped once JavaScript has its string; that string, like every one the service worker and pages hold, stays until garbage collected.
 - Chrome doesn't write `chrome.storage.session` to disk, but the OS can swap or hibernate memory.
 
+- A forgotten password: the unlock screen can erase every wallet without it (`forgot_password`, only while locked, after typing ERASE). It opens nothing, but anyone at the device can erase the wallets this way (locking first if they are unlocked), as they could by removing the extension.
+
 ## Dependency budget
 
 ### Rust vault crates

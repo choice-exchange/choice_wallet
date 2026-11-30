@@ -124,7 +124,7 @@ test("the chain Home shows, and the test networks, picked without touching endpo
   const net = chain({ balances: { inj: INJ } });
   const { service } = await wallet(net);
   type S = { chain: string; network: string };
-  assert.equal(ok<S>(await service.handle({ type: "status" })).chain, "injective");
+  assert.equal(ok<S>(await service.handle({ type: "status" })).chain, "all");
   const picked = ok<S>(await service.handle({ type: "pick_chain", chain: "solana" }));
   assert.deepEqual([picked.chain, picked.network], ["solana", "mainnet"]);
   ok(await service.handle({ type: "save_settings", network: "mainnet", lcd: ["https://my-lcd.example"] }));

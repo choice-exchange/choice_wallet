@@ -2,12 +2,14 @@
 // be claimed, what is unstaking and when it returns. Actions (stake, unstake, move, claim,
 // cancel an unstaking) go to the same review screen as a send.
 
-import { formatShort, parseUnits } from "@choice-wallet/chain";
+import { formatShort, parseUnits, usdValue } from "@choice-wallet/chain";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
-import { BackBar, Callout, Screen, shortAddress } from "./kit";
-import type { SendReview, StakeRequest, StakingSummary, ValidatorInfo } from "./protocol";
+import { CheckIcon, ClockIcon, GiftIcon, LockIcon } from "./icons";
+import { BackBar, Callout, formatUsd, Screen, shortAddress } from "./kit";
+import { TokenMark } from "./TokenMark";
+import type { Balance, SendReview, StakeRequest, StakingSummary, ValidatorInfo } from "./protocol";
 import { useRequest } from "./request";
 
 const DECIMALS = 18;
@@ -21,6 +23,10 @@ type Sub =
   | { name: "amount"; action: "stake" | "unstake" | "move"; validator: string; to?: string };
 
 type ViewProps = {
+  /** The INJ in the balance, to stake from; absent until it is read. */
+  balance: Balance | undefined;
+  /** Dollar values are on. */
+  prices: boolean;
   canSign: boolean;
   /** The review, with validator names and each validator's unclaimed rewards. */
   onReview: (review: SendReview, names: Record<string, string>, rewards: Record<string, string>) => void;
@@ -65,12 +71,14 @@ export function StakingView({ initial, ...props }: ViewProps & { initial: Stakin
   return <Staking summary={summary} {...props} />;
 }
 
-function Staking({ summary, canSign, onReview, tabs, head }: ViewProps & { summary: StakingSummary }) {
+function Staking({ summary, balance, prices, canSign, onReview, tabs, head }: ViewProps & { summary: StakingSummary }) {
   const [sub, setSub] = useState<Sub>({ name: "main" });
   const { run, error, busy } = useRequest();
   const byAddress = useMemo(() => new Map(summary.validators.map((v) => [v.address, v])), [summary]);
   const names = useMemo(() => Object.fromEntries(summary.validators.map((v) => [v.address, v.moniker])), [summary]);
   const rewards = useMemo(() => Object.fromEntries(summary.stakes.map((s) => [s.validator, s.rewards])), [summary]);
+  /** "≈ $1.23" for an amount of INJ, where dollar values are shown and it has a price. */
+  const usd = (a: string | bigint) => (prices && balance?.priceUsd ? `≈ ${formatUsd(usdValue(a.toString(), DECIMALS, balance.priceUsd))}` : "");
   const name = (a: string) => byAddress.get(a)?.moniker || shortAddress(a);
   const prepare = async (req: StakeRequest) => {
     const r = await run({ type: "prepare_stake", ...req });
@@ -94,7 +102,9 @@ function Staking({ summary, canSign, onReview, tabs, head }: ViewProps & { summa
         action={sub.action}
         validator={name(sub.action === "move" ? sub.to! : sub.validator)}
         from={sub.action === "move" ? name(sub.validator) : undefined}
-        available={sub.action === "stake" ? null : staked}
+        available={sub.action === "stake" ? (balance?.amount ?? null) : staked}
+        days={summary.unbondingDays}
+        usd={usd}
         busy={busy}
         error={error}
         onSubmit={(amount) =>
@@ -113,8 +123,10 @@ function Staking({ summary, canSign, onReview, tabs, head }: ViewProps & { summa
         <div className="surface-hero">
           <div className="eyebrow">Staked</div>
           <div className="hero">{inj(s?.amount ?? "0")}</div>
+          <div className="meta num">{usd(s?.amount ?? "0")}</div>
           <div className="meta">Rewards {inj(s?.rewards ?? "0")}</div>
         </div>
+        {v && <ValidatorAlert v={v} />}
         {v && <ValidatorFacts v={v} />}
         {canSign && (
           <div className="well rows">
@@ -142,24 +154,57 @@ function Staking({ summary, canSign, onReview, tabs, head }: ViewProps & { summa
   return (
     <StakeScreen tabs={tabs} head={head}>
       {error && <Callout level="red">{error}</Callout>}
-      <div className="plate-warm">
-        <div className="eyebrow">Staked</div>
-        <div className="hero" style={{ margin: "4px 0 2px" }}>
-          {formatShort(summary.staked, DECIMALS, 4)}
-          <span className="unit">INJ</span>
-        </div>
-        <div className="meta num">Rewards {inj(summary.rewards)}</div>
-        {canSign && (
-          <div className="actions" style={{ marginTop: 14 }}>
-            <button className="action" onClick={() => setSub({ name: "pick", purpose: "stake" })}>
+      {summary.stakes.length === 0 && summary.unbonding.length === 0 && summary.staked === "0" ? (
+        <div className="stake-intro">
+          <TokenMark denom="inj" symbol="INJ" known />
+          <h1 className="page-title">Put your INJ to work</h1>
+          <p className="lead">Stake it with a validator, who helps run Injective, and earn rewards.</p>
+          <ul className="tips">
+            <li>
+              <GiftIcon size={18} />
+              <span>Rewards build up as long as you&apos;re staked. Claim them any time</span>
+            </li>
+            <li>
+              <ClockIcon size={18} />
+              <span>Getting your INJ back takes {summary.unbondingDays} days</span>
+            </li>
+            <li>
+              <LockIcon size={18} />
+              <span>It stays yours, but you can lose some if your validator breaks the rules</span>
+            </li>
+          </ul>
+          {canSign && (
+            <button className="btn btn-gold" onClick={() => setSub({ name: "pick", purpose: "stake" })}>
               Stake
             </button>
-            <button className="action plain" disabled={busy || summary.rewards === "0"} onClick={() => void prepare({ action: "claim" })}>
-              {busy ? "Checking…" : "Claim all"}
-            </button>
+          )}
+        </div>
+      ) : (
+        <div className="plate-warm">
+          <div className="eyebrow">You&apos;re staking</div>
+          <div className="hero" style={{ margin: "4px 0 2px" }}>
+            {formatShort(summary.staked, DECIMALS, 4)}
+            <span className="unit">INJ</span>
           </div>
-        )}
-      </div>
+          <div className="meta num">{usd(summary.staked)}</div>
+          <div className="reward-line">
+            <span>
+              <span className="meta">Rewards to claim</span>
+              <strong className="num">{inj(summary.rewards)}</strong>
+            </span>
+            {canSign && (
+              <button className="btn btn-gold" disabled={busy || summary.rewards === "0"} onClick={() => void prepare({ action: "claim" })}>
+                {busy ? "Checking…" : "Claim all"}
+              </button>
+            )}
+          </div>
+          {canSign && (
+            <button className="btn" onClick={() => setSub({ name: "pick", purpose: "stake" })}>
+              Stake
+            </button>
+          )}
+        </div>
+      )}
       {summary.stakes.length > 0 && (
         <>
           <div className="section-head">
@@ -172,10 +217,11 @@ function Staking({ summary, canSign, onReview, tabs, head }: ViewProps & { summa
                 <button key={s.validator} className="token" title={s.validator} onClick={() => setSub({ name: "stake", validator: s.validator })}>
                   <span className="name">
                     <span className="symbol">{name(s.validator)}</span>
-                    <span className="sub">{v && !v.active ? (v.jailed ? "Jailed, earns nothing" : "Inactive, earns nothing") : `Rewards ${inj(s.rewards)}`}</span>
+                    <span className="sub">{v && !v.active ? (v.jailed ? "Suspended, earning nothing" : "Inactive, earning nothing") : `Rewards ${inj(s.rewards)}`}</span>
                   </span>
                   <span className="value">
                     <span className="amount">{inj(s.amount)}</span>
+                    <span className="usd">{usd(s.amount)}</span>
                   </span>
                 </button>
               );
@@ -194,12 +240,12 @@ function Staking({ summary, canSign, onReview, tabs, head }: ViewProps & { summa
                 <span className="name">
                   <span className="symbol">{inj(u.amount)}</span>
                   <span className="sub">
-                    {name(u.validator)} · back {new Date(u.completes).toLocaleDateString()}
+                    {name(u.validator)} · back {backOn(u.completes)}
                   </span>
                 </span>
                 {canSign && (
                   <button className="pill" disabled={busy} onClick={() => void prepare({ action: "cancel", validator: u.validator, height: u.height })}>
-                    Cancel
+                    Keep staked
                   </button>
                 )}
               </div>
@@ -207,22 +253,40 @@ function Staking({ summary, canSign, onReview, tabs, head }: ViewProps & { summa
           </div>
         </>
       )}
-      {summary.stakes.length === 0 && summary.unbonding.length === 0 && <p className="empty">Nothing staked yet. Staked INJ earns rewards.</p>}
       <p className="footnote">Unstaking takes {summary.unbondingDays} days.</p>
     </StakeScreen>
   );
+}
+
+/** A validator keeping this much or more of the rewards is pointed out. */
+const HIGH_COMMISSION = 0.2;
+
+/** "today", "tomorrow", "in 9 days (12/8/2026)". */
+function backOn(completes: string, now = Date.now()): string {
+  const at = new Date(completes);
+  const days = Math.ceil((at.getTime() - now) / 86_400_000);
+  const when = days <= 0 ? "any moment" : days === 1 ? "within a day" : `in ${days} days`;
+  return `${when} (${at.toLocaleDateString()})`;
+}
+
+/** Staked with one that earns nothing, or little: said where it can be acted on. */
+function ValidatorAlert({ v }: { v: ValidatorInfo }) {
+  if (v.jailed) return <Callout level="red">This validator is suspended and earns you nothing. You can move your stake to another.</Callout>;
+  if (!v.active) return <Callout level="amber">This validator is inactive and earns you nothing. You can move your stake to another.</Callout>;
+  if (v.commission >= HIGH_COMMISSION) return <Callout level="amber">This validator keeps {pct(v.commission)} of your rewards.</Callout>;
+  return null;
 }
 
 function ValidatorFacts({ v }: { v: ValidatorInfo }) {
   return (
     <div className="well rows">
       <div className="row">
-        <span>Commission</span>
+        <span>Keeps of your rewards</span>
         <span className="num">{pct(v.commission)}</span>
       </div>
       <div className="row">
         <span>Status</span>
-        <span>{v.jailed ? "Jailed" : v.active ? `Active, #${v.rank}` : "Inactive"}</span>
+        <span>{v.jailed ? "Suspended (jailed)" : v.active ? `Active, #${v.rank}` : "Inactive"}</span>
       </div>
       {v.website && (
         <div className="row">
@@ -249,23 +313,24 @@ function ValidatorPicker({ validators, title, onPick, onBack }: { validators: Va
   return (
     <Screen top={<BackBar title={title} onBack={onBack} />}>
       <input className="input" placeholder="Search validators" aria-label="Search validators" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+      <p className="lead">A validator helps run Injective and keeps a share of your rewards for it. You can move to another later.</p>
       <div className="token-list">
         {list.map((v) => (
           <button key={v.address} className="token" title={v.address} onClick={() => onPick(v.address)}>
             <span className="name">
               <span className="symbol">{v.moniker || shortAddress(v.address)}</span>
               <span className="sub">
-                {pct(v.commission)} commission · {pct(share(v))} of stake
+                Keeps {pct(v.commission)} of rewards · {pct(share(v))} of all stake
               </span>
             </span>
             <span className="value">
-              <span className="meta">#{v.rank}</span>
+              {v.commission >= HIGH_COMMISSION ? <span className="flag">High cut</span> : <span className="meta">#{v.rank}</span>}
             </span>
           </button>
         ))}
         {list.length === 0 && <p className="empty">No validator by that name.</p>}
       </div>
-      <p className="footnote">Validators name themselves. Spreading stake helps the network.</p>
+      <p className="footnote">In order of size, which isn&apos;t a recommendation. Validators name themselves. Smaller ones help keep the network spread out.</p>
     </Screen>
   );
 }
@@ -277,6 +342,8 @@ function AmountForm({
   validator,
   from,
   available,
+  days,
+  usd,
   busy,
   error,
   onSubmit,
@@ -285,8 +352,11 @@ function AmountForm({
   action: "stake" | "unstake" | "move";
   validator: string;
   from: string | undefined;
-  /** What can be unstaked or moved; null for staking from the balance. */
+  /** What there is to stake, unstake or move; null when the balance isn't known. */
   available: string | null;
+  /** How long unstaking takes. */
+  days: number;
+  usd: (a: string) => string;
   busy: boolean;
   error: string | null;
   onSubmit: (amount: string) => void;
@@ -301,7 +371,7 @@ function AmountForm({
     try {
       const n = parseUnits(text.trim(), DECIMALS);
       if (n <= 0n) problem = "Enter an amount above zero.";
-      else if (available !== null && n > BigInt(available)) problem = "That's more than is staked.";
+      else if (available !== null && n > BigInt(available)) problem = action === "stake" ? "That's more INJ than you have." : "That's more than is staked.";
       else parsed = n.toString();
     } catch {
       problem = "Enter a number.";
@@ -311,34 +381,82 @@ function AmountForm({
     e.preventDefault();
     if (parsed) onSubmit(parsed);
   }
+  const typed = max ? available : parsed;
   return (
-    <Screen top={<BackBar title={ACTION_TITLE[action]} onBack={onBack} />}>
-      <form className="well add-token" onSubmit={submit}>
-        <div className="meta">{from ? `From ${from} to ${validator}` : `${action === "stake" ? "With" : "From"} ${validator}`}</div>
-        <div className="amount-row">
+    <form style={{ height: "100%" }} onSubmit={submit}>
+      <Screen
+        top={<BackBar title={ACTION_TITLE[action]} onBack={onBack} />}
+        foot={
+          <>
+            {error && <Callout level="amber">{error}</Callout>}
+            <button className="btn btn-gold" type="submit" disabled={busy || !parsed}>
+              {busy ? "Checking…" : parsed ? "Review" : "Enter an amount"}
+            </button>
+          </>
+        }
+      >
+        <section className="send-amount" aria-label="How much">
+          <span className="token-chip plain">
+            <TokenMark denom="inj" symbol="INJ" known small />
+            INJ
+          </span>
           <input
-            className="input num"
+            className={text.length > 12 && !max ? "amount-input long" : "amount-input"}
             inputMode="decimal"
-            placeholder="0.0"
+            autoComplete="off"
+            placeholder="0"
             aria-label="Amount in INJ"
-            value={max ? "" : text}
-            onChange={(e) => {
-              setMax(false);
-              setText(e.target.value);
-            }}
+            value={max ? "Max" : text}
+            disabled={max}
+            onChange={(e) => setText(e.target.value)}
           />
-          <button type="button" className={max ? "pill active" : "pill"} onClick={() => setMax((m) => !m)}>
-            Max
-          </button>
+          <div className="meta num send-usd">{typed ? usd(typed) : ""}</div>
+          <div className="send-balance">
+            {available !== null && (
+              <span className="meta num">
+                {action === "stake" ? "Balance" : "Staked"} {inj(available)}
+              </span>
+            )}
+            <button type="button" className={max ? "pill pill-gold" : "pill"} onClick={() => setMax((m) => !m)}>
+              {max ? "Clear" : "Max"}
+            </button>
+          </div>
+          {max && action === "stake" && <span className="meta">Keeps 0.01 INJ for fees.</span>}
+        </section>
+        {problem && <p className="error">{problem}</p>}
+        <div className="well rows">
+          {from && (
+            <div className="row">
+              <span>From</span>
+              <span>{from}</span>
+            </div>
+          )}
+          <div className="row">
+            <span>{from ? "To" : action === "stake" ? "With" : "From"}</span>
+            <span>{validator}</span>
+          </div>
         </div>
-        {available !== null && <span className="meta">Staked {inj(available)}</span>}
-        {max && action === "stake" && <span className="meta">Keeps 0.01 INJ for fees.</span>}
-        {(problem || error) && <p className="error">{problem ?? error}</p>}
-        <button className="btn btn-gold" disabled={busy || !parsed}>
-          {busy ? "Checking…" : "Review"}
-        </button>
-      </form>
-      {action === "unstake" && <p className="footnote">It earns nothing while it unstakes.</p>}
-    </Screen>
+        <ul className="tips">
+          {action === "stake" && (
+            <li>
+              <CheckIcon size={18} />
+              <span>Starts earning as soon as it&apos;s confirmed</span>
+            </li>
+          )}
+          {action !== "move" && (
+            <li>
+              <ClockIcon size={18} />
+              <span>{action === "stake" ? `Getting it back takes ${days} days` : `Back in your balance in ${days} days. It earns nothing until then`}</span>
+            </li>
+          )}
+          {action === "move" && (
+            <li>
+              <CheckIcon size={18} />
+              <span>Moves at once and keeps earning. You may not be able to move it again for {days} days</span>
+            </li>
+          )}
+        </ul>
+      </Screen>
+    </form>
   );
 }

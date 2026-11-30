@@ -296,3 +296,42 @@ test("a lock during a password change isn't undone", async () => {
   assert.equal(ok<{ unlocked: boolean }>(await service.handle({ type: "status" })).unlocked, false);
   ok(await service.handle({ type: "unlock", password: "another long password" }));
 });
+
+test("a forgotten password: erased without it, only while locked and with the typed word", async () => {
+  const { service, local, session } = await wallet();
+  local.data.set("network", "testnet");
+  local.data.set("address_book", ["someone"]);
+  const vault = local.data.get("vault");
+
+  // Unlocked, it is refused: a reset there still takes the password.
+  assert.equal(code(await service.handle({ type: "forgot_password", confirm: "ERASE" })), "unlocked");
+  ok(await service.handle({ type: "lock" }));
+  for (const confirm of [undefined, "", "erase", true]) {
+    assert.equal(code(await service.handle({ type: "forgot_password", confirm })), "bad_request");
+  }
+  assert.equal(code(await service.handle({ type: "reset", password: "" })), "bad_request");
+  assert.equal(local.data.get("vault"), vault);
+
+  const s = ok<Status>(await service.handle({ type: "forgot_password", confirm: "ERASE" }));
+  assert.equal(s.hasWallet, false);
+  for (const k of ["vault", "wallets", "accounts", "address_book"]) assert.equal(local.data.has(k), false, k);
+  assert.equal(session.data.has("unlock_key"), false);
+  assert.equal(local.data.get("network"), "testnet"); // the device's settings stay
+  assert.equal(code(await service.handle({ type: "forgot_password", confirm: "ERASE" })), "no_wallet");
+
+  // The phrase brings the same account back, under a new password.
+  const again = ok<Status>(await service.handle({ type: "create", secret: { mnemonic: PHRASE }, password: NEW_PASSWORD }));
+  assert.equal(again.accounts[0]!.addresses["cosmos:injective-1"], ME);
+  ok(await service.handle({ type: "lock" }));
+  assert.equal(code(await service.handle({ type: "unlock", password: PASSWORD })), "wrong_password");
+  ok(await service.handle({ type: "unlock", password: NEW_PASSWORD }));
+});
+
+test("an unlock that lands before a forgotten-password erase stops it", async () => {
+  const { service, local } = await wallet();
+  ok(await service.handle({ type: "lock" }));
+  const [unlocked, erased] = await Promise.all([service.handle({ type: "unlock", password: PASSWORD }), service.handle({ type: "forgot_password", confirm: "ERASE" })]);
+  ok(unlocked);
+  assert.equal(code(erased), "unlocked");
+  assert.equal(local.data.has("vault"), true);
+});

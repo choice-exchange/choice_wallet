@@ -172,3 +172,21 @@ test("history on Base: what the wallet sent, and what an index finds, each read 
   assert.equal(ok<Page>(await service.handle({ type: "chain_activity", chain: "base" })).indexed, false);
   assert.equal(code(await service.handle({ type: "chain_activity", chain: "solana" })), "bad_request");
 });
+
+test("every chain together until one is picked, kept across networks, and never taken for a chain", async () => {
+  const { service, local } = await wallet();
+  const chainNow = async () => ok<{ chain: string }>(await service.handle({ type: "status" })).chain;
+  local.data.delete("chain");
+  assert.equal(await chainNow(), "all");
+  ok(await service.handle({ type: "pick_chain", chain: "base" }));
+  assert.equal(await chainNow(), "base");
+  ok(await service.handle({ type: "pick_chain", chain: "all", network: "testnet" }));
+  assert.equal(await chainNow(), "all");
+  ok(await service.handle({ type: "pick_chain", chain: "all", network: "mainnet" }));
+  assert.equal(await chainNow(), "all");
+  // Something stored that is no chain is Injective, as before.
+  local.data.set("chain", "nonsense");
+  assert.equal(await chainNow(), "injective");
+  assert.equal(code(await service.handle({ type: "pick_chain", chain: "nonsense" })), "bad_request");
+  assert.equal((await service.handle({ type: "chain_activity", chain: "all", page: 1 })).ok, false);
+});

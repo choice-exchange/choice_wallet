@@ -148,7 +148,116 @@ export function SettingsView({
           [0, 1, 2].map((k) => <div key={k} className="skeleton" style={{ height: 56 }} />)
         ) : (
           <>
-        <div className="eyebrow">Endpoints · {picked.name}</div>
+        <div className="eyebrow">
+          USD values
+        </div>
+        <Segmented
+          label="USD values"
+          options={[
+            ["on", "Show"],
+            ["off", "Hide"],
+          ]}
+          value={prices ? "on" : "off"}
+          onChange={(v) => setPrices(v === "on")}
+        />
+        <span className="meta">Mainnet prices from Choice, Jupiter and DefiLlama. They see no balances.</span>
+        <div className="eyebrow" style={{ marginTop: 8 }}>
+          Notifications
+        </div>
+        <Segmented
+          label="Notifications"
+          options={[
+            ["off", "Off"],
+            ["active", "This account"],
+            ["all", "All accounts"],
+          ]}
+          value={notify}
+          onChange={setNotify}
+        />
+        <span className="meta">
+          {notify === "off"
+            ? "No checks in the background."
+            : notify === "all"
+              ? "Every account, each minute. Your endpoint sees them together."
+              : "Tokens in and out, checked each minute, even while locked."}
+        </span>
+          </>
+        )}
+        <div className="eyebrow" style={{ marginTop: 8 }}>
+          Connected sites
+        </div>
+        {sites.length === 0 ? (
+          <span className="meta">None. A site asks first, in its own window.</span>
+        ) : (
+          <div className="well rows">
+            {sites.map((c) => (
+              <div className="row site-row" key={c.origin}>
+                <span className="site-name">
+                  <GlobeIcon size={16} />
+                  {c.origin.replace(/^https:\/\//, "")}
+                </span>
+                <button
+                  type="button"
+                  className="pill"
+                  aria-label={`Disconnect ${c.origin}`}
+                  onClick={() => void backend.send({ type: "disconnect", origin: c.origin }).then((r) => r.ok && setSites(r.result))}
+                >
+                  Disconnect
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="eyebrow" style={{ marginTop: 8 }}>
+          Recipients
+        </div>
+        <button type="button" className="btn" onClick={onContacts}>
+          Address book
+        </button>
+        <span className="meta">Saved recipients, with the memo an exchange needs.</span>
+        <div className="eyebrow" style={{ marginTop: 8 }}>
+          Approvals
+        </div>
+        <button type="button" className="btn" onClick={onApprovals}>
+          Approvals and grants
+        </button>
+        <span className="meta">Who can spend your tokens or act for you. Revoke any of it.</span>
+        <button type="button" className="btn" onClick={onRescue}>
+          Rescue address
+        </button>
+        <span className="meta">Where this account&apos;s funds go if its key is lost or stolen.</span>
+        <div className="eyebrow" style={{ marginTop: 8 }}>
+          Security
+        </div>
+        {settings && <Segmented label="Lock after" options={LOCK_AFTER} value={lockAfter as (typeof LOCK_AFTER)[number][0]} onChange={setLockAfter} />}
+        <span className="meta">Locks after this long without use.</span>
+        <button type="button" className="btn" onClick={onLock}>
+          <LockIcon /> Lock now
+        </button>
+        <div className="well rows">
+          {wallet && wallet.type !== "ledger" && (
+            <button type="button" className="row link-row" onClick={() => setSecurity("phrase")}>
+              {wallet.type === "mnemonic" ? `Show ${wallet.name}` : `Show ${wallet.name}'s key`}
+            </button>
+          )}
+          {wallet?.type === "mnemonic" && account?.wallet === wallet.id && account.account.derivation === "default" && (
+            <button type="button" className="row link-row" onClick={() => setSecurity("key")}>
+              Export {account.name}&apos;s key
+            </button>
+          )}
+          <button type="button" className="row link-row" onClick={() => setSecurity("password")}>
+            Change password
+          </button>
+          <button type="button" className="row link-row danger" onClick={() => setSecurity("reset")}>
+            Reset Choice Wallet
+          </button>
+        </div>
+        {/* Servers and chain plumbing, out of the way of what people come here for. */}
+        {settings && (
+          <details className="advanced">
+            <summary>Advanced network settings</summary>
+            <div className="advanced-body">
+        <span className="meta">The servers this wallet talks to for {picked.name}. Most people never change these.</span>
         {kind === "injective" && (
           <>
             <label className="meta" htmlFor="lcd-endpoints">
@@ -259,110 +368,9 @@ export function SettingsView({
           </button>
         </div>
         {picked.added && <RemoveChain chainId={picked.chainId} name={picked.name} onStatus={onStatus} />}
-        <div className="eyebrow" style={{ marginTop: 8 }}>
-          USD values
-        </div>
-        <Segmented
-          label="USD values"
-          options={[
-            ["on", "Show"],
-            ["off", "Hide"],
-          ]}
-          value={prices ? "on" : "off"}
-          onChange={(v) => setPrices(v === "on")}
-        />
-        <span className="meta">Mainnet prices from Choice, Jupiter and DefiLlama. They see no balances.</span>
-        <div className="eyebrow" style={{ marginTop: 8 }}>
-          Notifications
-        </div>
-        <Segmented
-          label="Notifications"
-          options={[
-            ["off", "Off"],
-            ["active", "This account"],
-            ["all", "All accounts"],
-          ]}
-          value={notify}
-          onChange={setNotify}
-        />
-        <span className="meta">
-          {notify === "off"
-            ? "No checks in the background."
-            : notify === "all"
-              ? "Every account, each minute. Your endpoint sees them together."
-              : "Tokens in and out, checked each minute, even while locked."}
-        </span>
-          </>
+            </div>
+          </details>
         )}
-        <div className="eyebrow" style={{ marginTop: 8 }}>
-          Connected sites
-        </div>
-        {sites.length === 0 ? (
-          <span className="meta">None. A site asks first, in its own window.</span>
-        ) : (
-          <div className="well rows">
-            {sites.map((c) => (
-              <div className="row site-row" key={c.origin}>
-                <span className="site-name">
-                  <GlobeIcon size={16} />
-                  {c.origin.replace(/^https:\/\//, "")}
-                </span>
-                <button
-                  type="button"
-                  className="pill"
-                  aria-label={`Disconnect ${c.origin}`}
-                  onClick={() => void backend.send({ type: "disconnect", origin: c.origin }).then((r) => r.ok && setSites(r.result))}
-                >
-                  Disconnect
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="eyebrow" style={{ marginTop: 8 }}>
-          Recipients
-        </div>
-        <button type="button" className="btn" onClick={onContacts}>
-          Address book
-        </button>
-        <span className="meta">Saved recipients, with the memo an exchange needs.</span>
-        <div className="eyebrow" style={{ marginTop: 8 }}>
-          Approvals
-        </div>
-        <button type="button" className="btn" onClick={onApprovals}>
-          Approvals and grants
-        </button>
-        <span className="meta">Who can spend your tokens or act for you. Revoke any of it.</span>
-        <button type="button" className="btn" onClick={onRescue}>
-          Rescue address
-        </button>
-        <span className="meta">Where this account&apos;s funds go if its key is lost or stolen.</span>
-        <div className="eyebrow" style={{ marginTop: 8 }}>
-          Security
-        </div>
-        {settings && <Segmented label="Lock after" options={LOCK_AFTER} value={lockAfter as (typeof LOCK_AFTER)[number][0]} onChange={setLockAfter} />}
-        <span className="meta">Locks after this long without use.</span>
-        <button type="button" className="btn" onClick={onLock}>
-          <LockIcon /> Lock now
-        </button>
-        <div className="well rows">
-          {wallet && wallet.type !== "ledger" && (
-            <button type="button" className="row link-row" onClick={() => setSecurity("phrase")}>
-              {wallet.type === "mnemonic" ? `Show ${wallet.name}` : `Show ${wallet.name}'s key`}
-            </button>
-          )}
-          {wallet?.type === "mnemonic" && account?.wallet === wallet.id && account.account.derivation === "default" && (
-            <button type="button" className="row link-row" onClick={() => setSecurity("key")}>
-              Export {account.name}&apos;s key
-            </button>
-          )}
-          <button type="button" className="row link-row" onClick={() => setSecurity("password")}>
-            Change password
-          </button>
-          <button type="button" className="row link-row danger" onClick={() => setSecurity("reset")}>
-            Reset Choice Wallet
-          </button>
-        </div>
         <p className="footnote">Choice Wallet 0.1.0. Pre-alpha. Not for real funds.</p>
       </Screen>
     </form>

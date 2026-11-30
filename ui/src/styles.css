@@ -1,7 +1,6 @@
-/* Choice Wallet, in Choice's visual language (choice.exchange): a near-black ground, gold as
-   the one accent, Montserrat, and hierarchy from weight and colour rather than size. The
-   values are the Choice app's own tokens, so the wallet and the exchange read as one
-   product. Dark only, like the exchange.
+/* Choice Wallet: Choice's gold and Montserrat, made friendlier than the exchange. A warm
+   charcoal ground instead of near black, soft cards, one solid gold action per screen, and
+   sentence-case labels. Dark only.
 
    No fixed window size here: each platform sets its own (the extension's popup is 360 by
    600). The content column stays phone-width on a wide desktop window. */
@@ -19,17 +18,17 @@
 :root {
   color-scheme: dark;
   /* Ground and surfaces, darkest to lightest. */
-  --ground: #08090b;
-  --card: #0f1013;
-  --inner: #15161b;
-  --raised: #1c1d23;
-  --control: #1d1e24;
-  --hairline: #1b1c22;
-  --rule: #141519;
+  --ground: #131214;
+  --card: #1c1b1e;
+  --inner: #232225;
+  --raised: #2b2a2e;
+  --control: #29282c;
+  --hairline: #302f34;
+  --rule: #252428;
   /* Three text tiers: the figure, secondary figures, the line under a figure. */
-  --text: #ededf0;
-  --muted: #9295a0;
-  --dim: #757987;
+  --text: #f7f5f2;
+  --muted: #b5b1ac;
+  --dim: #928e89;
   /* Gold is Choice. */
   --gold: #fdc70c;
   --gold-hi: #ffd94a;
@@ -37,9 +36,9 @@
   --negative: #fb7185;
   --warning: #fbbf24;
 
-  --radius-card: 20px;
-  --radius-panel: 14px;
-  --radius-control: 12px;
+  --radius-card: 24px;
+  --radius-panel: 18px;
+  --radius-control: 16px;
   --gutter: 16px;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
 }
@@ -88,7 +87,8 @@ button:disabled { cursor: not-allowed; }
 .foot { position: relative; padding: 12px var(--gutter) var(--gutter); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
 
 /* ── Type ── */
-.eyebrow { font-size: 11.5px; line-height: 16px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+/* Sentence case: a label, not a readout. */
+.eyebrow { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--muted); }
 .page-title { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.015em; margin: 0; }
 .lead { color: var(--muted); margin: 0; font-size: 14px; line-height: 21px; }
 .hero { font-size: 34px; line-height: 40px; font-weight: 700; letter-spacing: -0.025em; font-variant-numeric: tabular-nums; }
@@ -125,7 +125,7 @@ button:disabled { cursor: not-allowed; }
     radial-gradient(70% 140% at 0% 0%, rgba(253, 199, 12, 0.1), transparent 60%),
     radial-gradient(60% 120% at 100% 100%, rgba(155, 138, 251, 0.07), transparent 60%),
     linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01)),
-    rgba(14, 15, 19, 0.7);
+    var(--card);
   border: 1px solid rgba(255, 255, 255, 0.06);
   border-top-color: rgba(253, 199, 12, 0.16);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 24px 60px -30px rgba(0, 0, 0, 0.7);
@@ -155,11 +155,11 @@ button:disabled { cursor: not-allowed; }
   gap: 8px;
   transition: background-color 150ms ease, transform 150ms ease;
 }
-.btn:hover:not(:disabled) { background: #25262d; }
+.btn:hover:not(:disabled) { background: #343338; }
 .btn:active:not(:disabled) { transform: translateY(1px); }
-/* Choice's button: gold text on a 10% gold fill inside a 30% gold rule. */
-.btn-gold { color: var(--gold); background: rgba(253, 199, 12, 0.1); border-color: rgba(253, 199, 12, 0.3); }
-.btn-gold:hover:not(:disabled) { background: rgba(253, 199, 12, 0.2); }
+/* The one thing to do next: solid gold, dark text. */
+.btn-gold { color: #1a1400; background: var(--gold); border-color: transparent; }
+.btn-gold:hover:not(:disabled) { background: var(--gold-hi); }
 .btn-danger { color: var(--negative); background: rgba(251, 113, 133, 0.1); border-color: rgba(251, 113, 133, 0.35); }
 .btn-danger:hover:not(:disabled) { background: rgba(251, 113, 133, 0.18); }
 .btn:disabled { color: var(--dim); background: rgba(255, 255, 255, 0.04); border-color: transparent; }
@@ -232,7 +232,7 @@ button.pill:hover { color: var(--text); border-color: #2a2b33; }
 }
 .action:hover:not(:disabled) { background: rgba(253, 199, 12, 0.2); }
 .action.plain { border-color: rgba(255, 255, 255, 0.06); background: var(--control); color: var(--text); }
-.action.plain:hover { background: #25262d; }
+.action.plain:hover { background: #343338; }
 .action:disabled { color: var(--dim); background: rgba(255, 255, 255, 0.04); border-color: transparent; }
 
 /* ── The wallet's home: the account in the top bar, the total, four round actions ── */
@@ -243,6 +243,9 @@ button.pill:hover { color: var(--text); border-color: #2a2b33; }
 .address-copy { justify-self: start; display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; padding: 0; color: var(--dim); }
 .address-copy { max-width: 100%; min-width: 0; }
 .address-copy .mono { font-size: 11.5px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.address-copy { font-size: 12.5px; line-height: 16px; white-space: nowrap; }
+/* A long chain name gives way to the account's. */
+.topbar .account-head ~ .chain-pill { max-width: 120px; flex-shrink: 0; }
 .address-copy:hover, .address-copy.copied { color: var(--gold); }
 .balance-head { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 14px 0 2px; }
 .balance-figure { font-size: 40px; line-height: 46px; letter-spacing: -0.03em; white-space: nowrap; }
@@ -253,15 +256,24 @@ button.pill:hover { color: var(--text); border-color: #2a2b33; }
 .balance-figure .unit { font-size: 20px; }
 .balance-sub { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 18px; margin-top: 4px; font-size: 12.5px; line-height: 18px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .quick-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 6px 0 -2px; }
-.quick-action { display: flex; flex-direction: column; align-items: center; gap: 7px; border: 0; background: transparent; padding: 4px 0; color: var(--muted); font-size: 12px; line-height: 15px; font-weight: 600; border-radius: var(--radius-control); }
-.quick-icon { width: 48px; height: 48px; border-radius: 99px; display: inline-flex; align-items: center; justify-content: center; color: var(--text); background: var(--control); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); transition: background-color 150ms ease, transform 150ms ease; }
-.quick-action.gold .quick-icon { color: var(--gold); background: rgba(253, 199, 12, 0.12); box-shadow: inset 0 0 0 1px rgba(253, 199, 12, 0.34), 0 0 22px -6px rgba(253, 199, 12, 0.35); }
-.quick-action:hover:not(:disabled) { color: var(--text); }
-.quick-action:hover:not(:disabled) .quick-icon { background: #25262d; }
-.quick-action.gold:hover:not(:disabled) .quick-icon { background: rgba(253, 199, 12, 0.2); }
-.quick-action:active:not(:disabled) .quick-icon { transform: translateY(1px); }
-.quick-action:disabled { color: var(--dim); }
-.quick-action:disabled .quick-icon { color: var(--dim); background: rgba(255, 255, 255, 0.04); box-shadow: none; }
+.quick-action { height: 76px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border: 0; background: var(--card); padding: 0; color: var(--text); font-size: 12.5px; line-height: 15px; font-weight: 600; border-radius: var(--radius-panel); transition: background-color 150ms ease, transform 150ms ease; }
+.quick-icon { display: inline-flex; color: var(--gold); }
+.quick-action:hover:not(:disabled) { background: var(--control); }
+.quick-action:active:not(:disabled) { transform: scale(0.97); }
+.quick-action:disabled, .quick-action:disabled .quick-icon { color: var(--dim); }
+.quick-action:disabled { opacity: 0.6; }
+
+/* Nothing held yet: what to do about it. */
+.empty-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 22px 18px 18px; border-radius: var(--radius-card); background: var(--card); color: var(--muted); font-size: 13px; line-height: 19px; }
+.empty-card strong { color: var(--text); font-size: 16px; line-height: 22px; }
+.empty-card .btn { margin-top: 10px; }
+.empty-icon { width: 52px; height: 52px; margin-bottom: 4px; border-radius: 99px; display: inline-flex; align-items: center; justify-content: center; color: var(--gold); background: rgba(253, 199, 12, 0.12); }
+
+/* Settings most people never open. */
+.advanced { margin-top: 8px; border-radius: var(--radius-panel); background: var(--card); }
+.advanced summary { padding: 14px 16px; cursor: pointer; font-weight: 600; color: var(--muted); border-radius: inherit; }
+.advanced summary:hover { color: var(--text); }
+.advanced-body { display: flex; flex-direction: column; gap: 12px; padding: 0 14px 16px; }
 
 /* ── Segmented control ── */
 .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border-radius: 99px; background: var(--inner); border: 1px solid var(--hairline); }
@@ -321,7 +333,7 @@ button.pill:hover { color: var(--text); border-color: #2a2b33; }
 }
 .mark img { width: 100%; height: 100%; display: block; }
 .mark.sm { width: 24px; height: 24px; font-size: 8px; }
-.token-list { display: flex; flex-direction: column; }
+.token-list { display: flex; flex-direction: column; gap: 8px; }
 .token {
   display: grid;
   grid-template-columns: auto 1fr auto;
@@ -336,6 +348,10 @@ button.pill:hover { color: var(--text); border-color: #2a2b33; }
   width: calc(100% + 16px);
 }
 button.token:hover { background: rgba(255, 255, 255, 0.03); }
+/* A holding on Home (and in a list of them) is a card of its own. */
+.body .token-list > .token, .body > button.token { margin: 0; width: 100%; padding: 13px 14px; background: var(--card); }
+.body .token-list > button.token:hover:not(:disabled), .body > button.token:hover { background: var(--control); }
+.body .token-list > .token .mark, .body > button.token .mark { width: 42px; height: 42px; }
 .token .name { display: flex; flex-direction: column; min-width: 0; }
 .token .symbol { font-size: 15px; line-height: 20px; font-weight: 600; }
 .token .sub { font-size: 12px; line-height: 16px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -366,7 +382,7 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .flag.red { color: var(--negative); background: rgba(251, 113, 133, 0.1); }
 
 /* ── Tab bar ── */
-.tabbar { position: relative; flex-shrink: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: 60px; padding: 0 8px; border-top: 1px solid var(--rule); background: rgba(10, 11, 14, 0.96); }
+.tabbar { position: relative; flex-shrink: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: 60px; padding: 0 8px; border-top: 1px solid var(--rule); background: var(--ground); }
 .tabbar button { position: relative; border: 0; background: transparent; color: var(--dim); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.02em; transition: color 150ms ease; }
 .tabbar button:hover { color: var(--muted); }
 .tabbar button[aria-current="page"] { color: var(--gold); }
@@ -414,6 +430,26 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .words li { counter-increment: word; background: var(--inner); border-radius: 10px; padding: 8px 8px; font-size: 13px; font-weight: 600; display: flex; gap: 6px; align-items: baseline; }
 .words li::before { content: counter(word); color: var(--dim); font-size: 11px; font-weight: 500; min-width: 14px; font-variant-numeric: tabular-nums; }
 
+/* ── Getting in ── */
+.step-bar { display: flex; gap: 6px; margin-bottom: 4px; }
+.step-bar span { flex: 1; height: 4px; border-radius: 99px; background: var(--raised); }
+.step-bar span.on { background: var(--gold); }
+.perks, .tips { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; text-align: left; }
+.perks li { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13.5px; }
+.perks svg, .tips svg { color: var(--gold); flex-shrink: 0; }
+.tips li { display: flex; align-items: center; gap: 14px; padding: 14px; border-radius: var(--radius-panel); background: var(--card); font-size: 13.5px; }
+.word-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.word-choices button { height: 44px; padding: 0 4px; border: 1px solid transparent; border-radius: var(--radius-control); background: var(--control); font-size: 14px; font-weight: 600; }
+.word-choices button:hover { background: #343338; }
+.word-choices button.right { color: var(--positive); background: rgba(52, 211, 153, 0.12); border-color: rgba(52, 211, 153, 0.45); }
+.word-choices button.wrong { color: var(--negative); background: rgba(251, 113, 133, 0.12); border-color: rgba(251, 113, 133, 0.45); }
+.entry-row { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin-top: -6px; }
+.meta.good { color: var(--positive); }
+.phrase-entry.masked:not(:placeholder-shown) { -webkit-text-security: disc; }
+.done-mark { width: 76px; height: 76px; border-radius: 99px; display: inline-flex; align-items: center; justify-content: center; color: #1a1400; background: var(--gold); box-shadow: 0 0 48px -6px rgba(253, 199, 12, 0.45); }
+.safety { width: 100%; margin-top: 10px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.safety strong { font-size: 18px; line-height: 24px; color: var(--gold); }
+
 /* ── Brand ── */
 .brand { display: inline-flex; align-items: center; gap: 8px; }
 .brand img { width: 24px; height: 24px; }
@@ -422,6 +458,51 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 /* The mark's glow: a soft gold light behind it rather than a shadow under it. */
 .logo-glow { position: relative; display: inline-flex; padding: 28px; }
 .logo-glow::before { content: ""; position: absolute; inset: 0; border-radius: 99px; background: radial-gradient(circle, rgba(253, 199, 12, 0.16), transparent 68%); }
+
+/* A token and the chain it's on. */
+.on-chain { position: relative; display: inline-flex; }
+.body .token-list > .token .on-chain .mark.sm, .on-chain .mark.sm { position: absolute; right: -5px; bottom: -3px; width: 20px; height: 20px; font-size: 7px; box-shadow: 0 0 0 2px var(--card); }
+
+/* ── Swap ── */
+.swap-cards { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.swap-card { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: var(--radius-card); background: var(--card); }
+.swap-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 18px; }
+.swap-line .amount-input { flex: 1; min-width: 0; }
+.swap-line .amount-input.long { font-size: 20px; }
+.swap-line .token-chip { flex-shrink: 0; }
+.swap-quick { display: inline-flex; gap: 6px; }
+.swap-out { flex: 1; min-width: 0; min-height: 36px; overflow-wrap: anywhere; }
+.swap-none { color: #55525a; }
+.swap-flip { align-self: center; width: 38px; height: 38px; margin: -19px 0; z-index: 1; border: 4px solid var(--ground); border-radius: 99px; background: var(--control); color: var(--gold); display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.swap-flip svg { transform: rotate(90deg); }
+.swap-flip:hover:not(:disabled) { background: #343338; }
+.swap-flip:disabled { color: var(--dim); }
+
+/* ── Stake ── */
+.stake-intro { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding-top: 6px; }
+.stake-intro .tips { width: 100%; }
+.reward-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 10px; }
+.reward-line > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.reward-line .btn { width: auto; height: 42px; padding: 0 18px; flex-shrink: 0; }
+.token-chip.plain:hover { border-color: var(--hairline); }
+/* An exact fee stays whole, on a line of its own when it must. */
+.row .fee-exact { display: inline-block; word-break: normal; overflow-wrap: anywhere; }
+
+/* ── Send ── */
+.send-amount { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; padding: 10px 0 4px; }
+.send-amount .amount-input { text-align: center; font-size: 48px; line-height: 58px; margin-top: 8px; }
+.send-amount .amount-input.long { font-size: 28px; }
+.send-usd { min-height: 18px; font-size: 14px; line-height: 18px; color: var(--muted); }
+.send-balance { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.quick-people { display: flex; flex-wrap: wrap; gap: 8px; }
+.quick-people .pill { height: 32px; padding: 0 14px; color: var(--text); background: var(--control); max-width: 100%; }
+.link.add-memo { align-self: flex-start; padding-left: 0; }
+/* An address in full, in fours. */
+.recipient:has(> span) { display: block; margin-top: 8px; font-size: 14px; line-height: 23px; }
+/* Inline blocks: they wrap between groups, and selecting them copies no gaps. */
+.recipient > span { display: inline-block; margin-right: 9px; }
+.sent-summary { display: flex; flex-direction: column; gap: 2px; margin: 0; }
+.sent-summary strong { font-size: 18px; line-height: 24px; overflow-wrap: anywhere; }
 
 /* ── Status (a send in flight) ── */
 .status { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; padding: 28px 0 8px; }

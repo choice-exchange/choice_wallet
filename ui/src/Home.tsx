@@ -1,11 +1,11 @@
-// Home, the Wallet tab: what the account holds on the chain picked, in one figure, Send and
-// Receive, then pills for its panes: Tokens (this file), and Activity; Injective's adds
-// Trading and Liquidity. Swap, Bridge and Stake are tabs of their own.
+// Home: what the account holds on the chain picked, in one figure, what people come to do
+// (receive, send, swap, bridge) as tiles, then its tokens. Injective's adds pills for Trading
+// and Liquidity. Swap, Stake and Activity are tabs of their own.
 
 import { chainCoin, formatShort, NETWORKS, usdValue, type AnyChain } from "@choice-wallet/chain";
 import type { ReactNode } from "react";
 
-import { ChevronRightIcon, EyeOffIcon, ReceiveIcon, SendIcon } from "./icons";
+import { ChevronRightIcon, EyeOffIcon, GlobeIcon, ReceiveIcon, SendIcon, SwapIcon } from "./icons";
 import { useKept } from "./kept";
 import { Callout, formatUsd, tokenSub } from "./kit";
 import type { Balance, ChainHoldings, NetworkId, Replies, StakingSummary } from "./protocol";
@@ -13,7 +13,7 @@ import type { Sorted } from "./tokenFilter";
 import { TokenMark } from "./TokenMark";
 
 /** "just now", "4 min ago", "2 h ago", "3 days ago". */
-function ago(at: number, now = Date.now()): string {
+export function ago(at: number, now = Date.now()): string {
   const m = Math.floor((now - at) / 60_000);
   if (m < 1) return "just now";
   if (m < 60) return `${m} min ago`;
@@ -39,6 +39,8 @@ export function InjectiveHome({
   evmDown,
   onSend,
   onReceive,
+  onSwap,
+  onBridge,
   onStake,
   onTokens,
   onToken,
@@ -61,6 +63,8 @@ export function InjectiveHome({
   evmDown: boolean;
   onSend: () => void;
   onReceive: () => void;
+  onSwap: () => void;
+  onBridge: () => void;
   onStake: () => void;
   onTokens: () => void;
   onToken: (denom: string) => void;
@@ -70,6 +74,8 @@ export function InjectiveHome({
   pane: ReactNode | null;
 }) {
   const inj = balances?.find((b) => b.denom === "inj");
+  /** A new wallet: INJ is always listed, so an empty one still has its 0 INJ row. */
+  const nothing = balances !== null && !error && stakedAll === 0n && !balances.some((b) => BigInt(b.amount) > 0n);
   return (
     <>
       {/* Everything the account holds, staking included: in USD when Choice prices
@@ -89,14 +95,7 @@ export function InjectiveHome({
           )}
         </div>
       </section>
-      <div className="quick-actions two">
-        <QuickAction label="Send" gold disabled={watch || !sorted?.shown.some((b) => BigInt(b.amount) > 0n)} onClick={() => onSend()}>
-          <SendIcon size={20} />
-        </QuickAction>
-        <QuickAction label="Receive" onClick={onReceive}>
-          <ReceiveIcon size={20} />
-        </QuickAction>
-      </div>
+      <Actions canSend={!(watch || !sorted?.shown.some((b) => BigInt(b.amount) > 0n))} onSend={() => onSend()} onReceive={onReceive} onSwap={onSwap} onBridge={onBridge} />
       {pills}
       {pane ?? (
         <>
@@ -115,9 +114,20 @@ export function InjectiveHome({
           )}
           {sorted === null ? (
             !error && [0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 40 }} />)
-          ) : sorted.shown.length === 0 && sorted.hidden.length === 0 ? (
-            <p className="empty">No tokens yet. Use Receive to get your address.</p>
           ) : (
+            <>
+            {nothing && (
+            <div className="empty-card">
+              <span className="empty-icon">
+                <ReceiveIcon size={24} />
+              </span>
+              <strong>Add your first tokens</strong>
+              <span>Send some from an exchange or another wallet.</span>
+              <button className="btn btn-gold" onClick={onReceive}>
+                Show my address
+              </button>
+            </div>
+            )}
             <div className="token-list">
               {sorted.shown.map((b) => (
                 <button
@@ -142,6 +152,7 @@ export function InjectiveHome({
                 </button>
               )}
             </div>
+            </>
           )}
           {/* Staked, unstaking and unclaimed INJ. Nothing staked: the Stake button above. */}
           {staking && stakedAll > 0n && (
@@ -168,7 +179,7 @@ export function InjectiveHome({
         </span>
         <span className="name">
           <span className="symbol">NFTs</span>
-          <span className="sub">CW721 and ERC721</span>
+          <span className="sub">Your collectibles</span>
         </span>
         <ChevronRightIcon size={16} />
       </button>
@@ -182,7 +193,7 @@ export function InjectiveHome({
 
 /** The headline figure: dollars with their cents dimmed, or an amount and its unit. Long
  *  figures step down a size so they stay on one line. */
-function Figure({ text, unit }: { text: string; unit?: string }) {
+export function Figure({ text, unit }: { text: string; unit?: string }) {
   const dot = unit ? -1 : text.lastIndexOf(".");
   const size = text.length > 13 ? "smaller" : text.length > 10 ? "small" : "";
   return (
@@ -196,7 +207,7 @@ function Figure({ text, unit }: { text: string; unit?: string }) {
 
 /** A holding's value column: its USD value first, the amount under it; the amount alone
  *  when nothing prices it. */
-function HoldingValue({ amount, symbol, usd }: { amount: string; symbol: string; usd: number | undefined }) {
+export function HoldingValue({ amount, symbol, usd }: { amount: string; symbol: string; usd: number | undefined }) {
   if (usd === undefined) {
     return (
       <span className="value">
@@ -254,6 +265,7 @@ export function SolanaHome({
   watch,
   onSend,
   onReceive,
+  onSwap,
   onBridge,
   pills,
   pane,
@@ -264,6 +276,7 @@ export function SolanaHome({
   watch: boolean;
   onSend: (denom?: string) => void;
   onReceive: () => void;
+  onSwap: () => void;
   /** The Bridge tab, where that rent is taken back. */
   onBridge: () => void;
   pills: ReactNode;
@@ -287,14 +300,7 @@ export function SolanaHome({
         )}
         <div className="balance-sub">{watch && <span className="flag quiet">Watch-only</span>}</div>
       </section>
-      <div className="quick-actions two">
-        <QuickAction label="Send" gold disabled={watch || !list?.some((b) => BigInt(b.amount) > 0n)} onClick={() => onSend()}>
-          <SendIcon size={20} />
-        </QuickAction>
-        <QuickAction label="Receive" onClick={onReceive}>
-          <ReceiveIcon size={20} />
-        </QuickAction>
-      </div>
+      <Actions canSend={!(watch || !list?.some((b) => BigInt(b.amount) > 0n))} onSend={() => onSend()} onReceive={onReceive} onSwap={onSwap} onBridge={onBridge} />
       {pills}
       {pane ?? (
         <>
@@ -332,9 +338,31 @@ export function SolanaHome({
   );
 }
 
-function QuickAction({ label, gold, disabled, onClick, children }: { label: string; gold?: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+/** What people open the wallet to do, as tiles under the total. */
+export function Actions({ canSend, onSend, onReceive, onSwap, onBridge }: { canSend: boolean; onSend: () => void; onReceive: () => void; onSwap: () => void; onBridge?: () => void }) {
   return (
-    <button className={gold ? "quick-action gold" : "quick-action"} disabled={disabled} onClick={onClick}>
+    <div className={onBridge ? "quick-actions" : "quick-actions three"}>
+      <QuickAction label="Receive" onClick={onReceive}>
+        <ReceiveIcon size={22} />
+      </QuickAction>
+      <QuickAction label="Send" disabled={!canSend} onClick={onSend}>
+        <SendIcon size={22} />
+      </QuickAction>
+      <QuickAction label="Swap" onClick={onSwap}>
+        <SwapIcon size={22} />
+      </QuickAction>
+      {onBridge && (
+        <QuickAction label="Bridge" onClick={onBridge}>
+          <GlobeIcon size={22} />
+        </QuickAction>
+      )}
+    </div>
+  );
+}
+
+function QuickAction({ label, disabled, onClick, children }: { label: string; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button className="quick-action" disabled={disabled} onClick={onClick}>
       <span className="quick-icon">{children}</span>
       {label}
     </button>
@@ -350,6 +378,8 @@ export function EvmHome({
   watch,
   onSend,
   onReceive,
+  onSwap,
+  onBridge,
   pills,
   pane,
 }: {
@@ -359,6 +389,9 @@ export function EvmHome({
   watch: boolean;
   onSend: (denom?: string) => void;
   onReceive: () => void;
+  onSwap: () => void;
+  /** Left out on a chain the user added: no bridge goes there. */
+  onBridge?: () => void;
   pills: ReactNode;
   pane: ReactNode | null;
 }) {
@@ -376,14 +409,7 @@ export function EvmHome({
         )}
         <div className="balance-sub">{watch && <span className="flag quiet">Watch-only</span>}</div>
       </section>
-      <div className="quick-actions two">
-        <QuickAction label="Send" gold disabled={watch || !list?.some((b) => BigInt(b.amount) > 0n)} onClick={() => onSend()}>
-          <SendIcon size={20} />
-        </QuickAction>
-        <QuickAction label="Receive" onClick={onReceive}>
-          <ReceiveIcon size={20} />
-        </QuickAction>
-      </div>
+      <Actions canSend={!(watch || !list?.some((b) => BigInt(b.amount) > 0n))} onSend={() => onSend()} onReceive={onReceive} onSwap={onSwap} {...(onBridge ? { onBridge } : {})} />
       {pills}
       {pane ?? (
         <>
@@ -397,7 +423,7 @@ export function EvmHome({
                   <TokenMark denom={b.denom} symbol={b.symbol} known={b.known} />
                   <span className="name">
                     <span className="symbol">{b.symbol}</span>
-                    <span className="sub">{b.denom === chainCoin(chain.caip2) ? `Gas on ${chain.name}` : b.name}</span>
+                    <span className="sub">{b.denom === chainCoin(chain.caip2) ? `Pays fees on ${chain.name}` : b.name}</span>
                   </span>
                   <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} />
                 </button>

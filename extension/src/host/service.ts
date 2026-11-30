@@ -12,6 +12,7 @@
 //   from here. UI pages never see either.
 
 import { chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, usdValue, type Fetch, type NetworkId } from "@choice-wallet/chain";
+import { ALL_CHAINS } from "@choice-wallet/ui/protocol";
 import type { AccountInfo, Balance, NotifyMode, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
 import { DEFAULT_FILTER } from "@choice-wallet/ui/token-filter";
 
@@ -670,7 +671,8 @@ export function createService(d: Deps) {
         return wallets.reveal(r.password, r.wallet, r.index);
       case "change_password":
         return wallets.changePassword(r.password, r.new_password, MIN_PASSWORD);
-      case "reset": {
+      case "reset":
+      case "forgot_password": {
         // The sites connected until now, told after the reset drops their grants.
         const wereConnected = Object.keys(((await d.local.get(["connections"])) as { connections?: Record<string, unknown> }).connections ?? {});
         // In the records' turn: a grant or record writer's read and write never straddle the
@@ -678,7 +680,8 @@ export function createService(d: Deps) {
         const out = await records(async () => {
           const per = solanaMintKeys((await wallets.stored()).accounts);
           const rest = ((await d.local.keys?.()) ?? []).filter((k) => !DEVICE_KEYS.has(k));
-          return wallets.reset(r.password, [...new Set([...WALLET_KEYS, ...per, ...rest, ...(await snapshots.keys())])]);
+          const keys = [...new Set([...WALLET_KEYS, ...per, ...rest, ...(await snapshots.keys())])];
+          return r.type === "reset" ? wallets.reset(r.password, keys) : wallets.forgotten(r.confirm, keys);
         });
         if (out.ok) {
           dapps.rejectAll("The wallet was reset.");
@@ -702,8 +705,8 @@ export function createService(d: Deps) {
         const next = r.network ?? before;
         // Switching networks keeps the chain where it has one there (no Polygon on the test
         // networks: Injective's then).
-        if (!chainByKey(next, r.chain) && !(r.network && r.network !== before && chainByKey(before, r.chain))) return err("bad_request", "Unknown chain.");
-        const chain = chainByKey(next, r.chain) ? r.chain : "injective";
+        if (r.chain !== ALL_CHAINS && !chainByKey(next, r.chain) && !(r.network && r.network !== before && chainByKey(before, r.chain))) return err("bad_request", "Unknown chain.");
+        const chain = r.chain === ALL_CHAINS || chainByKey(next, r.chain) ? r.chain : "injective";
         await d.local.set({ chain, ...(r.network ? { network: r.network } : {}) });
         if (r.network && r.network !== before) d.notify();
         return { ok: true, result: await status() };
@@ -862,7 +865,9 @@ export function createService(d: Deps) {
           // Any EVM chain on the wallet's list, by key ("base") or CAIP-2 ID.
           const c = chainByKey(a.net, r.chain) ?? (typeof r.chain === "string" ? chainByCaip2(a.net, r.chain) : undefined);
           if (!c || c.kind !== "evm") return err("bad_request", "Not a chain the wallet knows.");
-          return sender.status(a.net, r.hash, sourceOfChain(c));
+          const st = await sender.status(a.net, r.hash, sourceOfChain(c));
+          if (st.ok && st.result.state !== "pending") evmChains.landed(a.net, c.key);
+          return st;
         }
         return sender.status(a.net, r.hash);
       }
