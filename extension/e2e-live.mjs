@@ -207,7 +207,7 @@ try {
     throw new Error(`timed out waiting for "${t}"; page: ${(await text()).slice(-600)}`);
   };
   const click = async (t) => {
-    const ok = await evalIn(`(() => { const t = ${JSON.stringify(t)}; const b = [...document.querySelectorAll("button")].find((b) => (b.textContent.trim() === t || b.getAttribute("aria-label") === t) && !b.disabled); if (b) b.click(); return !!b; })()`);
+    const ok = await evalIn(`(() => { const t = ${JSON.stringify(t)}; const b = [...document.querySelectorAll("button")].find((b) => (b.textContent.trim() === t || b.getAttribute("aria-label") === t || b.querySelector(".setting-label")?.textContent === t) && !b.disabled); if (b) b.click(); return !!b; })()`);
     if (!ok) throw new Error(`no enabled button "${t}"`);
   };
   /** Out of any screen opened over the tabs (Settings, a picker), onto the Wallet tab's Tokens
@@ -226,7 +226,8 @@ try {
   const settings = async () => {
     await toWallet();
     await sleep(200);
-    await settings();
+    await click("Settings");
+    await waitText("Lock now");
   };
   const fill = (selector, index, value) =>
     evalIn(`(() => { const el = document.querySelectorAll(${JSON.stringify(selector)})[${index}];
@@ -442,9 +443,10 @@ try {
     console.log(`watching ${name} ${me} and ${otherName} ${second}`);
 
     await settings();
-    await waitText("All accounts");
+    await click("Notifications");
     await click("All accounts");
-    await click("Save");
+    await waitText("Lock now");
+    await toWallet();
     await waitText("Manage", 20000);
 
     // The service worker, with what it shows recorded on the way to the browser.

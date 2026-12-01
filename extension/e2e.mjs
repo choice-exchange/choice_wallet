@@ -398,11 +398,24 @@ async function toWallet(pg) {
   await sleep(50);
   await pg.eval(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Tokens")?.click()`);
 }
-/** Settings: the gear on Home's top bar, with its advanced part opened. */
+/** Settings: the gear on Home's top bar, once its rows are drawn. */
 async function settings(pg) {
   await toWallet(pg);
   await pg.click("Settings");
-  for (let t = 0; t < 5000 && !(await pg.eval(`(() => { const d = document.querySelector("details.advanced"); if (d) d.open = true; return !!d; })()`)); t += 100) await sleep(100);
+  for (let t = 0; t < 5000 && !(await pg.eval(`!!document.querySelector(".settings")`)); t += 100) await sleep(100);
+}
+/** The servers of the chain picked on Home. */
+async function servers(pg) {
+  await settings(pg);
+  await pg.click("Network servers");
+  await pg.waitText("One per line, tried in order.");
+}
+/** Save what was typed there: back on Settings, then on Home, at `text`. */
+async function saveServers(pg, text = "Manage") {
+  await pg.click("Save");
+  await pg.waitText("Lock now");
+  await toWallet(pg);
+  await pg.waitText(text, 15000);
 }
 
 const problems = [];
@@ -484,7 +497,7 @@ try {
         // while its screen loads (Settings' Save) gets up to 5 s.
         let ok = false;
         for (let t = 0; t < 5000 && !ok; t += 100) {
-          ok = await page.eval(`(() => { const t = ${JSON.stringify(text)}; const b = [...document.querySelectorAll("button")].find((b) => (b.textContent.trim() === t || b.getAttribute("aria-label") === t) && !b.disabled); if (b) b.click(); return !!b; })()`);
+          ok = await page.eval(`(() => { const t = ${JSON.stringify(text)}; const b = [...document.querySelectorAll("button")].find((b) => (b.textContent.trim() === t || b.getAttribute("aria-label") === t || b.querySelector(".setting-label")?.textContent === t) && !b.disabled); if (b) b.click(); return !!b; })()`);
           if (!ok) await sleep(100);
         }
         if (!ok) throw new Error(`no enabled button "${text}"; page: ${await page.eval("document.body.innerText")}`);
@@ -629,15 +642,12 @@ try {
   const turnWords = async () => {
     await settings(p);
     await p.waitText("Show safety words");
-    await p.eval(`[...document.querySelectorAll("[role=switch]")].find((b) => b.textContent === "Show safety words").click()`);
+    await p.click("Show safety words");
   };
   await turnWords();
   const safety = await p.eval(`document.querySelector(".safety strong").textContent`);
   await p.eval(`document.querySelector(".safety").scrollIntoView({ block: "center" })`);
   await p.shot("06d-settings-words");
-  await p.click("Save");
-  await p.waitText("Account 1");
-  await settings(p);
   await p.click("Lock now");
   await p.waitText("Your safety words: " + safety);
   await p.shot("06e-unlock-words");
@@ -649,7 +659,7 @@ try {
   await p.click("Unlock");
   await p.waitText("Account 1");
   await turnWords();
-  await p.click("Save");
+  await toWallet(p);
   await p.waitText("Account 1");
 
   // 3. A fresh page while unlocked goes straight home (the unlock key is in session storage).
@@ -661,13 +671,11 @@ try {
   console.log("reopened: still unlocked, same addresses");
 
   // 4. Point the wallet at the fake LCD.
-  await settings(p);
-  await p.waitText("Tried in order, one per line.");
+  await servers(p);
   await p.fill("textarea", 0, lcdUrl);
   await p.fill("textarea", 2, lcdUrl); // Blockscout too
-  await p.shot("08-settings");
-  await p.click("Save");
-  await p.waitText("USDT");
+  await p.shot("08-settings-servers");
+  await saveServers(p, "USDT");
   // The look-alike USDT is unlisted and unpriced: hidden, behind a row that says so.
   await p.waitText("1 hidden token");
   const homeTokens = () => p.eval(`[...document.querySelectorAll(".token-list .token")].map((li) => li.innerText.replace(/\\s+/g, " "))`);
@@ -803,8 +811,10 @@ try {
   // what's there; 1 INJ from FRIEND then notifies, and counts on the toolbar icon until the
   // wallet opens.
   await settings(p);
+  await p.click("Notifications");
   await p.waitText("All accounts");
-  const mode = await p.eval(`document.querySelector('[aria-label="Notifications"] [aria-pressed="true"]')?.textContent`);
+  await p.shot("08b-settings-notify");
+  const mode = await p.eval(`document.querySelector('[role=radio][aria-checked="true"] .setting-label')?.textContent`);
   if (mode !== "This account") throw new Error(`notifications default: ${mode}`);
   await toWallet(p);
   const sw = await serviceWorker();
@@ -843,9 +853,10 @@ try {
   // again and have the wallet read everything again, in the middle of later checks.
   incoming = false;
   await settings(p);
-  await p.waitText("All accounts");
+  await p.click("Notifications");
   await p.click("Off");
-  await p.click("Save");
+  await p.waitText("Lock now");
+  await toWallet(p);
   await p.waitText("1 hidden token");
   if (await sw.eval(`chrome.alarms.get("watch").then((a) => !!a)`)) throw new Error("the watcher's alarm stayed after notifications went off");
   console.log("notifications: 1 INJ in notified once, counted, cleared on open");
@@ -943,8 +954,38 @@ try {
   await p.click("1 from hidden tokens");
   if ((await rows()).length !== 5) throw new Error("the hidden row didn't open");
   await settings(p);
-  await p.waitText("Tried in order, one per line.");
+  await p.waitText("Auto-lock");
   await p.shot("16-settings-tab");
+  await p.eval(`document.querySelector(".body").scrollTop = 1e5`);
+  await p.shot("16a-settings-end");
+  // A choice takes effect at once, and coming back lands where the list was left.
+  const at = () => p.eval(`document.querySelector(".body").scrollTop`);
+  await p.eval(`document.querySelector(".body").scrollTop = 160`);
+  await p.click("Auto-lock");
+  await p.waitText("without use");
+  await p.shot("16a2-settings-lock");
+  await p.click("1 hour");
+  await p.waitText("Change password");
+  if ((await at()) !== 160) throw new Error(`Settings came back at ${await at()}`);
+  for (const [after, name] of [[60, "15 minutes"], [15, null]]) {
+    let kept;
+    for (let t = 0; t < 3000 && kept !== after; t += 100) {
+      await sleep(100);
+      kept = await p.eval(`chrome.storage.local.get("auto_lock").then((s) => s.auto_lock)`);
+    }
+    if (kept !== after) throw new Error(`auto-lock kept as ${kept}, not ${after}`);
+    if (name) {
+      await p.click("Auto-lock");
+      await p.click(name);
+    }
+  }
+  // USD values off, shown on Home straight away; then on again.
+  await p.click("Show USD values");
+  await toWallet(p);
+  await p.waitText("1 hidden token");
+  if (await p.eval(`chrome.storage.local.get("prices").then((s) => s.prices)`)) throw new Error("USD values stayed on");
+  await settings(p);
+  await p.click("Show USD values");
   await toWallet(p);
   await p.waitText("1 hidden token");
   // Back to Activity within the minute: drawn at once from what the tab had, nothing asked.
@@ -1245,11 +1286,10 @@ try {
   const settingsLoaded = async () => {
     for (let t = 0; t < 10000 && !(await p.eval(`document.querySelector("#lcd-endpoints")?.value.includes(${JSON.stringify(lcdUrl)}) ?? false`)); t += 100) await sleep(100);
   };
-  await settings(p);
+  await servers(p);
   await settingsLoaded();
   await p.fill("textarea", 1, lcdUrl);
-  await p.click("Save");
-  await p.waitText("Manage", 15000);
+  await saveServers(p);
   // Approvals again, now on the mock EVM endpoint: an NFT collection approved to Seaport (as
   // listing on Talis leaves it) is listed by name. A listing signed here is kept as the wallet
   // keeps one; where Seaport's cancel-all moves nothing (Injective's EVM) it isn't offered, and
@@ -1444,7 +1484,7 @@ try {
   await p.click("Activity");
   await p.waitText("Only what this wallet sent on Base");
   await p.shot("16zd-activity-base");
-  await settings(p);
+  await servers(p);
   await p.waitText("Base (JSON-RPC)");
   const areas = await p.eval(`[...document.querySelectorAll("textarea")].map((t) => t.getAttribute("aria-label")).join(",")`);
   if (areas !== "Base endpoints,Base history") throw new Error(`Settings on Base shows: ${areas}`);
@@ -1519,7 +1559,7 @@ try {
   for (let t = 0; t < 150 && (await p.eval(`document.querySelectorAll(".skeleton").length`)) > 0; t++) await sleep(100);
   await p.shot("16zh-home-added-chain");
   if (await p.eval(`[...document.querySelectorAll(".quick-action")].some((b) => b.textContent.includes("Bridge"))`)) throw new Error("an added chain offers the bridge");
-  await settings(p);
+  await servers(p);
   await p.waitText("history (Blockscout or Etherscan-style)");
   const removeLabel = await p.eval(`[...document.querySelectorAll("button")].map((b) => b.textContent.trim()).find((t) => t.startsWith("Remove ")) ?? ""`);
   if (!removeLabel) throw new Error("Settings on an added chain has no Remove");
@@ -1534,11 +1574,10 @@ try {
   await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Injective").click()`);
   console.log("added chain: BNB Smart Chain found on chainlist.org, its endpoints checked, DefiLlama's logo kept, its Home, removed in Settings");
 
-  await settings(p);
+  await servers(p);
   await settingsLoaded();
   await p.fill("textarea", 1, "https://sentry.evm-rpc.injective.network\nhttps://injective-evm-rpc.publicnode.com");
-  await p.click("Save");
-  await p.waitText("Manage", 15000);
+  await saveServers(p);
 
   // 8. A site: finds the wallet through EIP-6963 (window.ethereum untouched), connects
   // through an approval window (rejected once, then approved), gets a message signed, and
@@ -1635,11 +1674,10 @@ try {
     // On the fake node: the real ones answer for mainnet, where this market isn't allowlisted
     // for swaps (2026-11-30), and the e2e never asks a real chain about a transaction.
     const evmTo = async (urls) => {
-      await settings(p);
+      await servers(p);
       await settingsLoaded();
       await p.fill("textarea", 1, urls);
-      await p.click("Save");
-      await p.waitText("Manage", 15000);
+      await saveServers(p);
     };
     await evmTo(lcdUrl);
     const word = (n) => n.toString(16).padStart(64, "0");
@@ -1715,11 +1753,12 @@ try {
   for (let t = 0; t < 50 && !(await answer()); t++) await sleep(100);
   if ((await answer()).ok !== `${solExpected}|${solText}`) throw new Error(`solana:signMessage: ${JSON.stringify(await answer())}, the vault signs ${solExpected}`);
   await settings(p);
+  await p.click("Connected sites");
   await p.waitText(lcdUrl);
-  await p.eval(`document.querySelector(".site-row")?.scrollIntoView()`);
   await p.shot("19-connected-sites");
   await p.click(`Disconnect ${lcdUrl}`);
-  await p.waitText("None. A site asks first, in its own window.");
+  await p.waitText("No connected sites");
+  await p.shot("19b-no-sites");
   await ask("eth_accounts");
   if (JSON.stringify((await answer()).ok) !== "[]") throw new Error("a disconnected site still sees the account");
   console.log("site: found by EIP-6963, connect rejected then approved, personal_sign and signArbitrary = the vault's signatures (verifyArbitrary agrees); Solana found by the Wallet Standard, signMessage = the vault's ed25519 signature; disconnected");
@@ -1867,11 +1906,10 @@ try {
     await lp.waitText("Manage", 15000);
     // A swap, signed in the Ethereum app, sent to the mock EVM endpoint.
     const evmEndpoints = async (urls) => {
-      await settings(lp);
+      await servers(lp);
       for (let t = 0; t < 10000 && !(await lp.eval(`document.querySelector("#lcd-endpoints")?.value.includes(${JSON.stringify(lcdUrl)}) ?? false`)); t += 100) await sleep(100);
       await lp.fill("textarea", 1, urls);
-      await lp.click("Save");
-      await lp.waitText("Manage", 15000);
+      await saveServers(lp);
     };
     await evmEndpoints(lcdUrl);
     const evmBefore = evmRaw.length;
@@ -1914,8 +1952,7 @@ try {
   // 10. Security: the phrase behind the password; a new password (the old one stops
   // working); then the wallet removed, back to the welcome screen.
   await settings(p);
-  await p.waitText("Tried in order, one per line.");
-  await p.click("Show Wallet 1");
+  await p.click("Recovery phrase");
   await p.fill('input[aria-label="Password"]', 0, "wrong password!");
   await p.click("Show");
   await p.waitText("Wrong password.");

@@ -69,7 +69,6 @@ export function TradingPane({ canSign, onReview }: { canSign: boolean; onReview:
           </div>
         );
       })}
-      <p className="footnote">Read from the chain. What backs open orders stays until they close.</p>
     </>
   );
 }
@@ -124,7 +123,6 @@ export function LiquidityPane() {
           </span>
         </div>
       ))}
-      <p className="footnote">Amounts are estimates from each pool&apos;s price. Add or remove liquidity on Choice.</p>
     </>
   );
 }

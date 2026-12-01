@@ -597,10 +597,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             onRescue={() => setView({ name: "rescue" })}
             onContacts={() => setView({ name: "contacts" })}
             onBack={home}
-            onDone={() => {
-              onStatus();
-              home();
-            }}
+            onRefresh={() => onStatus()}
           />
         );
       case "rescue":
