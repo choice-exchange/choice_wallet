@@ -633,6 +633,10 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       const known: Record<string, number> = { So11111111111111111111111111111111111111112: 150, [SOL_USDC]: 0.9999 };
       return json(200, Object.fromEntries((url.searchParams.get("ids") ?? "").split(",").filter((m) => known[m]).map((m) => [m, { usdPrice: known[m], decimals: 6 }])));
     }
+    if (url.host === "coins.llama.fi" && p.startsWith("/percentage/")) {
+      state.priceAsks.push(url.toString());
+      return json(200, { coins: { "injective:0x0000000000000000000000000000000000000000": 7, "ethereum:0x0000000000000000000000000000000000000000": -2.5 } });
+    }
     if (url.host === "coins.llama.fi" && p.startsWith("/prices/current/")) {
       state.priceAsks.push(url.toString());
       const known: Record<string, number> = { [`base:${BASE_USDC}`.toLowerCase()]: 0.9998, "base:0x0000000000000000000000000000000000000000": 3000, "binance:0x0000000000000000000000000000000000000000": 600, "ethereum:0x0000000000000000000000000000000000000000": 3000 };

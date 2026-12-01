@@ -62,7 +62,7 @@ test("create, lock and unlock a wallet", async () => {
   assert.ok(created.ok);
   const s = created.result as { unlocked: boolean; wallets: { type: string; name: string }[]; accounts: { addresses: Record<string, string> }[] };
   assert.equal(s.unlocked, true);
-  assert.deepEqual(s.wallets.map((w) => [w.type, w.name]), [["mnemonic", "Recovery phrase 1"]]);
+  assert.deepEqual(s.wallets.map((w) => [w.type, w.name]), [["mnemonic", "Wallet 1"]]);
   assert.equal(s.accounts[0]?.addresses["cosmos:injective-1"], "inj1npvwllfr9dqr8erajqqr6s0vxnk2ak55re90dz");
   assert.equal(s.accounts[0]?.addresses["eip155:1776"], "0x9858EfFD232B4033E47d90003D41EC34EcaEda94");
   assert.deepEqual(locks.scheduled, [15]);

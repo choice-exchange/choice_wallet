@@ -1,5 +1,5 @@
 // What test tokens show in USD: the mainnet price of the token each stands in for. They are
-// worth nothing, and the UI says so beside the total.
+// worth nothing. (Their 24h changes, ./changes.ts, go by the same table.)
 //
 // Put on the balance lists only (./service.ts). Everything that weighs a trade or a
 // signature asks the sources itself and still gets no price on testnet: a test pool's rate
@@ -17,20 +17,20 @@ const INJECTIVE: Readonly<Record<string, string>> = {
 };
 
 /** Testnet's Injective denoms, priced by Choice's list (by lowercase address). */
-export function injectivePrices(choice: ReadonlyMap<string, string>): Map<string, string> {
-  const out = new Map<string, string>();
+export function injectivePrices<T extends string | number>(choice: ReadonlyMap<string, T>): Map<string, T> {
+  const out = new Map<string, T>();
   for (const [denom, address] of Object.entries(INJECTIVE)) {
     const p = choice.get(address.toLowerCase());
-    if (p) out.set(denom, p);
+    if (p !== undefined) out.set(denom, p);
   }
   return out;
 }
 
 /** Solana Devnet's and the EVM test chains' denoms, by mainnet's prices there. Only built-in
  *  test chains: their coin is Ether. One the user added has no original to go by. */
-export function otherPrices(solana: ReadonlyMap<string, string>, evm: ReadonlyMap<string, string>): Map<string, string> {
-  const out = new Map<string, string>();
-  const put = (denom: string, p: string | undefined) => p && out.set(denom, p);
+export function otherPrices<T extends string | number>(solana: ReadonlyMap<string, T>, evm: ReadonlyMap<string, T>): Map<string, T> {
+  const out = new Map<string, T>();
+  const put = (denom: string, p: T | undefined) => p !== undefined && out.set(denom, p);
   put("sol", solana.get("sol"));
   put(`spl:${NETWORKS.testnet.solana.usdcMint}`, solana.get(`spl:${NETWORKS.mainnet.solana.usdcMint}`));
   for (const c of CHAINS.testnet) {

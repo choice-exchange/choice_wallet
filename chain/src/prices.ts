@@ -117,3 +117,26 @@ export async function fetchLlamaPrices(fetch: Fetch, keys: readonly string[], ur
   }
   return out;
 }
+
+export const LLAMA_CHANGES = "https://coins.llama.fi/percentage";
+/** Solana's coin and Tether's dollar there, by mint. */
+export const WRAPPED_SOL = "So11111111111111111111111111111111111111112";
+export const SOLANA_USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+
+/** How far each price moved over the past 24 hours, as a fraction (0.05 is up 5%), by
+ *  DefiLlama key. One it doesn't follow is absent. */
+export async function fetchLlamaChanges(fetch: Fetch, keys: readonly string[], url = LLAMA_CHANGES): Promise<Map<string, number>> {
+  const r = await fetch(`${url}/${keys.join(",")}?period=24h`, { signal: AbortSignal.timeout(8000) });
+  if (!r.ok) throw new Error(`DefiLlama changes: HTTP ${r.status}`);
+  const body: unknown = await r.json();
+  const coins = isObject(body) ? body["coins"] : null;
+  if (!isObject(coins)) throw new Error("DefiLlama changes: unexpected response");
+  const lower = new Map(Object.entries(coins).map(([k, v]) => [k.toLowerCase(), v]));
+  const out = new Map<string, number>();
+  for (const k of keys) {
+    const pct = lower.get(k.toLowerCase());
+    // Past tenfold in a day, the source is wrong more often than right.
+    if (typeof pct === "number" && pct > -100 && pct <= 900) out.set(k, pct / 100);
+  }
+  return out;
+}

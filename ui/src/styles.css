@@ -254,6 +254,10 @@ button.pill:hover { color: var(--text); border-color: #2a2b33; }
 .balance-figure .cents { color: var(--muted); }
 .balance-figure > span { line-height: 1; }
 .balance-figure .unit { font-size: 20px; }
+.balance-change { margin-top: 2px; font-size: 15px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
+.balance-change.up { color: var(--positive); }
+.balance-change.down { color: var(--negative); }
+.balance-change span { color: var(--dim); font-size: 12.5px; font-weight: 500; }
 .balance-sub { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 18px; margin-top: 4px; font-size: 12.5px; line-height: 18px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .quick-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 6px 0 -2px; }
 .quick-action { height: 76px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border: 0; background: var(--card); padding: 0; color: var(--text); font-size: 12.5px; line-height: 15px; font-weight: 600; border-radius: var(--radius-panel); transition: background-color 150ms ease, transform 150ms ease; }
@@ -634,7 +638,18 @@ details.raw summary {
 .account-mark.tone-2 { background: rgba(52, 211, 153, 0.14); color: #6ee7b7; }
 .account-mark.tone-3 { background: rgba(244, 114, 182, 0.14); color: #f9a8d4; }
 .account-row[aria-current="true"] .value { color: var(--gold); }
-.account-row .input { height: 36px; }
+.account-row .input, .wallet-edit .input { height: 40px; }
+.account-name { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+.account-name .symbol { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edit-btn { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; border: 0; padding: 0; border-radius: 8px; background: transparent; color: var(--dim); }
+.edit-btn:hover { color: var(--gold); background: rgba(255, 255, 255, 0.06); }
+.token.pick .edit-btn { position: relative; z-index: 1; margin: -2px 0; justify-content: center; }
+.token.pick .edit-btn:hover { background: rgba(255, 255, 255, 0.06); }
+.name-edit { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px; }
+.name-edit .icon-btn:not(:disabled) { color: var(--gold); }
+.account-edit { grid-template-columns: auto 1fr; }
+.account-edit .name { gap: 4px; align-items: stretch; }
+.account-edit .link.danger { align-self: flex-start; margin: 0; color: var(--negative); }
 
 /* ── Security ── */
 .link-row { border: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; line-height: 20px; padding: 2px 0; justify-content: flex-start; text-align: left; cursor: pointer; }
@@ -642,9 +657,10 @@ details.raw summary {
 .link-row.danger { color: var(--negative); }
 .wallet-group { display: flex; flex-direction: column; gap: 2px; }
 .wallet-group + .wallet-group { margin-top: 10px; }
-.wallet-head { margin: 4px 0 2px; }
+.wallet-head { display: flex; align-items: center; gap: 4px; min-height: 24px; margin: 4px 0 2px; }
 .wallet-edit { display: flex; flex-direction: column; gap: 8px; margin-bottom: 4px; }
 .pill.danger { color: var(--negative); }
+.wallet-edit .pill { justify-content: center; }
 
 /* Staking */
 .sort-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -735,7 +751,21 @@ details.raw summary {
 .sheet-all { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; margin-left: 4px; }
 .chain-row { grid-template-columns: auto 1fr auto 16px; }
 .chain-row[aria-current="true"] { background: rgba(253, 199, 12, 0.06); }
-.chain-row:disabled { opacity: 0.5; }
+.chain-row:disabled, .chain-row.off { opacity: 0.5; }
+.sheet .switch-row { flex-shrink: 0; }
+.sheet .token-list > .token { margin: 0; width: 100%; padding: 10px 12px; }
+.token.pick { position: relative; cursor: pointer; }
+.token.pick.off { cursor: not-allowed; }
+.token.pick:not(.off):hover { background: rgba(255, 255, 255, 0.03); }
+.token.pick .name { align-items: flex-start; }
+.token.pick button { border: 0; padding: 0; background: transparent; text-align: left; }
+/* The name's button covers the row; the address's sits over it. */
+.token.pick button.symbol::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.token.pick button.symbol:focus-visible { outline: none; }
+.token.pick button.symbol:focus-visible::after { outline: 2px solid rgba(253, 199, 12, 0.6); outline-offset: -2px; border-radius: var(--radius-panel); }
+.body .token-list > .token.pick:hover { background: var(--control); }
+.row-address { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 5px; max-width: 100%; }
+.token .row-address:hover, .token .row-address.copied { color: var(--gold); }
 .chain-check { color: var(--gold); display: inline-flex; }
 /* Eighteen chains: the list scrolls inside the sheet, the switch stays in view. */
 .sheet { max-height: 88%; }

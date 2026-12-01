@@ -6,6 +6,7 @@ import { chainCoin, formatShort, NETWORKS, usdValue, type AnyChain } from "@choi
 import type { ReactNode } from "react";
 
 import { ChevronRightIcon, EyeOffIcon, GlobeIcon, ReceiveIcon, SendIcon, SwapIcon } from "./icons";
+import { change24h, changeText, type Change } from "./change";
 import { useKept } from "./kept";
 import { Callout, formatUsd, tokenSub } from "./kit";
 import type { Balance, ChainHoldings, NetworkId, Replies, StakingSummary } from "./protocol";
@@ -48,9 +49,7 @@ export function InjectiveHome({
   onNfts,
   pills,
   pane,
-  network,
 }: {
-  network: NetworkId;
   balances: Balance[] | null;
   sorted: Sorted | null;
   totalUsd: number | undefined;
@@ -93,9 +92,9 @@ export function InjectiveHome({
         ) : (
           <Figure text={formatUsd(totalUsd)} />
         )}
+        {prices && balances !== null && <DayChange change={change24h([...(sorted?.shown ?? []), ...(injPrice ? [{ usd: usdValue(stakedAll.toString(), 18, injPrice), ...(inj?.change24h === undefined ? {} : { change24h: inj.change24h }) }] : [])])} />}
         <div className="balance-sub">
           {watch && <span className="flag quiet">Watch-only</span>}
-          {prices && <TestNote network={network} />}
           {balances !== null && stakedAll > 0n && (
             <span>Includes {totalUsd !== undefined && injPrice && prices ? formatUsd(usdValue(stakedAll.toString(), 18, injPrice)) : `${formatShort(stakedAll, 18, 4)} INJ`} staked</span>
           )}
@@ -228,8 +227,16 @@ export function HoldingValue({ amount, symbol, usd, prices }: { amount: string; 
   );
 }
 
-/** Beside a total on the test networks: their prices are mainnet's. */
-export const TestNote = ({ network }: { network: NetworkId }) => (network === "testnet" ? <span>Test tokens. No real value</span> : null);
+/** Under a total: what it gained or lost over the past day as prices moved, when known. */
+export function DayChange({ change }: { change: Change | null }) {
+  if (!change) return null;
+  const { text, dir } = changeText(change);
+  return (
+    <div className={`balance-change ${dir}`} title="Price changes over the past 24 hours">
+      {text} <span>24h</span>
+    </div>
+  );
+}
 
 /** A wallet with nothing in it yet. `onTestNetworks` (mainnet only): test tokens have the
  *  same address and show only with test networks on, so a faucet's look like they never came. */
@@ -281,12 +288,6 @@ export function chainTotal(c: AnyChain, balances: Balance[], prices: boolean): {
   return { text: `${formatShort(main?.amount ?? "0", main?.decimals ?? 18, 4)} ${main?.symbol ?? c.native.symbol}` };
 }
 
-/** "SOL, USDC": what's held, for the picker. */
-export function holdsLine(balances: Balance[]): string {
-  const held = balances.filter((b) => BigInt(b.amount) > 0n).map((b) => b.symbol);
-  return held.length > 3 ? `${held.slice(0, 2).join(", ")} and ${held.length - 2} more` : held.join(", ");
-}
-
 /** Home on Solana: the account's Solana key, its SOL and tokens, and rent a bridge transfer
  *  left that can come back. */
 export function SolanaHome({
@@ -331,7 +332,12 @@ export function SolanaHome({
         ) : (
           <Figure text={total.text.replace(/ SOL$/, "")} unit="SOL" />
         )}
-        <div className="balance-sub">{watch && <span className="flag quiet">Watch-only</span>}{prices && <TestNote network={network} />}</div>
+        {prices && <DayChange change={change24h(list ?? [])} />}
+        {watch && (
+          <div className="balance-sub">
+            <span className="flag quiet">Watch-only</span>
+          </div>
+        )}
       </section>
       <Actions canSend={!(watch || !list?.some((b) => BigInt(b.amount) > 0n))} onSend={() => onSend()} onReceive={onReceive} onSwap={onSwap} onBridge={onBridge} />
       {pills}
@@ -414,10 +420,8 @@ export function EvmHome({
   onBridge,
   pills,
   pane,
-  network,
   prices,
 }: {
-  network: NetworkId;
   prices: boolean;
   chain: AnyChain;
   holdings: ChainHoldings | null;
@@ -443,7 +447,12 @@ export function EvmHome({
         ) : (
           <Figure text={total.text.slice(0, -unit.length - 1)} unit={unit} />
         )}
-        <div className="balance-sub">{watch && <span className="flag quiet">Watch-only</span>}{prices && <TestNote network={network} />}</div>
+        {prices && <DayChange change={change24h(list ?? [])} />}
+        {watch && (
+          <div className="balance-sub">
+            <span className="flag quiet">Watch-only</span>
+          </div>
+        )}
       </section>
       <Actions canSend={!(watch || !list?.some((b) => BigInt(b.amount) > 0n))} onSend={() => onSend()} onReceive={onReceive} onSwap={onSwap} {...(onBridge ? { onBridge } : {})} />
       {pills}

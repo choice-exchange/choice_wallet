@@ -3,9 +3,10 @@
 
 import { formatShort, type NetworkId } from "@choice-wallet/chain";
 
+import { change24h } from "./change";
 import { ChainMark, chainName } from "./Chains";
 import { type Everywhere, type Holding, names } from "./everywhere";
-import { Actions, EmptyCard, Figure, HoldingValue, TestNote } from "./Home";
+import { Actions, EmptyCard, Figure, DayChange, HoldingValue } from "./Home";
 import { ChartIcon, ChevronRightIcon, EyeOffIcon } from "./icons";
 import { Callout, formatUsd, tokenSub } from "./kit";
 import { TokenMark } from "./TokenMark";
@@ -35,7 +36,7 @@ export function AllHome({
   prices: boolean;
   watch: boolean;
   /** Staked, unstaking and unclaimed INJ, when there is any. */
-  staked: { amount: string; usd: number | undefined } | null;
+  staked: { amount: string; usd: number | undefined; change24h: number | undefined } | null;
   /** Injective tokens the filter hides. */
   hidden: number;
   error: string | null;
@@ -54,8 +55,12 @@ export function AllHome({
   onTrading: () => void;
 }) {
   const { holdings, usd, missing, unpriced, loading } = all;
+  // Staked INJ moves as INJ does, held or not.
+  const change = change24h([...holdings.map((h) => h.balance), ...(staked?.usd === undefined ? [] : [{ usd: staked.usd, ...(staked.change24h === undefined ? {} : { change24h: staked.change24h }) }])]);
   const nothing = !loading && holdings.length === 0 && !staked && missing.length === 0 && !error;
   const partial = missing.length > 0 || unpriced > 0;
+  /** What the total needs said about it, if anything. */
+  const state = loading ? "Still adding it up…" : usd === undefined ? (prices ? "No prices for these" : "Dollar values are off") : partial ? "At least, across all networks" : null;
   return (
     <>
       <section className="balance-head" aria-label="Total balance on every network">
@@ -66,11 +71,13 @@ export function AllHome({
         ) : (
           <Figure text={String(holdings.length)} unit={holdings.length === 1 ? "token" : "tokens"} />
         )}
-        <div className="balance-sub">
-          {watch && <span className="flag quiet">Watch-only</span>}
-          {prices && <TestNote network={network} />}
-          <span>{loading ? "Still adding it up…" : usd === undefined ? (prices ? "No prices for these" : "Dollar values are off") : partial ? "At least, across all networks" : "Across all networks"}</span>
-        </div>
+        {prices && usd !== undefined && !loading && <DayChange change={change} />}
+        {(watch || state) && (
+          <div className="balance-sub">
+            {watch && <span className="flag quiet">Watch-only</span>}
+            {state && <span>{state}</span>}
+          </div>
+        )}
       </section>
       <Actions canSend={!watch && holdings.length > 0} onSend={onSend} onReceive={onReceive} onSwap={onSwap} onBridge={onBridge} />
       {note ? <p className="meta warn">{note}</p> : error && <Callout level="amber">{error}</Callout>}

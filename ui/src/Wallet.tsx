@@ -17,7 +17,7 @@ import { ActivityPane } from "./Activity";
 import { merge, type ActivityState } from "./activityState";
 import { Kept, KeptContext } from "./kept";
 import { useBackend } from "./backend";
-import { ago, chainTotal, EvmHome, holdsLine, InjectiveHome, SolanaHome, solanaTotal } from "./Home";
+import { ago, chainTotal, EvmHome, InjectiveHome, SolanaHome, solanaTotal } from "./Home";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CopyIcon, SettingsIcon, StakeIcon, SwapIcon, WalletIcon } from "./icons";
 import { BackBar, formatUsd, PillTabs, Screen } from "./kit";
 import { due, Latest, WAITING_MS } from "./latest";
@@ -395,7 +395,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
         chain: c.key,
         ...(account?.addresses[c.caip2] ? { address: account.addresses[c.caip2]! } : {}),
         total: t?.text ?? (chains === null ? null : `0 ${c.native.symbol}`),
-        holds: h ? holdsLine(h.balances) : "",
       };
       return { row, usd: t?.usd, held: h?.balances.some((b) => BigInt(b.amount) > 0n) === true };
     });
@@ -404,7 +403,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       chain: "injective",
       address,
       total: balances === null ? null : totalUsd !== undefined ? formatUsd(totalUsd) : `${formatShort((BigInt(balances.find((b) => b.denom === "inj")?.amount ?? "0") + stakedAll).toString(), 18, 4)} INJ`,
-      holds: sorted?.shown.length ? `${sorted.shown.length} ${sorted.shown.length === 1 ? "token" : "tokens"}` : "",
     },
     {
       chain: "solana",
@@ -414,7 +412,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
         ? { add: { label: "Add from your Ledger", run: () => backend.openLedgerPage?.("solana") } }
         : {}),
       total: solTotal?.text ?? (chains === null ? null : "0 SOL"),
-      holds: solana ? holdsLine(solana.balances) : "",
     },
     ...evmRows.filter((r) => r.held).map((r) => r.row),
     ...evmRows.filter((r) => !r.held).map((r) => r.row),
@@ -896,7 +893,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 network={status.network}
                 prices={prices}
                 watch={watch}
-                staked={stakedAll > 0n ? { amount: stakedAll.toString(), usd: stakedUsd } : null}
+                staked={stakedAll > 0n ? { amount: stakedAll.toString(), usd: stakedUsd, change24h: balances?.find((b) => b.denom === "inj")?.change24h } : null}
                 hidden={sorted?.hidden.length ?? 0}
                 error={error}
                 note={error && balances !== null && readAt !== null ? `Couldn't update. Showing balances from ${ago(readAt)}.` : null}
@@ -930,7 +927,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               />
             ) : evmChain ? (
               <EvmHome
-                network={status.network}
                 prices={prices}
                 chain={evmChain}
                 holdings={evmHeld}
@@ -945,7 +941,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               />
             ) : (
               <InjectiveHome
-                network={status.network}
                 balances={balances}
                 sorted={sorted}
                 totalUsd={totalUsd}

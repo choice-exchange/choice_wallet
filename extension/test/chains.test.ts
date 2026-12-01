@@ -83,7 +83,7 @@ test("each EVM chain beside Injective: the account's coin and USDC, priced by De
   // Arc's coin is its USDC: only the token is listed.
   assert.deepEqual(b.chains?.find((h) => h.chain === "arc")?.balances.map((x) => x.denom), ["usdc:eip155:5042"]);
   // DefiLlama was asked one fixed list: every chain's coin and USDC, nothing about the account.
-  const asked = net.state.priceAsks.find((u) => u.includes("coins.llama.fi"))!;
+  const asked = net.state.priceAsks.find((u) => u.includes("coins.llama.fi/prices"))!;
   assert.ok(asked.includes(`base:${CHAINS.mainnet.find((c) => c.key === "base")!.usdc}`));
   assert.ok(!asked.toLowerCase().includes(ME_EVM.slice(2).toLowerCase()));
 });

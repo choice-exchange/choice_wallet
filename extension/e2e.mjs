@@ -1429,6 +1429,13 @@ try {
   await p.click("Chain: Injective. Change chain");
   await p.waitText("Arbitrum");
   for (let t = 0; t < 150 && (await p.eval(`document.querySelectorAll(".chain-row .skeleton").length`)) > 0; t++) await sleep(100);
+  // A row's address copies, and doesn't pick the chain: the sheet stays.
+  const solRow = `[...document.querySelectorAll("button.row-address")].find((b) => b.getAttribute("aria-label") === "Copy Solana address")`;
+  const rowAddr = await p.eval(`${solRow}.title`);
+  await p.eval(`window.__copied = null; navigator.clipboard.writeText = async (t) => { window.__copied = t; }; ${solRow}.click()`);
+  await p.waitText("Copied");
+  if ((await p.eval(`window.__copied`)) !== rowAddr) throw new Error(`the row copied ${await p.eval(`window.__copied`)}`);
+  if (!(await p.eval(`!!document.querySelector(".sheet")`))) throw new Error("copying an address picked its chain");
   await p.shot("16za-chains");
   await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Base").click()`);
   await p.waitText("Pays fees on Base");
@@ -1723,8 +1730,8 @@ try {
   await toWallet(p);
   await p.waitText("Manage", 15000);
   await p.click("Account: Account 1. Switch accounts");
-  await p.waitText("Every wallet here opens with the same password.");
-  await p.click("Add an account to Recovery phrase 1");
+  await p.click("Add account");
+  await p.click("New account from Wallet 1");
   await p.waitText("Account 2");
   const second = v("accounts", { secret, wallet: "w", unlock_key, accounts: [{ derivation: "default", index: 1 }] }).accounts[0].addresses["cosmos:injective-1"];
   for (let t = 0; t < 5000 && (await pill()) !== second; t += 100) await sleep(100);
@@ -1733,14 +1740,28 @@ try {
   // Names save when the field loses focus; headless Chrome only sends focus events to a
   // page that emulates having it.
   await send("Emulation.setFocusEmulationEnabled", { enabled: true }, p.sessionId);
-  await p.click("Edit");
-  await p.eval(`document.querySelector('input[aria-label="Name of Account 2"]').focus()`);
+  // The pencil edits one row and doesn't switch accounts; Escape drops what was typed.
+  await p.click("Edit Account 2");
+  await sleep(100);
+  if (!(await p.eval(`document.activeElement.getAttribute("aria-label") === "Name of Account 2"`))) throw new Error("the pencil should open the name to type in");
+  await p.shot("20b-account-edit");
+  await p.fill('input[aria-label="Name of Account 2"]', 0, "Nope");
+  await p.press("Escape", "Escape", 27);
+  await p.waitText("Add account");
+  if (await p.eval(`document.body.innerText.includes("Nope") || !!document.querySelector(".name-edit")`)) throw new Error("Escape should drop the new name");
+  await p.click("Edit Wallet 1");
+  await p.waitText("Show phrase");
+  await p.shot("20c-wallet-edit");
+  await p.click("Save name");
+  await p.click("Edit Account 2");
   await p.fill('input[aria-label="Name of Account 2"]', 0, "Trading");
-  await p.eval(`document.querySelector('input[aria-label="Name of Account 2"]').blur()`);
+  await p.press("Enter");
   await sleep(300);
-  await p.click("Done");
   await p.waitText("Trading");
-  await p.click("Add a wallet");
+  if (await p.eval(`!!document.querySelector(".name-edit")`)) throw new Error("Enter should save the name and close");
+  await p.shot("20d-accounts");
+  await p.click("Add account");
+  await p.shot("20e-add-account");
   await p.click("Watch an address");
   await p.fill('input[aria-label="Address to watch"]', 0, SENT_TO);
   await p.click("Watch");
@@ -1894,7 +1915,7 @@ try {
   // working); then the wallet removed, back to the welcome screen.
   await settings(p);
   await p.waitText("Tried in order, one per line.");
-  await p.click("Show Recovery phrase 1");
+  await p.click("Show Wallet 1");
   await p.fill('input[aria-label="Password"]', 0, "wrong password!");
   await p.click("Show");
   await p.waitText("Wrong password.");

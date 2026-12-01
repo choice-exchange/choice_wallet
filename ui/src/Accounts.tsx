@@ -1,13 +1,13 @@
 // Accounts, grouped by the wallet they come from (a recovery phrase or an imported key),
 // then the addresses being watched. Tapping one makes it the account in use, for the wallet
-// and for connected sites. Edit renames accounts and wallets, drops an account (not a
-// wallet's last), shows a wallet's phrase or key, or removes a wallet. "Add a wallet" makes
-// or imports another, behind the same password.
+// and for connected sites. The pencil by an account renames it, or drops it (not a wallet's
+// last); the one by a wallet renames it, shows its phrase or key, or removes it. "Add
+// account" adds one to a phrase, or makes or imports another wallet behind the same password.
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 import { Backup, Confirm, Import } from "./App";
-import { CheckIcon, CloseIcon, EyeIcon, PlusIcon } from "./icons";
+import { CheckIcon, EyeIcon, PencilIcon, PlusIcon } from "./icons";
 import { BackBar, Screen, shortAddress } from "./kit";
 import type { AccountInfo, NewSecret, Status, WalletInfo } from "./protocol";
 import { useBackend } from "./backend";
@@ -26,13 +26,15 @@ type Sub =
 
 export function AccountsView({ status, onStatus, onBack }: { status: Status; onStatus: (s: Status) => void; onBack: () => void }) {
   const { run, error, busy } = useRequest();
-  const [editing, setEditing] = useState(false);
+  /** What is being edited: an account by its address, or a wallet by its ID. */
+  const [editing, setEditing] = useState<string | null>(null);
   const [sub, setSub] = useState<Sub>({ name: "list" });
   const list = () => setSub({ name: "list" });
 
   if (sub.name === "add") {
     return (
-      <AddWalletView
+      <AddAccountView
+        wallets={status.wallets}
         onDone={(s) => {
           onStatus(s);
           onBack();
@@ -62,60 +64,64 @@ export function AccountsView({ status, onStatus, onBack }: { status: Status; onS
       onBack();
     }
   };
-  const row = (a: AccountInfo, i: number) =>
-    editing ? (
-      <EditRow key={a.addresses[COSMOS]} a={a} index={i} removable={isWatch(a) || status.accounts.filter((x) => x.wallet === a.wallet).length > 1} onStatus={onStatus} />
-    ) : (
-      <button key={a.addresses[COSMOS]} className="token account-row" disabled={busy} onClick={() => void use(i)} aria-current={i === status.active ? "true" : undefined}>
+  const row = (a: AccountInfo, i: number) => {
+    const address = a.addresses[COSMOS] ?? "";
+    if (editing === address) {
+      return <EditRow key={address} a={a} index={i} removable={isWatch(a) || status.accounts.filter((x) => x.wallet === a.wallet).length > 1} onStatus={onStatus} onClose={() => setEditing(null)} />;
+    }
+    return (
+      // The whole row picks the account, by its name's button; the pencil is a button of its own.
+      <div key={address} className="token account-row pick" onClick={() => !busy && void use(i)} aria-current={i === status.active ? "true" : undefined}>
         <AccountMark a={a} index={i} />
         <span className="name">
-          <span className="symbol">{a.name}</span>
-          <span className="sub denom">{shortAddress(a.addresses[COSMOS] ?? "")}</span>
+          <span className="account-name">
+            <button type="button" className="symbol" disabled={busy}>
+              {a.name}
+            </button>
+            <button
+              type="button"
+              className="edit-btn"
+              aria-label={`Edit ${a.name}`}
+              title="Rename"
+              onClick={(e) => {
+                e.stopPropagation();
+                setEditing(address);
+              }}
+            >
+              <PencilIcon size={14} />
+            </button>
+          </span>
+          <span className="sub denom">{shortAddress(address)}</span>
         </span>
         <span className="value">{i === status.active && <CheckIcon size={18} />}</span>
-      </button>
+      </div>
     );
+  };
   const indexed = status.accounts.map((a, i) => [a, i] as const);
   const watched = indexed.filter(([a]) => isWatch(a));
 
   return (
-    <Screen
-      top={
-        <>
-          <BackBar title="Accounts" onBack={onBack} />
-          <button className="pill" onClick={() => setEditing((e) => !e)}>
-            {editing ? "Done" : "Edit"}
-          </button>
-        </>
-      }
-    >
+    <Screen top={<BackBar title="Accounts" onBack={onBack} />}>
       {error && <p className="error">{error}</p>}
       {status.wallets.map((w) => (
         <div key={w.id} className="wallet-group">
-          {editing ? (
-            <WalletEdit wallet={w} onStatus={onStatus} onReveal={() => setSub({ name: "reveal", wallet: w })} onRemove={() => setSub({ name: "remove", wallet: w })} />
+          {editing === w.id ? (
+            <WalletEdit
+              wallet={w}
+              onStatus={onStatus}
+              onReveal={() => setSub({ name: "reveal", wallet: w })}
+              onRemove={() => setSub({ name: "remove", wallet: w })}
+              onClose={() => setEditing(null)}
+            />
           ) : (
-            <div className="eyebrow wallet-head">{w.name}</div>
+            <div className="eyebrow wallet-head">
+              <span>{w.name}</span>
+              <button type="button" className="edit-btn" aria-label={`Edit ${w.name}`} title={w.type === "ledger" ? "Rename or remove" : `Rename, show ${w.type === "mnemonic" ? "phrase" : "key"} or remove`} onClick={() => setEditing(w.id)}>
+                <PencilIcon size={14} />
+              </button>
+            </div>
           )}
           <div className="token-list">{indexed.filter(([a]) => a.wallet === w.id).map(([a, i]) => row(a, i))}</div>
-          {!editing && w.type === "mnemonic" && (
-            <button
-              className="hidden-row"
-              disabled={busy}
-              aria-label={`Add an account to ${w.name}`}
-              onClick={() =>
-                void run({ type: "add_account", wallet: w.id }).then((s) => {
-                  if (s) {
-                    onStatus(s);
-                    onBack();
-                  }
-                })
-              }
-            >
-              <PlusIcon size={16} />
-              Add an account
-            </button>
-          )}
         </div>
       ))}
       {watched.length > 0 && (
@@ -124,12 +130,9 @@ export function AccountsView({ status, onStatus, onBack }: { status: Status; onS
           <div className="token-list">{watched.map(([a, i]) => row(a, i))}</div>
         </div>
       )}
-      {!editing && (
-        <button className="btn" onClick={() => setSub({ name: "add" })}>
-          <PlusIcon /> Add a wallet
-        </button>
-      )}
-      <p className="footnote">Every wallet here opens with the same password.</p>
+      <button className="btn" onClick={() => setSub({ name: "add" })}>
+        <PlusIcon /> Add account
+      </button>
     </Screen>
   );
 }
@@ -143,32 +146,60 @@ export function AccountMark({ a, index }: { a: AccountInfo; index: number }) {
   );
 }
 
-/** A name field that saves when it loses focus (or on Enter). */
-function NameInput({ value, label, onSave }: { value: string; label: string; onSave: (name: string) => Promise<boolean> }) {
+/** A name being edited. Enter or the check saves and closes; leaving the field saves; Escape
+ *  closes without saving. A name that can't be saved stays, with why. */
+function NameEdit({ value, label, onSave, onClose }: { value: string; label: string; onSave: (name: string) => Promise<boolean>; onClose: () => void }) {
   const [name, setName] = useState(value);
+  /** The name last saved, so leaving the field after Enter saves nothing again. */
+  const saved = useRef(value);
+  /** Escape was pressed: the field going away must not save. */
+  const dropped = useRef(false);
+  const save = async () => {
+    const next = name.trim();
+    if (dropped.current || next === saved.current) return true;
+    if (!next) return false;
+    if (!(await onSave(next))) return false;
+    saved.current = next;
+    return true;
+  };
+  const finish = () => void save().then((ok) => ok && onClose());
   return (
-    <input
-      className="input"
-      aria-label={label}
-      maxLength={24}
-      value={name}
-      onChange={(e) => setName(e.target.value)}
-      onBlur={() => {
-        if (name.trim() === value) return;
-        void onSave(name).then((ok) => ok || setName(value));
-      }}
-      onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-    />
+    <div className="name-edit">
+      <input
+        className="input"
+        aria-label={label}
+        maxLength={24}
+        autoFocus
+        value={name}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setName(e.target.value)}
+        onBlur={() => void save()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") finish();
+          if (e.key === "Escape") {
+            // Escape would otherwise close the extension's popup.
+            e.preventDefault();
+            dropped.current = true;
+            onClose();
+          }
+        }}
+      />
+      {/* Keeps the focus in the field, so this saves once. */}
+      <button type="button" className="icon-btn" aria-label="Save name" disabled={!name.trim()} onMouseDown={(e) => e.preventDefault()} onClick={finish}>
+        <CheckIcon size={18} />
+      </button>
+    </div>
   );
 }
 
-function WalletEdit({ wallet, onStatus, onReveal, onRemove }: { wallet: WalletInfo; onStatus: (s: Status) => void; onReveal: () => void; onRemove: () => void }) {
+function WalletEdit({ wallet, onStatus, onReveal, onRemove, onClose }: { wallet: WalletInfo; onStatus: (s: Status) => void; onReveal: () => void; onRemove: () => void; onClose: () => void }) {
   const { run, error } = useRequest();
   return (
     <div className="well wallet-edit">
-      <NameInput
+      <NameEdit
         value={wallet.name}
         label={`Name of ${wallet.name}`}
+        onClose={onClose}
         onSave={async (name) => {
           const s = await run({ type: "rename_wallet", wallet: wallet.id, name });
           if (s) onStatus(s);
@@ -190,15 +221,22 @@ function WalletEdit({ wallet, onStatus, onReveal, onRemove }: { wallet: WalletIn
   );
 }
 
-function EditRow({ a, index, removable, onStatus }: { a: AccountInfo; index: number; removable: boolean; onStatus: (s: Status) => void }) {
+function EditRow({ a, index, removable, onStatus, onClose }: { a: AccountInfo; index: number; removable: boolean; onStatus: (s: Status) => void; onClose: () => void }) {
   const { run, error, busy } = useRequest();
+  const remove = async () => {
+    const s = await run({ type: "remove_account", index });
+    if (!s) return;
+    onStatus(s);
+    onClose();
+  };
   return (
-    <div className="token manage account-row">
+    <div className="token account-row account-edit">
       <AccountMark a={a} index={index} />
       <span className="name">
-        <NameInput
+        <NameEdit
           value={a.name}
           label={`Name of ${a.name}`}
+          onClose={onClose}
           onSave={async (name) => {
             const s = await run({ type: "rename_account", index, name });
             if (s) onStatus(s);
@@ -206,24 +244,21 @@ function EditRow({ a, index, removable, onStatus }: { a: AccountInfo; index: num
           }}
         />
         {error && <span className="error">{error}</span>}
+        {removable && (
+          <button type="button" className="link danger" aria-label={`Remove ${a.name}`} disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={() => void remove()}>
+            Remove account
+          </button>
+        )}
       </span>
-      <span className="value" />
-      {removable ? (
-        <button className="icon-btn" aria-label={`Remove ${a.name}`} disabled={busy} onClick={() => void run({ type: "remove_account", index }).then((s) => s && onStatus(s))}>
-          <CloseIcon />
-        </button>
-      ) : (
-        <span className="icon-btn" aria-hidden="true" />
-      )}
     </div>
   );
 }
 
 type AddStep = { name: "choose" } | { name: "backup"; phrase: string } | { name: "confirm"; phrase: string } | { name: "import"; what: "mnemonic" | "private_key" } | { name: "watch" };
 
-/** Another wallet behind the same password: a new phrase (written down and checked), an
+/** Another account from a phrase already here, or another wallet behind the same password: a new phrase (written down and checked), an
  *  imported phrase or key, or an address to watch. */
-function AddWalletView({ onDone, onBack }: { onDone: (s: Status) => void; onBack: () => void }) {
+function AddAccountView({ wallets, onDone, onBack }: { wallets: readonly WalletInfo[]; onDone: (s: Status) => void; onBack: () => void }) {
   const { run, error, busy, setError } = useRequest();
   const backend = useBackend();
   const [step, setStep] = useState<AddStep>({ name: "choose" });
@@ -235,12 +270,12 @@ function AddWalletView({ onDone, onBack }: { onDone: (s: Status) => void; onBack
 
   switch (step.name) {
     case "backup":
-      return <Backup phrase={step.phrase} title="Add a wallet" steps={2} onNext={() => go({ name: "confirm", phrase: step.phrase })} onBack={() => go({ name: "choose" })} />;
+      return <Backup phrase={step.phrase} title="Add account" steps={2} onNext={() => go({ name: "confirm", phrase: step.phrase })} onBack={() => go({ name: "choose" })} />;
     case "confirm":
       return (
         <Confirm
           phrase={step.phrase}
-          title="Add a wallet"
+          title="Add account"
           steps={2}
           busy={busy}
           error={error}
@@ -249,7 +284,7 @@ function AddWalletView({ onDone, onBack }: { onDone: (s: Status) => void; onBack
         />
       );
     case "import":
-      return <Import what={step.what} title="Add a wallet" busy={busy} error={error} onNext={(secret) => add(secret, false)} onBack={() => go({ name: "choose" })} />;
+      return <Import what={step.what} title="Add account" busy={busy} error={error} onNext={(secret) => add(secret, false)} onBack={() => go({ name: "choose" })} />;
     case "watch":
       return (
         <Screen top={<BackBar title="Watch an address" onBack={() => go({ name: "choose" })} />}>
@@ -258,9 +293,16 @@ function AddWalletView({ onDone, onBack }: { onDone: (s: Status) => void; onBack
       );
     case "choose":
       return (
-        <Screen top={<BackBar title="Add a wallet" onBack={onBack} />}>
+        <Screen top={<BackBar title="Add account" onBack={onBack} />}>
           {error && <p className="error">{error}</p>}
           <div className="well rows">
+            {wallets
+              .filter((w) => w.type === "mnemonic")
+              .map((w) => (
+                <button key={w.id} type="button" className="row link-row" disabled={busy} onClick={() => void run({ type: "add_account", wallet: w.id }).then((s) => s && onDone(s))}>
+                  New account from {w.name}
+                </button>
+              ))}
             <button
               type="button"
               className="row link-row"

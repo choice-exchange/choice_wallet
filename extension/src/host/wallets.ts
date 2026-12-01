@@ -11,7 +11,7 @@
 //
 // While unlocked, the vault key (the "unlock key") is in session storage, as before. A
 // device from before vaults has `keystore` and `kind` instead: the first unlock moves it
-// into a vault as "Recovery phrase 1" (or "Imported key 1"), keeping the account list.
+// into a vault as "Wallet 1" (or "Imported key 1"), keeping the account list.
 
 import { addedChains, CHAINS, chainByKey, cleanText, NETWORKS, type NetworkId } from "@choice-wallet/chain";
 import { ALL_CHAINS } from "@choice-wallet/ui/protocol";
@@ -84,7 +84,7 @@ type Stored = {
   active: number;
 };
 
-/** "Recovery phrase 3", "Imported key 2", "Account 7": one more than the highest so far. */
+/** "Wallet 3", "Imported key 2", "Account 7": one more than the highest so far. */
 function next(prefix: string, names: readonly string[]): string {
   const re = new RegExp(`^${prefix} (\\d+)$`);
   const n = Math.max(0, ...names.map((x) => Number(re.exec(x)?.[1] ?? 0)));
@@ -96,7 +96,16 @@ function isNewSecret(secret: unknown): secret is NewSecret {
   const shape = secret as Partial<Record<"mnemonic" | "private_key", unknown>> | null;
   return typeof shape === "object" && shape !== null && Object.keys(shape).length === 1 && (typeof shape.mnemonic === "string" || typeof shape.private_key === "string");
 }
-const walletPrefix = (type: Wallet["type"]) => (type === "mnemonic" ? "Recovery phrase" : type === "ledger" ? "Ledger" : "Imported key");
+const walletPrefix = (type: Wallet["type"]) => (type === "mnemonic" ? "Wallet" : type === "ledger" ? "Ledger" : "Imported key");
+/** Phrases were named "Recovery phrase 1" before they were "Wallet 1": one still under that
+ *  name takes the new one, unless another wallet has it. */
+function renamed(wallets: Wallet[]): Wallet[] {
+  const taken = new Set(wallets.map((w) => w.name));
+  return wallets.map((w) => {
+    const n = w.type === "mnemonic" ? /^Recovery phrase (\d+)$/.exec(w.name)?.[1] : undefined;
+    return n && !taken.has(`Wallet ${n}`) ? { ...w, name: `Wallet ${n}` } : w;
+  });
+}
 const cleanName = (name: unknown) => (typeof name === "string" ? cleanText(name.replace(/\s+/g, " "), MAX_NAME) : "");
 
 export function createWallets(h: WalletsHost) {
@@ -109,7 +118,7 @@ export function createWallets(h: WalletsHost) {
       accounts?: AccountInfo[];
       active_account?: unknown;
     };
-    const wallets = Array.isArray(got.wallets) ? got.wallets : [];
+    const wallets = renamed(Array.isArray(got.wallets) ? got.wallets : []);
     // Lists from before names or wallets: "Account 1", …; the one wallet there was.
     const accounts = (got.accounts ?? []).map((a, i) => ({
       ...a,

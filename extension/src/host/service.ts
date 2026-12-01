@@ -19,6 +19,7 @@ import { DEFAULT_FILTER } from "@choice-wallet/ui/token-filter";
 import { createDapps, type DappReply } from "./dapp";
 import { createAddedChains } from "./addedchains";
 import { createGov } from "./gov";
+import { createChanges, withChange } from "./changes";
 import { createEvmChains, evmChains as evmChainsOf, type ChainEndpoints } from "./evmchains";
 import { createSender, sourceOfChain } from "./send";
 import { createApprovals } from "./approvals";
@@ -205,6 +206,7 @@ export function createService(d: Deps) {
     turn: records,
   });
   const evmChains = createEvmChains({ fetch: d.fetch, local: d.local, prices: showPrices, owned, turn: records });
+  const changes = createChanges({ fetch: d.fetch, prices: showPrices });
   const added = createAddedChains({ fetch: d.fetch, local: d.local, turn: records, ...(d.resizeImage ? { resize: d.resizeImage } : {}) });
   const sender = createSender({
     vault: d.vault,
@@ -362,14 +364,15 @@ export function createService(d: Deps) {
    *  side that can't be asked says so. The chain on screen (or `fresh`) is read now. */
   async function otherBalances(net: NetworkId, account: AccountInfo, fresh?: string): Promise<Pick<Replies["balances"], "solana"> & { chains: ChainHoldings[] }> {
     const picked = fresh ?? (await wallets.chain());
-    const [held, sol, chains, test] = await Promise.all([
+    const [held, sol, chains, test, moved] = await Promise.all([
       solana.holdings(net, account),
       sender.solanaPrices(net).catch(() => new Map<string, string>()),
       evmChains.all(net, account, picked),
       net === "testnet" ? testPrices() : null,
+      changes(net),
     ]);
-    const priced = (x: Balance) => withPrice(x, test ?? sol);
-    const each = test ? chains.map((c) => ({ ...c, balances: c.balances.map(priced) })) : chains;
+    const priced = (x: Balance) => withChange(withPrice(x, test ?? sol), moved);
+    const each = chains.map((c) => ({ ...c, balances: c.balances.map((x) => (test ? priced(x) : withChange(x, moved))) }));
     return { ...(held ? { solana: { ...held, balances: held.balances.map(priced) } } : {}), chains: each };
   }
 
@@ -821,14 +824,15 @@ export function createService(d: Deps) {
         }
         if (r.type === "snapshot") return { ok: true, result: await snapshot(a.net, a.account) };
         if (r.type === "balances") {
-          const [read, others, choice] = await Promise.all([
+          const [read, others, choice, moved] = await Promise.all([
             sender.balances(a.net, a.account),
             r.part === "injective" ? null : otherBalances(a.net, a.account),
             a.net === "testnet" ? sender.choicePrices().catch(() => new Map<string, string>()) : null,
+            changes(a.net),
           ]);
           if (!read.ok) return read;
           const test = choice ? injectivePrices(choice) : null;
-          const b = test ? { ...read, result: { ...read.result, balances: read.result.balances.map((x) => withPrice(x, test)) } } : read;
+          const b = { ...read, result: { ...read.result, balances: read.result.balances.map((x) => withChange(test ? withPrice(x, test) : x, moved)) } };
           // Each side is kept as its own part, so neither's answer rewrites the other's.
           keep(a.net, a.account, "balances", b.result);
           if (others) keep(a.net, a.account, "others", others);

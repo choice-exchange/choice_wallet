@@ -28,8 +28,8 @@ test("another phrase joins behind the same password, with its used accounts", as
   const { service } = await wallet(net);
   const s = ok<Status>(await service.handle({ type: "add_wallet", secret: { mnemonic: JUNK } }));
   assert.deepEqual(s.wallets.map((w) => [w.type, w.name]), [
-    ["mnemonic", "Recovery phrase 1"],
-    ["mnemonic", "Recovery phrase 2"],
+    ["mnemonic", "Wallet 1"],
+    ["mnemonic", "Wallet 2"],
   ]);
   const junk = s.wallets[1]!.id;
   // Index 0 always, and index 2, which has a balance; index 1 has nothing.
@@ -68,7 +68,7 @@ test("an imported key: refused if it's already here, and a watched address becom
   ok(await service.handle({ type: "add_watch", address: THEM }));
   const s = ok<Status>(await service.handle({ type: "add_wallet", secret: { private_key: THEM_KEY } }));
   assert.deepEqual(s.wallets.map((w) => [w.type, w.name]), [
-    ["mnemonic", "Recovery phrase 1"],
+    ["mnemonic", "Wallet 1"],
     ["private_key", "Imported key 1"],
   ]);
   // The watched entry is now the imported account, keeping its name.
@@ -126,7 +126,7 @@ test("a device from before vaults moves into one at its first unlock, its list k
   assert.ok(local.data.has("keystore"));
   const s = ok<Status>(await service.handle({ type: "unlock", password: PASSWORD }));
   assert.ok(local.data.has("vault") && !local.data.has("keystore") && !local.data.has("kind"));
-  assert.deepEqual(s.wallets.map((w) => [w.type, w.name]), [["mnemonic", "Recovery phrase 1"]]);
+  assert.deepEqual(s.wallets.map((w) => [w.type, w.name]), [["mnemonic", "Wallet 1"]]);
   const id = s.wallets[0]!.id;
   assert.deepEqual(
     s.accounts.map((a) => [a.name, a.wallet === id ? "phrase" : a.wallet, a.addresses[COSMOS]]),
@@ -140,4 +140,18 @@ test("a device from before vaults moves into one at its first unlock, its list k
   const review = ok<{ digest: string }>(await service.handle({ type: "prepare_send", denom: "inj", to: THEM, amount: INJ.toString() }));
   ok(await service.handle({ type: "confirm_send", digest: review.digest }));
   assert.equal(net.state.broadcasts.length, 1);
+});
+
+test("a phrase named before it was \"Wallet 1\" takes the new name; names the user gave stay", async () => {
+  const { service, local } = await wallet();
+  ok(await service.handle({ type: "add_wallet", secret: { mnemonic: JUNK } }));
+  const kept = (await local.get(["wallets"]))["wallets"] as { name: string }[];
+  const as = async (...names: string[]) => {
+    await local.set({ wallets: kept.map((w, i) => ({ ...w, name: names[i]! })) });
+    return ok<Status>(await service.handle({ type: "status" })).wallets.map((w) => w.name);
+  };
+  assert.deepEqual(await as("Recovery phrase 1", "Recovery phrase 2"), ["Wallet 1", "Wallet 2"]);
+  assert.deepEqual(await as("Savings", "Recovery phrase 2"), ["Savings", "Wallet 2"]);
+  // A name another wallet has isn't given twice.
+  assert.deepEqual(await as("Recovery phrase 2", "Wallet 2"), ["Recovery phrase 2", "Wallet 2"]);
 });
