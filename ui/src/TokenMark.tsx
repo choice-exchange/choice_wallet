@@ -22,6 +22,9 @@ const LOGOS: Record<string, string> = {
   peggy0xdAC17F958D2ee523a2206206994597C13D831ec7: usdt,
   peggy0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2: weth,
   "ibc/C4CFF46FD6DE35CA4CF4CE031E643C8FDC9BA4B99AE598E9B0ED98FE3A2319F9": atom,
+  // Injective testnet's.
+  "erc20:0x0C382e685bbeeFE5d3d9C29e29E341fEE8E84C5d": usdc,
+  peggy0x87aB3B4C8661e07D6372361211B96ed4Dc36B1B5: usdt,
   // On Solana: SOL, Circle's USDC (mainnet and devnet) and Tether's USDT, by mint.
   sol,
   "spl:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": usdc,

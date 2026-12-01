@@ -4,6 +4,7 @@
 // this swap's amount only; the flow walks through them.
 
 import { formatShort, formatUnits, parseUnits, usdValue } from "@choice-wallet/chain";
+import { inputText, swapMax } from "./amount";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
@@ -143,7 +144,8 @@ export function SwapView({
   const out = q && to ? formatShort(q.amountOut, to.decimals, 6) : "";
   const steps = q?.steps.filter((s) => s !== "swap").length ?? 0;
   const usd = (t: SwapToken | undefined, a: string | undefined) => (prices && t?.priceUsd && a ? `≈ ${formatUsd(usdValue(a, t.decimals, t.priceUsd))}` : "");
-  const paying = q?.amountIn ?? (amount && amount !== "max" ? amount : undefined);
+  const paying = q?.amountIn ?? (amount === "max" ? (from && swapMax(from)) : (amount ?? undefined));
+  const entry = draft.max ? (from ? inputText(swapMax(from), from.decimals) : "") : draft.amount;
   /** "1 INJ ≈ 6.05 USDT", from the quote's own amounts. */
   const rate = q && from && to && BigInt(q.amountIn) > 0n ? formatShort(((BigInt(q.amountOut) * 10n ** BigInt(from.decimals)) / BigInt(q.amountIn)).toString(), to.decimals, 6) : null;
   const held = BigInt(from?.amount ?? "0");
@@ -171,7 +173,7 @@ export function SwapView({
                 <button type="button" className="pill" onClick={() => from && set({ max: false, amount: formatUnits((held / 2n).toString(), from.decimals) })}>
                   Half
                 </button>
-                <button type="button" className={draft.max ? "pill pill-gold" : "pill"} onClick={() => set({ max: !draft.max })}>
+                <button type="button" className={draft.max ? "pill pill-gold" : "pill"} onClick={() => set({ max: !draft.max, amount: "" })}>
                   {draft.max ? "Clear" : "Max"}
                 </button>
               </span>
@@ -179,14 +181,13 @@ export function SwapView({
           </div>
           <div className="swap-line">
             <input
-              className={draft.amount.length > 10 && !draft.max ? "amount-input long" : "amount-input"}
+              className={entry.length > 10 ? "amount-input long" : "amount-input"}
               inputMode="decimal"
               autoComplete="off"
               placeholder="0"
               aria-label="Amount to pay"
-              value={draft.max ? "Max" : draft.amount}
-              disabled={draft.max}
-              onChange={(e) => set({ amount: e.target.value })}
+              value={entry}
+              onChange={(e) => set({ amount: e.target.value, max: false })}
             />
             <Chip token={from} placeholder="Choose" label="Choose the token to pay" onClick={() => setPicking("from")} />
           </div>

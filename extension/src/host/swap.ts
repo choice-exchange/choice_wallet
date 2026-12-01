@@ -12,6 +12,7 @@
 // After each step lands, the UI asks for the next one.
 
 import { boundErc20, cw20Address, evmDenom, fetchRoute, isContractAddress, knownTokens, NATIVE, NETWORKS, RouteError, valueLost, type Fetch, type NetworkId, type Route } from "@choice-wallet/chain";
+import { INJ_RESERVE } from "@choice-wallet/ui/amount";
 import type { AccountInfo, Result, SendReview, SwapQuote, SwapStep, SwapStepInfo, SwapToken } from "@choice-wallet/ui/protocol";
 
 import type { Permit2Records } from "./permit2";
@@ -26,7 +27,7 @@ export const QUOTE_TTL_MS = 120_000;
 /** How long a Permit2 allowance for one swap lasts. */
 const PERMIT2_FOR_S = 30 * 60;
 /** INJ kept back on "max", for this swap's fee and later ones. */
-export const SWAP_RESERVE = 10n ** 16n;
+export const SWAP_RESERVE = INJ_RESERVE;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 

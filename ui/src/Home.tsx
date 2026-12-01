@@ -39,6 +39,7 @@ export function InjectiveHome({
   evmDown,
   onSend,
   onReceive,
+  onTestNetworks,
   onSwap,
   onBridge,
   onStake,
@@ -47,7 +48,9 @@ export function InjectiveHome({
   onNfts,
   pills,
   pane,
+  network,
 }: {
+  network: NetworkId;
   balances: Balance[] | null;
   sorted: Sorted | null;
   totalUsd: number | undefined;
@@ -63,6 +66,8 @@ export function InjectiveHome({
   evmDown: boolean;
   onSend: () => void;
   onReceive: () => void;
+  /** Open the picker, whose switch turns test networks on (on mainnet). */
+  onTestNetworks?: () => void;
   onSwap: () => void;
   onBridge: () => void;
   onStake: () => void;
@@ -90,6 +95,7 @@ export function InjectiveHome({
         )}
         <div className="balance-sub">
           {watch && <span className="flag quiet">Watch-only</span>}
+          {prices && <TestNote network={network} />}
           {balances !== null && stakedAll > 0n && (
             <span>Includes {totalUsd !== undefined && injPrice && prices ? formatUsd(usdValue(stakedAll.toString(), 18, injPrice)) : `${formatShort(stakedAll, 18, 4)} INJ`} staked</span>
           )}
@@ -117,16 +123,7 @@ export function InjectiveHome({
           ) : (
             <>
             {nothing && (
-            <div className="empty-card">
-              <span className="empty-icon">
-                <ReceiveIcon size={24} />
-              </span>
-              <strong>Add your first tokens</strong>
-              <span>Send some from an exchange or another wallet.</span>
-              <button className="btn btn-gold" onClick={onReceive}>
-                Show my address
-              </button>
-            </div>
+            <EmptyCard onReceive={onReceive} {...(onTestNetworks ? { onTestNetworks } : {})} />
             )}
             <div className="token-list">
               {sorted.shown.map((b) => (
@@ -141,7 +138,7 @@ export function InjectiveHome({
                     <span className="symbol">{b.symbol}</span>
                     <span className={b.known ? "sub" : "sub denom"}>{tokenSub(b)}</span>
                   </span>
-                  <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} />
+                  <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} prices={prices} />
                 </button>
               ))}
               {sorted.hidden.length > 0 && (
@@ -166,7 +163,7 @@ export function InjectiveHome({
                   <span className="symbol">Staked INJ</span>
                   <span className="sub">{BigInt(staking.rewards) > 0n ? `Rewards ${formatShort(staking.rewards, 18, 4)} INJ` : "Earning rewards"}</span>
                 </span>
-                <HoldingValue amount={formatShort(stakedAll, 18, 4)} symbol="INJ" usd={injPrice && prices ? usdValue(stakedAll.toString(), 18, injPrice) : undefined} />
+                <HoldingValue amount={formatShort(stakedAll, 18, 4)} symbol="INJ" usd={injPrice && prices ? usdValue(stakedAll.toString(), 18, injPrice) : undefined} prices={prices} />
               </button>
         </>
       )}
@@ -184,7 +181,7 @@ export function InjectiveHome({
         <ChevronRightIcon size={16} />
       </button>
       {evmDown && <p className="meta warn">EVM tokens may be missing: no EVM endpoint answered.</p>}
-      <p className="footnote">{totalUsd === undefined ? "Pre-alpha. Not for real funds." : "Prices from Choice. Pre-alpha. Not for real funds."}</p>
+      <p className="footnote">{totalUsd === undefined ? "Pre-alpha. Not for real funds." : `${network === "testnet" ? "Priced as on mainnet, by Choice." : "Prices from Choice."} Pre-alpha. Not for real funds.`}</p>
         </>
       )}
     </>
@@ -207,8 +204,9 @@ export function Figure({ text, unit }: { text: string; unit?: string }) {
 
 /** A holding's value column: its USD value first, the amount under it; the amount alone
  *  when nothing prices it. */
-export function HoldingValue({ amount, symbol, usd }: { amount: string; symbol: string; usd: number | undefined }) {
-  if (usd === undefined) {
+export function HoldingValue({ amount, symbol, usd, prices }: { amount: string; symbol: string; usd: number | undefined; prices: boolean }) {
+  // With dollar values off there is no price to miss: the amount is the figure.
+  if (!prices) {
     return (
       <span className="value">
         <span className="amount">{amount}</span>
@@ -217,11 +215,45 @@ export function HoldingValue({ amount, symbol, usd }: { amount: string; symbol: 
   }
   return (
     <span className="value">
-      <span className="amount">{formatUsd(usd)}</span>
+      {usd === undefined ? (
+        <span className="amount unpriced" role="img" aria-label="No price" title="No price for this token">
+          —
+        </span>
+      ) : (
+        <span className="amount">{formatUsd(usd)}</span>
+      )}
       <span className="usd">
         {amount} {symbol}
       </span>
     </span>
+  );
+}
+
+/** Beside a total on the test networks: their prices are mainnet's. */
+export const TestNote = ({ network }: { network: NetworkId }) => (network === "testnet" ? <span>Test tokens. No real value</span> : null);
+
+/** A wallet with nothing in it yet. `onTestNetworks` (mainnet only): test tokens have the
+ *  same address and show only with test networks on, so a faucet's look like they never came. */
+export function EmptyCard({ onReceive, onTestNetworks }: { onReceive: () => void; onTestNetworks?: () => void }) {
+  return (
+    <div className="empty-card">
+      <span className="empty-icon">
+        <ReceiveIcon size={24} />
+      </span>
+      <strong>Add your first tokens</strong>
+      <span>Send some from an exchange or another wallet.</span>
+      <button className="btn btn-gold" onClick={onReceive}>
+        Show my address
+      </button>
+      {onTestNetworks && (
+        <span className="empty-hint">
+          Expecting test tokens?{" "}
+          <button type="button" className="link" onClick={onTestNetworks}>
+            Turn on Test networks
+          </button>
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -269,7 +301,9 @@ export function SolanaHome({
   onBridge,
   pills,
   pane,
+  prices,
 }: {
+  prices: boolean;
   network: NetworkId;
   holdings: SolanaHoldings | null;
   total: { text: string; usd?: number } | null;
@@ -298,7 +332,7 @@ export function SolanaHome({
         ) : (
           <Figure text={total.text.replace(/ SOL$/, "")} unit="SOL" />
         )}
-        <div className="balance-sub">{watch && <span className="flag quiet">Watch-only</span>}</div>
+        <div className="balance-sub">{watch && <span className="flag quiet">Watch-only</span>}{prices && <TestNote network={network} />}</div>
       </section>
       <Actions canSend={!(watch || !list?.some((b) => BigInt(b.amount) > 0n))} onSend={() => onSend()} onReceive={onReceive} onSwap={onSwap} onBridge={onBridge} />
       {pills}
@@ -316,7 +350,7 @@ export function SolanaHome({
                     <span className="symbol">{b.symbol}</span>
                     <span className={b.known ? "sub" : "sub denom"}>{b.known ? b.name : tokenSub(b)}</span>
                   </span>
-                  <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} />
+                  <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} prices={prices} />
                 </button>
               ))}
             </div>
@@ -382,7 +416,11 @@ export function EvmHome({
   onBridge,
   pills,
   pane,
+  network,
+  prices,
 }: {
+  network: NetworkId;
+  prices: boolean;
   chain: AnyChain;
   holdings: ChainHoldings | null;
   total: { text: string; usd?: number } | null;
@@ -407,7 +445,7 @@ export function EvmHome({
         ) : (
           <Figure text={total.text.slice(0, -unit.length - 1)} unit={unit} />
         )}
-        <div className="balance-sub">{watch && <span className="flag quiet">Watch-only</span>}</div>
+        <div className="balance-sub">{watch && <span className="flag quiet">Watch-only</span>}{prices && <TestNote network={network} />}</div>
       </section>
       <Actions canSend={!(watch || !list?.some((b) => BigInt(b.amount) > 0n))} onSend={() => onSend()} onReceive={onReceive} onSwap={onSwap} {...(onBridge ? { onBridge } : {})} />
       {pills}
@@ -425,7 +463,7 @@ export function EvmHome({
                     <span className="symbol">{b.symbol}</span>
                     <span className="sub">{b.denom === chainCoin(chain.caip2) ? `Pays fees on ${chain.name}` : b.name}</span>
                   </span>
-                  <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} />
+                  <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} prices={prices} />
                 </button>
               ))}
             </div>

@@ -5,8 +5,8 @@ import { formatShort, type NetworkId } from "@choice-wallet/chain";
 
 import { ChainMark, chainName } from "./Chains";
 import { type Everywhere, type Holding, names } from "./everywhere";
-import { Actions, Figure, HoldingValue } from "./Home";
-import { ChartIcon, ChevronRightIcon, EyeOffIcon, ReceiveIcon } from "./icons";
+import { Actions, EmptyCard, Figure, HoldingValue, TestNote } from "./Home";
+import { ChartIcon, ChevronRightIcon, EyeOffIcon } from "./icons";
 import { Callout, formatUsd, tokenSub } from "./kit";
 import { TokenMark } from "./TokenMark";
 
@@ -21,6 +21,7 @@ export function AllHome({
   note,
   onSend,
   onReceive,
+  onTestNetworks,
   onSwap,
   onBridge,
   onHolding,
@@ -42,6 +43,8 @@ export function AllHome({
   note: string | null;
   onSend: () => void;
   onReceive: () => void;
+  /** Open the picker, whose switch turns test networks on (on mainnet). */
+  onTestNetworks?: () => void;
   onSwap: () => void;
   onBridge: () => void;
   onHolding: (h: Holding) => void;
@@ -65,6 +68,7 @@ export function AllHome({
         )}
         <div className="balance-sub">
           {watch && <span className="flag quiet">Watch-only</span>}
+          {prices && <TestNote network={network} />}
           <span>{loading ? "Still adding it up…" : usd === undefined ? (prices ? "No prices for these" : "Dollar values are off") : partial ? "At least, across all networks" : "Across all networks"}</span>
         </div>
       </section>
@@ -77,16 +81,7 @@ export function AllHome({
         </p>
       )}
       {nothing && (
-        <div className="empty-card">
-          <span className="empty-icon">
-            <ReceiveIcon size={24} />
-          </span>
-          <strong>Add your first tokens</strong>
-          <span>Send some from an exchange or another wallet.</span>
-          <button className="btn btn-gold" onClick={onReceive}>
-            Show my address
-          </button>
-        </div>
+        <EmptyCard onReceive={onReceive} {...(onTestNetworks ? { onTestNetworks } : {})} />
       )}
       {holdings.length > 0 && (
         <div className="pane-head">
@@ -113,7 +108,7 @@ export function AllHome({
                 <span className="symbol">{b.symbol}</span>
                 <span className={b.known ? "sub" : "sub denom"}>{b.known ? `On ${on}` : `${on} · ${tokenSub(b)}`}</span>
               </span>
-              <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={prices ? b.usd : undefined} />
+              <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={prices ? b.usd : undefined} prices={prices} />
             </button>
           );
         })}
@@ -126,7 +121,7 @@ export function AllHome({
               <span className="symbol">Staked INJ</span>
               <span className="sub">On {chainName("injective", network)}</span>
             </span>
-            <HoldingValue amount={formatShort(staked.amount, 18, 4)} symbol="INJ" usd={staked.usd} />
+            <HoldingValue amount={formatShort(staked.amount, 18, 4)} symbol="INJ" usd={staked.usd} prices={prices} />
           </button>
         )}
         {hidden > 0 && (

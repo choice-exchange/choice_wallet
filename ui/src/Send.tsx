@@ -1,6 +1,7 @@
 // Send: the form (with its token picker), the review, and the sent screen.
 
-import { chainByCaip2, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, parseUnits, shortDenom, usdValue } from "@choice-wallet/chain";
+import { chainByCaip2, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
+import { feeInMax, inputText, parseEntered, sendMax } from "./amount";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { useBackend } from "./backend";
@@ -10,33 +11,11 @@ import { BackBar, Callout, formatUsd, Screen, shortAddress, tokenSub } from "./k
 import { DeviceStep } from "./Ledger";
 import { BridgeCard, MintCard } from "./Bridge";
 import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState } from "./protocol";
-import { errorText, useRequest } from "./request";
+import { useRequest } from "./request";
 import { permissionName } from "./permissions";
 import { shown, spenderName, visible, type Shown, type StakeLine, type VoteLine } from "./review";
 import { TokenMark } from "./TokenMark";
 import { ValueLost } from "./valueLost";
-
-/** An amount typed into a form: base units (or "max"), or what's wrong with it. */
-/** SOL kept back by Max: the fee, with room for a priority fee. */
-const SOL_FEE_RESERVE = 1_000_000n;
-
-export function parseEntered(amount: string, max: boolean, token: Balance): { parsed: string | null; problem: string | null } {
-  // On Solana, Max is the amount itself (SOL less what the fee may take).
-  if (max && token.chain) {
-    const all = BigInt(token.amount) - (token.denom === "sol" ? SOL_FEE_RESERVE : 0n);
-    return all > 0n ? { parsed: all.toString(), problem: null } : { parsed: null, problem: `Not enough ${token.symbol} to send.` };
-  }
-  if (max) return { parsed: "max", problem: null };
-  if (!amount.trim()) return { parsed: null, problem: null };
-  try {
-    const v = parseUnits(amount, token.decimals);
-    if (v === 0n) return { parsed: null, problem: "Enter an amount above zero." };
-    if (v > BigInt(token.amount)) return { parsed: null, problem: `That's more ${token.symbol} than you have.` };
-    return { parsed: v.toString(), problem: null };
-  } catch (e) {
-    return { parsed: null, problem: errorText(e) };
-  }
-}
 
 /** What was typed into the form, kept while its review is open: cancelling comes back to it.
  *  `filled` goes with it, so a memo the wallet filled in still leaves with its recipient. */
@@ -183,6 +162,7 @@ export function SendForm({
   }
 
   const { parsed, problem } = parseEntered(amount, max, token);
+  const entry = max ? inputText(sendMax(token), token.decimals) : amount;
   // An EVM-only token moves in an EVM transaction, which has no memo; nor does a send on
   // Solana or another EVM chain.
   const solana = token.chain?.startsWith("solana:") === true;
@@ -193,7 +173,7 @@ export function SendForm({
 
   // A hint only: the host decides what an Injective address is.
   const unlike = entered !== "" && !solana && !elsewhere && !INJECTIVE_LIKE.test(entered);
-  const typedUsd = prices && parsed && token.priceUsd ? usdValue(max && parsed === "max" ? token.amount : parsed, token.decimals, token.priceUsd) : undefined;
+  const typedUsd = prices && parsed && token.priceUsd ? usdValue(max ? sendMax(token) : parsed, token.decimals, token.priceUsd) : undefined;
   const memoShown = !evmOnly && (memoOpen || memo !== "" || check?.takesMemo === true || Boolean(check?.contact?.memo));
   // The user's own accounts, then contacts. A contact is an Injective address (an exchange's,
   // often): its 0x form on another chain may be nobody's, so it's offered on Injective only.
@@ -232,24 +212,34 @@ export function SendForm({
             <ChevronDownIcon size={16} />
           </button>
           <input
-            className={amount.length > 12 && !max ? "amount-input long" : "amount-input"}
+            className={entry.length > 12 ? "amount-input long" : "amount-input"}
             inputMode="decimal"
             autoComplete="off"
             placeholder="0"
             aria-label="Amount"
-            value={max ? "Max" : amount}
-            disabled={max}
-            onChange={(e) => setAmount(e.target.value)}
+            value={entry}
+            onChange={(e) => {
+              setMax(false);
+              setAmount(e.target.value);
+            }}
           />
           <div className="meta num send-usd">{typedUsd !== undefined ? `≈ ${formatUsd(typedUsd)}` : ""}</div>
           <div className="send-balance">
             <span className="meta">
               Balance {formatUnits(token.amount, token.decimals)} {token.symbol}
             </span>
-            <button type="button" className={max ? "pill pill-gold" : "pill"} onClick={() => setMax(!max)}>
+            <button
+              type="button"
+              className={max ? "pill pill-gold" : "pill"}
+              onClick={() => {
+                setMax(!max);
+                setAmount("");
+              }}
+            >
               {max ? "Clear" : "Max"}
             </button>
           </div>
+          {max && feeInMax(token) && <span className="meta">The network fee comes out of this. The review shows the exact amount.</span>}
           {!token.known && <div className="meta mono">{token.denom}</div>}
         </section>
         {problem && <p className="error">{problem}</p>}

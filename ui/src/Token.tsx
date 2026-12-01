@@ -1,6 +1,7 @@
 // One token: what it is, and what to do with it (send it, or convert it to its other form).
 
 import { cw20Address, evmAddress, formatUnits } from "@choice-wallet/chain";
+import { inputText, parseEntered } from "./amount";
 import { useState, type FormEvent } from "react";
 
 import { useBackend } from "./backend";
@@ -8,7 +9,6 @@ import { CheckIcon, CopyIcon, SendIcon, SwapIcon } from "./icons";
 import { BackBar, Callout, formatUsd, Screen } from "./kit";
 import type { Balance, SendReview } from "./protocol";
 import { useRequest } from "./request";
-import { parseEntered } from "./Send";
 import { TokenMark } from "./TokenMark";
 
 /** What kind of token this is, in a word or two. */
@@ -154,11 +154,20 @@ export function ConvertForm({ token, onReview, onBack }: { token: Balance; onRev
               autoComplete="off"
               placeholder="0.0"
               aria-label="Amount"
-              value={max ? "Max" : amount}
-              disabled={max}
-              onChange={(e) => setAmount(e.target.value)}
+              value={max ? inputText(token.amount, token.decimals) : amount}
+              onChange={(e) => {
+                setMax(false);
+                setAmount(e.target.value);
+              }}
             />
-            <button type="button" className={max ? "pill pill-gold" : "pill"} onClick={() => setMax(!max)}>
+            <button
+              type="button"
+              className={max ? "pill pill-gold" : "pill"}
+              onClick={() => {
+                setMax(!max);
+                setAmount("");
+              }}
+            >
               {max ? "Clear" : "Max"}
             </button>
           </div>

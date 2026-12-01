@@ -9,7 +9,8 @@
 // Choice's contract when it also buys INJ for gas; where nobody delivers (Plasma), this
 // account mints it itself, with gas there.
 
-import { formatShort, formatUnits, parseUnits } from "@choice-wallet/chain";
+import { chainByKey, formatShort, formatUnits, parseUnits } from "@choice-wallet/chain";
+import { bridgeMax, inputText } from "./amount";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
@@ -220,11 +221,10 @@ export function BridgeView({ network, canSign, draft, onDraft, onReview, tabs, n
             autoComplete="off"
             placeholder="0.0"
             aria-label="Amount of USDC"
-            value={draft.max ? "Max" : draft.amount}
-            disabled={draft.max}
-            onChange={(e) => set({ amount: e.target.value })}
+            value={draft.max ? (from?.usdc ? inputText(bridgeMax(from.usdc, chainByKey(network, from.key)?.gasIsUsdc === true), USDC_DECIMALS) : "") : draft.amount}
+            onChange={(e) => set({ amount: e.target.value, max: false })}
           />
-          <button type="button" className={draft.max ? "pill pill-gold" : "pill"} onClick={() => set({ max: !draft.max })} disabled={!balance}>
+          <button type="button" className={draft.max ? "pill pill-gold" : "pill"} onClick={() => set({ max: !draft.max, amount: "" })} disabled={!balance}>
             {draft.max ? "Clear" : "Max"}
           </button>
         </div>

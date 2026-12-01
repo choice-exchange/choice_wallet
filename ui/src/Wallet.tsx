@@ -20,11 +20,12 @@ import { useBackend } from "./backend";
 import { ago, chainTotal, EvmHome, holdsLine, InjectiveHome, SolanaHome, solanaTotal } from "./Home";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CopyIcon, SettingsIcon, StakeIcon, SwapIcon, WalletIcon } from "./icons";
 import { BackBar, formatUsd, PillTabs, Screen } from "./kit";
+import { due, Latest, WAITING_MS } from "./latest";
 import { NftsView, NftView } from "./Nfts";
 import { LiquidityPane, TradingPane } from "./Inventory";
 import { RescueView } from "./Rescue";
 import { ALL_CHAINS } from "./protocol";
-import type { ActivityPage, Balance, ChainHoldings, Coin, TokenInfo, ChainView, NetworkId, Nft, NftCollection, Replies, SendReview, Sent, StakingSummary, Status, TokenFilter } from "./protocol";
+import type { ActivityPage, Balance, ChainHoldings, Coin, TokenInfo, ChainView, NetworkId, Nft, NftCollection, Replies, Result, SendReview, Sent, StakingSummary, Status, TokenFilter } from "./protocol";
 import { newDraft, SwapView, type SwapDraft } from "./Swap";
 import { Receive } from "./Receive";
 import { useRequest } from "./request";
@@ -63,8 +64,24 @@ type View =
   | { name: "add_chain" };
 
 const COSMOS = "cosmos:injective-1";
-/** While the wallet is on screen, its balances are read again this often. */
-const REFRESH_MS = 15_000;
+/** When Receive was last open, and on which chain. */
+const WAITING_KEY = "choice_waiting";
+type Waiting = { at: number; chain: string };
+function setWaiting(w: Waiting) {
+  try {
+    localStorage.setItem(WAITING_KEY, JSON.stringify(w));
+  } catch {
+    // Home only reads less often.
+  }
+}
+function waiting(): Waiting | null {
+  try {
+    const w = JSON.parse(localStorage.getItem(WAITING_KEY) ?? "null") as Partial<Waiting> | null;
+    return typeof w?.at === "number" && typeof w.chain === "string" ? { at: w.at, chain: w.chain } : null;
+  } catch {
+    return null;
+  }
+}
 
 const TABS: readonly (readonly [Tab, string, typeof WalletIcon])[] = [
   ["wallet", "Home", WalletIcon],
@@ -115,8 +132,16 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const [readAt, setReadAt] = useState<number | null>(null);
   /** The chain answered for this account: what's on disk is older. */
   const answered = useRef(false);
+  /** The same, for the chains beside Injective, and whether they couldn't be read. */
+  const othersAnswered = useRef(false);
+  const [othersDown, setOthersDown] = useState(false);
   /** The next reload is a timer's or a broadcast's, not the user's. */
-  const polled = useRef(false);
+  const polled = useRef<"full" | "quick" | "landed" | null>(null);
+  /** When Home last read everything, for the timer. */
+  const lastFull = useRef(0);
+  const [reads] = useState(() => ({ injective: new Latest(), others: new Latest(), staking: new Latest() }));
+  /** Filter changes so far: an answer read before one doesn't put the old filter back. */
+  const filterSaves = useRef(0);
   /** The screen, tab, network and account the last reload was for. */
   const shownFor = useRef("");
   const [savedActivity, setSavedActivity] = useState<ActivityPage | null>(null);
@@ -140,6 +165,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const evmChain = picked?.kind === "evm" && chain === picked.key ? picked : undefined;
   const evmHeld = evmChain ? (chains?.find((h) => h.chain === evmChain.key) ?? null) : null;
   const [picking, setPicking] = useState(false);
+  /** An empty wallet's way to the test networks, while they are off. */
+  const testNetworks = status.network === "mainnet" ? { onTestNetworks: () => setPicking(true) } : {};
   /** What other screens read (NFTs, trading and liquidity, approvals, swap tokens), for this
    *  account and network while the popup is open. */
   const kept = useMemo(() => new Kept(), [address, status.network]);
@@ -161,6 +188,11 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     setSavedActivity(null);
     activity.current = null;
     answered.current = false;
+    othersAnswered.current = false;
+    setOthersDown(false);
+    // Reads still out were for the last account.
+    for (const r of Object.values(reads)) r.reset();
+    lastFull.current = 0;
     setSwapDraft(newDraft(NETWORKS[status.network].feeDenom));
     setBridgeDraft(newBridgeDraft());
     let live = true;
@@ -169,11 +201,13 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       const { balances: b, staking: st, activity } = r.result;
       if (b && !answered.current) {
         setBalances(b.value.balances);
-        setSolana(b.value.solana ?? null);
-        setChains(b.value.chains ?? null);
         setFilter(b.value.filter);
         setPrices(b.value.prices);
         setReadAt(b.at);
+      }
+      if (b && !othersAnswered.current) {
+        setSolana(b.value.solana ?? null);
+        setChains(b.value.chains ?? null);
       }
       if (st) setStaking((now) => now ?? st.value);
       if (activity) setSavedActivity(activity.value);
@@ -193,16 +227,19 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   useEffect(() => {
     // A timer's or a broadcast's reload is a poll, not the user's use (run-2 C10); one that
     // follows the user's own input (a tab, back home) isn't.
-    const again = () => {
+    const again = (why: "full" | "quick" | "landed") => {
       if (document.visibilityState === "visible") {
-        polled.current = true;
+        polled.current = why;
         setRefresh((n) => n + 1);
       }
     };
-    const timer = setInterval(again, REFRESH_MS);
+    const timer = setInterval(() => {
+      const why = due(Date.now(), lastFull.current, waiting()?.at ?? null);
+      if (why) again(why);
+    }, WAITING_MS);
     const off = backend.onRefresh?.(() => {
       activityStale();
-      again();
+      again("landed");
     });
     return () => {
       clearInterval(timer);
@@ -210,41 +247,76 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     };
   }, []);
 
+  // Receive is open: funds may be on their way, so Home reads more often for a while. Kept
+  // past the popup, which closes when the user goes to send them.
+  const receiving = view.name === "receive" ? (view.chain ?? chain) : null;
+  useEffect(() => {
+    if (receiving === null) return;
+    const mark = () => setWaiting({ at: Date.now(), chain: receiving });
+    mark();
+    return mark;
+  }, [receiving]);
+
   useEffect(() => {
     // A poll only when the timer or a broadcast alone asked: a tick on another screen, or
     // one that lands with the user's own move (home, a tab, the network, the account), is
     // not, so the user's return home still counts as use.
     const key = `${view.name} ${tab} ${status.network} ${address}`;
-    const poll = polled.current && key === shownFor.current;
-    polled.current = false;
+    const poll = polled.current !== null && key === shownFor.current;
+    // The timer's reads wait for the one on its way; a broadcast's are asked at once, since
+    // that one may have been read before what landed.
+    const timer = poll && polled.current !== "landed";
+    const quick = poll && polled.current === "quick";
+    polled.current = null;
     shownFor.current = key;
     if (view.name !== "home" || tab !== "wallet") return;
-    let live = true;
+    if (!quick) lastFull.current = Date.now();
+    void reads.injective.read(timer, async (current) => {
+      await saving.current;
+      const saved = filterSaves.current;
+      const r = await run({ type: "balances", part: "injective", poll });
+      if (!r || !current()) return;
+      setBalances(r.balances);
+      // What the user changed while this was read stands.
+      if (saved === filterSaves.current) setFilter(r.filter);
+      setPrices(r.prices);
+      setEvmDown(r.evmDown === true);
+      setReadAt(Date.now());
+      answered.current = true;
+    });
+    const fresh = quick ? waiting()?.chain : undefined;
+    // Quick reads are for the chain funds are coming to.
+    if (!quick || (fresh && fresh !== "injective")) {
+      void reads.others.read(timer, async (current) => {
+        let r: Result<Replies["other_balances"]> | null = null;
+        try {
+          r = await backend.send({ type: "other_balances", poll, ...(fresh ? { chain: fresh } : {}) });
+        } catch {
+          // Counted as down below.
+        }
+        if (!current()) return;
+        setOthersDown(!r?.ok);
+        if (!r?.ok) return;
+        setSolana(r.result.solana ?? null);
+        setChains(r.result.chains);
+        othersAnswered.current = true;
+      });
+    }
     // Staking loads beside the balances; if it fails the wallet still shows.
     // A failure keeps what's on screen (the saved summary, or the last answer).
-    void backend.send({ type: "staking", poll }).then(
-      (r) => {
-        if (!live) return;
-        setStakingDown(!r.ok);
-        if (r.ok) setStaking(r.result);
-      },
-      () => live && setStakingDown(true),
-    );
-    void saving.current.then(() => run({ type: "balances", poll })).then((r) => {
-      if (live && r) {
-        setBalances(r.balances);
-        setSolana(r.solana ?? null);
-        setChains(r.chains ?? []);
-        setFilter(r.filter);
-        setPrices(r.prices);
-        setEvmDown(r.evmDown === true);
-        setReadAt(Date.now());
-        answered.current = true;
-      }
-    });
-    return () => {
-      live = false;
-    };
+    if (!quick) {
+      void reads.staking.read(timer, async (current) => {
+        let r: Result<StakingSummary> | null = null;
+        try {
+          r = await backend.send({ type: "staking", poll });
+        } catch {
+          // Counted as down below.
+        }
+        if (!current()) return;
+        setStakingDown(!r?.ok);
+        if (r?.ok) setStaking(r.result);
+      });
+    }
   }, [view.name, tab, refresh, status.network, address]);
 
   /** Back to the tabs, on the one in use: a flow started from Stake ends on Stake. */
@@ -264,6 +336,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   /** Apply a filter change now; put it back if the host refuses it. */
   const changeFilter = (next: TokenFilter) => {
     const before = filter;
+    filterSaves.current++;
     setFilter(next);
     saving.current = saving.current
       .then(() => backend.send({ type: "save_token_filter", filter: next }))
@@ -279,13 +352,18 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     await saving.current;
     const r = await backend.send({ type: "add_token", address: contract });
     if (!r.ok) return r.error.message;
+    filterSaves.current++;
     setFilter(r.result.filter);
-    const b = await backend.send({ type: "balances" });
-    if (b.ok) {
+    // In the reads' order: one that started before the token was added can't put back a list
+    // without it.
+    await reads.injective.read(false, async (current) => {
+      const b = await backend.send({ type: "balances", part: "injective" });
+      if (!b.ok || !current()) return;
       setBalances(b.result.balances);
       setFilter(b.result.filter);
       setEvmDown(b.result.evmDown === true);
-    }
+      answered.current = true;
+    });
     return null;
   };
   const sorted = balances ? applyFilter(balances, filter, NETWORKS[status.network].feeDenom) : null;
@@ -335,7 +413,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       ...(!solAddress && account?.account.derivation === "ledger" && backend.ledger && backend.openLedgerPage
         ? { add: { label: "Add from your Ledger", run: () => backend.openLedgerPage?.("solana") } }
         : {}),
-      total: solTotal?.text ?? (balances === null ? null : "0 SOL"),
+      total: solTotal?.text ?? (chains === null ? null : "0 SOL"),
       holds: solana ? holdsLine(solana.balances) : "",
     },
     ...evmRows.filter((r) => r.held).map((r) => r.row),
@@ -348,13 +426,13 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     ...(evmDown ? [{ chain: "injective", name: "Injective's EVM tokens", state: "down" as const, balances: [] }] : []),
     ...(staking === null ? [{ chain: "injective", name: "staked INJ", state: stakingDown ? ("down" as const) : ("loading" as const), balances: [] }] : []),
     ...(solAddress
-      ? [{ chain: "solana", name: chainName("solana", status.network), state: balances === null ? (error ? ("down" as const) : ("loading" as const)) : !solana || solana.down ? ("down" as const) : ("ready" as const), balances: solana?.balances ?? [] }]
+      ? [{ chain: "solana", name: chainName("solana", status.network), state: chains === null ? (othersDown ? ("down" as const) : ("loading" as const)) : !solana || solana.down ? ("down" as const) : ("ready" as const), balances: solana?.balances ?? [] }]
       : []),
     ...chainList(status.network)
       .filter((c) => c.kind === "evm" && account?.addresses[c.caip2])
       .map((c): Part => {
         const h = chains?.find((x) => x.chain === c.key);
-        return { chain: c.key, name: chainName(c.key, status.network), state: chains === null ? (error ? "down" : "loading") : !h || h.down ? "down" : "ready", balances: h?.balances ?? [] };
+        return { chain: c.key, name: chainName(c.key, status.network), state: chains === null ? (othersDown ? "down" : "loading") : !h || h.down ? "down" : "ready", balances: h?.balances ?? [] };
       }),
   ];
   const all = everywhere(parts, prices, { held: stakedAll > 0n, ...(stakedUsd !== undefined ? { usd: stakedUsd } : {}) });
@@ -824,6 +902,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 note={error && balances !== null && readAt !== null ? `Couldn't update. Showing balances from ${ago(readAt)}.` : null}
                 onSend={() => setView({ name: "send" })}
                 onReceive={() => setView({ name: "receive" })}
+                {...testNetworks}
                 onSwap={() => setTab("swap")}
                 onBridge={goBridge}
                 onHolding={(h) => setView(h.chain === "injective" ? { name: "token", denom: h.balance.denom } : { name: "send", denom: h.balance.denom })}
@@ -837,6 +916,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               />
             ) : chain === "solana" && solAddress ? (
               <SolanaHome
+                prices={prices}
                 network={status.network}
                 holdings={solana ?? null}
                 total={solTotal}
@@ -850,6 +930,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               />
             ) : evmChain ? (
               <EvmHome
+                network={status.network}
+                prices={prices}
                 chain={evmChain}
                 holdings={evmHeld}
                 total={evmHeld ? chainTotal(evmChain, evmHeld.balances, prices) : null}
@@ -863,6 +945,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               />
             ) : (
               <InjectiveHome
+                network={status.network}
                 balances={balances}
                 sorted={sorted}
                 totalUsd={totalUsd}
@@ -876,6 +959,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 evmDown={evmDown}
                 onSend={() => setView({ name: "send" })}
                 onReceive={() => setView({ name: "receive" })}
+                {...testNetworks}
                 onSwap={() => setTab("swap")}
                 onBridge={goBridge}
                 onStake={() => setTab("stake")}

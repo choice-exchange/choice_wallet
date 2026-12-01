@@ -34,7 +34,7 @@ export function TokensView({
   const { shown, hidden } = applyFilter(balances, filter, fee);
   const note =
     network === "testnet"
-      ? "No prices on testnet: only listed tokens pass."
+      ? "On testnet only listed tokens pass."
       : prices
         ? "Priced means Choice has a price for it."
         : "USD values are off, so priced tokens may hide.";

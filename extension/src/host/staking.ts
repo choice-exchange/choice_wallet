@@ -3,6 +3,7 @@
 // (`pending_send`), so the vault decodes and grades each one before it is signed.
 
 import { NETWORKS, type Delegation, type Lcd, type NetworkId, type Validator } from "@choice-wallet/chain";
+import { INJ_RESERVE } from "@choice-wallet/ui/amount";
 import type { AccountInfo, Result, SendReview, StakeRequest, StakingSummary, ValidatorInfo } from "@choice-wallet/ui/protocol";
 
 import type { createSender } from "./send";
@@ -11,7 +12,7 @@ import { fail } from "./util";
 type Sender = ReturnType<typeof createSender>;
 
 /** Kept back when staking "max": a few later fees (unstaking, claiming). 0.01 INJ. */
-export const STAKE_RESERVE = 10_000_000_000_000_000n;
+export const STAKE_RESERVE = INJ_RESERVE;
 /** Validators are listed again after this long. */
 const VALIDATORS_TTL_MS = 5 * 60_000;
 /** Most rewards claimed in one transaction. */

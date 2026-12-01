@@ -11,9 +11,9 @@
 // - The vault is stateless: every call that needs a key gets the keystore and unlock key
 //   from here. UI pages never see either.
 
-import { chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, usdValue, type Fetch, type NetworkId } from "@choice-wallet/chain";
+import { chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, type Fetch, type NetworkId } from "@choice-wallet/chain";
 import { ALL_CHAINS } from "@choice-wallet/ui/protocol";
-import type { AccountInfo, Balance, NotifyMode, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
+import type { AccountInfo, Balance, ChainHoldings, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
 import { DEFAULT_FILTER } from "@choice-wallet/ui/token-filter";
 
 import { createDapps, type DappReply } from "./dapp";
@@ -23,6 +23,7 @@ import { createEvmChains, evmChains as evmChainsOf, type ChainEndpoints } from "
 import { createSender, sourceOfChain } from "./send";
 import { createApprovals } from "./approvals";
 import { createInventory } from "./inventory";
+import { injectivePrices, otherPrices, priced as withPrice } from "./testprices";
 import { createNfts } from "./nfts";
 import { createRescue } from "./rescue";
 import { createContacts } from "./contacts";
@@ -35,7 +36,7 @@ import { createSeaport } from "./seaport";
 import { createSwaps } from "./swap";
 import { createWallets, isWatch } from "./wallets";
 import { settled as cachesSettled } from "./cache";
-import { createSnapshots } from "./snapshots";
+import { createSnapshots, type Part } from "./snapshots";
 import { createWatcher, DEFAULT_MODE, type Notice } from "./watch";
 import { addressKey, turns } from "./util";
 
@@ -350,11 +351,33 @@ export function createService(d: Deps) {
 
   /** Keep the account's latest answer for the next time the popup opens. Never in the way
    *  of the answer itself. */
-  function keep(net: NetworkId, account: AccountInfo, part: "balances" | "staking" | "activity", value: unknown) {
+  function keep(net: NetworkId, account: AccountInfo, part: Part, value: unknown) {
     const address = account.addresses[NETWORKS[net].cosmos] ?? "";
     // Checked in the snapshots' turn: an account removed while its answer was on the way
     // keeps no saved view.
     void snapshots.save(net, address, part, value, () => owned(address)).catch(() => {});
+  }
+
+  /** What the account holds beside Injective: Solana, and each EVM chain. Never an error: a
+   *  side that can't be asked says so. The chain on screen (or `fresh`) is read now. */
+  async function otherBalances(net: NetworkId, account: AccountInfo, fresh?: string): Promise<Pick<Replies["balances"], "solana"> & { chains: ChainHoldings[] }> {
+    const picked = fresh ?? (await wallets.chain());
+    const [held, sol, chains, test] = await Promise.all([
+      solana.holdings(net, account),
+      sender.solanaPrices(net).catch(() => new Map<string, string>()),
+      evmChains.all(net, account, picked),
+      net === "testnet" ? testPrices() : null,
+    ]);
+    const priced = (x: Balance) => withPrice(x, test ?? sol);
+    const each = test ? chains.map((c) => ({ ...c, balances: c.balances.map(priced) })) : chains;
+    return { ...(held ? { solana: { ...held, balances: held.balances.map(priced) } } : {}), chains: each };
+  }
+
+  /** What the test chains beside Injective are priced by (./testprices.ts). Never an error. */
+  async function testPrices(): Promise<Map<string, string>> {
+    const none = () => new Map<string, string>();
+    const [sol, evm] = await Promise.all([sender.solanaPrices("mainnet").catch(none), evmChains.prices("mainnet").catch(none)]);
+    return otherPrices(sol, evm);
   }
 
   async function snapshot(net: NetworkId, account: AccountInfo): Promise<SnapshotView | null> {
@@ -364,7 +387,7 @@ export function createService(d: Deps) {
     const filter = await tokenFilter(net);
     const out: SnapshotView = {};
     type Value<K extends keyof SnapshotView> = NonNullable<SnapshotView[K]>["value"];
-    if (snap.balances) out.balances = { at: snap.balances.at, value: { ...(snap.balances.value as Value<"balances">), filter, prices: await showPrices() } };
+    if (snap.balances) out.balances = { at: snap.balances.at, value: { ...(snap.balances.value as Value<"balances">), ...(snap.others?.value as object | undefined), filter, prices: await showPrices() } };
     if (snap.staking) out.staking = { at: snap.staking.at, value: snap.staking.value as Value<"staking"> };
     if (snap.activity) out.activity = { at: snap.activity.at, value: { ...(snap.activity.value as Value<"activity">), filter } };
     return out;
@@ -753,6 +776,7 @@ export function createService(d: Deps) {
         return contacts.check(a.net, r.to);
       }
       case "balances":
+      case "other_balances":
       case "snapshot":
       case "activity":
       case "solana_activity":
@@ -797,22 +821,23 @@ export function createService(d: Deps) {
         }
         if (r.type === "snapshot") return { ok: true, result: await snapshot(a.net, a.account) };
         if (r.type === "balances") {
-          const picked = await wallets.chain();
-          const [b, held, prices, chains] = await Promise.all([
+          const [read, others, choice] = await Promise.all([
             sender.balances(a.net, a.account),
-            solana.holdings(a.net, a.account),
-            sender.solanaPrices(a.net).catch(() => new Map<string, string>()),
-            evmChains.all(a.net, a.account, picked),
+            r.part === "injective" ? null : otherBalances(a.net, a.account),
+            a.net === "testnet" ? sender.choicePrices().catch(() => new Map<string, string>()) : null,
           ]);
-          if (!b.ok) return b;
-          const priced = (x: Balance) => {
-            const p = prices.get(x.denom);
-            return p ? { ...x, priceUsd: p, usd: usdValue(x.amount, x.decimals, p) } : x;
-          };
-          const sol = held ? { ...held, balances: held.balances.map(priced) } : null;
-          const result = { ...b.result, ...(sol ? { solana: sol } : {}), chains };
-          keep(a.net, a.account, "balances", result);
-          return { ok: true, result: { ...result, filter: await tokenFilter(a.net), prices: await showPrices() } };
+          if (!read.ok) return read;
+          const test = choice ? injectivePrices(choice) : null;
+          const b = test ? { ...read, result: { ...read.result, balances: read.result.balances.map((x) => withPrice(x, test)) } } : read;
+          // Each side is kept as its own part, so neither's answer rewrites the other's.
+          keep(a.net, a.account, "balances", b.result);
+          if (others) keep(a.net, a.account, "others", others);
+          return { ok: true, result: { ...b.result, ...others, filter: await tokenFilter(a.net), prices: await showPrices() } };
+        }
+        if (r.type === "other_balances") {
+          const others = await otherBalances(a.net, a.account, typeof r.chain === "string" ? r.chain : undefined);
+          keep(a.net, a.account, "others", others);
+          return { ok: true, result: { network: a.net, ...others } };
         }
         if (r.type === "solana_activity") return solana.activity(a.net, a.account, typeof r.before === "string" ? r.before : undefined);
         if (r.type === "chain_activity") return evmChains.activity(a.net, a.account, String(r.chain), typeof r.page === "number" ? r.page : 1);

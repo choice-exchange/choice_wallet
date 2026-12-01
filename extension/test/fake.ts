@@ -634,7 +634,7 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     }
     if (url.host === "coins.llama.fi" && p.startsWith("/prices/current/")) {
       state.priceAsks.push(url.toString());
-      const known: Record<string, number> = { [`base:${BASE_USDC}`.toLowerCase()]: 0.9998, "base:0x0000000000000000000000000000000000000000": 3000, "binance:0x0000000000000000000000000000000000000000": 600 };
+      const known: Record<string, number> = { [`base:${BASE_USDC}`.toLowerCase()]: 0.9998, "base:0x0000000000000000000000000000000000000000": 3000, "binance:0x0000000000000000000000000000000000000000": 600, "ethereum:0x0000000000000000000000000000000000000000": 3000 };
       const keys = decodeURIComponent(p.slice("/prices/current/".length)).split(",");
       return json(200, { coins: Object.fromEntries(keys.filter((k) => known[k.toLowerCase()]).map((k) => [k, { price: known[k.toLowerCase()], symbol: "?", confidence: 0.99 }])) });
     }

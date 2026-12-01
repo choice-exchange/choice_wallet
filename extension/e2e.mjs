@@ -572,6 +572,24 @@ try {
     console.log("live: mainnet endpoints answered (no tokens yet)");
     await p.shot("05-home-empty");
   }
+  /** Max writes the amount, in a field that can still be typed over: that ends Max, and
+   *  Max again puts it back. */
+  async function maxShows(field, want) {
+    const read = () => p.eval(`(() => { const i = document.querySelector(${JSON.stringify(field)}); return i.disabled ? "disabled" : i.value; })()`);
+    const until = async (v) => {
+      for (let t = 0; t < 3000 && (await read()) !== v; t += 100) await sleep(100);
+      if ((await read()) !== v) throw new Error(`Max: the field says "${await read()}", not "${v}"`);
+    };
+    await until(want);
+    await p.fill(field, 0, "1");
+    await until("1");
+    await p.click("Max");
+    await until(want);
+    await p.click("Clear");
+    await until("");
+    await p.click("Max");
+    await until(want);
+  }
   /** The QR code on screen must read back as the address beside it. */
   async function checkQr(png, address) {
     if (!(await p.eval(`!!document.querySelector("svg.qr")`))) throw new Error("no QR code on Receive");
@@ -731,6 +749,7 @@ try {
   await p.click("Convert to bank token");
   await p.waitText("You get the same amount of SHROOM");
   await p.click("Max");
+  await maxShows('input[aria-label="Amount"]', "3");
   await p.click("Review");
   await p.waitText("Review conversion", 15000);
   await p.waitText("Same token, other form, one for one.");
@@ -881,6 +900,7 @@ try {
   await p.waitText("Balance 5 INJ");
   await p.fill('input[aria-label="To"]', 0, THEM_EVM);
   await p.click("Max");
+  await maxShows('input[aria-label="Amount"]', "5");
   await p.click("Review");
   await p.waitText("Sends more than half of this account's INJ.");
   await p.shot("14-review-max");
@@ -972,6 +992,7 @@ try {
   await p.shot("16d2-stake-amount");
   await p.click("Max");
   await p.waitText("Keeps 0.01 INJ for fees.");
+  await maxShows('input[aria-label="Amount in INJ"]', "4.99");
   await p.click("Review");
   await p.waitText("Review staking", 15000);
   await p.waitText("You stake");

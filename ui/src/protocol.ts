@@ -120,7 +120,11 @@ export type UiRequest =
       notify?: NotifyMode;
       safetyWords?: boolean;
     }
-  | { type: "balances"; poll?: boolean }
+  | { type: "balances"; poll?: boolean; part?: "injective" }
+  /** What the account holds beside Injective (`balances` with `part: "injective"` leaves it
+   *  out, so no other chain's endpoints hold Injective's answer up). `chain`: read again now,
+   *  not from the minute's copy. */
+  | { type: "other_balances"; chain?: ChainView; poll?: boolean }
   /** What the account in use showed last (balances, staking, the first page of activity),
    *  from disk: drawn at once while the chain is asked again. */
   | { type: "snapshot" }
@@ -1046,6 +1050,7 @@ export type Replies = {
      *  and USDC; `down` when the chain's endpoints didn't answer. */
     chains?: ChainHoldings[];
   };
+  other_balances: Required<Pick<Replies["balances"], "chains">> & Pick<Replies["balances"], "network" | "solana">;
   solana_activity: { items: ActivityItem[]; tokens: Record<string, TokenInfo>; next: string | null };
   /** `indexed`: an index looked for history; without one, only what the wallet sent there. */
   chain_activity: { items: ActivityItem[]; tokens: Record<string, TokenInfo>; next: number | null; indexed: boolean; indexDown?: true };

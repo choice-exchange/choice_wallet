@@ -1,7 +1,7 @@
 // Getting in: create or import a wallet, set its password, unlock it. The unlocked wallet
 // is `Wallet`.
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import mark from "./assets/choice-mark.svg";
 import { useBackend } from "./backend";
@@ -32,16 +32,23 @@ const MIN_PASSWORD = 8;
 export function App() {
   const backend = useBackend();
   const [view, setView] = useState<View>({ name: "loading" });
+  /** The screen as of the last move. React draws it, and runs effects' cleanups, only later:
+   *  a reply landing in between must already see it. */
+  const at = useRef<View["name"]>("loading");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  function move(v: View) {
+    at.current = v.name;
+    setView(v);
+  }
   function show(s: Status) {
     setError(null);
-    setView(s.unlocked ? { name: "home", status: s } : s.hasWallet ? { name: "unlock", phrase: s.phrase } : { name: "welcome" });
+    move(s.unlocked ? { name: "home", status: s } : s.hasWallet ? { name: "unlock", phrase: s.phrase } : { name: "welcome" });
   }
   function go(v: View) {
     setError(null);
-    setView(v);
+    move(v);
   }
 
   async function run<R extends UiRequest>(req: R, then: (reply: Reply<R>) => void, failed?: (code: string) => string | void) {
@@ -79,7 +86,7 @@ export function App() {
     const stop = backend.onRefresh?.(() => {
       backend.send({ type: "status", poll: true }).then(
         (r) => {
-          if (live && r.ok && (r.result.unlocked !== (watching === "home" || watching === "done") || !r.result.hasWallet)) show(r.result);
+          if (live && at.current === watching && r.ok && (r.result.unlocked !== (watching === "home" || watching === "done") || !r.result.hasWallet)) show(r.result);
         },
         () => {},
       );
@@ -178,7 +185,7 @@ export function App() {
               // Only the vault knows a phrase's checksum: a wrong one goes back to be fixed.
               (code) => {
                 if (view.created || code !== BAD_SECRET) return;
-                setView(entered(view.secret));
+                move(entered(view.secret));
                 return "mnemonic" in view.secret ? "That phrase doesn't work. Check the spelling and the order of your words." : "That key doesn't work. Check that you copied all of it.";
               },
             )

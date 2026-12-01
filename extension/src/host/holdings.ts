@@ -127,6 +127,10 @@ export function createHoldings(d: HoldingsDeps) {
       return null;
     }
   }
+  /** Choice's mainnet prices by lowercase address; empty with USD values off or Choice down. */
+  async function choicePrices(): Promise<ReadonlyMap<string, string>> {
+    return (await d.prices()) ? ((await priceList())?.prices ?? new Map()) : new Map();
+  }
   /** Per LCD client, so per network and endpoint set: new endpoints are asked afresh. */
   const pairCache = new Map<Lcd, { at: number; pairs: Promise<Map<string, string>> }>();
 
@@ -562,7 +566,7 @@ export function createHoldings(d: HoldingsDeps) {
     }
   }
 
-  return { lcd, evm, sourceRpc, evmIndex, erc20Token, token, tokensFor, labels, pairsEntry, pairsFor, choiceFor, solanaPrices, inspectToken, chainFailure, balances, activity };
+  return { lcd, evm, sourceRpc, evmIndex, erc20Token, token, tokensFor, labels, pairsEntry, pairsFor, choiceFor, choicePrices, solanaPrices, inspectToken, chainFailure, balances, activity };
 }
 
 /** The account's address on the network's Cosmos side. */

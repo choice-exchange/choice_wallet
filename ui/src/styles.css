@@ -267,6 +267,8 @@ button.pill:hover { color: var(--text); border-color: #2a2b33; }
 .empty-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 22px 18px 18px; border-radius: var(--radius-card); background: var(--card); color: var(--muted); font-size: 13px; line-height: 19px; }
 .empty-card strong { color: var(--text); font-size: 16px; line-height: 22px; }
 .empty-card .btn { margin-top: 10px; }
+.empty-hint { margin-top: 6px; }
+.value .amount.unpriced { color: var(--muted); }
 .empty-icon { width: 52px; height: 52px; margin-bottom: 4px; border-radius: 99px; display: inline-flex; align-items: center; justify-content: center; color: var(--gold); background: rgba(253, 199, 12, 0.12); }
 
 /* Settings most people never open. */

@@ -33,6 +33,7 @@ import {
   type Coin,
   type NetworkId,
 } from "@choice-wallet/chain";
+import { ARC_FEE_RESERVE } from "@choice-wallet/ui/amount";
 import type { AccountInfo, CosmosDisplay, DeviceRequest, Result, Risk, SendReview, Sent, TokenInfo, TxState } from "@choice-wallet/ui/protocol";
 
 import { memoFrom, type RiskFacts } from "./contacts";
@@ -121,8 +122,6 @@ export function sourceOfChain(c: AnyChain): SourceChain {
   return { key: c.key, name: c.name, caip2: c.caip2, chainId: c.chainId ?? 0, symbol: c.native.symbol, gasIsUsdc: c.gasIsUsdc === true, opStack: c.opStack === true, ...(c.added ? {} : { usdc: c.usdc }), rpcUrls: c.rpc, explorerTx: c.explorerTx };
 }
 
-/** Left on Arc for the fee, which is paid in the same USDC, when sending all of it. */
-const ARC_FEE_RESERVE = 50_000n;
 
 /** The wallet keys of a source chain's coin (the review's fee) and of its USDC. */
 export const sourceCoin = (s: Pick<SourceChain, "caip2">) => `native:${s.caip2}`;
@@ -906,6 +905,7 @@ export function createSender(d: SendDeps) {
     },
     endpointFrom: async (network: NetworkId, key: string): Promise<string | null> => (await d.endpointFrom?.(network, key)) ?? null,
     pairs: async (network: NetworkId) => pairsFor(network, await lcd(network)),
+    choicePrices: holdings.choicePrices,
     solanaPrices: holdings.solanaPrices,
     confirm,
     deviceSigned,

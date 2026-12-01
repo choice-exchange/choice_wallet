@@ -3,6 +3,7 @@
 // cancel an unstaking) go to the same review screen as a send.
 
 import { formatShort, parseUnits, usdValue } from "@choice-wallet/chain";
+import { inputText, stakeMax } from "./amount";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
@@ -381,7 +382,9 @@ function AmountForm({
     e.preventDefault();
     if (parsed) onSubmit(parsed);
   }
-  const typed = max ? available : parsed;
+  const all = available === null ? null : action === "stake" ? stakeMax(available) : available;
+  const typed = max ? all : parsed;
+  const entry = max ? (all === null ? "" : inputText(all, DECIMALS)) : text;
   return (
     <form style={{ height: "100%" }} onSubmit={submit}>
       <Screen
@@ -401,14 +404,16 @@ function AmountForm({
             INJ
           </span>
           <input
-            className={text.length > 12 && !max ? "amount-input long" : "amount-input"}
+            className={entry.length > 12 ? "amount-input long" : "amount-input"}
             inputMode="decimal"
             autoComplete="off"
             placeholder="0"
             aria-label="Amount in INJ"
-            value={max ? "Max" : text}
-            disabled={max}
-            onChange={(e) => setText(e.target.value)}
+            value={entry}
+            onChange={(e) => {
+              setMax(false);
+              setText(e.target.value);
+            }}
           />
           <div className="meta num send-usd">{typed ? usd(typed) : ""}</div>
           <div className="send-balance">
@@ -417,7 +422,15 @@ function AmountForm({
                 {action === "stake" ? "Balance" : "Staked"} {inj(available)}
               </span>
             )}
-            <button type="button" className={max ? "pill pill-gold" : "pill"} onClick={() => setMax((m) => !m)}>
+            <button
+              type="button"
+              className={max ? "pill pill-gold" : "pill"}
+              disabled={all === null}
+              onClick={() => {
+                setMax((m) => !m);
+                setText("");
+              }}
+            >
               {max ? "Clear" : "Max"}
             </button>
           </div>
