@@ -609,9 +609,23 @@ function Unlock({ busy, error, phrase, onForgot, onSubmit }: { busy: boolean; er
         onSubmit(p.normalize("NFC"));
       }}
     >
-      <Screen
-        foot={
-          <>
+      <Screen foot={<p className="footnote">{FOOTNOTE}</p>}>
+        <div className="welcome">
+          <span className="logo-glow">
+            <img className="logo" src={mark} alt="" />
+          </span>
+          <h1 className="page-title">Welcome back</h1>
+          <Phrase phrase={phrase} />
+          <div className="unlock-form">
+            <input
+              className="input"
+              type="password"
+              autoFocus
+              placeholder="Password"
+              aria-label="Password"
+              value={p}
+              onChange={(e) => setP(e.target.value)}
+            />
             {error && <p className="error">{error}</p>}
             <button className="btn btn-gold" type="submit" disabled={!p || busy}>
               {busy ? "Unlocking…" : "Unlock"}
@@ -619,25 +633,7 @@ function Unlock({ busy, error, phrase, onForgot, onSubmit }: { busy: boolean; er
             <button className="btn btn-quiet" type="button" disabled={busy} onClick={onForgot}>
               Forgot password?
             </button>
-            <p className="footnote">{FOOTNOTE}</p>
-          </>
-        }
-      >
-        <div className="welcome">
-          <span className="logo-glow">
-              <img className="logo" src={mark} alt="" />
-            </span>
-          <h1 className="page-title">Welcome back</h1>
-          <Phrase phrase={phrase} />
-          <input
-            className="input"
-            type="password"
-            autoFocus
-            placeholder="Password"
-            aria-label="Password"
-            value={p}
-            onChange={(e) => setP(e.target.value)}
-          />
+          </div>
         </div>
       </Screen>
     </form>
