@@ -647,6 +647,24 @@ details.raw summary {
 .pill.danger { color: var(--negative); }
 
 /* Staking */
+.sort-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dropdown { position: relative; }
+.dropdown-pill { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px 0 14px; border-radius: 99px; border: 1px solid var(--hairline); background: var(--inner); color: var(--text); font-size: 13px; font-weight: 600; }
+.dropdown-pill:hover { background: var(--control); }
+.dropdown-pill[aria-expanded="true"] { border-color: rgba(253, 199, 12, 0.4); }
+.dropdown-label { color: var(--muted); }
+.dropdown-pill svg { color: var(--muted); transition: transform 140ms ease; }
+.dropdown-pill[aria-expanded="true"] svg { transform: rotate(180deg); }
+.dropdown-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 10; min-width: 100%; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 18px; background: var(--raised); border: 1px solid rgba(255, 255, 255, 0.08); box-shadow: 0 18px 40px -8px rgba(0, 0, 0, 0.7); animation: dropdown-in 120ms ease-out both; }
+.dropdown-menu button { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 38px; padding: 0 10px 0 12px; border: 0; border-radius: 12px; background: transparent; color: var(--text); font-size: 14px; font-weight: 500; text-align: left; white-space: nowrap; }
+.dropdown-menu button:hover, .dropdown-menu button:focus-visible { background: rgba(255, 255, 255, 0.06); outline: none; }
+.dropdown-menu button[aria-selected="true"] { color: var(--gold); font-weight: 600; }
+.dropdown-menu button[aria-selected="true"]:not(:hover, :focus-visible) { background: rgba(253, 199, 12, 0.08); }
+@keyframes dropdown-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .dropdown-menu { animation: none; } .dropdown-pill svg { transition: none; } }
+.token.validator { grid-template-columns: 1fr auto; }
+.token.validator .moniker { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.token.validator .flag { flex-shrink: 0; }
 .validator-name {
   margin-top: 6px;
   font-size: 16px;

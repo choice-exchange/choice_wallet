@@ -7,6 +7,7 @@ import { inputText, stakeMax } from "./amount";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
+import { Dropdown } from "./Dropdown";
 import { CheckIcon, ClockIcon, GiftIcon, LockIcon } from "./icons";
 import { BackBar, Callout, formatUsd, Screen, shortAddress } from "./kit";
 import { TokenMark } from "./TokenMark";
@@ -90,6 +91,7 @@ function Staking({ summary, balance, prices, canSign, onReview, tabs, head }: Vi
     return (
       <ValidatorPicker
         validators={summary.validators.filter((v) => v.active && !v.jailed && v.address !== sub.from)}
+        total={summary.validators.reduce((a, v) => (v.active ? a + BigInt(v.tokens) : a), 0n)}
         title={sub.purpose === "move" ? "Move to" : "Pick a validator"}
         onPick={(v) => setSub(sub.purpose === "move" ? { name: "amount", action: "move", validator: sub.from!, to: v } : { name: "amount", action: "stake", validator: v })}
         onBack={() => setSub(sub.from ? { name: "stake", validator: sub.from } : { name: "main" })}
@@ -305,33 +307,78 @@ function ValidatorFacts({ v }: { v: ValidatorInfo }) {
   );
 }
 
-function ValidatorPicker({ validators, title, onPick, onBack }: { validators: ValidatorInfo[]; title: string; onPick: (address: string) => void; onBack: () => void }) {
+const compactInj = (v: ValidatorInfo) => `${new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(Number(BigInt(v.tokens) / 10n ** BigInt(DECIMALS)))} INJ`;
+/** Rounded down: only a validator that signed every block reads 100%. */
+const uptimePct = (n: number) => `${Math.floor(n * 10_000 + 1e-6) / 100}%`;
+
+type SortKey = "stake" | "power" | "commission" | "uptime" | "name";
+const SORTS: { key: SortKey; label: string; /** The order it starts in. */ up: boolean }[] = [
+  { key: "stake", label: "Staked amount", up: false },
+  { key: "power", label: "Voting power", up: false },
+  { key: "commission", label: "Commission", up: true },
+  { key: "uptime", label: "Uptime", up: false },
+  { key: "name", label: "Name", up: true },
+];
+
+/** `validators` in the order asked for. Equals go largest first; one whose uptime isn't known
+ *  goes last either way. */
+export function sortValidators(validators: readonly ValidatorInfo[], key: SortKey, up: boolean): ValidatorInfo[] {
+  const bySize = (a: ValidatorInfo, b: ValidatorInfo) => (BigInt(a.tokens) < BigInt(b.tokens) ? -1 : BigInt(a.tokens) > BigInt(b.tokens) ? 1 : 0);
+  return [...validators].sort((a, b) => {
+    if (key === "uptime" && (a.uptime === undefined) !== (b.uptime === undefined)) return a.uptime === undefined ? 1 : -1;
+    const by =
+      key === "commission" ? a.commission - b.commission
+      : key === "uptime" ? (a.uptime ?? 0) - (b.uptime ?? 0)
+      : key === "name" ? (a.moniker || a.address).localeCompare(b.moniker || b.address)
+      : bySize(a, b);
+    return (up ? by : -by) || bySize(b, a);
+  });
+}
+
+function ValidatorPicker({ validators, total, title, onPick, onBack }: { validators: ValidatorInfo[]; /** Everything staked with the active set. */ total: bigint; title: string; onPick: (address: string) => void; onBack: () => void }) {
   const [q, setQ] = useState("");
-  const total = validators.reduce((a, v) => a + BigInt(v.tokens), 0n);
+  const [sort, setSort] = useState<{ key: SortKey; up: boolean }>({ key: "stake", up: false });
   const share = (v: ValidatorInfo) => (total > 0n ? Number((BigInt(v.tokens) * 10_000n) / total) / 10_000 : 0);
+  const sorts = SORTS.filter((s) => s.key !== "uptime" || validators.some((v) => v.uptime !== undefined));
   const query = q.trim().toLowerCase();
-  const list = validators.filter((v) => !query || v.moniker.toLowerCase().includes(query) || v.address === query);
+  const list = useMemo(() => sortValidators(validators, sort.key, sort.up).filter((v) => !query || v.moniker.toLowerCase().includes(query) || v.address === query), [validators, sort, query]);
+  /** On the right, what the list is sorted by; under the name, the rest. */
+  const figure = (v: ValidatorInfo) =>
+    sort.key === "power" ? pct(share(v)) : sort.key === "commission" ? pct(v.commission) : sort.key === "uptime" ? (v.uptime === undefined ? "Unknown" : uptimePct(v.uptime)) : compactInj(v);
+  const facts = (v: ValidatorInfo) =>
+    [
+      sort.key === "commission" ? compactInj(v) : `Keeps ${pct(v.commission)}`,
+      // The share is the amount said another way: one of them is enough.
+      ...(sort.key === "power" ? [compactInj(v)] : sort.key === "uptime" ? [`${pct(share(v))} of stake`] : []),
+      ...(sort.key === "uptime" || v.uptime === undefined ? [] : [`${uptimePct(v.uptime)} up`]),
+    ].join(" · ");
+  const order = sort.key === "name" ? (sort.up ? "A to Z" : "Z to A") : sort.up ? "Lowest first" : "Highest first";
   return (
     <Screen top={<BackBar title={title} onBack={onBack} />}>
       <input className="input" placeholder="Search validators" aria-label="Search validators" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
-      <p className="lead">A validator helps run Injective and keeps a share of your rewards for it. You can move to another later.</p>
+      <div className="sort-bar">
+        <Dropdown label="Sort by" value={sort.key} options={sorts} onChange={(key) => setSort(SORTS.find((s) => s.key === key)!)} />
+        <button className="link" type="button" title="Reverse the order" onClick={() => setSort({ ...sort, up: !sort.up })}>
+          {order}
+        </button>
+      </div>
       <div className="token-list">
         {list.map((v) => (
-          <button key={v.address} className="token" title={v.address} onClick={() => onPick(v.address)}>
+          <button key={v.address} className="token validator" title={v.address} onClick={() => onPick(v.address)}>
             <span className="name">
-              <span className="symbol">{v.moniker || shortAddress(v.address)}</span>
-              <span className="sub">
-                Keeps {pct(v.commission)} of rewards · {pct(share(v))} of all stake
+              <span className="symbol">
+                <span className="moniker">{v.moniker || shortAddress(v.address)}</span>
+                {v.commission >= HIGH_COMMISSION && <span className="flag">High cut</span>}
               </span>
+              <span className="sub">{facts(v)}</span>
             </span>
             <span className="value">
-              {v.commission >= HIGH_COMMISSION ? <span className="flag">High cut</span> : <span className="meta">#{v.rank}</span>}
+              <span className="amount">{figure(v)}</span>
             </span>
           </button>
         ))}
         {list.length === 0 && <p className="empty">No validator by that name.</p>}
       </div>
-      <p className="footnote">In order of size, which isn&apos;t a recommendation. Validators name themselves. Smaller ones help keep the network spread out.</p>
     </Screen>
   );
 }

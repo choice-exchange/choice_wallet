@@ -270,8 +270,11 @@ const lcd = createServer((req, res) => {
     // rewards waiting, and 1 INJ unstaking.
     const val = (address, moniker, tokens) => ({ operator_address: address, jailed: false, status: "BOND_STATUS_BONDED", tokens, description: { moniker, website: "" }, commission: { commission_rates: { rate: "0.050000000000000000" } } });
     if (p === "/cosmos/staking/v1beta1/validators") {
-      return reply(200, { validators: [val(VAL_B, "Bravo Validator", "900000000000000000000000"), val(VAL_A, "Alpha Validator", "100000000000000000000000")], pagination: { next_key: null } });
+      return reply(200, { validators: [{ ...val(VAL_B, "Bravo Validator", "900000000000000000000000"), consensus_pubkey: { "@type": "/cosmos.crypto.ed25519.PubKey", key: "Z78utMFhMjee0HZVQSjfmHOYFXTrGhIXVVBJKzTU+ic=" } }, val(VAL_A, "Alpha Validator", "100000000000000000000000")], pagination: { next_key: null } });
     }
+    // Bravo's uptime is on record (its key is the test key below); Alpha's isn't.
+    if (p === "/cosmos/slashing/v1beta1/params") return reply(200, { params: { signed_blocks_window: "100000" } });
+    if (p === "/cosmos/slashing/v1beta1/signing_infos") return reply(200, { info: [{ address: "injvalcons16rq58g3h562knnruajcd4sh2jhugkf4nd7gcad", index_offset: "62625663", missed_blocks_counter: "110" }], pagination: { next_key: null } });
     if (p === "/cosmos/staking/v1beta1/params") return reply(200, { params: { unbonding_time: "1814400s", bond_denom: "inj" } });
     if (p.startsWith("/cosmos/staking/v1beta1/delegations/")) {
       return reply(200, { delegation_responses: [{ delegation: { delegator_address: tail, validator_address: VAL_A, shares: "2.0" }, balance: { denom: "inj", amount: "2000000000000000000" } }] });
@@ -978,8 +981,49 @@ try {
   await p.waitText("Pick a validator");
   const picked = await p.eval(`[...document.querySelectorAll(".token .symbol")].map((e) => e.textContent).join(",")`);
   if (picked !== "Bravo Validator,Alpha Validator") throw new Error(`picker: ${picked}`);
+  // Sorted by uptime, then back to front: Bravo's is known, so it stays first. By name, Alpha is.
+  const menuOpen = () => p.eval(`!!document.querySelector(".dropdown-menu")`);
+  const menuFocus = () => p.eval(`document.activeElement.textContent`);
+  const openMenu = () => p.eval(`document.querySelector(".dropdown-pill").click()`).then(() => sleep(150));
+  const sortBy = async (label) => {
+    await openMenu();
+    await p.eval(`[...document.querySelectorAll('.dropdown-menu [role="option"]')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+  };
+  // The menu: opens on the current choice; arrows wrap; Escape and a click outside close it,
+  // Escape giving the pill its focus back.
+  await openMenu();
+  if ((await menuFocus()) !== "Staked amount") throw new Error(`menu opens on ${await menuFocus()}`);
+  await p.shot("16d0-sort-menu");
+  await p.press("ArrowUp", "ArrowUp", 38);
+  if ((await menuFocus()) !== "Name") throw new Error(`arrow up: ${await menuFocus()}`);
+  await p.press("Escape", "Escape", 27);
+  if ((await menuOpen()) || !(await p.eval(`document.activeElement.className === "dropdown-pill"`))) throw new Error("Escape should close the menu, back to its pill");
+  await p.press("ArrowDown", "ArrowDown", 40);
+  await sleep(150);
+  await p.press("ArrowDown", "ArrowDown", 40);
+  await p.press("Enter");
+  await sleep(100);
+  const sortPill = await p.eval(`document.querySelector(".dropdown-pill").textContent`);
+  if (sortPill !== "Sort byVoting power") throw new Error(`picked by keyboard: ${sortPill}`);
+  if (await menuOpen()) throw new Error("picking should close the menu");
+  await openMenu();
+  await p.eval(`document.querySelector(".title").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`);
+  await sleep(100);
+  if (await menuOpen()) throw new Error("a click outside should close the menu");
+  const order = () => p.eval(`[...document.querySelectorAll(".token .moniker")].map((e) => e.textContent[0]).join("")`);
+  await sortBy("Uptime");
+  await p.waitText("99.89%");
+  await p.click("Highest first");
+  await p.waitText("Lowest first");
+  if ((await order()) !== "BA") throw new Error(`by uptime: ${await order()}`);
+  await p.shot("16d1-validators-by-uptime");
+  await sortBy("Name");
+  await p.waitText("A to Z");
+  if ((await order()) !== "AB") throw new Error(`by name: ${await order()}`);
+  await sortBy("Staked amount");
+  await p.waitText("Highest first");
   await p.fill('input[aria-label="Search validators"]', 0, "brav");
-  await p.waitText("Keeps 5% of rewards · 90% of all stake");
+  await p.waitText("Keeps 5% · 99.89% up");
   await p.shot("16d-validator-picker");
   await p.eval(`document.querySelector(".token").click()`);
   await p.waitText("Getting it back takes 21 days");

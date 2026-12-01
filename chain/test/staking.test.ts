@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { Lcd } from "../src/lcd.ts";
 import { NETWORKS } from "../src/networks.ts";
 import { Down, type Fetch } from "../src/pool.ts";
-import { floorDecimal, parseDelegations, parseRewards, parseUnbonding, parseUnbondingTime, parseValidators } from "../src/staking.ts";
+import { consensusId, floorDecimal, parseDelegations, parseRewards, parseSignedWindow, parseUnbonding, parseUnbondingTime, parseUptimes, parseValidators } from "../src/staking.ts";
 
 const ME = "inj1npvwllfr9dqr8erajqqr6s0vxnk2ak55re90dz";
 const V1 = "injvaloper1qzu3s7uzydpj0vcgrgp04j7u48pgkesy7zl7t3";
@@ -126,4 +126,23 @@ test("the LCD client: validators by power across pages, a fresh account has noth
   assert.deepEqual(await lcd.unbonding(ME), []);
   assert.equal((await lcd.rewards(ME)).size, 0);
   assert.equal(await lcd.unbondingTime(), 1814400);
+});
+
+// Neptune Foundation's key, and the consensus address mainnet records it under.
+const NEPTUNE_KEY = "Z78utMFhMjee0HZVQSjfmHOYFXTrGhIXVVBJKzTU+ic=";
+const NEPTUNE_CONS = "injvalcons16rq58g3h562knnruajcd4sh2jhugkf4nd7gcad";
+
+test("uptime: a key's consensus address, the share of blocks signed, bad records left out", async () => {
+  assert.equal(await consensusId(NEPTUNE_KEY), NEPTUNE_CONS.slice("injvalcons1".length, -6));
+  const id = await consensusId(NEPTUNE_KEY);
+  const read = (extra: Record<string, unknown>) => parseUptimes({ info: [{ address: NEPTUNE_CONS, index_offset: "62625663", missed_blocks_counter: "11", ...extra }] }, 100000n).get(id);
+  assert.equal(read({}), 0.99989);
+  // Only 100 blocks in the set so far; none; more missed than there were.
+  assert.equal(read({ index_offset: "100", missed_blocks_counter: "50" }), 0.5);
+  assert.equal(read({ index_offset: "0", missed_blocks_counter: "0" }), undefined);
+  assert.equal(read({ missed_blocks_counter: "100001" }), undefined);
+  assert.equal(read({ missed_blocks_counter: "-1" }), undefined);
+  assert.throws(() => parseUptimes({}, 100000n), Down);
+  assert.equal(parseSignedWindow({ params: { signed_blocks_window: "100000" } }), 100000n);
+  assert.throws(() => parseSignedWindow({ params: { signed_blocks_window: "0" } }), Down);
 });

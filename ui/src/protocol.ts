@@ -820,6 +820,8 @@ export type ValidatorInfo = {
   active: boolean;
   /** Place in the active set by voting power, 1 first. */
   rank: number | null;
+  /** The share of recent blocks it signed, 0 to 1; absent when the chain didn't say. */
+  uptime?: number;
 };
 
 export type StakingSummary = {

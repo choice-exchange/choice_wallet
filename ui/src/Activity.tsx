@@ -226,10 +226,8 @@ export function ActivityPane({
       )}
       {!other && indexDown && <p className="footnote">Blockscout didn't answer, so some EVM transfers may be missing.</p>}
       {evmChain && evm?.indexDown && <p className="footnote">The index didn&apos;t answer: only what this wallet sent shows.</p>}
-      {evmChain && evm && !evm.indexed ? (
+      {evmChain && evm && !evm.indexed && (
         <p className="footnote">Only what this wallet sent on {evmChain.name}. Add an index in Settings for the rest.</p>
-      ) : (
-        <p className="footnote">From your endpoints. How far back depends on the node.</p>
       )}
     </>
   );

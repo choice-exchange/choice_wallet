@@ -254,6 +254,7 @@ const validatorJson = (address: string, moniker: string, tokens: bigint, jailed 
 export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<string, bigint>; cw20?: Record<string, bigint>; account?: boolean; gasUsed?: string; pricesDown?: boolean } = {}) {
   const state = {
     balances: opts.balances ?? { inj: 5n * INJ },
+    slashingDown: false,
     evm: opts.evm ?? {},
     /** More 0x accounts that hold `evm` and may send, like ME (a Ledger's, say). */
     evmAlso: [] as string[],
@@ -868,9 +869,15 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       return json(404, { code: 5, message: "client metadata for denom", details: [] });
     }
     if (p === "/cosmos/staking/v1beta1/validators") {
-      return json(200, { validators: [validatorJson(VAL_B, "Bravo", 900n * INJ), validatorJson(VAL_A, "Alpha", 100n * INJ)], pagination: { next_key: null } });
+      return json(200, { validators: [{ ...validatorJson(VAL_B, "Bravo", 900n * INJ), consensus_pubkey: { "@type": "/cosmos.crypto.ed25519.PubKey", key: "Z78utMFhMjee0HZVQSjfmHOYFXTrGhIXVVBJKzTU+ic=" } }, validatorJson(VAL_A, "Alpha", 100n * INJ)], pagination: { next_key: null } });
     }
     if (p === `/cosmos/staking/v1beta1/validators/${VAL_JAILED}`) return json(200, { validator: validatorJson(VAL_JAILED, "Jailed", 5n * INJ, true) });
+    // Bravo's uptime is on record; Alpha's isn't.
+    if (p === "/cosmos/slashing/v1beta1/params") return json(200, { params: { signed_blocks_window: "100000" } });
+    if (p === "/cosmos/slashing/v1beta1/signing_infos") {
+      if (state.slashingDown) return json(501, { code: 12, message: "Not Implemented", details: [] });
+      return json(200, { info: [{ address: "injvalcons16rq58g3h562knnruajcd4sh2jhugkf4nd7gcad", index_offset: "62625663", missed_blocks_counter: "110" }], pagination: { next_key: null } });
+    }
     if (p === "/cosmos/staking/v1beta1/params") return json(200, { params: { unbonding_time: "1814400s", bond_denom: "inj" } });
     if (p === "/cosmos/gov/v1/proposals") {
       const voting = url.searchParams.get("proposal_status") === "PROPOSAL_STATUS_VOTING_PERIOD";

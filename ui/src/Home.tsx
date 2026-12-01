@@ -181,7 +181,6 @@ export function InjectiveHome({
         <ChevronRightIcon size={16} />
       </button>
       {evmDown && <p className="meta warn">EVM tokens may be missing: no EVM endpoint answered.</p>}
-      <p className="footnote">{totalUsd === undefined ? "Pre-alpha. Not for real funds." : `${network === "testnet" ? "Priced as on mainnet, by Choice." : "Prices from Choice."} Pre-alpha. Not for real funds.`}</p>
         </>
       )}
     </>
@@ -365,7 +364,6 @@ export function SolanaHome({
               <ChevronRightIcon size={16} />
             </button>
           )}
-          <p className="footnote">Pre-alpha. Not for real funds.</p>
         </>
       )}
     </>
@@ -469,7 +467,6 @@ export function EvmHome({
             </div>
           )}
           {chain.added && <p className="meta">Added by you. Chain ID {chain.chainId}.</p>}
-          <p className="footnote">Pre-alpha. Not for real funds.</p>
         </>
       )}
     </>

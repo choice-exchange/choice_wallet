@@ -157,7 +157,6 @@ export function AllHome({
           <ChevronRightIcon size={16} />
         </button>
       </div>
-      <p className="footnote">Pre-alpha. Not for real funds.</p>
     </>
   );
 }

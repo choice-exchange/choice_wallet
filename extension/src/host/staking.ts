@@ -17,9 +17,10 @@ export const STAKE_RESERVE = INJ_RESERVE;
 const VALIDATORS_TTL_MS = 5 * 60_000;
 /** Most rewards claimed in one transaction. */
 const MAX_CLAIMS = 30;
+/** Uptimes are extra: staking shows without them after this long. */
+const UPTIME_WAIT_MS = 2_500;
 
-
-const info = (v: Validator, rank: number | null): ValidatorInfo => ({
+const info = (v: Validator, rank: number | null, uptime?: number): ValidatorInfo => ({
   address: v.address,
   moniker: v.moniker,
   website: v.website,
@@ -28,6 +29,7 @@ const info = (v: Validator, rank: number | null): ValidatorInfo => ({
   jailed: v.jailed,
   active: rank !== null,
   rank,
+  ...(uptime === undefined ? {} : { uptime }),
 });
 
 export function createStaking(sender: Sender) {
@@ -44,20 +46,36 @@ export function createStaking(sender: Sender) {
     return list;
   }
 
+  const uptimeCache = new WeakMap<Lcd, { at: number; map: Promise<Map<string, number>> }>();
+
+  /** None when they can't be read, or not soon enough (a late answer is there next time). */
+  function uptimes(client: Lcd, set: Validator[]): Promise<Map<string, number>> {
+    const none = new Map<string, number>();
+    let hit = uptimeCache.get(client);
+    if (!hit || Date.now() - hit.at >= VALIDATORS_TTL_MS) {
+      hit = { at: Date.now(), map: client.uptimes(set) };
+      uptimeCache.set(client, hit);
+      hit.map.catch(() => uptimeCache.delete(client));
+    }
+    let timer: ReturnType<typeof setTimeout>;
+    const late = new Promise<Map<string, number>>((r) => (timer = setTimeout(() => r(none), UPTIME_WAIT_MS)));
+    return Promise.race([hit.map.catch(() => none), late]).finally(() => clearTimeout(timer));
+  }
+
   async function summary(network: NetworkId, account: AccountInfo): Promise<Result<StakingSummary>> {
     const net = NETWORKS[network];
     const address = account.addresses[net.cosmos];
     if (!address) return fail("bad_request", "This account has no address on this network.");
     try {
       const client = await sender.lcd(network);
-      const [set, stakes, unbonding, rewards, seconds] = await Promise.all([
-        activeSet(client),
+      const [[set, up], stakes, unbonding, rewards, seconds] = await Promise.all([
+        activeSet(client).then(async (set) => [set, await uptimes(client, set)] as const),
         client.delegations(address),
         client.unbonding(address),
         client.rewards(address),
         client.unbondingTime(),
       ]);
-      const ranked = new Map(set.map((v, i) => [v.address, info(v, i + 1)]));
+      const ranked = new Map(set.map((v, i) => [v.address, info(v, i + 1, up.get(v.address))]));
       // Stakes and unbonding with validators outside the active set: look each up.
       const missing = [...new Set([...stakes.map((s) => s.validator), ...unbonding.map((u) => u.validator), ...rewards.keys()])].filter((a) => !ranked.has(a));
       const others = (await Promise.all(missing.map((a) => client.validator(a)))).filter((v): v is Validator => v !== null).map((v) => info(v, null));

@@ -7,7 +7,7 @@ import { EVM_MSG, evmResults, failedEvmHash, type EvmLog } from "./evmtx.ts";
 import { MIN_GAS_PRICE, type Network } from "./networks.ts";
 import { ChainError, Down, isObject, Pool, type Fetch } from "./pool.ts";
 import { parseAuthzGrants, parseCw20Allowances, parseFeeGrants, parseWithdrawAddress, type AuthzGrant, type Cw20Allowance, type FeeGrant } from "./grants.ts";
-import { parseDelegations, parseRewards, parseUnbonding, parseUnbondingTime, parseValidators, type Delegation, type Unbonding, type Validator } from "./staking.ts";
+import { consensusId, parseDelegations, parseRewards, parseSignedWindow, parseUnbonding, parseUnbondingTime, parseUptimes, parseValidators, type Delegation, type Unbonding, type Validator } from "./staking.ts";
 import { ceilDecimal, toBigInt } from "./units.ts";
 
 export interface Coin {
@@ -236,6 +236,19 @@ export class Lcd {
       key = next;
     }
     throw new ChainError(-1, "too many validator pages");
+  }
+
+  /** The share of recent blocks each of `validators` signed, 0 to 1, by operator address. One
+   *  the chain has no record for is left out. */
+  async uptimes(validators: readonly Validator[]): Promise<Map<string, number>> {
+    const [params, infos] = await Promise.all([this.#call("/cosmos/slashing/v1beta1/params"), this.#call("/cosmos/slashing/v1beta1/signing_infos?pagination.limit=1000")]);
+    const signed = parseUptimes(infos, parseSignedWindow(params));
+    const out = new Map<string, number>();
+    for (const v of validators) {
+      const up = v.consensusKey ? signed.get(await consensusId(v.consensusKey)) : undefined;
+      if (up !== undefined) out.set(v.address, up);
+    }
+    return out;
   }
 
   /** One validator, whatever its status (a stake can stay with one that left the active
