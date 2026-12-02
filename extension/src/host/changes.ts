@@ -3,7 +3,7 @@
 // every user (chains they added are left out), never about what one account holds. Tokens it
 // doesn't follow have none. Display only, like the prices.
 
-import { CHAINS, chainCoin, chainUsdc, fetchLlamaChanges, NETWORKS, SOLANA_USDT, WRAPPED_SOL, type Fetch, type NetworkId } from "@choice-wallet/chain";
+import { CHAINS, chainCoin, chainUsdc, fetchLlamaChanges, fetchLlamaChart, NETWORKS, SOLANA_USDT, WRAPPED_SOL, type ChartRange, type Fetch, type NetworkId, type PricePoint } from "@choice-wallet/chain";
 import type { Balance } from "@choice-wallet/ui/protocol";
 
 import { injectivePrices, otherPrices } from "./testprices";
@@ -40,8 +40,8 @@ function keys(): Map<string, string[]> {
 }
 
 /** The same by test networks' denoms: each test token moves as its mainnet original. */
-function onTestnet(main: ReadonlyMap<string, number>): Map<string, number> {
-  const byAddress = new Map<string, number>();
+function onTestnet<T>(main: ReadonlyMap<string, T>): Map<string, T> {
+  const byAddress = new Map<string, T>();
   for (const [denom, address] of [["inj", ZERO], [`erc20:${NETWORKS.mainnet.cctp.usdc}`, NETWORKS.mainnet.cctp.usdc.toLowerCase()], [INJ_USDT_DENOM, INJ_USDT]] as const) {
     const c = main.get(denom);
     if (c !== undefined) byAddress.set(address, c);
@@ -87,4 +87,41 @@ export function createChanges(d: { fetch: Fetch; prices(): Promise<boolean>; now
 export function withChange(b: Balance, changes: ReadonlyMap<string, number>): Balance {
   const c = b.priceUsd === undefined ? undefined : changes.get(b.denom);
   return c === undefined ? b : { ...b, change24h: c };
+}
+
+/** Price charts, for one token's screen. Like the changes: the whole fixed list is asked for
+ *  at once, the same for every user, so the source never learns which token was opened. */
+export function createCharts(d: { fetch: Fetch; prices(): Promise<boolean>; now?: () => number }) {
+  const now = d.now ?? Date.now;
+  const kept = new Map<ChartRange, { at: number; answer: Promise<Map<string, PricePoint[]> | null> }>();
+
+  /** `denom`'s prices over `range`, oldest first; null when its price isn't followed, the
+   *  source didn't answer, or USD values are off. Never an error. */
+  async function chart(network: NetworkId, denom: string, range: ChartRange): Promise<PricePoint[] | null> {
+    if (!(await d.prices())) return null;
+    const last = kept.get(range);
+    if (!last || now() - last.at >= TTL_MS) {
+      const want = keys();
+      const answer = fetchLlamaChart(d.fetch, [...want.keys()], range, now() / 1000).then(
+        (got) => {
+          const map = new Map<string, PricePoint[]>();
+          for (const [k, denoms] of want) {
+            const c = got.get(k);
+            if (c) for (const dn of denoms) map.set(dn, c);
+          }
+          return map;
+        },
+        () => null,
+      );
+      kept.set(range, { at: now(), answer });
+      // A failure is asked again after a minute, not five.
+      void answer.then((m) => {
+        if (!m) kept.set(range, { at: now() - TTL_MS + RETRY_MS, answer });
+      });
+    }
+    const map = await kept.get(range)!.answer;
+    if (!map) return null;
+    return (network === "testnet" ? onTestnet(map) : map).get(denom) ?? null;
+  }
+  return chart;
 }

@@ -1655,7 +1655,7 @@ try {
     await click("Back");
     await waitText(symbol);
     await openToken(`cw20:${cw}`);
-    await waitText("Convert to bank token");
+    await waitText("Convert");
     await shot("live-c1-token");
 
     // Send.

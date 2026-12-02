@@ -547,8 +547,20 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
           <TokenView
             token={t}
             feeDenom={NETWORKS[status.network].feeDenom}
+            network={status.network}
+            prices={prices}
             canSign={!watch}
             onSend={() => setView({ name: "send", denom: t.denom })}
+            onReceive={() => setView({ name: "receive" })}
+            onSwap={() => {
+              setSwapDraft({ ...newDraft(NETWORKS[status.network].feeDenom), from: t.denom, to: t.denom === NETWORKS[status.network].feeDenom ? "" : NETWORKS[status.network].feeDenom });
+              setTab("swap");
+              setView({ name: "home" });
+            }}
+            onActivity={() => {
+              setTab("activity");
+              setView({ name: "home" });
+            }}
             onConvert={() => setView({ name: "convert", denom: t.denom })}
             {...(t.denom.toLowerCase() === `erc20:${NETWORKS[status.network].cctp.usdc}`.toLowerCase() ? { onBridge: () => openBridge("injective") } : {})}
             onBack={home}

@@ -381,26 +381,26 @@ export function Actions({ canSend, onSend, onReceive, onSwap, onBridge }: { canS
   return (
     <div className={onBridge ? "quick-actions" : "quick-actions three"}>
       <QuickAction label="Receive" onClick={onReceive}>
-        <ReceiveIcon size={22} />
+        <ReceiveIcon size={20} />
       </QuickAction>
       <QuickAction label="Send" disabled={!canSend} onClick={onSend}>
-        <SendIcon size={22} />
+        <SendIcon size={20} />
       </QuickAction>
       <QuickAction label="Swap" onClick={onSwap}>
-        <SwapIcon size={22} />
+        <SwapIcon size={20} />
       </QuickAction>
       {onBridge && (
         <QuickAction label="Bridge" onClick={onBridge}>
-          <GlobeIcon size={22} />
+          <GlobeIcon size={20} />
         </QuickAction>
       )}
     </div>
   );
 }
 
-function QuickAction({ label, disabled, onClick, children }: { label: string; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+export function QuickAction({ label, title, disabled, onClick, children }: { label: string; title?: string; disabled?: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <button className="quick-action" disabled={disabled} onClick={onClick}>
+    <button className="quick-action" disabled={disabled} onClick={onClick} {...(title ? { "aria-label": title, title } : {})}>
       <span className="quick-icon">{children}</span>
       {label}
     </button>

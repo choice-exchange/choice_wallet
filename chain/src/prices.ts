@@ -140,3 +140,46 @@ export async function fetchLlamaChanges(fetch: Fetch, keys: readonly string[], u
   }
   return out;
 }
+
+export const LLAMA_CHART = "https://coins.llama.fi/chart";
+
+/** How far back a price chart looks. */
+export type ChartRange = "1D" | "1W" | "1M" | "3M" | "1Y";
+export const CHART_RANGES: readonly ChartRange[] = ["1D", "1W", "1M", "3M", "1Y"];
+
+/** Each range's span and step: about a hundred points, so the line has some shape. */
+const RANGE: Record<ChartRange, { seconds: number; period: string; span: number }> = {
+  "1D": { seconds: 86_400, period: "15m", span: 96 },
+  "1W": { seconds: 7 * 86_400, period: "2h", span: 84 },
+  "1M": { seconds: 30 * 86_400, period: "8h", span: 90 },
+  "3M": { seconds: 90 * 86_400, period: "1d", span: 90 },
+  "1Y": { seconds: 365 * 86_400, period: "4d", span: 92 },
+};
+
+/** A price over time: `[unix seconds, USD]`, oldest first. */
+export type PricePoint = [number, number];
+
+/** Each key's prices over `range`, by DefiLlama key. One it doesn't follow (or follows with
+ *  little confidence) is absent. */
+export async function fetchLlamaChart(fetch: Fetch, keys: readonly string[], range: ChartRange, nowSec: number, url = LLAMA_CHART): Promise<Map<string, PricePoint[]>> {
+  const { seconds, period, span } = RANGE[range];
+  const r = await fetch(`${url}/${keys.join(",")}?start=${Math.floor(nowSec - seconds)}&span=${span}&period=${period}`, { signal: AbortSignal.timeout(10000) });
+  if (!r.ok) throw new Error(`DefiLlama chart: HTTP ${r.status}`);
+  const body: unknown = await r.json();
+  const coins = isObject(body) ? body["coins"] : null;
+  if (!isObject(coins)) throw new Error("DefiLlama chart: unexpected response");
+  const lower = new Map(Object.entries(coins).map(([k, v]) => [k.toLowerCase(), v]));
+  const out = new Map<string, PricePoint[]>();
+  for (const k of keys) {
+    const entry = lower.get(k.toLowerCase());
+    if (!isObject(entry) || !Array.isArray(entry["prices"])) continue;
+    if (typeof entry["confidence"] === "number" && entry["confidence"] < 0.9) continue;
+    const points: PricePoint[] = [];
+    for (const p of entry["prices"]) {
+      if (isObject(p) && typeof p["timestamp"] === "number" && typeof p["price"] === "number" && Number.isFinite(p["price"]) && p["price"] > 0) points.push([p["timestamp"], p["price"]]);
+    }
+    points.sort((a, b) => a[0] - b[0]);
+    if (points.length >= 2) out.set(k, points);
+  }
+  return out;
+}

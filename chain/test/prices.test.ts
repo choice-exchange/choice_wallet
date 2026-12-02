@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fetchPrices, priceAddress, usdValue, valueLost } from "../src/prices.ts";
+import { fetchLlamaChart, fetchPrices, priceAddress, usdValue, valueLost } from "../src/prices.ts";
 
 test("prices: parsed by lowercase address, junk dropped, our client named", async () => {
   let sent: Headers | undefined;
@@ -53,4 +53,23 @@ test("a trade's lost value, by USD prices", () => {
   assert.ok(valueLost("1000000000000000000", "21000000", inj, usdt)! < 0);
   assert.equal(valueLost("1", "1", inj, { decimals: 6 }), null);
   assert.equal(valueLost("0", "1", inj, usdt), null);
+});
+
+test("price charts: the whole list in one ask, oldest first, junk and doubtful coins dropped", async () => {
+  let asked = "";
+  const fetch = (async (url: string) => {
+    asked = url;
+    return new Response(
+      JSON.stringify({
+        coins: {
+          "injective:0x0000000000000000000000000000000000000000": { confidence: 0.99, prices: [{ timestamp: 200, price: 6.1 }, { timestamp: 100, price: 6 }, { timestamp: 150, price: -1 }, { timestamp: 160, price: "7" }] },
+          "base:0xAA": { confidence: 0.5, prices: [{ timestamp: 100, price: 1 }, { timestamp: 200, price: 1 }] },
+          "solana:x": { confidence: 0.99, prices: [{ timestamp: 100, price: 1 }] },
+        },
+      }),
+    );
+  }) as unknown as typeof globalThis.fetch;
+  const got = await fetchLlamaChart(fetch, ["injective:0x0000000000000000000000000000000000000000", "base:0xaa", "solana:x"], "1D", 1_000_000);
+  assert.equal(asked, "https://coins.llama.fi/chart/injective:0x0000000000000000000000000000000000000000,base:0xaa,solana:x?start=913600&span=96&period=15m");
+  assert.deepEqual([...got], [["injective:0x0000000000000000000000000000000000000000", [[100, 6], [200, 6.1]]]]);
 });

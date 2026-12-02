@@ -17,7 +17,7 @@ const INJECTIVE: Readonly<Record<string, string>> = {
 };
 
 /** Testnet's Injective denoms, priced by Choice's list (by lowercase address). */
-export function injectivePrices<T extends string | number>(choice: ReadonlyMap<string, T>): Map<string, T> {
+export function injectivePrices<T>(choice: ReadonlyMap<string, T>): Map<string, T> {
   const out = new Map<string, T>();
   for (const [denom, address] of Object.entries(INJECTIVE)) {
     const p = choice.get(address.toLowerCase());
@@ -28,7 +28,7 @@ export function injectivePrices<T extends string | number>(choice: ReadonlyMap<s
 
 /** Solana Devnet's and the EVM test chains' denoms, by mainnet's prices there. Only built-in
  *  test chains: their coin is Ether. One the user added has no original to go by. */
-export function otherPrices<T extends string | number>(solana: ReadonlyMap<string, T>, evm: ReadonlyMap<string, T>): Map<string, T> {
+export function otherPrices<T>(solana: ReadonlyMap<string, T>, evm: ReadonlyMap<string, T>): Map<string, T> {
   const out = new Map<string, T>();
   const put = (denom: string, p: T | undefined) => p !== undefined && out.set(denom, p);
   put("sol", solana.get("sol"));

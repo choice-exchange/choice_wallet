@@ -11,7 +11,7 @@
 // - The vault is stateless: every call that needs a key gets the keystore and unlock key
 //   from here. UI pages never see either.
 
-import { chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, type Fetch, type NetworkId } from "@choice-wallet/chain";
+import { CHART_RANGES, chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, type Fetch, type NetworkId } from "@choice-wallet/chain";
 import { ALL_CHAINS } from "@choice-wallet/ui/protocol";
 import type { AccountInfo, Balance, ChainHoldings, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
 import { DEFAULT_FILTER } from "@choice-wallet/ui/token-filter";
@@ -19,7 +19,7 @@ import { DEFAULT_FILTER } from "@choice-wallet/ui/token-filter";
 import { createDapps, type DappReply } from "./dapp";
 import { createAddedChains } from "./addedchains";
 import { createGov } from "./gov";
-import { createChanges, withChange } from "./changes";
+import { createChanges, createCharts, withChange } from "./changes";
 import { createEvmChains, evmChains as evmChainsOf, type ChainEndpoints } from "./evmchains";
 import { createSender, sourceOfChain } from "./send";
 import { createApprovals } from "./approvals";
@@ -207,6 +207,7 @@ export function createService(d: Deps) {
   });
   const evmChains = createEvmChains({ fetch: d.fetch, local: d.local, prices: showPrices, owned, turn: records });
   const changes = createChanges({ fetch: d.fetch, prices: showPrices });
+  const charts = createCharts({ fetch: d.fetch, prices: showPrices });
   const added = createAddedChains({ fetch: d.fetch, local: d.local, turn: records, ...(d.resizeImage ? { resize: d.resizeImage } : {}) });
   const sender = createSender({
     vault: d.vault,
@@ -743,6 +744,9 @@ export function createService(d: Deps) {
       }
       case "chain_search":
         return added.search(await network(), r.query);
+      case "price_chart":
+        if (typeof r.denom !== "string" || !(CHART_RANGES as readonly string[]).includes(r.range)) return err("bad_request", "No such chart.");
+        return { ok: true, result: await charts(await network(), r.denom, r.range) };
       case "add_chain":
       case "remove_chain": {
         const a = await active();

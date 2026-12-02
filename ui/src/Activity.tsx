@@ -68,6 +68,15 @@ const ICON: Record<ActivityKind, (p: { size?: number }) => ReactNode> = {
 
 type Tokens = ActivityPage["tokens"];
 
+/** Where a transaction opens: its chain's explorer. */
+export function txUrl(network: NetworkId, a: ActivityItem): string {
+  return a.chain?.startsWith("eip155:")
+    ? (chainByCaip2(network, a.chain)?.explorerTx ?? "").replace("{hash}", a.hash)
+    : a.chain
+      ? NETWORKS[network].solana.explorerTx.replace("{hash}", a.hash)
+      : explorerTxUrl(NETWORKS[network], a.evmHash ?? a.hash);
+}
+
 /** The Wallet tab's Activity pane, for the chain picked. `kept`: what it showed last (this
  *  popup session, or the saved copy from disk). `onKeep` gets every change, for the next
  *  visit. */
@@ -190,21 +199,13 @@ export function ActivityPane({
               <div className="eyebrow">{g.day}</div>
               <div className="activity-list">
                 {g.rows.map((a) => (
-                  <Row
+                  <ActivityRow
                     key={a.hash}
                     a={a}
                     tokens={tokens}
                     validators={validators}
                     dim={junk(a)}
-                    onOpen={() =>
-                      backend.openLink(
-                        a.chain?.startsWith("eip155:")
-                          ? (chainByCaip2(network, a.chain)?.explorerTx ?? "").replace("{hash}", a.hash)
-                          : a.chain
-                            ? NETWORKS[network].solana.explorerTx.replace("{hash}", a.hash)
-                            : explorerTxUrl(NETWORKS[network], a.evmHash ?? a.hash),
-                      )
-                    }
+                    onOpen={() => backend.openLink(txUrl(network, a))}
                   />
                 ))}
               </div>
@@ -233,7 +234,8 @@ export function ActivityPane({
   );
 }
 
-function Row({ a, tokens, validators, dim, onOpen }: { a: ActivityItem; tokens: Tokens; validators: Record<string, string>; dim: boolean; onOpen: () => void }) {
+/** One transaction, as the Activity pane and a token's screen show it. */
+export function ActivityRow({ a, tokens, validators, dim, onOpen }: { a: ActivityItem; tokens: Tokens; validators: Record<string, string>; dim: boolean; onOpen: () => void }) {
   const Icon = a.ok ? ICON[a.kind] : WarningIcon;
   const incoming = a.ok && a.changes.length > 0 && a.changes.every((c) => !c.amount.startsWith("-"));
   const revoked = a.approval?.amount === "0";

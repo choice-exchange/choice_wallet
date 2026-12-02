@@ -762,8 +762,8 @@ try {
   await p.click("Back");
   await p.waitText("SHROOM");
   await p.eval(`document.querySelector('.token[title="cw20:${CW20}"]').click()`);
-  await p.waitText("Convert to bank token");
-  await p.waitText(CW20);
+  await p.waitText("Convert");
+  await p.waitText(`${CW20.slice(0, 8)}…${CW20.slice(-6)}`);
   await p.shot("09e-token-cw20");
   await p.click("Convert to bank token");
   await p.waitText("You get the same amount of SHROOM");
