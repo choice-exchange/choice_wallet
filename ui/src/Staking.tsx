@@ -38,9 +38,9 @@ type ViewProps = {
 };
 
 /** The Stake tab's own screen, around the pane in view. */
-export function StakeScreen({ tabs, head, children }: { tabs: ReactNode; head: ReactNode; children: ReactNode }) {
+export function StakeScreen({ tabs, head, foot, children }: { tabs: ReactNode; head: ReactNode; foot?: ReactNode; children: ReactNode }) {
   return (
-    <Screen tabs={tabs} top={<span className="title">Stake</span>}>
+    <Screen tabs={tabs} top={<span className="title">Stake</span>} foot={foot}>
       {head}
       {children}
     </Screen>
@@ -154,33 +154,57 @@ function Staking({ summary, balance, prices, canSign, onReview, tabs, head }: Vi
     );
   }
 
+  /** Nothing staked or on its way back: what staking is, and the way in. */
+  const fresh = summary.stakes.length === 0 && summary.unbonding.length === 0 && summary.staked === "0";
   return (
-    <StakeScreen tabs={tabs} head={head}>
+    <StakeScreen
+      tabs={tabs}
+      head={head}
+      foot={
+        fresh && canSign ? (
+          <button className="btn btn-gold" onClick={() => setSub({ name: "pick", purpose: "stake" })}>
+            Stake
+          </button>
+        ) : undefined
+      }
+    >
       {error && <Callout level="red">{error}</Callout>}
-      {summary.stakes.length === 0 && summary.unbonding.length === 0 && summary.staked === "0" ? (
+      {fresh ? (
         <div className="stake-intro">
-          <TokenMark denom="inj" symbol="INJ" known />
-          <h1 className="page-title">Put your INJ to work</h1>
-          <p className="lead">Stake it with a validator, who helps run Injective, and earn rewards.</p>
-          <ul className="tips">
-            <li>
-              <GiftIcon size={18} />
-              <span>Rewards build up as long as you&apos;re staked. Claim them any time</span>
-            </li>
-            <li>
-              <ClockIcon size={18} />
-              <span>Getting your INJ back takes {summary.unbondingDays} days</span>
-            </li>
-            <li>
-              <LockIcon size={18} />
-              <span>It stays yours, but you can lose some if your validator breaks the rules</span>
-            </li>
-          </ul>
-          {canSign && (
-            <button className="btn btn-gold" onClick={() => setSub({ name: "pick", purpose: "stake" })}>
-              Stake
-            </button>
-          )}
+          <span className="logo-glow">
+            <TokenMark denom="inj" symbol="INJ" known />
+          </span>
+          <h1 className="page-title">Earn with your INJ</h1>
+          <p className="lead">Stake with a validator, earn rewards.</p>
+          <div className="setting-group">
+            <div className="setting">
+              <span className="setting-icon">
+                <GiftIcon />
+              </span>
+              <span className="setting-text">
+                <span className="setting-label">Rewards every day</span>
+                <span className="setting-sub">Claim them whenever you like</span>
+              </span>
+            </div>
+            <div className="setting">
+              <span className="setting-icon">
+                <ClockIcon />
+              </span>
+              <span className="setting-text">
+                <span className="setting-label">{summary.unbondingDays} days to unstake</span>
+                <span className="setting-sub">Then your INJ is back to spend</span>
+              </span>
+            </div>
+            <div className="setting">
+              <span className="setting-icon">
+                <LockIcon />
+              </span>
+              <span className="setting-text">
+                <span className="setting-label">Still yours</span>
+                <span className="setting-sub">Rule-breaking validators can cost you some</span>
+              </span>
+            </div>
+          </div>
         </div>
       ) : (
         <div className="plate-warm">
@@ -256,7 +280,7 @@ function Staking({ summary, balance, prices, canSign, onReview, tabs, head }: Vi
           </div>
         </>
       )}
-      <p className="footnote">Unstaking takes {summary.unbondingDays} days.</p>
+      {!fresh && <p className="footnote">Unstaking takes {summary.unbondingDays} days.</p>}
     </StakeScreen>
   );
 }

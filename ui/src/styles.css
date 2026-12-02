@@ -485,8 +485,12 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .swap-flip:disabled { color: var(--dim); }
 
 /* ── Stake ── */
-.stake-intro { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding-top: 6px; }
-.stake-intro .tips { width: 100%; }
+.stake-intro { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; }
+.stake-intro .logo-glow { padding: 4px 14px; }
+.stake-intro .logo-glow .mark { position: relative; width: 48px; height: 48px; }
+.stake-intro .lead { margin-bottom: 6px; }
+.stake-intro .setting { min-height: 52px; padding-block: 8px; }
+.stake-intro .setting-group { width: 100%; text-align: left; }
 .reward-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 10px; }
 .reward-line > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .reward-line .btn { width: auto; height: 42px; padding: 0 18px; flex-shrink: 0; }

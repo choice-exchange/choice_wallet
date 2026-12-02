@@ -120,6 +120,8 @@ let usdcHeld = false;
 /** Tx index searches asked (Activity's), to see a tab revisit ask nothing. */
 let txSearches = 0;
 const txSearchLog = [];
+/** Accounts the fake LCD says have never staked. */
+const unstaked = new Set();
 const lcd = createServer((req, res) => {
   const reply = (status, body) => {
     res.writeHead(status, { "content-type": "application/json", "access-control-allow-origin": "*", "access-control-allow-headers": "content-type" });
@@ -276,6 +278,12 @@ const lcd = createServer((req, res) => {
     if (p === "/cosmos/slashing/v1beta1/params") return reply(200, { params: { signed_blocks_window: "100000" } });
     if (p === "/cosmos/slashing/v1beta1/signing_infos") return reply(200, { info: [{ address: "injvalcons16rq58g3h562knnruajcd4sh2jhugkf4nd7gcad", index_offset: "62625663", missed_blocks_counter: "110" }], pagination: { next_key: null } });
     if (p === "/cosmos/staking/v1beta1/params") return reply(200, { params: { unbonding_time: "1814400s", bond_denom: "inj" } });
+    // An account that has never staked.
+    if ([...unstaked].some((a) => p.includes(a))) {
+      if (p.endsWith("/unbonding_delegations")) return reply(200, { unbonding_responses: [] });
+      if (p.endsWith("/rewards")) return reply(200, { rewards: [], total: [] });
+      if (p.startsWith("/cosmos/staking/v1beta1/delegations/")) return reply(200, { delegation_responses: [] });
+    }
     if (p.startsWith("/cosmos/staking/v1beta1/delegations/")) {
       return reply(200, { delegation_responses: [{ delegation: { delegator_address: tail, validator_address: VAL_A, shares: "2.0" }, balance: { denom: "inj", amount: "2000000000000000000" } }] });
     }
@@ -1775,6 +1783,15 @@ try {
   const second = v("accounts", { secret, wallet: "w", unlock_key, accounts: [{ derivation: "default", index: 1 }] }).accounts[0].addresses["cosmos:injective-1"];
   for (let t = 0; t < 5000 && (await pill()) !== second; t += 100) await sleep(100);
   if ((await pill()) !== second) throw new Error(`account 2 shows ${await pill()}, the vault derives ${second}`);
+  // Account 2 has never staked: Stake shows what staking is, and the way in.
+  unstaked.add(second);
+  await p.click("Stake");
+  await p.waitText("Earn with your INJ", 15000);
+  await p.shot("16c0-staking-intro");
+  if (!(await p.eval(`(() => { const b = document.querySelector(".body"); return b.scrollHeight <= b.clientHeight; })()`))) throw new Error("the staking intro doesn't fit the popup");
+  if (!(await p.eval(`document.querySelector(".foot .btn-gold")?.textContent === "Stake"`))) throw new Error("no Stake button in the intro's foot");
+  await p.click("Home");
+  await p.waitText("Account 2");
   await p.click("Account: Account 2. Switch accounts");
   // Names save when the field loses focus; headless Chrome only sends focus events to a
   // page that emulates having it.
