@@ -1267,7 +1267,7 @@ try {
     await fill('input[aria-label="Amount of USDC"]', 0, amount);
     await waitText("Circle's fee", 30000);
     const lines = (await text()).split("\n");
-    const leastShown = lines[lines.indexOf("Arrives") + 1] ?? "";
+    const leastShown = lines[lines.indexOf("You get at least") + 1] ?? "";
     const minimum = BigInt(Math.round(Number(leastShown.replace(/[^0-9.]/g, "")) * 1e6));
     console.log("quote:", leastShown, "|", lines[lines.indexOf("Circle's fee") + 1]);
     await shot("live-b4-quote");
@@ -1335,7 +1335,7 @@ try {
     await fill('input[aria-label="Amount of USDC"]', 0, amount);
     await waitText("Circle's fee", 30000);
     const lines = (await text()).split("\n");
-    const leastShown = lines[lines.indexOf("Arrives") + 1] ?? "";
+    const leastShown = lines[lines.indexOf("You get at least") + 1] ?? "";
     const minimum = BigInt(Math.round(Number(leastShown.replace(/[^0-9.]/g, "")) * 1e6));
     console.log("quote:", leastShown, "|", lines[lines.indexOf("Circle's fee") + 1], "|", lines[lines.indexOf("Time") + 1]);
     await shot("live-i2-quote");
@@ -1434,7 +1434,7 @@ try {
     await fill('input[aria-label="Amount of USDC"]', 0, amount);
     await waitText("Circle's fee", 30000);
     const lines = (await text()).split("\n");
-    const leastShown = lines[lines.indexOf("Arrives") + 1] ?? "";
+    const leastShown = lines[lines.indexOf("You get at least") + 1] ?? "";
     const minimum = BigInt(Math.round(Number(leastShown.replace(/[^0-9.]/g, "")) * 1e6));
     console.log("quote:", leastShown, "|", lines[lines.indexOf("Circle's fee") + 1], "|", lines[lines.indexOf("Delivered by") + 1]);
     await shot("live-x3-quote");

@@ -865,3 +865,10 @@ button.setting:focus-visible { outline-offset: -3px; border-radius: var(--radius
 .body > .token.held { margin: 0; width: 100%; padding: 10px 12px; background: var(--card); }
 .body > .token.held .mark { width: 40px; height: 40px; }
 .topbar .token-title { margin-left: 4px; }
+/* A chain's name in a chip gives way before the amount does. */
+.token-chip .chip-name { max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.token-chip.empty { padding-left: 14px; }
+.swap-line .link { margin-right: -6px; }
+.swap-line .to-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swap-line .to-who .mono { font-size: 12px; word-break: normal; }
+.swap-line .link { flex-shrink: 0; white-space: nowrap; }

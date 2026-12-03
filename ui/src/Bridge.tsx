@@ -15,9 +15,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
 import { ChainMark } from "./Chains";
-import { ArrowDownIcon, ChevronDownIcon } from "./icons";
+import { ChevronDownIcon, SwapIcon } from "./icons";
 import { useKept } from "./kept";
-import { BackBar, Callout, Screen, Segmented, shortAddress, Switch } from "./kit";
+import { BackBar, Callout, formatUsd, Screen, shortAddress, Switch } from "./kit";
 import type { BridgeEnd, BridgePending, BridgeQuote, BridgeStatus, BridgeStepInfo, Coin, NetworkId, SendReview, TokenInfo } from "./protocol";
 import { errorText, useRequest } from "./request";
 import type { BridgeLine, MintLine } from "./review";
@@ -160,6 +160,8 @@ export function BridgeView({ network, canSign, draft, onDraft, onReview, tabs, n
   }
 
   const q = quote?.q;
+  const entry = draft.max ? (from?.usdc ? inputText(bridgeMax(from.usdc, chainByKey(network, from.key)?.gasIsUsdc === true), USDC_DECIMALS) : "") : draft.amount;
+  const entryUsd = Number(entry) > 0 ? `≈ ${formatUsd(Number(entry))}` : "";
   const usdc = (v: string) => `${formatShort(v, USDC_DECIMALS, 6)} USDC`;
   const coin = (v: string) => (q ? `${formatShort(v, q.gasDecimals, 6)} ${q.gasSymbol}` : v);
   const short = q !== undefined && BigInt(q.gasHeld) < BigInt(q.gasNeed);
@@ -172,7 +174,7 @@ export function BridgeView({ network, canSign, draft, onDraft, onReview, tabs, n
         <>
           {error && <Callout level="amber">{error}</Callout>}
           <button className="btn btn-gold" disabled={!canSign || !q || busy || quoting} onClick={() => void review()}>
-            {!canSign ? "Watch-only" : busy ? "Checking…" : q && q.steps.length > 1 ? "Review (2 steps)" : "Review transfer"}
+            {!canSign ? "Watch-only" : busy ? "Checking…" : !to ? "Pick a chain" : !amount ? "Enter an amount" : !recipient ? "Enter an address" : quoting ? "Getting a quote…" : q && q.steps.length > 1 ? "Review (2 steps)" : "Review transfer"}
           </button>
         </>
       }
@@ -205,79 +207,91 @@ export function BridgeView({ network, canSign, draft, onDraft, onReview, tabs, n
           )}
         </div>
       ))}
-      <div className="surface-hero">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span className="eyebrow">From</span>
-          <button type="button" className="token-chip" onClick={() => setPicking("from")} aria-label="Choose where it comes from" disabled={!r}>
-            {from && <ChainMark chain={from.key} network={network} small />}
-            {from ? from.name : "Pick a chain"}
-            <ChevronDownIcon size={16} />
-          </button>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
-          <input
-            className="amount-input"
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="0.0"
-            aria-label="Amount of USDC"
-            value={draft.max ? (from?.usdc ? inputText(bridgeMax(from.usdc, chainByKey(network, from.key)?.gasIsUsdc === true), USDC_DECIMALS) : "") : draft.amount}
-            onChange={(e) => set({ amount: e.target.value, max: false })}
-          />
-          <button type="button" className={draft.max ? "pill pill-gold" : "pill"} onClick={() => set({ max: !draft.max, amount: "" })} disabled={!balance}>
-            {draft.max ? "Clear" : "Max"}
-          </button>
-        </div>
-        <div className="meta num" style={{ marginTop: 6 }}>
-          {!from ? "" : r === null ? "Checking your balance there…" : from.usdc === null ? `Couldn't read your balance on ${from.name}.` : `Balance ${formatUnits(from.usdc, USDC_DECIMALS)} USDC`}
-        </div>
-        <div className="convert-arrow" aria-hidden="true">
-          <ArrowDownIcon size={18} />
-        </div>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span className="eyebrow">To</span>
-          <button type="button" className="token-chip" onClick={() => setPicking("to")} aria-label="Choose the chain" disabled={!r}>
-            {to && <ChainMark chain={to.key} network={network} small />}
-            {to ? to.name : "Pick a chain"}
-            <ChevronDownIcon size={16} />
-          </button>
-        </div>
-        <div className="hero num" style={{ marginTop: 10, minHeight: 36, fontSize: 28 }}>
-          {quoting ? (
-            <span className="skeleton" style={{ display: "inline-block", width: 120, height: 28 }} />
-          ) : q ? (
-            <>
-              ≈ {formatShort(q.minReceived, USDC_DECIMALS, 6)}
-              <span className="unit">USDC</span>
-            </>
-          ) : (
-            ""
+      <div className="swap-cards">
+        <section className="swap-card" aria-label="From">
+          <div className="swap-line">
+            <span className="eyebrow">From</span>
+            {balance !== null && balance > 0n && (
+              <span className="swap-quick">
+                <button type="button" className="pill" onClick={() => set({ max: false, amount: formatUnits((balance / 2n).toString(), USDC_DECIMALS) })}>
+                  Half
+                </button>
+                <button type="button" className={draft.max ? "pill pill-gold" : "pill"} onClick={() => set({ max: !draft.max, amount: "" })}>
+                  {draft.max ? "Clear" : "Max"}
+                </button>
+              </span>
+            )}
+          </div>
+          <div className="swap-line">
+            <input
+              className={entry.length > 10 ? "amount-input long" : "amount-input"}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="0"
+              aria-label="Amount of USDC"
+              value={entry}
+              onChange={(e) => set({ amount: e.target.value, max: false })}
+            />
+            <ChainChip end={from} network={network} label="Choose where it comes from" disabled={!r} onClick={() => setPicking("from")} />
+          </div>
+          <div className="swap-line meta num">
+            <span>{entryUsd}</span>
+            <span>{!from ? "" : r === null ? "Checking…" : from.usdc === null ? "Balance unknown" : `Balance ${formatShort(from.usdc, USDC_DECIMALS, 6)} USDC`}</span>
+          </div>
+        </section>
+        <button
+          type="button"
+          className="swap-flip"
+          aria-label="Swap the two chains around"
+          disabled={!from || !to?.address || busy}
+          onClick={() => from && to?.address && set({ from: to.key, to: from.key, amount: "", max: false, recipient: "", other: false })}
+        >
+          <SwapIcon size={18} />
+        </button>
+        <section className="swap-card" aria-label="To">
+          <span className="eyebrow">{q ? "You get at least" : "To"}</span>
+          <div className="swap-line">
+            <div className="hero num swap-out" style={{ fontSize: 30 }}>
+              {quoting ? <span className="skeleton" style={{ display: "inline-block", width: 110, height: 28 }} /> : q ? formatShort(q.minReceived, USDC_DECIMALS, 6) : <span className="swap-none">0</span>}
+            </div>
+            <ChainChip end={to} network={network} label="Choose the chain" disabled={!r} onClick={() => setPicking("to")} />
+          </div>
+          {to && (
+            <div className="swap-line meta">
+              {mine && !draft.other ? (
+                <>
+                  <span className="to-who" title={mine}>
+                    To you · <span className="mono">{`${mine.slice(0, 4)}…${mine.slice(-4)}`}</span>
+                  </span>
+                  <button type="button" className="link" onClick={() => set({ other: true })}>
+                    Change
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="to-who">To another address</span>
+                  {mine && (
+                    <button type="button" className="link" onClick={() => set({ other: false })}>
+                      Use mine
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           )}
-        </div>
+          {to && (!mine || draft.other) && (
+            <input
+              className="input mono"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={to.kind === "solana" ? "Solana wallet address" : `0x address on ${to.name}`}
+              aria-label={to.kind === "solana" ? "Solana wallet address" : `Address on ${to.name}`}
+              value={draft.recipient}
+              onChange={(e) => set({ recipient: e.target.value })}
+            />
+          )}
+        </section>
       </div>
-      {to && mine && (
-        <Segmented
-          label="Who receives it"
-          options={[
-            ["mine", "My address"],
-            ["other", "Another address"],
-          ]}
-          value={draft.other ? "other" : "mine"}
-          onChange={(v) => set({ other: v === "other" })}
-        />
-      )}
-      {to && mine && !draft.other && <p className="meta">To your address on {to.name}, {shortAddress(mine)}.</p>}
-      {to && (!mine || draft.other) && (
-        <input
-          className="input mono"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={to.kind === "solana" ? "Solana wallet address" : `0x address on ${to.name}`}
-          aria-label={to.kind === "solana" ? "Solana wallet address" : `Address on ${to.name}`}
-          value={draft.recipient}
-          onChange={(e) => set({ recipient: e.target.value })}
-        />
-      )}
       {to?.kind === "injective" && r?.gasDrop && (
         <>
           <Switch label="Also get INJ for gas" checked={gasDrop} onChange={(v) => set({ gasDrop: v })} />
@@ -293,10 +307,6 @@ export function BridgeView({ network, canSign, draft, onDraft, onReview, tabs, n
       )}
       {q && (
         <div className="well rows">
-          <div className="row">
-            <span>Arrives</span>
-            <span className="num">At least {usdc(q.minReceived)}</span>
-          </div>
           <div className="row">
             <span>Circle&apos;s fee</span>
             <span className="num">{BigInt(q.maxFee) > 0n ? `Up to ${usdc(q.maxFee)}` : "None"}</span>
@@ -330,6 +340,17 @@ export function BridgeView({ network, canSign, draft, onDraft, onReview, tabs, n
       {q && !q.own && <p className="meta">To someone else&apos;s address. Check it: a transfer can&apos;t be undone.</p>}
       <p className="footnote">Native USDC over Circle&apos;s CCTP.</p>
     </Screen>
+  );
+}
+
+/** A chain to pick, as Swap's token chip. */
+function ChainChip({ end, network, label, disabled, onClick }: { end: BridgeEnd | undefined; network: NetworkId; label: string; disabled: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className={end ? "token-chip" : "token-chip empty"} onClick={onClick} aria-label={label} disabled={disabled}>
+      {end && <ChainMark chain={end.key} network={network} small />}
+      <span className="chip-name">{end ? end.name : "Pick a chain"}</span>
+      <ChevronDownIcon size={16} />
+    </button>
   );
 }
 
