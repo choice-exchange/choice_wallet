@@ -24,6 +24,7 @@ import { createEvmChains, evmChains as evmChainsOf, type ChainEndpoints } from "
 import { createSender, sourceOfChain } from "./send";
 import { createApprovals } from "./approvals";
 import { createInventory } from "./inventory";
+import { createPerps } from "./perps";
 import { injectivePrices, otherPrices, priced as withPrice } from "./testprices";
 import { createNfts } from "./nfts";
 import { createRescue } from "./rescue";
@@ -274,6 +275,7 @@ export function createService(d: Deps) {
   };
   const nfts = createNfts({ sender, local: d.local, vault: d.vault });
   const inventory = createInventory({ sender });
+  const perps = createPerps({ sender });
   const rescue = createRescue({ sender, local: d.local, vault: d.vault, accounts: async () => (await wallets.stored()).accounts, turn: records });
   const contacts = createContacts({
     vault: d.vault,
@@ -747,6 +749,10 @@ export function createService(d: Deps) {
       case "price_chart":
         if (typeof r.denom !== "string" || !(CHART_RANGES as readonly string[]).includes(r.range)) return err("bad_request", "No such chart.");
         return { ok: true, result: await charts(await network(), r.denom, r.range) };
+      case "perp_markets":
+        return perps.markets(await network());
+      case "perp_book":
+        return perps.book(await network(), r.market);
       case "add_chain":
       case "remove_chain": {
         const a = await active();

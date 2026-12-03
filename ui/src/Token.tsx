@@ -8,7 +8,7 @@ import { useBackend } from "./backend";
 import { changeText } from "./change";
 import { ActivityRow, txUrl } from "./Activity";
 import { QuickAction } from "./Home";
-import { BackIcon, CheckIcon, ClockIcon, CopyIcon, GlobeIcon, ReceiveIcon, SendIcon, SwapIcon } from "./icons";
+import { BackIcon, CheckIcon, ClockIcon, CopyIcon, GlobeIcon, ReceiveIcon, SendIcon, StakeIcon, SwapIcon } from "./icons";
 import { BackBar, Callout, formatUsd, Screen } from "./kit";
 import { pointTime, PriceChart, usdPrice } from "./PriceChart";
 import type { ActivityPage, Balance, NetworkId, SendReview } from "./protocol";
@@ -34,6 +34,7 @@ export function TokenView({
   onSend,
   onReceive,
   onSwap,
+  onStake,
   onConvert,
   onBridge,
   onActivity,
@@ -48,6 +49,8 @@ export function TokenView({
   onSend: () => void;
   onReceive: () => void;
   onSwap: () => void;
+  /** The network's own coin (INJ): stake it, on the Stake tab. */
+  onStake?: () => void;
   onConvert: () => void;
   /** USDC: bridge it to another chain. */
   onBridge?: () => void;
@@ -117,6 +120,11 @@ export function TokenView({
     canSign && (
       <QuickAction key="swap" label="Swap" onClick={onSwap}>
         <SwapIcon size={20} />
+      </QuickAction>
+    ),
+    onStake && token.denom === feeDenom && (
+      <QuickAction key="stake" label="Stake" onClick={onStake}>
+        <StakeIcon size={20} />
       </QuickAction>
     ),
     canSign && onBridge && (

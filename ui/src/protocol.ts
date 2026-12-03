@@ -37,8 +37,8 @@ export type LedgerSolana = { path: string; public_key: string };
 
 export type NewSecret = { mnemonic: string } | { private_key: string };
 
-export type { Nft, NftCollection, NftStandard } from "@choice-wallet/chain";
-import type { AddedChain, ChartRange, NftCollection, NftStandard, PricePoint, Proposal, VoteCast, VoteOptionName } from "@choice-wallet/chain";
+export type { Nft, NftCollection, NftStandard, PerpBook, PerpMarket } from "@choice-wallet/chain";
+import type { AddedChain, ChartRange, NftCollection, NftStandard, PerpBook, PerpMarket, PricePoint, Proposal, VoteCast, VoteOptionName } from "@choice-wallet/chain";
 /** The account's NFTs by collection; `evmDown`: no EVM endpoint answered, so ERC721s may be
  *  missing. */
 /** `evmDown` or `cwDown`: that side's endpoints didn't answer, so its NFTs may be missing.
@@ -123,6 +123,9 @@ export type UiRequest =
   | { type: "balances"; poll?: boolean; part?: "injective" }
   /** A token's USD price over `range`, for its screen. */
   | { type: "price_chart"; denom: string; range: ChartRange }
+  /** The INJ orderbook's active perpetual markets, and one market's book. */
+  | { type: "perp_markets" }
+  | { type: "perp_book"; market: string }
   /** What the account holds beside Injective (`balances` with `part: "injective"` leaves it
    *  out, so no other chain's endpoints hold Injective's answer up). `chain`: read again now,
    *  not from the minute's copy. */
@@ -1058,6 +1061,8 @@ export type Replies = {
   };
   /** `[unix seconds, USD]`, oldest first; null when nothing charts this token. */
   price_chart: PricePoint[] | null;
+  perp_markets: PerpMarket[];
+  perp_book: PerpBook;
   other_balances: Required<Pick<Replies["balances"], "chains">> & Pick<Replies["balances"], "network" | "solana">;
   solana_activity: { items: ActivityItem[]; tokens: Record<string, TokenInfo>; next: string | null };
   /** `indexed`: an index looked for history; without one, only what the wallet sent there. */

@@ -205,7 +205,7 @@ export function SettingsView({
         <div className="settings" ref={list}>
           {error && <p className="error">{error}</p>}
           <Group title="General">
-            <SwitchRow icon={<DollarIcon />} label="Show USD values" sub="Choice, Jupiter and DefiLlama prices. They see no balances." checked={settings.prices} onChange={(prices) => change({ prices })} />
+            <SwitchRow icon={<DollarIcon />} label="Show USD values" checked={settings.prices} onChange={(prices) => change({ prices })} />
             <LinkRow icon={<BellIcon />} label="Notifications" value={NOTIFY.find((n) => n.key === settings.notify)?.label} onClick={() => open("notify")} />
           </Group>
           <Group title="Connections">

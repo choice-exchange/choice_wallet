@@ -1,6 +1,6 @@
 // Home: what the account holds on the chain picked, in one figure, what people come to do
-// (receive, send, swap, bridge) as tiles, then its tokens. Injective's adds pills for Trading
-// and Liquidity. Swap, Stake and Activity are tabs of their own.
+// (receive, send, swap, bridge) as tiles, then its tokens. Injective's adds a pill for its
+// NFTs. Positions and Activity are tabs of their own; Swap and Stake open from here.
 
 import { chainCoin, formatShort, NETWORKS, usdValue, type AnyChain } from "@choice-wallet/chain";
 import type { ReactNode } from "react";
@@ -46,7 +46,6 @@ export function InjectiveHome({
   onStake,
   onTokens,
   onToken,
-  onNfts,
   pills,
   pane,
 }: {
@@ -72,7 +71,6 @@ export function InjectiveHome({
   onStake: () => void;
   onTokens: () => void;
   onToken: (denom: string) => void;
-  onNfts: () => void;
   /** The pills, and the pane they picked (null: Tokens, drawn here). */
   pills: ReactNode;
   pane: ReactNode | null;
@@ -166,19 +164,6 @@ export function InjectiveHome({
               </button>
         </>
       )}
-      <div className="section-head">
-        <span className="eyebrow">Collectibles</span>
-      </div>
-      <button className="token" onClick={onNfts}>
-        <span className="nft-tile small" aria-hidden="true">
-          NFT
-        </span>
-        <span className="name">
-          <span className="symbol">NFTs</span>
-          <span className="sub">Your collectibles</span>
-        </span>
-        <ChevronRightIcon size={16} />
-      </button>
       {evmDown && <p className="meta warn">EVM tokens may be missing: no EVM endpoint answered.</p>}
         </>
       )}

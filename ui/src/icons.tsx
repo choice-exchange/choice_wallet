@@ -229,3 +229,10 @@ export const TrashIcon = (p: P) => (
     <path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5" />
   </Icon>
 );
+/** Perps: a price line going up. */
+export const TrendIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M4 17l5-5 3.5 3.5L20 8" />
+    <path d="M15 8h5v5" />
+  </Icon>
+);

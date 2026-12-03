@@ -406,6 +406,14 @@ async function toWallet(pg) {
   await sleep(50);
   await pg.eval(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Tokens")?.click()`);
 }
+/** The Stake tab, which has no button in the tab bar: INJ's screen, then its Stake tile. */
+async function toStake(pg) {
+  await toWallet(pg);
+  for (let t = 0; t < 15000 && !(await pg.eval(`!!document.querySelector('.token[title="inj"]')`)); t += 100) await sleep(100);
+  await pg.eval(`document.querySelector('.token[title="inj"]').click()`);
+  await pg.waitText("Token details");
+  await pg.click("Stake");
+}
 /** Settings: the gear on Home's top bar, once its rows are drawn. */
 async function settings(pg) {
   await toWallet(pg);
@@ -495,7 +503,8 @@ try {
       },
       async waitText(text, ms = 8000) {
         for (let t = 0; t < ms; t += 100) {
-          if (await page.eval(`document.body.innerText.includes(${JSON.stringify(text)})`)) return;
+          // Labels may be set in capitals by the stylesheet: the words count, not their case.
+          if (await page.eval(`document.body.innerText.toLowerCase().includes(${JSON.stringify(text.toLowerCase())})`)) return;
           await sleep(100);
         }
         throw new Error(`timed out waiting for "${text}"; page: ${await page.eval("document.body.innerText")}${problems.length ? `\nproblems so far:\n${problems.join("\n")}` : ""}`);
@@ -579,7 +588,7 @@ try {
   await p.eval(`document.querySelectorAll("input[type=password]")[1].focus()`);
   await p.press("Enter");
   await p.waitText("You're all set");
-  if (await p.eval(`document.body.innerText.includes("safety words")`)) throw new Error("the safety words show without being turned on");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("safety words")`)) throw new Error("the safety words show without being turned on");
   await p.shot("04b-done");
   await p.click("Open my wallet");
   await p.waitText("Account 1");
@@ -642,7 +651,7 @@ try {
   await settings(p);
   await p.click("Lock now");
   await p.waitText("Welcome back");
-  if (await p.eval(`document.body.innerText.includes("safety words")`)) throw new Error("the unlock screen shows safety words without being asked to");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("safety words")`)) throw new Error("the unlock screen shows safety words without being asked to");
   await p.shot("06c-unlock");
   await p.fill("input[type=password]", 0, "correct horse battery staple");
   await p.click("Unlock");
@@ -710,7 +719,7 @@ try {
   await p.shot("09b-tokens");
   await p.click("Show USDT"); // only the hidden one offers "Show"
   await p.waitText("Hidden tokens stay in your account.");
-  if (await p.eval(`document.body.innerText.includes("Unlisted")`)) throw new Error("the token is still hidden");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("unlisted")`)) throw new Error("the token is still hidden");
   await p.click("Back");
   await p.waitText("factory/inj1");
   await p.close();
@@ -748,7 +757,7 @@ try {
   await p.shot("09d-token-added");
   await p.click("Back");
   await p.waitText("LUMA");
-  if (await p.eval(`document.body.innerText.includes("EVM tokens may be missing")`)) throw new Error("the EVM endpoints didn't answer from the browser");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("evm tokens may be missing")`)) throw new Error("the EVM endpoints didn't answer from the browser");
   console.log("add token: a non-token refused, LUMA (EVM-only) added from the live EVM side");
 
   // 4d. A CW20, added by its contract: its own screen, and the review of a conversion into
@@ -775,7 +784,7 @@ try {
   const eyebrows = await p.eval(`[...document.querySelectorAll(".eyebrow")].map((e) => e.textContent).join(" | ")`);
   if (!eyebrows.includes("You convert · CW20") || !eyebrows.includes("You get · Bank token")) throw new Error(`conversion review: ${eyebrows}`);
   await p.waitText("3 SHROOM");
-  if (await p.eval(`document.body.innerText.includes("runs its own code")`)) throw new Error("the adapter shouldn't get a contract note");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("runs its own code")`)) throw new Error("the adapter shouldn't get a contract note");
   await p.shot("09f-review-conversion");
   await p.click("Cancel");
   await p.waitText("You get the same amount of SHROOM");
@@ -1091,7 +1100,7 @@ try {
   await p.waitText("You stake");
   await p.waitText("Bravo Validator");
   await p.waitText("Unstaking it later takes the unbonding period.");
-  if (await p.eval(`document.body.innerText.includes("more than half")`)) throw new Error("staking all you have shouldn't warn about your balance");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("more than half")`)) throw new Error("staking all you have shouldn't warn about your balance");
   await p.shot("16e-review-stake");
   await p.click("Confirm");
   await p.waitText("Confirmed", 15000);
@@ -1119,7 +1128,7 @@ try {
   // 7b1. Governance, the Stake tab's other pane: the proposal in voting with its count so far
   // and the passed one; a Yes vote reviewed as a vote, signed and broadcast, then shown as
   // this account's.
-  await p.click("Stake");
+  await toStake(p);
   await p.click("Governance");
   await p.waitText("Not voted", 15000);
   await p.waitText("Passed");
@@ -1145,8 +1154,9 @@ try {
   await toWallet(p);
   console.log("governance: 714 in voting and 713 passed listed, a Yes vote reviewed as a vote, broadcast, shown as this account's");
 
-  // 7b2. Trading and Liquidity, the Wallet tab's other panes: the default trading account's
+  // 7b2. Trading and Liquidity, the Positions tab's panes: the default trading account's
   // USDT (part of it backing orders) and its long; no Choice liquidity.
+  await p.click("Positions");
   await p.click("Trading");
   await p.waitText("Default trading account", 15000);
   await p.waitText("4 USDT free");
@@ -1154,16 +1164,15 @@ try {
   await p.shot("16g2-trading");
   await p.click("Liquidity");
   await p.waitText("No liquidity in Choice pools.");
-  await p.click("Tokens");
+  await toWallet(p);
   await p.waitText("Manage");
-  // NFTs: the index has more transfers than the wallet reads (spam), so the list says some may
-  // be missing rather than drop held NFTs unsaid (run-6).
-  await p.waitText("Your collectibles");
-  if (!(await p.eval(`(() => { const b = [...document.querySelectorAll("button.token")].find((x) => x.querySelector(".symbol")?.textContent === "NFTs"); b?.click(); return !!b; })()`))) throw new Error("no NFTs row");
+  // NFTs, Home's other pane: the index has more transfers than the wallet reads (spam), so the
+  // list says some may be missing rather than drop held NFTs unsaid (run-6).
+  await p.click("NFTs");
   // Up to five pages of the index and a check of each NFT named: under load this has taken 47 s.
   await p.waitText("Some NFTs may not be listed here.", 90000);
   await p.shot("16g3-nfts-partial");
-  await p.click("Back");
+  await p.click("Tokens");
   await p.waitText("Manage");
   console.log("panes: Trading (a trading account, what's free, its long), Liquidity (none), back to Tokens");
 
@@ -1263,7 +1272,7 @@ try {
   await p.shot("16o-send-found-exchange");
   await p.fill('input[aria-label="Memo"]', 0, "555");
   await p.fill("input[inputmode=decimal]", 0, "0.5");
-  if (await p.eval(`document.body.innerText.includes("This looks like an exchange")`)) throw new Error("the memo note stayed after a memo was typed");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("this looks like an exchange")`)) throw new Error("the memo note stayed after a memo was typed");
   await p.click("Review");
   await p.waitText("Review send", 15000);
   await p.waitText("555");
@@ -1325,8 +1334,7 @@ try {
   // NFTs, on the mock EVM endpoint: an ERC721 that doesn't enumerate, its NFT past the index's
   // spam. Added by contract alone it asks for the token ID; with an ID not held it says so; with
   // the ID held (ownerOf checks it) it is listed (run-6).
-  await p.waitText("Your collectibles");
-  if (!(await p.eval(`(() => { const b = [...document.querySelectorAll("button.token")].find((x) => x.querySelector(".symbol")?.textContent === "NFTs"); b?.click(); return !!b; })()`))) throw new Error("no NFTs row");
+  await p.click("NFTs");
   await p.waitText("Some NFTs may not be listed here.", 90000);
   await p.click("Add a collection");
   await p.fill('input[aria-label="Collection contract"]', 0, CATS);
@@ -1340,7 +1348,7 @@ try {
   await p.waitText("Test Cats · CAT", 90000);
   await p.waitText("#7");
   await p.shot("16h5-nfts-by-token-id");
-  await p.click("Back");
+  await p.click("Tokens");
   await p.waitText("Manage");
   console.log("nfts: an ERC721 that doesn't enumerate asks for a token ID, refuses one not held, lists the one held past the index's spam");
   /** Pick a token in the swap picker once its row is there (the list loads with the screen). */
@@ -1514,7 +1522,7 @@ try {
     await pickRow("All networks");
     await p.waitText("Staked INJ", 30000);
     await p.waitText("On Injective");
-    for (let t = 0; t < 30000 && (await p.eval(`document.body.innerText.includes("Still adding it up")`)); t += 200) await sleep(200);
+    for (let t = 0; t < 30000 && (await p.eval(`document.body.innerText.toLowerCase().includes("still adding it up")`)); t += 200) await sleep(200);
     await p.shot("16zb2-home-all");
     const total = await p.eval(`document.querySelector(".balance-figure").textContent`);
     const sum = await p.eval(`[...document.querySelectorAll(".body .token")].map((t) => /^\\$[0-9]/.test(t.querySelector(".amount")?.textContent ?? "") ? parseFloat(t.querySelector(".amount").textContent.replace(/[$,]/g, "")) : 0).reduce((a, b) => a + b, 0)`);
@@ -1542,7 +1550,7 @@ try {
     await p.eval(`chrome.runtime.sendMessage({ type: "save_settings", network: "mainnet", chain: { key: "base", rpc: null } })`);
     await pickRow("Base");
     await p.waitText("Pays fees on Base");
-    for (let t = 0; t < 30000 && (await p.eval(`document.body.innerText.includes("Base didn't answer")`)); t += 200) await sleep(200);
+    for (let t = 0; t < 30000 && (await p.eval(`document.body.innerText.toLowerCase().includes("base didn't answer")`)); t += 200) await sleep(200);
     await pickRow("Injective");
     await p.waitText("Manage", 15000);
   }
@@ -1651,7 +1659,7 @@ try {
   a = await approval();
   await a.waitText("wants to connect");
   await a.waitText(addrs[0]);
-  if (await a.eval(`document.body.innerText.includes("safety words")`)) throw new Error("an approval window shows safety words that are off");
+  if (await a.eval(`document.body.innerText.toLowerCase().includes("safety words")`)) throw new Error("an approval window shows safety words that are off");
   await a.shot("17-site-connect");
   await sleep(900); // the buttons wake after 800 ms in front
   await a.click("Connect");
@@ -1785,7 +1793,7 @@ try {
   if ((await pill()) !== second) throw new Error(`account 2 shows ${await pill()}, the vault derives ${second}`);
   // Account 2 has never staked: Stake shows what staking is, and the way in.
   unstaked.add(second);
-  await p.click("Stake");
+  await toStake(p);
   await p.waitText("Earn with your INJ", 15000);
   await p.shot("16c0-staking-intro");
   if (!(await p.eval(`(() => { const b = document.querySelector(".body"); return b.scrollHeight <= b.clientHeight; })()`))) throw new Error("the staking intro doesn't fit the popup");
@@ -1804,7 +1812,7 @@ try {
   await p.fill('input[aria-label="Name of Account 2"]', 0, "Nope");
   await p.press("Escape", "Escape", 27);
   await p.waitText("Add account");
-  if (await p.eval(`document.body.innerText.includes("Nope") || !!document.querySelector(".name-edit")`)) throw new Error("Escape should drop the new name");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("nope") || !!document.querySelector(".name-edit")`)) throw new Error("Escape should drop the new name");
   await p.click("Edit Wallet 1");
   await p.waitText("Show phrase");
   await p.shot("20c-wallet-edit");

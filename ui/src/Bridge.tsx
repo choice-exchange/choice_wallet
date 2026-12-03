@@ -211,16 +211,15 @@ export function BridgeView({ network, canSign, draft, onDraft, onReview, tabs, n
         <section className="swap-card" aria-label="From">
           <div className="swap-line">
             <span className="eyebrow">From</span>
-            {balance !== null && balance > 0n && (
-              <span className="swap-quick">
-                <button type="button" className="pill" onClick={() => set({ max: false, amount: formatUnits((balance / 2n).toString(), USDC_DECIMALS) })}>
-                  Half
-                </button>
-                <button type="button" className={draft.max ? "pill pill-gold" : "pill"} onClick={() => set({ max: !draft.max, amount: "" })}>
-                  {draft.max ? "Clear" : "Max"}
-                </button>
-              </span>
-            )}
+            {/* Always drawn, so the card keeps its size while the balance loads. */}
+            <span className="swap-quick">
+              <button type="button" className="pill" disabled={!balance} onClick={() => balance && set({ max: false, amount: formatUnits((balance / 2n).toString(), USDC_DECIMALS) })}>
+                Half
+              </button>
+              <button type="button" className={draft.max ? "pill pill-gold" : "pill"} disabled={!balance} onClick={() => set({ max: !draft.max, amount: "" })}>
+                {draft.max ? "Clear" : "Max"}
+              </button>
+            </span>
           </div>
           <div className="swap-line">
             <input

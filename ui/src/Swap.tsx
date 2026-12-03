@@ -168,16 +168,16 @@ export function SwapView({
         <section className="swap-card" aria-label="You pay">
           <div className="swap-line">
             <span className="eyebrow">You pay</span>
-            {held > 0n && (
-              <span className="swap-quick">
-                <button type="button" className="pill" onClick={() => from && set({ max: false, amount: formatUnits((held / 2n).toString(), from.decimals) })}>
-                  Half
-                </button>
-                <button type="button" className={draft.max ? "pill pill-gold" : "pill"} onClick={() => set({ max: !draft.max, amount: "" })}>
-                  {draft.max ? "Clear" : "Max"}
-                </button>
-              </span>
-            )}
+            {/* Always drawn, so the card doesn't grow when the balance comes in: off until there
+                is something to take half of. */}
+            <span className="swap-quick">
+              <button type="button" className="pill" disabled={held <= 0n} onClick={() => from && set({ max: false, amount: formatUnits((held / 2n).toString(), from.decimals) })}>
+                Half
+              </button>
+              <button type="button" className={draft.max ? "pill pill-gold" : "pill"} disabled={held <= 0n} onClick={() => set({ max: !draft.max, amount: "" })}>
+                {draft.max ? "Clear" : "Max"}
+              </button>
+            </span>
           </div>
           <div className="swap-line">
             <input

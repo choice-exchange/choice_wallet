@@ -18,10 +18,11 @@ import { merge, type ActivityState } from "./activityState";
 import { Kept, KeptContext } from "./kept";
 import { useBackend } from "./backend";
 import { ago, chainTotal, EvmHome, InjectiveHome, SolanaHome, solanaTotal } from "./Home";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CopyIcon, SettingsIcon, StakeIcon, SwapIcon, WalletIcon } from "./icons";
+import { ChartIcon, TrendIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CopyIcon, SettingsIcon, WalletIcon } from "./icons";
 import { BackBar, formatUsd, PillTabs, Screen } from "./kit";
 import { due, Latest, WAITING_MS } from "./latest";
-import { NftsView, NftView } from "./Nfts";
+import { NftsPane, NftsView, NftView } from "./Nfts";
+import { PerpMarketView, PerpsView } from "./Perps";
 import { LiquidityPane, TradingPane } from "./Inventory";
 import { RescueView } from "./Rescue";
 import { ALL_CHAINS } from "./protocol";
@@ -38,10 +39,13 @@ import { applyFilter, DEFAULT_FILTER } from "./tokenFilter";
 import { TokenMark } from "./TokenMark";
 import { TokensView } from "./Tokens";
 
-/** Bridge has no button in the tab bar: it opens from Home. */
-type Tab = "wallet" | "swap" | "bridge" | "stake" | "activity";
-/** The Wallet tab's panes, under its pills: Trading and Liquidity are Injective's. */
-type Pane = "tokens" | "trading" | "liquidity";
+/** Swap, Bridge and Stake have no button in the tab bar: they open from Home and a token's
+ *  screen. */
+type Tab = "wallet" | "perps" | "swap" | "bridge" | "stake" | "positions" | "activity";
+/** Home's panes, under its pills: NFTs are Injective's. */
+type Pane = "tokens" | "nfts";
+/** The Positions tab's panes: INJ orderbook trading accounts, and Choice liquidity. */
+type PositionsPane = "trading" | "liquidity";
 
 /** A flow opened over the tabs; "home" is the tabs themselves. */
 type View =
@@ -59,7 +63,11 @@ type View =
   | { name: "rescue" }
   | { name: "contacts"; prefill?: Draft }
   | { name: "nfts" }
-  | { name: "nft"; collection: NftCollection; nft: Nft }
+  /** A perpetual market, from the Perps tab or a position. */
+  | { name: "perp"; market: string }
+  /** `fromList`: opened from the NFTs screen (every-chain Home), which Back returns to; else
+   *  from Home's NFTs pane. */
+  | { name: "nft"; collection: NftCollection; nft: Nft; fromList?: true }
   | { name: "tokens" }
   | { name: "add_chain" };
 
@@ -85,8 +93,8 @@ function waiting(): Waiting | null {
 
 const TABS: readonly (readonly [Tab, string, typeof WalletIcon])[] = [
   ["wallet", "Home", WalletIcon],
-  ["swap", "Swap", SwapIcon],
-  ["stake", "Stake", StakeIcon],
+  ["perps", "Perps", TrendIcon],
+  ["positions", "Positions", ChartIcon],
   ["activity", "Activity", ClockIcon],
 ];
 
@@ -107,6 +115,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const backend = useBackend();
   const [tab, setTab] = useState<Tab>("wallet");
   const [pane, setPane] = useState<Pane>("tokens");
+  const [positionsPane, setPositionsPane] = useState<PositionsPane>("trading");
   /** The Stake tab's pane: staking, or governance. */
   const [stakePane, setStakePane] = useState<"staking" | "governance">("staking");
   const [view, setView] = useState<View>({ name: "home" });
@@ -561,6 +570,10 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               setTab("activity");
               setView({ name: "home" });
             }}
+            onStake={() => {
+              setTab("stake");
+              setView({ name: "home" });
+            }}
             onConvert={() => setView({ name: "convert", denom: t.denom })}
             {...(t.denom.toLowerCase() === `erc20:${NETWORKS[status.network].cctp.usdc}`.toLowerCase() ? { onBridge: () => openBridge("injective") } : {})}
             onBack={home}
@@ -689,8 +702,10 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             onBack={home}
           />
         );
+      case "perp":
+        return <PerpMarketView id={view.market} onBack={home} />;
       case "nfts":
-        return <NftsView canSign={!watch} onOpen={(collection, nft) => setView({ name: "nft", collection, nft })} onBack={home} />;
+        return <NftsView canSign={!watch} onOpen={(collection, nft) => setView({ name: "nft", collection, nft, fromList: true })} onBack={home} />;
       case "nft":
         return (
           <NftView
@@ -698,8 +713,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             nft={view.nft}
             canSign={!watch}
             accounts={status.accounts}
-            onReview={(review, entered) => setView({ name: "review", review, entered, back: { name: "nft", collection: view.collection, nft: view.nft } })}
-            onBack={() => setView({ name: "nfts" })}
+            onReview={(review, entered) => setView({ name: "review", review, entered, back: { name: "nft", collection: view.collection, nft: view.nft, ...(view.fromList ? { fromList: true as const } : {}) } })}
+            onBack={() => (view.fromList ? setView({ name: "nfts" }) : home())}
           />
         );
       case "home": {
@@ -796,6 +811,58 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             />
           );
         }
+        if (tab === "perps") {
+          if (chain !== "injective" && !showAll) {
+            return (
+              <Screen tabs={tabs} top={<span className="title">Perps</span>}>
+                <div className="empty-card">
+                  <TokenMark denom="inj" symbol="INJ" known />
+                  <strong>Perps are on Injective</strong>
+                  <span>Perpetual markets trade on Injective&apos;s orderbook.</span>
+                </div>
+                <button className="btn btn-quiet" onClick={() => void pickChain("injective")}>
+                  Use Injective
+                </button>
+              </Screen>
+            );
+          }
+          return <PerpsView tabs={tabs} onMarket={(market) => setView({ name: "perp", market })} />;
+        }
+        if (tab === "positions") {
+          // INJ orderbook accounts and Choice liquidity are Injective's.
+          if (chain !== "injective" && !showAll) {
+            return (
+              <Screen tabs={tabs} top={<span className="title">Positions</span>}>
+                <div className="empty-card">
+                  <TokenMark denom="inj" symbol="INJ" known />
+                  <strong>Positions are on Injective</strong>
+                  <span>Trading accounts and liquidity live on Injective.</span>
+                </div>
+                <button className="btn btn-quiet" onClick={() => void pickChain("injective")}>
+                  Use Injective
+                </button>
+              </Screen>
+            );
+          }
+          return (
+            <Screen tabs={tabs} top={<span className="title">Positions</span>}>
+              <PillTabs
+                label="Positions"
+                options={[
+                  ["trading", "Trading"],
+                  ["liquidity", "Liquidity"],
+                ]}
+                value={positionsPane}
+                onChange={setPositionsPane}
+              />
+              {positionsPane === "trading" ? (
+                <TradingPane canSign={!watch} onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "home" }, done: "Confirmed" })} onMarket={(market) => setView({ name: "perp", market })} />
+              ) : (
+                <LiquidityPane />
+              )}
+            </Screen>
+          );
+        }
         if (tab === "activity") {
           /** Whose history is on screen. */
           const seen = !showAll ? chain : histories.some((r) => r.chain === history) ? history : "injective";
@@ -832,18 +899,12 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
           chain === "injective"
             ? [
                 ["tokens", "Tokens"],
-                ["trading", "Trading"],
-                ["liquidity", "Liquidity"],
+                ["nfts", "NFTs"],
               ]
             : [["tokens", "Tokens"]];
         const shownPane: Pane = panes.some(([p]) => p === pane) ? pane : "tokens";
         const pills = panes.length > 1 ? <PillTabs label="Home" options={panes} value={shownPane} onChange={setPane} /> : null;
-        const paneBody =
-          shownPane === "trading" ? (
-            <TradingPane canSign={!watch} onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "home" }, done: "Confirmed" })} />
-          ) : shownPane === "liquidity" ? (
-            <LiquidityPane />
-          ) : null;
+        const paneBody = shownPane === "nfts" ? <NftsPane canSign={!watch} onOpen={(collection, nft) => setView({ name: "nft", collection, nft })} /> : null;
         const openAccounts = () => setView({ name: "accounts" });
         return (
           <Screen
@@ -916,8 +977,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 onTokens={() => setView({ name: "tokens" })}
                 onNfts={() => setView({ name: "nfts" })}
                 onTrading={() => {
-                  setPane("trading");
-                  void pickChain("injective");
+                  setPositionsPane("trading");
+                  setTab("positions");
                 }}
               />
             ) : chain === "solana" && solAddress ? (
@@ -969,7 +1030,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 onStake={() => setTab("stake")}
                 onTokens={() => setView({ name: "tokens" })}
                 onToken={(denom) => setView({ name: "token", denom })}
-                onNfts={() => setView({ name: "nfts" })}
                 pills={pills}
                 pane={paneBody}
               />

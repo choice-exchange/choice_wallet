@@ -201,7 +201,8 @@ try {
   const text = () => evalIn("document.body.innerText");
   const waitText = async (t, ms = 15000) => {
     for (let n = 0; n < ms; n += 200) {
-      if ((await text()).includes(t)) return;
+      // Labels may be set in capitals by the stylesheet: the words count, not their case.
+      if ((await text()).toLowerCase().includes(t.toLowerCase())) return;
       await sleep(200);
     }
     throw new Error(`timed out waiting for "${t}"; page: ${(await text()).slice(-600)}`);
@@ -218,7 +219,7 @@ try {
       if (!backed) break;
       await sleep(200);
     }
-    await toWallet();
+    await click("Home");
     await sleep(200);
     await click("Tokens");
   };
@@ -305,7 +306,7 @@ try {
       await send("Emulation.setFocusEmulationEnabled", { enabled: true }, w);
       await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 600, deviceScaleFactor: 2, mobile: false }, w);
       const inW = async (expr) => (await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }, w)).result.value;
-      for (let n = 0; !(await inW(`document.body.innerText.includes(${JSON.stringify(expect)})`)); n += 200) {
+      for (let n = 0; !(await inW(`document.body.innerText.toLowerCase().includes(${JSON.stringify(expect.toLowerCase())})`)); n += 200) {
         if (n > 30000) throw new Error(`approval window never said "${expect}": ${await inW("document.body.innerText")}`);
         await sleep(200);
       }
@@ -567,11 +568,17 @@ try {
     const near = (a, b) => (a > b ? a - b : b - a) <= 1000n; // share rounding
     const openStaking = async () => {
       for (let n = 0; n < 30000; n += 300) {
-        const ok = await evalIn(`(() => { const b = [...document.querySelectorAll("nav.tabbar button")].find((t) => t.textContent.trim() === "Stake"); if (b) b.click(); return !!b; })()`);
-        if (ok) return waitText("Unstaking takes");
+        // No Stake button in the tab bar: INJ's screen, then its Stake tile.
+        await toWallet();
+        const ok = await evalIn(`(() => { const t = document.querySelector('.token[title="inj"]'); if (t) t.click(); return !!t; })()`);
+        if (ok) {
+          await waitText("Token details");
+          await click("Stake");
+          return waitText("Unstaking takes");
+        }
         await sleep(300);
       }
-      throw new Error("no Stake tab");
+      throw new Error("no INJ to open the Stake tab from");
     };
     /** Click the first element matching `selector` once it shows (the summary refreshes). */
     const clickWhen = async (selector) => {
@@ -848,6 +855,7 @@ try {
     // listed and moved back to the balance, checked on chain. Put some in first (a dev
     // script's MsgDeposit to trading account 1). `recipient` and `amount` are ignored.
     const me = await evalIn(`document.querySelector("[aria-label='Copy address']").title`);
+    await click("Positions");
     await click("Trading");
     await waitText("Trading account", 60000);
     await shot("live-i1-inventory");
@@ -999,7 +1007,7 @@ try {
     const openNfts = async () => {
       await toWallet();
       await waitText("Manage", 20000);
-      await evalIn(`[...document.querySelectorAll("button.token")].find((b) => b.textContent.includes("Your collectibles")).click()`);
+      await click("NFTs");
       // Collection names sit in upper-cased labels: look in the text, not as rendered.
       for (const name of ["Choice Wallet Test NFTs ·", "Choice Wallet Test EVM NFTs ·"]) {
         for (let n = 0; !(await evalIn(`document.body.textContent.includes(${JSON.stringify(name)})`)); n += 500) {
@@ -1117,7 +1125,7 @@ try {
     await pick(USDT_T, "peggy0x87aB3B4C8661e07D6372361211B96ed4Dc36B1B5");
     await fill('input[aria-label="Amount to pay"]', 0, amount);
     await waitText("You'll get at least", 30000);
-    const shownMin = (await text()).split("\n")[(await text()).split("\n").indexOf("You'll get at least") + 1] ?? "";
+    const shownMin = (await text()).split("\n")[(await text()).split("\n").findIndex((l) => l.toLowerCase() === "you'll get at least") + 1] ?? "";
     await shot("live-w3-quote");
     const minimum = BigInt(Math.round(Number(shownMin.split(" ")[0]) * 1e6));
     console.log("quote: at least", shownMin);
@@ -1267,9 +1275,9 @@ try {
     await fill('input[aria-label="Amount of USDC"]', 0, amount);
     await waitText("Circle's fee", 30000);
     const lines = (await text()).split("\n");
-    const leastShown = lines[lines.indexOf("You get at least") + 1] ?? "";
+    const leastShown = lines[lines.findIndex((l) => l.toLowerCase() === "you get at least") + 1] ?? "";
     const minimum = BigInt(Math.round(Number(leastShown.replace(/[^0-9.]/g, "")) * 1e6));
-    console.log("quote:", leastShown, "|", lines[lines.indexOf("Circle's fee") + 1]);
+    console.log("quote:", leastShown, "|", lines[lines.findIndex((l) => l.toLowerCase() === "circle's fee") + 1]);
     await shot("live-b4-quote");
     await evalIn(`[...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Review"))?.click()`);
     console.log("bridging:");
@@ -1335,9 +1343,9 @@ try {
     await fill('input[aria-label="Amount of USDC"]', 0, amount);
     await waitText("Circle's fee", 30000);
     const lines = (await text()).split("\n");
-    const leastShown = lines[lines.indexOf("You get at least") + 1] ?? "";
+    const leastShown = lines[lines.findIndex((l) => l.toLowerCase() === "you get at least") + 1] ?? "";
     const minimum = BigInt(Math.round(Number(leastShown.replace(/[^0-9.]/g, "")) * 1e6));
-    console.log("quote:", leastShown, "|", lines[lines.indexOf("Circle's fee") + 1], "|", lines[lines.indexOf("Time") + 1]);
+    console.log("quote:", leastShown, "|", lines[lines.findIndex((l) => l.toLowerCase() === "circle's fee") + 1], "|", lines[lines.findIndex((l) => l.toLowerCase() === "time") + 1]);
     await shot("live-i2-quote");
     await evalIn(`[...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Review"))?.click()`);
     console.log("bridging in:");
@@ -1434,9 +1442,9 @@ try {
     await fill('input[aria-label="Amount of USDC"]', 0, amount);
     await waitText("Circle's fee", 30000);
     const lines = (await text()).split("\n");
-    const leastShown = lines[lines.indexOf("You get at least") + 1] ?? "";
+    const leastShown = lines[lines.findIndex((l) => l.toLowerCase() === "you get at least") + 1] ?? "";
     const minimum = BigInt(Math.round(Number(leastShown.replace(/[^0-9.]/g, "")) * 1e6));
-    console.log("quote:", leastShown, "|", lines[lines.indexOf("Circle's fee") + 1], "|", lines[lines.indexOf("Delivered by") + 1]);
+    console.log("quote:", leastShown, "|", lines[lines.findIndex((l) => l.toLowerCase() === "circle's fee") + 1], "|", lines[lines.findIndex((l) => l.toLowerCase() === "delivered by") + 1]);
     await shot("live-x3-quote");
     await evalIn(`[...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Review"))?.click()`);
     for (let step = 1; ; step++) {
@@ -1572,7 +1580,7 @@ try {
     }
     for (const [hash, text] of rows) console.log(" ", hash.startsWith("0x") ? "EVM   " : "Cosmos", text);
     if (!rows.some(([hash]) => hash.startsWith("0x"))) throw new Error("no EVM transaction in Activity");
-    if (await evalIn(`document.body.innerText.includes("Blockscout didn't answer")`)) throw new Error("Blockscout didn't answer");
+    if (await evalIn(`document.body.innerText.toLowerCase().includes("blockscout didn't answer")`)) throw new Error("Blockscout didn't answer");
     await shot("live-activity");
     console.log("LIVE ACTIVITY OK");
   } else if (tokenContract === "site") {
@@ -1753,7 +1761,7 @@ try {
     if (!review.includes("Injective testnet (EVM)")) throw new Error("the review is not for Injective testnet's EVM side; stopping");
     const to = (await evalIn(`document.querySelector(".recipient").textContent`)).trim();
     const before = { from: await tokenOf(sender), to: await tokenOf(to), inj: BigInt(await evmRpc("eth_getBalance", [sender, "latest"])) };
-    console.log("review: to", to, "| from", sender, "| fee", review.split("\n")[review.split("\n").indexOf("Network fee") + 1], "| estimated on", review.split("\n")[review.split("\n").indexOf("Estimated on") + 1]);
+    console.log("review: to", to, "| from", sender, "| fee", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "network fee") + 1], "| estimated on", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "estimated on") + 1]);
     await shot("live-t2-review");
     await click("Confirm and send");
     for (let n = 0; ; n += 500) {
@@ -1793,7 +1801,7 @@ try {
   if (!review.includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
   const to = (await evalIn(`document.querySelector(".recipient").textContent`)).trim();
   before.to = await injOf(to);
-  console.log("review: to", to, "| fee", review.split("\n")[review.split("\n").indexOf("Network fee") + 1], "| simulated on", review.split("\n")[review.split("\n").indexOf("Simulated on") + 1]);
+  console.log("review: to", to, "| fee", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "network fee") + 1], "| simulated on", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "simulated on") + 1]);
   await shot("live-2-review");
   await click("Confirm and send");
   for (let n = 0; ; n += 500) {
