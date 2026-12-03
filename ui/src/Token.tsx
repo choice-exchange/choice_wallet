@@ -5,11 +5,12 @@ import { inputText, parseEntered } from "./amount";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { useBackend } from "./backend";
+import { changeText } from "./change";
 import { ActivityRow, txUrl } from "./Activity";
 import { QuickAction } from "./Home";
 import { BackIcon, CheckIcon, ClockIcon, CopyIcon, GlobeIcon, ReceiveIcon, SendIcon, SwapIcon } from "./icons";
 import { BackBar, Callout, formatUsd, Screen } from "./kit";
-import { pointTime, PriceChart, RANGE_WORDS, usdPrice } from "./PriceChart";
+import { pointTime, PriceChart, usdPrice } from "./PriceChart";
 import type { ActivityPage, Balance, NetworkId, SendReview } from "./protocol";
 import { useRequest } from "./request";
 import { TokenMark } from "./TokenMark";
@@ -95,6 +96,11 @@ export function TokenView({
   const first = chart?.[0]?.[1];
   const moved = shown !== undefined && first ? shown / first - 1 : range === "1D" && at === null ? token.change24h : undefined;
   const up = (moved ?? 0) >= 0;
+  /** The price's move in dollars and percent, like Home's line: "+$0.06 (+1.02%)". */
+  const priceMove = moved !== undefined && shown !== undefined && moved > -1 ? move(shown - shown / (1 + moved), moved, usdPrice) : null;
+  /** The holding's day move, as Home shows the total's ("$0.00 (0.00%)" for a stablecoin's);
+   *  nothing when the move isn't known. The name is in the bar, not repeated here. */
+  const day = prices && token.usd !== undefined && token.change24h !== undefined && token.change24h > -1 ? changeText({ usd: token.usd - token.usd / (1 + token.change24h), pct: token.change24h }) : null;
   /** The line's colour: the whole range's move, steady under the finger. */
   const rangeUp = chart && price !== undefined ? price >= chart[0]![1] : up;
   const mine = activity?.items.filter((a) => a.changes.some((c) => c.denom === token.denom) || a.approval?.denom === token.denom).slice(0, 5) ?? null;
@@ -144,13 +150,8 @@ export function TokenView({
         <div className="price-head">
           <div className="price-figure num">{usdPrice(shown ?? price)}</div>
           <div className="price-move num">
-            {moved !== undefined && (
-              <span className={up ? "up" : "down"}>
-                {up ? "+" : "−"}
-                {PCT.format(Math.abs(moved) * 100)}%
-              </span>
-            )}
-            <span>{chart && at !== null ? pointTime(chart[at]![0], range) : RANGE_WORDS[range]}</span>
+            {priceMove && <span className={priceMove.dir}>{priceMove.text}</span>}
+            {chart && at !== null && <span>{pointTime(chart[at]![0], range)}</span>}
           </div>
         </div>
       ) : (
@@ -182,14 +183,7 @@ export function TokenView({
         <TokenMark denom={token.denom} symbol={token.symbol} known={token.known} />
         <span className="name">
           <span className="symbol">{token.symbol}</span>
-          {token.change24h !== undefined && prices ? (
-            <span className={`sub ${token.change24h >= 0 ? "up" : "down"}`}>
-              {token.change24h >= 0 ? "+" : "−"}
-              {PCT.format(Math.abs(token.change24h) * 100)}% today
-            </span>
-          ) : (
-            <span className="sub">{token.name}</span>
-          )}
+          {day && <span className={`sub ${day.dir}`}>{day.text}</span>}
         </span>
         <span className="value">
           {prices && token.usd !== undefined ? (
@@ -289,6 +283,15 @@ export function TokenView({
 /** Charts read while the wallet is open, so going back to a range draws it at once. */
 const CHARTS = new Map<string, PricePoint[]>();
 const PCT = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** "+$0.06 (+1.02%)", the dollars in `money`'s format; "$0.00 (0.00%)" with no sign when the
+ *  move rounds to nothing. Home's line, for a price that may be well under a cent. */
+function move(usd: number, pct: number, money: (v: number) => string): { text: string; dir: "up" | "down" | "flat" } {
+  const p = PCT.format(Math.abs(pct) * 100);
+  if (p === "0.00") return { text: "$0.00 (0.00%)", dir: "flat" };
+  const sign = pct < 0 ? "-" : "+";
+  return { text: `${sign}${money(Math.abs(usd))} (${sign}${p}%)`, dir: pct < 0 ? "down" : "up" };
+}
 
 const COLUMNS: Record<number, string> = { 1: "one", 2: "two", 3: "three", 5: "five" };
 

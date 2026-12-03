@@ -106,5 +106,3 @@ const LONG = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", 
 export function pointTime(sec: number, range: ChartRange): string {
   return (range === "3M" || range === "1Y" ? LONG : SHORT).format(new Date(sec * 1000));
 }
-
-export const RANGE_WORDS: Record<ChartRange, string> = { "1D": "Past day", "1W": "Past week", "1M": "Past month", "3M": "Past 3 months", "1Y": "Past year" };
