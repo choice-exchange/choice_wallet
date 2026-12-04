@@ -116,6 +116,39 @@ pub(crate) struct ExchangeMsgWithdraw {
 /// `/injective.exchange.v2.MsgWithdraw`.
 pub const EXCHANGE_WITHDRAW: &str = "/injective.exchange.v2.MsgWithdraw";
 
+/// Injective's exchange `MsgDeposit` (v2): move coins from the bank balance into a trading
+/// subaccount, the sender's own or (named in full) anyone's. Not the default subaccount: that
+/// one trades from the bank balance itself.
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct ExchangeMsgDeposit {
+    #[prost(string, tag = "1")]
+    pub(crate) sender: String,
+    #[prost(string, tag = "2")]
+    pub(crate) subaccount_id: String,
+    #[prost(message, optional, tag = "3")]
+    pub(crate) amount: Option<ProtoCoin>,
+}
+
+/// `/injective.exchange.v2.MsgDeposit`.
+pub const EXCHANGE_DEPOSIT: &str = "/injective.exchange.v2.MsgDeposit";
+
+/// Injective's exchange `MsgSubaccountTransfer` (v2): coins from one of the sender's trading
+/// subaccounts to another of its own (the chain refuses another owner's, and the default).
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct ExchangeMsgSubaccountTransfer {
+    #[prost(string, tag = "1")]
+    pub(crate) sender: String,
+    #[prost(string, tag = "2")]
+    pub(crate) source_subaccount_id: String,
+    #[prost(string, tag = "3")]
+    pub(crate) destination_subaccount_id: String,
+    #[prost(message, optional, tag = "4")]
+    pub(crate) amount: Option<ProtoCoin>,
+}
+
+/// `/injective.exchange.v2.MsgSubaccountTransfer`.
+pub const EXCHANGE_SUBACCOUNT_TRANSFER: &str = "/injective.exchange.v2.MsgSubaccountTransfer";
+
 /// Injective's wasmx `MsgExecuteContractCompat`: a contract call with the contract message and
 /// the funds as strings, so EIP-712 can carry it. The chain runs it as wasmd's
 /// `MsgExecuteContract` with the same sender, contract and message, and the funds parsed
@@ -724,6 +757,28 @@ pub enum Msg {
         /// The coin moved.
         amount: Coin,
     },
+    /// Injective's exchange `MsgDeposit`: coins from the bank balance into a trading
+    /// subaccount (whose owner may be anyone).
+    ExchangeDeposit {
+        /// The signer.
+        sender: String,
+        /// The subaccount (`0x` + address + nonce).
+        subaccount_id: String,
+        /// The coin moved.
+        amount: Coin,
+    },
+    /// Injective's exchange `MsgSubaccountTransfer`: coins between two of the signer's
+    /// trading subaccounts.
+    SubaccountTransfer {
+        /// The signer.
+        sender: String,
+        /// The subaccount the coin leaves (`0x` + address + nonce).
+        source_subaccount_id: String,
+        /// The subaccount it arrives in.
+        destination_subaccount_id: String,
+        /// The coin moved.
+        amount: Coin,
+    },
     /// Injective's exchange `MsgCreateDerivativeMarketOrder`: buy or sell a perpetual (or
     /// expiry) future at once, at no worse than `price`. Prices, quantities and margin are
     /// plain decimals in human-readable units (the quote token, the market's base).
@@ -1049,6 +1104,30 @@ impl Msg {
                 subaccount_id: m.subaccount_id,
                 amount: one_coin(m.amount, "MsgWithdraw.amount")?,
             }
+        } else if t == EXCHANGE_DEPOSIT {
+            let m: ExchangeMsgDeposit = decode_exact(v, "MsgDeposit")?;
+            if !is_subaccount_id(&m.subaccount_id) {
+                return Err(Error::Decode("MsgDeposit.subaccount_id"));
+            }
+            Self::ExchangeDeposit {
+                sender: m.sender,
+                subaccount_id: m.subaccount_id,
+                amount: one_coin(m.amount, "MsgDeposit.amount")?,
+            }
+        } else if t == EXCHANGE_SUBACCOUNT_TRANSFER {
+            let m: ExchangeMsgSubaccountTransfer = decode_exact(v, "MsgSubaccountTransfer")?;
+            if !is_subaccount_id(&m.source_subaccount_id) {
+                return Err(Error::Decode("MsgSubaccountTransfer.source_subaccount_id"));
+            }
+            if !is_subaccount_id(&m.destination_subaccount_id) {
+                return Err(Error::Decode("MsgSubaccountTransfer.destination_subaccount_id"));
+            }
+            Self::SubaccountTransfer {
+                sender: m.sender,
+                source_subaccount_id: m.source_subaccount_id,
+                destination_subaccount_id: m.destination_subaccount_id,
+                amount: one_coin(m.amount, "MsgSubaccountTransfer.amount")?,
+            }
         } else if let Some(read) = exchange(t, v)? {
             // A shape the wallet doesn't read (an expiry, a batch that creates orders, …):
             // unread, red.
@@ -1110,6 +1189,8 @@ impl Msg {
             Self::WasmUpdateAdmin { .. } => "/cosmwasm.wasm.v1.MsgUpdateAdmin",
             Self::WasmClearAdmin { .. } => "/cosmwasm.wasm.v1.MsgClearAdmin",
             Self::ExchangeWithdraw { .. } => EXCHANGE_WITHDRAW,
+            Self::ExchangeDeposit { .. } => EXCHANGE_DEPOSIT,
+            Self::SubaccountTransfer { .. } => EXCHANGE_SUBACCOUNT_TRANSFER,
             Self::DerivativeMarketOrder { .. } => DERIVATIVE_MARKET_ORDER,
             Self::ExchangeOrder { book, limit, .. } => match (book, limit) {
                 (Book::Spot, false) => SPOT_MARKET_ORDER,
@@ -1139,6 +1220,8 @@ impl Msg {
             Self::BankSend { from, .. } => Some(from),
             Self::ExecuteContract { sender, .. }
             | Self::ExchangeWithdraw { sender, .. }
+            | Self::ExchangeDeposit { sender, .. }
+            | Self::SubaccountTransfer { sender, .. }
             | Self::DerivativeMarketOrder { sender, .. }
             | Self::ExchangeOrder { sender, .. }
             | Self::CancelOrder { sender, .. }

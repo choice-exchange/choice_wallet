@@ -3054,9 +3054,9 @@
    "auth_info_bytes": "Cl4KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARgMEhsKFQoDaW5qEg42NTkyNzM2MDAwMDAwMBCOkxk=",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "info",
     "rules": [
-     "unknown_message"
+     "exchange_deposit"
     ]
    }
   },
@@ -3139,11 +3139,11 @@
    "auth_info_bytes": "Cl4KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARgBEh0KFgoDaW5qEg85NjAwMDAwMDAwMDAwMDAQgJvuAg==",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
      "contract_call_unread",
      "new_contract",
-     "unknown_message"
+     "subaccount_transfer"
     ]
    }
   },

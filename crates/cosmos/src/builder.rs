@@ -327,6 +327,57 @@ pub fn exchange_withdraw(chain: &Chain, from: &str, subaccount_id: &str, amount:
     })
 }
 
+/// Injective: move `amount` from the signer's bank balance into its own trading subaccount
+/// `subaccount_id` (exchange `MsgDeposit`). Not the default subaccount, which trades from the
+/// balance itself (the chain refuses it); never another owner's.
+pub fn exchange_deposit(chain: &Chain, from: &str, subaccount_id: &str, amount: &Coin) -> Result<Any, Error> {
+    chain.check_address(from)?;
+    check_amount(amount.amount())?;
+    if !own_subaccount(chain, from, subaccount_id) || is_default_subaccount(subaccount_id) {
+        return Err(Error::Decode("subaccount_id"));
+    }
+    Ok(Any {
+        type_url: crate::msg::EXCHANGE_DEPOSIT.into(),
+        value: crate::msg::ExchangeMsgDeposit {
+            sender: from.into(),
+            subaccount_id: subaccount_id.into(),
+            amount: Some(amount.to_proto()),
+        }
+        .encode_to_vec(),
+    })
+}
+
+/// Injective: move `amount` from one of the signer's trading subaccounts to another of its own
+/// (exchange `MsgSubaccountTransfer`). Neither may be the default subaccount (the chain
+/// refuses it: to or from the balance is a deposit or a withdrawal).
+pub fn subaccount_transfer(chain: &Chain, from: &str, source: &str, destination: &str, amount: &Coin) -> Result<Any, Error> {
+    chain.check_address(from)?;
+    check_amount(amount.amount())?;
+    for id in [source, destination] {
+        if !own_subaccount(chain, from, id) || is_default_subaccount(id) {
+            return Err(Error::Decode("subaccount_id"));
+        }
+    }
+    if source == destination {
+        return Err(Error::Decode("subaccount_id"));
+    }
+    Ok(Any {
+        type_url: crate::msg::EXCHANGE_SUBACCOUNT_TRANSFER.into(),
+        value: crate::msg::ExchangeMsgSubaccountTransfer {
+            sender: from.into(),
+            source_subaccount_id: source.into(),
+            destination_subaccount_id: destination.into(),
+            amount: Some(amount.to_proto()),
+        }
+        .encode_to_vec(),
+    })
+}
+
+/// Whether `subaccount_id` is its owner's default subaccount (nonce 0).
+fn is_default_subaccount(subaccount_id: &str) -> bool {
+    subaccount_id.get(42..).is_some_and(|n| n.bytes().all(|b| b == b'0'))
+}
+
 /// Whether `subaccount_id` is one of `from`'s own trading subaccounts.
 fn own_subaccount(chain: &Chain, from: &str, subaccount_id: &str) -> bool {
     crate::msg::is_subaccount_id(subaccount_id)

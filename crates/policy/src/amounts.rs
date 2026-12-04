@@ -94,6 +94,9 @@ pub(crate) fn balance(ctx: &Context, token: &str) -> Option<U256> {
 /// going to anyone. Ordered: a total with an order's hold in it is named for the orders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Use {
+    /// Into the signer's own trading account: still its own, so only "more than it holds"
+    /// applies, not "most of the balance".
+    Move,
     Send,
     Margin,
     Order,
@@ -112,7 +115,7 @@ impl Outflows {
         let entry = self
             .0
             .entry(key(token))
-            .or_insert_with(|| (token.to_owned(), U256::ZERO, Use::Send));
+            .or_insert_with(|| (token.to_owned(), U256::ZERO, used));
         entry.1 = entry.1.checked_add(&amount).unwrap_or(U256::MAX);
         entry.2 = entry.2.max(used);
     }
@@ -121,6 +124,13 @@ impl Outflows {
     /// position, taken from the balance.
     pub(crate) fn add_margin(&mut self, token: &str, amount: U256) {
         self.add_as(token, amount, Use::Margin);
+    }
+
+    /// Coins the signer moves from its balance into one of its own trading accounts.
+    pub(crate) fn add_move(&mut self, token: &str, amount: &str) {
+        if let Ok(a) = U256::from_dec_str(amount) {
+            self.add_as(token, a, Use::Move);
+        }
     }
 
     /// What a spot order holds from the balance: a buy's quote and the most its fee can be,
@@ -144,7 +154,7 @@ impl Outflows {
             let params = json!({ "token": token, "amount": total.to_string(), "balance": bal.to_string() });
             let name = ctx.token_name(token);
             let held = match used {
-                Use::Send => None,
+                Use::Send | Use::Move => None,
                 Use::Margin => Some("margin and fees"),
                 Use::Order => Some("orders"),
             };
@@ -156,11 +166,14 @@ impl Outflows {
                         Some(what) => {
                             format!("Needs more {name} than this account holds for its {what}, so it will likely fail.")
                         }
+                        None if *used == Use::Move => {
+                            format!("Moves more {name} than this account holds, so it will likely fail.")
+                        }
                         None => format!("Spends more {name} than this account holds, so it will likely fail."),
                     },
                     params,
                 ));
-            } else if total.checked_add(total).is_none_or(|double| double > bal) {
+            } else if *used != Use::Move && total.checked_add(total).is_none_or(|double| double > bal) {
                 out.push(finding(
                     "most_of_balance",
                     Level::Amber,
