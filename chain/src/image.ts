@@ -62,6 +62,20 @@ export const MAX_IMAGE_SIDE = 2048;
 /** The side of the logo the wallet keeps for an added chain (a PNG it draws itself). */
 export const LOGO_SIDE = 64;
 
+/** A token's logo as the wallet keeps it: an image it drew itself, `LOGO_SIDE` square at
+ *  most, as a WebP or PNG data URL. Anything else is dropped rather than drawn. */
+export function isTokenLogo(s: unknown): s is string {
+  if (typeof s !== "string" || s.length > 48 * 1024) return false;
+  const m = /^data:image\/(png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(s);
+  if (!m) return false;
+  try {
+    const head = imageSize(base64ToBytes(m[2]!.slice(0, 44)));
+    return head !== null && head.type === `image/${m[1]}` && head.width <= LOGO_SIDE && head.height <= LOGO_SIDE;
+  } catch {
+    return false;
+  }
+}
+
 /** A logo the wallet kept: a PNG data URL, no bigger than the wallet makes one. Anything else,
  *  whatever an older version or a stored record holds, is dropped rather than drawn. */
 export function isChainLogo(s: unknown): s is string {

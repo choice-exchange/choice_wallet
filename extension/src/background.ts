@@ -126,6 +126,7 @@ const service = createService({
   },
   scheduleWatch,
   resizeImage,
+  resizeLogo: (bytes) => resizeImage(bytes, "image/webp"),
   clearClipboardLater() {
     // An alarm, not a timer: it fires though this worker sleeps, and the popup that copied
     // the key is gone by then.
@@ -157,10 +158,11 @@ async function clearClipboard() {
   await chrome.offscreen.closeDocument().catch(() => {});
 }
 
-/** An added chain's logo, drawn 64 pixels square and kept as a PNG: small to store, and only
- *  pixels (whatever the image came as). Only a PNG, JPEG or WebP whose header declares a
- *  sane size is decoded (run-2 NV1); the caller checks this too. */
-async function resizeImage(bytes: Uint8Array): Promise<string | null> {
+/** An added chain's logo (a PNG) or a token's (a WebP, smaller: there are hundreds), drawn 64
+ *  pixels square: small to store, and only pixels (whatever the image came as). Only a PNG,
+ *  JPEG or WebP whose header declares a sane size is decoded (run-2 NV1); the caller checks
+ *  this too. */
+async function resizeImage(bytes: Uint8Array, type: "image/png" | "image/webp" = "image/png"): Promise<string | null> {
   try {
     const head = imageSize(bytes);
     if (!head || head.width > MAX_IMAGE_SIDE || head.height > MAX_IMAGE_SIDE) return null;
@@ -169,8 +171,8 @@ async function resizeImage(bytes: Uint8Array): Promise<string | null> {
     const canvas = new OffscreenCanvas(size, size);
     canvas.getContext("2d")?.drawImage(bitmap, 0, 0, size, size);
     bitmap.close();
-    const png = new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
-    return `data:image/png;base64,${bytesToBase64(png)}`;
+    const out = new Uint8Array(await (await canvas.convertToBlob(type === "image/webp" ? { type, quality: 0.85 } : { type })).arrayBuffer());
+    return `data:${type};base64,${bytesToBase64(out)}`;
   } catch {
     return null;
   }

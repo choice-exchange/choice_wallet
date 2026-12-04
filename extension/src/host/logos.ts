@@ -1,0 +1,177 @@
+// Token logos from Choice (`@choice-wallet/chain`'s logos.ts reads the lists and picks which
+// logos may show). Choice's token lists are fetched whole, a day at a time, and every logo on
+// them is fetched in the background, checked and drawn again by the wallet at 64 pixels: so
+// showing a token's logo fetches nothing, and nothing Choice sees depends on what an account
+// holds. Fetched only with USD values on (Choice's price index, the same switch); what was
+// kept still shows with it off.
+//
+// An image is decoded only when its own first bytes say it is a PNG, JPEG or WebP of a sane
+// size, never an SVG (as an added chain's logo, run-2 NV1), and kept only as the small WebP the
+// wallet draws of it.
+
+import { bytesToBase64, choiceLogos, imageSize, isTokenLogo, logoKey, MAX_IMAGE_SIDE, NETWORKS, registryLogos, routeLogos, tokenLogos, type Fetch, type ListedLogo, type NetworkId } from "@choice-wallet/chain";
+
+import { capped } from "./addedchains";
+import type { Store } from "./service";
+
+const HOUR = 60 * 60_000;
+/** The lists are fetched again after this long. */
+const LIST_TTL_MS = 24 * HOUR;
+/** After a failed try, the next is at most this soon. */
+const RETRY_MS = HOUR;
+/** A list's body, and an image, as fetched: anything bigger is refused unread. */
+const MAX_LIST = 4 * 1024 * 1024;
+const MAX_IMAGE = 256 * 1024;
+/** Images fetched at once, and kept between writes to disk. */
+const AT_ONCE = 4;
+const WRITE_EVERY = 40;
+/** The most logos kept per network. */
+const MAX_LOGOS = 3000;
+/** The width asked of Choice's proxy (it snaps to 32, 64, 128, 256 or 512). */
+const WIDTH = 64;
+
+/** What is kept per network: the lists' logo URLs by `logoKey`, and each URL's image (the
+ *  wallet's WebP data URL). */
+type Kept = { at: number; keys: Record<string, string>; images: Record<string, string> };
+
+export interface LogosDeps {
+  fetch: Fetch;
+  local: Store;
+  /** An image drawn `LOGO_SIDE` square, as a WebP data URL; null if it can't be. Absent (tests):
+   *  a small WebP or PNG is kept as it came. */
+  resize?(bytes: Uint8Array): Promise<string | null>;
+  /** Whether Choice may be asked (USD values on). */
+  allowed(): Promise<boolean>;
+  now?: () => number;
+}
+
+export function createLogos(d: LogosDeps) {
+  const now = d.now ?? Date.now;
+  const item = (network: NetworkId) => `cache_logos_${network}`;
+  const memory = new Map<NetworkId, Promise<Kept>>();
+  const running = new Map<NetworkId, Promise<void>>();
+  /** When a refresh last failed, per network (in memory: a new worker tries again). */
+  const failedAt = new Map<NetworkId, number>();
+
+  function kept(network: NetworkId): Promise<Kept> {
+    let k = memory.get(network);
+    if (!k) {
+      k = d.local.get([item(network)]).then((r) => read(r[item(network)]));
+      memory.set(network, k);
+    }
+    return k;
+  }
+
+  /** What may be read back: anything else is dropped. */
+  function read(v: unknown): Kept {
+    const out: Kept = { at: 0, keys: {}, images: {} };
+    if (typeof v !== "object" || v === null) return out;
+    const o = v as Record<string, unknown>;
+    if (typeof o["at"] === "number") out.at = o["at"];
+    for (const [k, u] of Object.entries((o["keys"] ?? {}) as Record<string, unknown>)) if (typeof u === "string" && u.startsWith("https://")) out.keys[k] = u;
+    for (const [u, img] of Object.entries((o["images"] ?? {}) as Record<string, unknown>)) if (isTokenLogo(img)) out.images[u] = img;
+    return out;
+  }
+
+  async function save(network: NetworkId, k: Kept) {
+    memory.set(network, Promise.resolve(k));
+    await d.local.set({ [item(network)]: { at: k.at, keys: k.keys, images: k.images } });
+  }
+
+  async function list(url: string, parse: (body: unknown, api: string) => ListedLogo[], api: string): Promise<ListedLogo[]> {
+    const res = await d.fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      throw new Error(`logos: HTTP ${res.status}`);
+    }
+    const bytes = await capped(res, MAX_LIST);
+    if (!bytes) throw new Error("logos: list too large");
+    return parse(JSON.parse(new TextDecoder().decode(bytes)) as unknown, api);
+  }
+
+  /** One logo, as the wallet keeps it, or null. */
+  async function image(url: string): Promise<string | null> {
+    try {
+      const res = await d.fetch(url, { signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) {
+        void res.body?.cancel().catch(() => {});
+        return null;
+      }
+      const bytes = await capped(res, MAX_IMAGE);
+      const head = bytes ? imageSize(bytes) : null;
+      if (!bytes || !head || head.width > MAX_IMAGE_SIDE || head.height > MAX_IMAGE_SIDE) return null;
+      const drawn = d.resize ? await d.resize(bytes) : `data:${head.type};base64,${bytesToBase64(bytes)}`;
+      return isTokenLogo(drawn) ? drawn : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The lists again, then every logo on them not kept yet (those no longer listed go). */
+  async function refresh(network: NetworkId): Promise<void> {
+    const api = NETWORKS[network].choice.api;
+    const q = `logoWidth=${WIDTH}`;
+    // Choice's markets' tokens first (its own app's order), then every token pair, then
+    // the launch curves'. A list that doesn't answer leaves the others.
+    const lists = await Promise.all([
+      list(`${api}/tokens?exclude=dormant&${q}`, tokenLogos, api).catch(() => null),
+      list(`${api}/registry?${q}`, registryLogos, api).catch(() => null),
+      list(`${api}/route/tokens?${q}`, routeLogos, api).catch(() => null),
+    ]);
+    if (lists.every((l) => l === null)) throw new Error("logos: no list answered");
+    const before = await kept(network);
+    const keys = Object.fromEntries([...choiceLogos(network, lists.filter((l) => l !== null))].slice(0, MAX_LOGOS));
+    const wanted = new Set(Object.values(keys));
+    const images = Object.fromEntries(Object.entries(before.images).filter(([u]) => wanted.has(u)));
+    const k: Kept = { at: now(), keys, images };
+    await save(network, k);
+    const todo = [...wanted].filter((u) => !images[u]);
+    let since = 0;
+    const next = async (): Promise<void> => {
+      for (let u = todo.shift(); u !== undefined; u = todo.shift()) {
+        const got = await image(u);
+        if (got) {
+          k.images[u] = got;
+          if (++since >= WRITE_EVERY) {
+            since = 0;
+            await save(network, k);
+          }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, next));
+    await save(network, k);
+  }
+
+  /** Refresh when the lists are a day old and Choice may be asked: once at a time, in the
+   *  background (this returns once it has started). */
+  async function freshen(network: NetworkId, k: Kept): Promise<void> {
+    if (running.has(network) || now() - k.at < LIST_TTL_MS || now() - (failedAt.get(network) ?? 0) < RETRY_MS) return;
+    if (!(await d.allowed())) return;
+    if (running.has(network)) return;
+    const job = refresh(network)
+      .catch(() => void failedAt.set(network, now()))
+      .finally(() => running.delete(network));
+    running.set(network, job);
+  }
+
+  /** The kept logos of `denoms` that have one, and whether a refresh is fetching more (the UI
+   *  asks again for those it lacks). Reads only what is kept; a refresh may start behind it. */
+  async function logos(network: NetworkId, denoms: readonly string[]): Promise<{ logos: Record<string, string>; pending: boolean }> {
+    const k = await kept(network);
+    await freshen(network, k);
+    const out: Record<string, string> = {};
+    for (const dn of denoms.slice(0, 500)) {
+      if (typeof dn !== "string") continue;
+      const u = k.keys[logoKey(dn)];
+      const img = u ? k.images[u] : undefined;
+      if (img) out[dn] = img;
+    }
+    return { logos: out, pending: running.has(network) };
+  }
+
+  /** The refresh running now, if any (tests). */
+  const settled = (network: NetworkId) => running.get(network) ?? Promise.resolve();
+
+  return { logos, refresh, settled };
+}
