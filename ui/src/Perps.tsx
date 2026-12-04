@@ -364,8 +364,8 @@ export function PositionCard({ position, market }: { position: { long: boolean; 
         </span>
         {at && (
           <span className={`position-pnl num ${up ? "up" : "down"}`}>
-            {up ? "+" : "-"}
-            {formatUsd(Math.abs(at.pnl))} ({up ? "+" : "-"}
+            {/* Under a cent either way: "<$0.01", not "+<$0.01". */}
+            {Math.abs(at.pnl) < 0.01 ? "<$0.01" : `${up ? "+" : "-"}${formatUsd(Math.abs(at.pnl))}`} ({up ? "+" : "-"}
             {PCT2.format(Math.abs(at.pnlOnMargin) * 100)}%)
           </span>
         )}
@@ -391,7 +391,7 @@ export function PositionCard({ position, market }: { position: { long: boolean; 
         </span>
         <span>
           <span>Liquidation</span>
-          <span className="num">{at?.liquidation ? usdPrice(at.liquidation) : "—"}</span>
+          <span className="num">{at ? (at.liquidation ? usdPrice(at.liquidation) : "None") : "—"}</span>
         </span>
         <span>
           <span>Value</span>
