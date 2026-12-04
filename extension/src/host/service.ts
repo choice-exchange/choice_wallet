@@ -24,6 +24,7 @@ import { createEvmChains, evmChains as evmChainsOf, type ChainEndpoints } from "
 import { createSender, sourceOfChain } from "./send";
 import { createApprovals } from "./approvals";
 import { createInventory } from "./inventory";
+import { createLogos } from "./logos";
 import { createPerps } from "./perps";
 import { createNfts } from "./nfts";
 import { createRescue } from "./rescue";
@@ -75,6 +76,8 @@ export interface Deps {
   scheduleWatch?(on: boolean): void;
   /** An image made 64 pixels square, as a PNG data URL: an added chain's logo. */
   resizeImage?(bytes: Uint8Array): Promise<string | null>;
+  /** The same as a WebP data URL: a token's logo. */
+  resizeLogo?(bytes: Uint8Array): Promise<string | null>;
   /** Clear the clipboard in 30 s, from the worker: a copied key outlives the popup that
    *  copied it. */
   clearClipboardLater?(): void;
@@ -209,6 +212,7 @@ export function createService(d: Deps) {
   const changes = createChanges({ fetch: d.fetch, prices: showPrices });
   const charts = createCharts({ fetch: d.fetch, prices: showPrices });
   const added = createAddedChains({ fetch: d.fetch, local: d.local, turn: records, ...(d.resizeImage ? { resize: d.resizeImage } : {}) });
+  const logos = createLogos({ fetch: d.fetch, local: d.local, allowed: showPrices, ...(d.resizeLogo ? { resize: d.resizeLogo } : {}) });
   const sender = createSender({
     vault: d.vault,
     fetch: d.fetch,
@@ -746,6 +750,9 @@ export function createService(d: Deps) {
         return { ok: true, result: await charts(await network(), r.denom, r.range) };
       case "perp_markets":
         return perps.markets(await network());
+      case "token_logos":
+        if (!Array.isArray(r.denoms)) return err("bad_request", "Which tokens?");
+        return { ok: true, result: await logos.logos(await network(), r.denoms) };
       case "perp_book":
         return perps.book(await network(), r.market);
       case "add_chain":

@@ -1,0 +1,105 @@
+// Token logos from Choice's lists: only Choice's own image proxy, never a barred token's, and
+// never a lookalike's (named like a token on the wallet's list or a verified one).
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { isTokenLogo } from "../src/image.ts";
+import { choiceImage, choiceLogos, logoKey, registryLogos, routeLogos, tokenLogos } from "../src/logos.ts";
+
+const API = "https://evm-api.choice.exchange";
+const img = (id: string) => `${API}/img?url=https%3A%2F%2Fimagedelivery.net%2F${id}&w=64&sig=abc`;
+const USDT = "peggy0xdAC17F958D2ee523a2206206994597C13D831ec7";
+const SAI = "factory/inj10aa0h5s0xwzv95a8pjhwluxcm5feeqygdk3lkm/SAI";
+
+test("only Choice's own image proxy, signed, over https", () => {
+  assert.equal(choiceImage(img("a"), API), img("a"));
+  assert.equal(choiceImage("https://imagedelivery.net/a/public", API), null);
+  assert.equal(choiceImage(`${API}/img?url=x&w=64`, API), null);
+  assert.equal(choiceImage(`http://evm-api.choice.exchange/img?url=x&sig=a`, API), null);
+  assert.equal(choiceImage(`${API}/other?url=x&sig=a`, API), null);
+  assert.equal(choiceImage(`https://user:pw@evm-api.choice.exchange/img?sig=a`, API), null);
+  assert.equal(choiceImage(42, API), null);
+});
+
+test("an ERC20's logo is kept by its address, whichever form the wallet names it in", () => {
+  assert.equal(logoKey("erc20:0xa00C59fF5a080D2b954d0c75e46E22a0c371235a"), "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a");
+  assert.equal(logoKey("evm:0xa00c59ff5a080d2b954d0c75e46e22a0c371235a"), "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a");
+  assert.equal(logoKey(SAI), SAI);
+});
+
+test("the lists are read; a barred token has no logo from any list", () => {
+  const registry = registryLogos(
+    {
+      entries: [
+        { denom: SAI, address: "0x8DC3ecb97e6e5f08cd490ba3089da0bb9d59ccb4", symbol: "SAI", logo: img("sai"), logoIsGeneric: false, verification: "unverified", hidden: false, impersonates: null },
+        { denom: "factory/inj1x/HID", address: null, symbol: "HID", logo: img("hid"), hidden: true },
+        { denom: "factory/inj1x/GEN", address: null, symbol: "GEN", logo: img("gen"), logoIsGeneric: true },
+        { denom: "factory/inj1x/IMP", address: "0x1111111111111111111111111111111111111111", symbol: "IMP", logo: img("imp"), impersonates: "0x2222222222222222222222222222222222222222" },
+        { denom: "factory/inj1x/RAW", symbol: "RAW", logo: "https://ipfs.io/ipfs/x" },
+      ],
+    },
+    API,
+  );
+  // The token at 0x1111 is barred in the registry: the launch curve's logo for it isn't taken.
+  const route = routeLogos({ tokens: [{ address: "0x1111111111111111111111111111111111111111", symbol: "IMP", logo: img("imp2"), verification: "internal" }, { address: "0x3333333333333333333333333333333333333333", symbol: "KIWI", logo: img("kiwi"), verification: "internal" }, { address: "0x4444444444444444444444444444444444444444", symbol: "BAD", logo: img("bad"), verification: "flagged" }] }, API);
+  const logos = choiceLogos("mainnet", [registry, route]);
+  assert.deepEqual(Object.fromEntries(logos), {
+    [SAI]: img("sai"),
+    "0x8dc3ecb97e6e5f08cd490ba3089da0bb9d59ccb4": img("sai"),
+    "0x3333333333333333333333333333333333333333": img("kiwi"),
+  });
+});
+
+test("a lookalike keeps its letters: named like a token on the wallet's list, or like a verified one", () => {
+  const tokens = tokenLogos(
+    {
+      tokens: [
+        // The real USDT (on the wallet's list) and a verified WINJ.
+        { address: "0x88f7f2b685f9692caf8c478f5badf09ee9b1cc13", bankDenom: USDT, symbol: "USDT", logo: img("usdt"), verification: "verified", hidden: false, impersonates: null, logoSource: "https://imagedelivery.net/usdt" },
+        { address: "0x0000000088827d2d103ee2d9a6b781773ae03ffb", bankDenom: "erc20:0x0000000088827d2d103ee2d9A6b781773AE03FfB", symbol: "WINJ", logo: img("winj"), verification: "verified", logoSource: "x" },
+        // Someone else's "usdt" and "WINJ ", and the placeholder.
+        { address: "0x5555555555555555555555555555555555555555", bankDenom: "erc20:0x5555555555555555555555555555555555555555", symbol: "usdt", logo: img("fake"), verification: "unverified", logoSource: "x" },
+        { address: "0x6666666666666666666666666666666666666666", symbol: "WINJ ", logo: img("fake2"), verification: "unverified", logoSource: "x" },
+        { address: "0x7777777777777777777777777777777777777777", symbol: "NEW", logo: img("ph"), verification: "unverified", logoSource: "https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/63a231c0-d1c3-4901-1e28-7c4410dfaa00/public" },
+      ],
+    },
+    API,
+  );
+  const logos = choiceLogos("mainnet", [tokens]);
+  assert.equal(logos.get(USDT), img("usdt"));
+  assert.equal(logos.get("0x0000000088827d2d103ee2d9a6b781773ae03ffb"), img("winj"));
+  for (const k of ["0x5555555555555555555555555555555555555555", "0x6666666666666666666666666666666666666666", "0x7777777777777777777777777777777777777777"]) assert.equal(logos.get(k), undefined, k);
+  // A token one list verifies and another doesn't is the same token, not a lookalike of itself.
+  const MORE = "factory/inj13j2rpnlwl30c02d4pzukykwfeyyhelvry9cqte/shroom_138_6ca83fb780d3f27e";
+  const verifiedHere = tokenLogos({ tokens: [{ address: "0xc790291d4d956d310186701ad344f1083c8db2ce", bankDenom: MORE, symbol: "1MORE", logo: img("more"), verification: "verified", logoSource: "x" }, { address: "0xc00eb645e4249a713b4ce9f01ba87f589492ea7f", symbol: "1MORE", logo: img("more-fake"), verification: "unverified", logoSource: "x" }] }, API);
+  const unverifiedThere = registryLogos({ entries: [{ denom: MORE, address: "0xc790291d4d956d310186701ad344f1083c8db2ce", symbol: "1MORE", logo: img("more"), verification: "unverified" }] }, API);
+  for (const order of [
+    [verifiedHere, unverifiedThere],
+    [unverifiedThere, verifiedHere],
+  ]) {
+    const got = choiceLogos("mainnet", order);
+    assert.equal(got.get(MORE), img("more"));
+    assert.equal(got.get("0xc790291d4d956d310186701ad344f1083c8db2ce"), img("more"));
+    assert.equal(got.get("0xc00eb645e4249a713b4ce9f01ba87f589492ea7f"), undefined);
+  }
+  // The first list to name a token wins.
+  const other = registryLogos({ entries: [{ denom: USDT, address: "0x88f7f2b685f9692caf8c478f5badf09ee9b1cc13", symbol: "USDT", logo: img("usdt-2"), verification: "verified" }] }, API);
+  assert.equal(choiceLogos("mainnet", [tokens, other]).get(USDT), img("usdt"));
+});
+
+test("a kept logo is a small WebP or PNG data URL the wallet drew, nothing else", () => {
+  // A PNG header for 64 × 64, and one for 65 × 65.
+  const png = (side: number) => {
+    const b = new Uint8Array(33);
+    b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+    new DataView(b.buffer).setUint32(16, side);
+    new DataView(b.buffer).setUint32(20, side);
+    return `data:image/png;base64,${Buffer.from(b).toString("base64")}`;
+  };
+  assert.ok(isTokenLogo(png(64)));
+  assert.ok(!isTokenLogo(png(65)));
+  assert.ok(!isTokenLogo(png(64).replace("image/png", "image/webp")));
+  assert.ok(!isTokenLogo("data:image/svg+xml;base64,PHN2Zz4="));
+  assert.ok(!isTokenLogo("https://evm-api.choice.exchange/img?sig=a"));
+});

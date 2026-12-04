@@ -37,7 +37,8 @@ import { StakingView } from "./Staking";
 import { ConvertForm, TokenView } from "./Token";
 import { shown } from "./review";
 import { applyFilter, DEFAULT_FILTER } from "./tokenFilter";
-import { TokenMark } from "./TokenMark";
+import { LogoContext, TokenMark } from "./TokenMark";
+import { LogoStore } from "./logoStore";
 import { TokensView } from "./Tokens";
 
 /** Swap, Bridge and Stake have no button in the tab bar: they open from Home and a token's
@@ -183,6 +184,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   /** What other screens read (NFTs, trading and liquidity, approvals, swap tokens), for this
    *  account and network while the popup is open. */
   const kept = useMemo(() => new Kept(), [address, status.network]);
+  /** Choice's token logos the host keeps, asked for as marks show, per network. */
+  const logoStore = useMemo(() => new LogoStore((denoms) => backend.send({ type: "token_logos", denoms }).then((r) => (r.ok ? r.result : { logos: {}, pending: false }))), [status.network]);
   /** Something happened (a send, the watcher's word): every screen asks again next time. */
   const activityStale = () => {
     if (activity.current) activity.current = { ...activity.current, at: 0 };
@@ -502,7 +505,11 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     setView({ name: "home" });
   }
 
-  return <KeptContext.Provider value={kept}>{screen()}</KeptContext.Provider>;
+  return (
+    <KeptContext.Provider value={kept}>
+      <LogoContext.Provider value={logoStore}>{screen()}</LogoContext.Provider>
+    </KeptContext.Provider>
+  );
 
   function screen() {
     switch (view.name) {

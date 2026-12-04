@@ -175,7 +175,7 @@ export function listedChain(e: unknown): ListedChain | null {
 
 /** A response's body, or null past `max` bytes: read no further than that, whatever its
  *  length header says. */
-async function capped(res: Response, max: number): Promise<Uint8Array | null> {
+export async function capped(res: Response, max: number): Promise<Uint8Array | null> {
   const said = Number(res.headers.get("content-length") ?? "0");
   if (said > max) {
     void res.body?.cancel().catch(() => {});
