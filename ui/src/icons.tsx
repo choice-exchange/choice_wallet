@@ -177,6 +177,17 @@ export const ArrowDownIcon = (p: P) => (
     <path d="M12 5v14M6 13l6 6 6-6" />
   </Icon>
 );
+export const ArrowRightIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M5 12h14M13 6l6 6-6 6" />
+  </Icon>
+);
+/** Two ways: coins moved between accounts. */
+export const MoveIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4" />
+  </Icon>
+);
 export const DollarIcon = (p: P) => (
   <Icon {...p}>
     <path d="M12 3v18M16.5 7.5c-.8-1.3-2.4-2-4.5-2-2.6 0-4.5 1.2-4.5 3.2 0 4.6 9.3 2 9.3 6.6 0 2-2 3.2-4.8 3.2-2.3 0-4.1-.8-5-2.2" />

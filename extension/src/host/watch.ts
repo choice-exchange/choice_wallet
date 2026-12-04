@@ -306,8 +306,12 @@ export function createWatcher(d: WatchDeps) {
     const names = await d.names(network);
     const who = a.counterparty ? (names.get(a.counterparty) ?? names.get(a.counterparty.toLowerCase()) ?? short(a.counterparty)) : null;
     const done = a.label && a.kind === "other" ? a.label : DONE[a.kind];
+    // A move between its own accounts, or an order: what it did, then how much.
+    const moved = a.kind === "orderbook" ? outs || ins || (await amounts(network, a.moved ?? [])) : "";
     const title =
-      a.kind === "receive"
+      a.kind === "orderbook" && a.label
+        ? `${a.label}${moved ? ` · ${moved}` : ""}`
+        : a.kind === "receive"
         ? `Received ${ins || "tokens"}`
         : a.kind === "swap" || a.kind === "convert"
           ? `${done} ${outs}${ins ? ` for ${ins}` : ""}`.trim()

@@ -694,6 +694,74 @@ fn trading_account_withdrawals_build_decode_and_sign_both_ways() {
 }
 
 #[test]
+fn moves_between_trading_accounts_build_decode_and_sign() {
+    let accounts = vectors("direct")["accounts"].clone();
+    let me = accounts[0]["eth"].as_str().unwrap().trim_start_matches("0x").to_owned();
+    let other = accounts[1]["eth"].as_str().unwrap().trim_start_matches("0x").to_owned();
+    let sub = |owner: &str, nonce: u32| format!("0x{owner}{nonce:024x}");
+    let usdt = json!({ "denom": "peggy0xdAC17F958D2ee523a2206206994597C13D831ec7", "amount": "2500000" });
+    let cases = [
+        (
+            json!([{ "type": "exchange_deposit", "subaccount_id": sub(&me, 2), "amount": usdt }]),
+            "exchange_deposit",
+            "from this account's balance to trading account 2",
+        ),
+        (
+            json!([{ "type": "subaccount_transfer", "source_subaccount_id": sub(&me, 1), "destination_subaccount_id": sub(&me, 3), "amount": usdt }]),
+            "subaccount_transfer",
+            "from trading account 1 to trading account 3",
+        ),
+    ];
+    for (msgs, rule, says) in cases {
+        let request = build_staking(msgs, "direct").unwrap()["request"].clone();
+        let d = ok("decode", json!({ "request": request }));
+        assert_eq!(d["display"]["messages"][0]["type"], rule);
+        assert_eq!(d["risk"]["findings"][0]["rule"], rule);
+        assert_eq!(d["risk"]["level"], "info");
+        assert!(d["risk"]["findings"][0]["message"].as_str().unwrap().contains(says), "{rule}");
+        assert!(approve_and_sign(&request, account(0))["tx_raw"].is_string(), "{rule}");
+    }
+    // Moving more than the balance holds is flagged; most of it isn't (it stays the signer's).
+    let request = build_staking(
+        json!([{ "type": "exchange_deposit", "subaccount_id": sub(&me, 1), "amount": usdt }]),
+        "direct",
+    )
+    .unwrap()["request"]
+        .clone();
+    let held = |amount: &str| {
+        let d = ok(
+            "decode",
+            json!({ "request": request, "context": { "balances": { "peggy0xdAC17F958D2ee523a2206206994597C13D831ec7": amount } } }),
+        );
+        let mut rules: Vec<_> = d["risk"]["findings"].as_array().unwrap().iter().map(|f| f["rule"].as_str().unwrap().to_owned()).collect();
+        rules.sort();
+        rules
+    };
+    assert_eq!(held("2600000"), ["exchange_deposit"]);
+    assert_eq!(held("1000000"), ["exchange_deposit", "more_than_balance"]);
+    // Not built: another owner's subaccount, the default one, the same one twice.
+    for bad in [
+        json!([{ "type": "exchange_deposit", "subaccount_id": sub(&other, 1), "amount": usdt }]),
+        json!([{ "type": "exchange_deposit", "subaccount_id": sub(&me, 0), "amount": usdt }]),
+        json!([{ "type": "subaccount_transfer", "source_subaccount_id": sub(&me, 1), "destination_subaccount_id": sub(&other, 1), "amount": usdt }]),
+        json!([{ "type": "subaccount_transfer", "source_subaccount_id": sub(&me, 0), "destination_subaccount_id": sub(&me, 1), "amount": usdt }]),
+        json!([{ "type": "subaccount_transfer", "source_subaccount_id": sub(&me, 2), "destination_subaccount_id": sub(&me, 2), "amount": usdt }]),
+    ] {
+        assert!(build_staking(bad.clone(), "direct").is_err(), "{bad}");
+    }
+    // Ledger's amino JSON isn't written for these yet (no chain-checked vector): its review
+    // is refused, never shown or signed.
+    let amino = build_staking(
+        json!([{ "type": "exchange_deposit", "subaccount_id": sub(&me, 1), "amount": usdt }]),
+        "amino_json",
+    )
+    .unwrap()["request"]
+        .clone();
+    let refused = call("decode", json!({ "request": amino })).unwrap_err();
+    assert!(refused["message"].as_str().unwrap().contains("no amino JSON encoding"), "{refused}");
+}
+
+#[test]
 fn derivative_market_orders_build_decode_weigh_and_sign() {
     let accounts = vectors("direct")["accounts"].clone();
     let me = accounts[0]["eth"].as_str().unwrap().trim_start_matches("0x").to_owned();

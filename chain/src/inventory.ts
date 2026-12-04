@@ -82,6 +82,26 @@ export function subaccountId(owner0x: string, nonce: number): string {
   return `0x${owner0x.slice(2).toLowerCase()}${nonce.toString(16).padStart(24, "0")}`;
 }
 
+const BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+
+/** The 20 bytes an `inj1…` address spells, as lowercase hex without `0x` (its checksum
+ *  unchecked: the address is the chain's or the vault's own record). */
+export function injHex(address: string): string | null {
+  const m = /^inj1([02-9ac-hj-np-z]{32})[02-9ac-hj-np-z]{6}$/.exec(address);
+  if (!m) return null;
+  let bits = 0n;
+  for (const ch of m[1]!) bits = (bits << 5n) | BigInt(BECH32.indexOf(ch));
+  return bits.toString(16).padStart(40, "0");
+}
+
+/** Subaccount `id`'s nonce when it is `address`'s own, else null. */
+export function ownNonce(address: string, id: unknown): number | null {
+  const me = injHex(address);
+  if (me === null || typeof id !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(id) || id.slice(2, 42).toLowerCase() !== me) return null;
+  const nonce = parseInt(id.slice(42), 16);
+  return Number.isSafeInteger(nonce) ? nonce : null;
+}
+
 /** A chain decimal ("123.450000000000000000") as base units, rounded down; null if malformed. */
 export function decFloor(s: unknown): bigint | null {
   if (typeof s !== "string") return null;

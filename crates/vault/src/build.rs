@@ -75,6 +75,15 @@ pub(crate) enum OwnMsg {
     },
     /// Injective: `amount` from the signer's trading subaccount back to its balance.
     ExchangeWithdraw { subaccount_id: String, amount: Coin },
+    /// Injective: `amount` from the signer's balance into its own trading subaccount (not the
+    /// default one).
+    ExchangeDeposit { subaccount_id: String, amount: Coin },
+    /// Injective: `amount` from one of the signer's trading subaccounts to another of its own.
+    SubaccountTransfer {
+        source_subaccount_id: String,
+        destination_subaccount_id: String,
+        amount: Coin,
+    },
     /// Injective: a derivative market order from the signer's own subaccount: `side` `buy`
     /// or `sell`, plain decimals; margin "0" only reduces a position.
     DerivativeMarketOrder {
@@ -215,6 +224,14 @@ pub(crate) fn cosmos(p: CosmosParams) -> Result<Value, VaultError> {
             OwnMsg::ExchangeWithdraw { subaccount_id, amount } => {
                 builder::exchange_withdraw(chain, &from, &subaccount_id, &amount)?
             }
+            OwnMsg::ExchangeDeposit { subaccount_id, amount } => {
+                builder::exchange_deposit(chain, &from, &subaccount_id, &amount)?
+            }
+            OwnMsg::SubaccountTransfer {
+                source_subaccount_id,
+                destination_subaccount_id,
+                amount,
+            } => builder::subaccount_transfer(chain, &from, &source_subaccount_id, &destination_subaccount_id, &amount)?,
             OwnMsg::DerivativeMarketOrder {
                 market_id,
                 subaccount_id,

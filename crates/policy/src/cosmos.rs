@@ -718,6 +718,82 @@ fn message(
                 )
             });
         }
+        Msg::ExchangeDeposit {
+            sender,
+            subaccount_id,
+            amount,
+        } => {
+            let owner = format!("0x{}", subaccount_id.get(2..42).unwrap_or(""));
+            let nonce = u128::from_str_radix(subaccount_id.get(42..).unwrap_or(""), 16).unwrap_or(0);
+            let what = ctx.token_name(amount.denom());
+            let params = json!({ "subaccount_id": subaccount_id, "amount": amount });
+            if same(sender, &owner) {
+                if let Some(o) = outflows.as_deref_mut() {
+                    o.add_move(amount.denom(), amount.amount());
+                }
+                out.push(finding(
+                    "exchange_deposit",
+                    Level::Info,
+                    format!("Moves {what} from this account's balance to trading account {nonce}."),
+                    params,
+                ));
+            } else {
+                // The chain takes a deposit into anyone's subaccount: it's a send.
+                if let Some(o) = outflows.as_deref_mut() {
+                    o.add_str(amount.denom(), amount.amount());
+                }
+                out.push(finding(
+                    "exchange_deposit_other",
+                    Level::Red,
+                    format!(
+                        "Sends {what} into another account's trading account ({}). It leaves this account.",
+                        short(&owner)
+                    ),
+                    params,
+                ));
+            }
+        }
+        Msg::SubaccountTransfer {
+            sender,
+            source_subaccount_id,
+            destination_subaccount_id,
+            amount,
+        } => {
+            let owner = |id: &str| format!("0x{}", id.get(2..42).unwrap_or(""));
+            let nonce = |id: &str| u128::from_str_radix(id.get(42..).unwrap_or(""), 16).unwrap_or(0);
+            let what = ctx.token_name(amount.denom());
+            let params = json!({
+                "source_subaccount_id": source_subaccount_id,
+                "destination_subaccount_id": destination_subaccount_id,
+                "amount": amount,
+            });
+            // The chain keeps both ends with the signer; read it here too.
+            out.push(
+                if same(sender, &owner(source_subaccount_id)) && same(sender, &owner(destination_subaccount_id)) {
+                    finding(
+                        "subaccount_transfer",
+                        Level::Info,
+                        format!(
+                            "Moves {what} from trading account {} to trading account {}.",
+                            nonce(source_subaccount_id),
+                            nonce(destination_subaccount_id)
+                        ),
+                        params,
+                    )
+                } else {
+                    finding(
+                        "subaccount_transfer_other",
+                        Level::Red,
+                        format!(
+                            "Moves {what} between trading accounts that aren't both this account's ({} to {}).",
+                            short(&owner(source_subaccount_id)),
+                            short(&owner(destination_subaccount_id))
+                        ),
+                        params,
+                    )
+                },
+            );
+        }
         Msg::DerivativeMarketOrder {
             sender,
             market_id,
@@ -1196,6 +1272,35 @@ mod tests {
             amount: vec![Coin::new("inj", "1").unwrap()],
         }]);
         assert_eq!((a.level, a.findings.len()), (Level::Info, 0));
+    }
+
+    #[test]
+    fn moving_into_trading_accounts_is_info_unless_they_are_someone_elses() {
+        let hex = |a: &str| choice_wallet_core::address::parse_injective(a).unwrap().to_checksum_hex().to_lowercase();
+        let sub = |a: &str, n: u32| format!("{}{n:024x}", hex(a));
+        let usdt = Coin::new("usdt", "5").unwrap();
+        let deposit = |to: String| Msg::ExchangeDeposit {
+            sender: ME.into(),
+            subaccount_id: to,
+            amount: usdt.clone(),
+        };
+        let a = grade(&[deposit(sub(ME, 1))]);
+        assert_eq!((a.level, a.findings[0].rule), (Level::Info, "exchange_deposit"));
+        // Into another account's trading account: the coins leave, red.
+        let a = grade(&[deposit(sub(OTHER, 1))]);
+        assert_eq!((a.level, a.findings[0].rule), (Level::Red, "exchange_deposit_other"));
+
+        let transfer = |from: String, to: String| Msg::SubaccountTransfer {
+            sender: ME.into(),
+            source_subaccount_id: from,
+            destination_subaccount_id: to,
+            amount: usdt.clone(),
+        };
+        let a = grade(&[transfer(sub(ME, 1), sub(ME, 2))]);
+        assert_eq!((a.level, a.findings[0].rule), (Level::Info, "subaccount_transfer"));
+        assert_eq!(a.findings[0].message, "Moves usdt from trading account 1 to trading account 2.");
+        let a = grade(&[transfer(sub(ME, 1), sub(OTHER, 2))]);
+        assert_eq!((a.level, a.findings[0].rule), (Level::Red, "subaccount_transfer_other"));
     }
 
     #[test]

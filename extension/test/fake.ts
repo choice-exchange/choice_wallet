@@ -323,6 +323,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     metadataCalls: 0,
     /** ME's derivative positions, by subaccount nonce (chain decimals). */
     perpPositions: {} as Record<number, { market_id: string; isLong: boolean; quantity: string; entry_price: string; margin: string }[]>,
+    /** ME's trading accounts' deposits, by nonce then denom: free and total, in base units. */
+    subDeposits: {} as Record<number, Record<string, { available: bigint; total: bigint }>>,
     /** The one-market reads a site's review made (host/dapp/markets.ts), by path. */
     marketReads: [] as string[],
     /** INJ/USDC PERP's mark price as the single-market read gives it. */
@@ -648,9 +650,15 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       if (p === "/MetaMask/eth-phishing-detect/main/src/config.json") return json(200, { version: 2, tolerance: 1, fuzzylist: [], whitelist: state.blocklists.allow, blacklist: state.blocklists.metamask });
       if (p === "/chainapsis/phishing-block-list/main/block-list.txt") return new Response(state.blocklists.keplr.join("\n"));
     }
-    // Derivative markets, and ME's trading accounts (deposits empty; `perpPositions`).
+    // Derivative markets, and ME's trading accounts (`subDeposits`, `perpPositions`).
     if (p === "/injective/exchange/v2/derivative/markets") return json(200, { markets: [INJ_PERP_JSON] });
-    if (p === "/injective/exchange/v2/exchange/subaccountDeposits") return json(200, { deposits: {} });
+    if (p === "/injective/exchange/v2/exchange/subaccountDeposits") {
+      const id = url.searchParams.get("subaccount_id") ?? "";
+      const nonce = id.slice(2, 42) === ME_EVM.slice(2).toLowerCase() ? parseInt(id.slice(42), 16) : -1;
+      // Chain decimals of base units, as the chain gives them.
+      const dec = (v: bigint) => `${v}.000000000000000000`;
+      return json(200, { deposits: Object.fromEntries(Object.entries(state.subDeposits[nonce] ?? {}).map(([denom, d]) => [denom, { available_balance: dec(d.available), total_balance: dec(d.total) }])) });
+    }
     const subPositions = /^\/injective\/exchange\/v2\/subaccount_positions\/(0x[0-9a-f]{64})$/.exec(p)?.[1];
     if (subPositions) {
       const nonce = subPositions.slice(2, 42) === ME_EVM.slice(2).toLowerCase() ? parseInt(subPositions.slice(42), 16) : -1;

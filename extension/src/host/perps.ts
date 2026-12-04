@@ -3,15 +3,16 @@
 // each market's past day from Injective's market-data service (the whole list in one ask).
 // None of it is about the account: its positions come with the inventory.
 //
-// Orders: a market order from the default trading account (nonce 0, which trades from the
-// bank balance), or closing a position in any of the account's trading accounts. Each is
-// worked out again here from the market as the chain gives it now (`planOpen`, `planClose`),
-// built and graded by the vault with that market's mark price beside it, and reviewed like a
-// send.
+// Orders: a market order from any of the account's trading accounts (nonce 0, the default,
+// trades from the bank balance; another from what it has free), or closing a position in any
+// of them. Each is worked out again here from the market as the chain gives it now
+// (`planOpen`, `planClose`), built and graded by the vault with that market's mark price
+// beside it, and reviewed like a send.
 
 import { NETWORKS, fetchPerpStats, PERP_STATS, perpBook, perpMarkets, perpQuote, planClose, planOpen, subaccountId, subaccountPositions, type Fetch, type NetworkId, type OrderPlan, type PerpBook, type PerpDay, type PerpMarket } from "@choice-wallet/chain";
 import type { AccountInfo, Result, SendReview } from "@choice-wallet/ui/protocol";
 
+import { freeIn, isTradingNonce } from "./inventory";
 import type { createSender } from "./send";
 import { fail } from "./util";
 import { isLedger } from "./wallets";
@@ -87,7 +88,7 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
   /** The order through the vault: built, simulated, graded with the market's mark price and
    *  its margin and fee weighed against the balance. The review names the market as read
    *  here, the read the order was graded against, not the screen's list. */
-  async function prepare(network: NetworkId, account: AccountInfo, m: PerpMarket, plan: OrderPlan, nonce: number): Promise<Result<SendReview>> {
+  async function prepare(network: NetworkId, account: AccountInfo, m: PerpMarket, plan: OrderPlan, nonce: number, free?: bigint): Promise<Result<SendReview>> {
     const sub = subaccountId(account.addresses[NETWORKS[network].evm] ?? "", nonce);
     const order = { type: "derivative_market_order", market_id: m.id, subaccount_id: sub, side: plan.side, price: plan.price, quantity: plan.quantity, margin: plan.margin };
     const quote = perpQuote(m.ticker);
@@ -98,7 +99,16 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
     };
     const r =
       plan.spend > 0n
-        ? await d.sender.prepareCosmos(network, account, { denom: m.quoteDenom, amount: plan.spend.toString(), messages: () => [order], context, expiresMs: ORDER_TTL_MS })
+        ? await d.sender.prepareCosmos(network, account, {
+            denom: m.quoteDenom,
+            amount: plan.spend.toString(),
+            // From a trading account but the default, margin and fee come from what it has
+            // free there, not from the balance (which pays only the network fee).
+            ...(nonce > 0 && free !== undefined ? { source: { available: free, short: `trading account ${nonce} has free` } } : {}),
+            messages: () => [order],
+            context,
+            expiresMs: ORDER_TTL_MS,
+          })
         : await d.sender.prepareCosmos(network, account, { denom: NETWORKS[network].feeDenom, amount: "0", noAmount: true, messages: () => [order], context, expiresMs: ORDER_TTL_MS });
     return r.ok ? { ok: true, result: { ...r.result, perp: { id: m.id, ticker: m.ticker, base: m.base, quote, quoteDecimals: m.quoteDecimals, takerFee: Math.max(0, m.takerFee) } } } : r;
   }
@@ -111,22 +121,27 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
     return { ok: true, result: s };
   }
 
-  /** A long or short of `quantity` at `leverage`, from the default trading account. */
-  async function prepareOrder(network: NetworkId, account: AccountInfo, r: { market?: unknown; long?: unknown; quantity?: unknown; leverage?: unknown; slippage?: unknown }): Promise<Result<SendReview>> {
+  /** A long or short of `quantity` at `leverage`, from trading account `nonce` (the default
+   *  when absent). */
+  async function prepareOrder(network: NetworkId, account: AccountInfo, r: { market?: unknown; long?: unknown; quantity?: unknown; leverage?: unknown; slippage?: unknown; nonce?: unknown }): Promise<Result<SendReview>> {
     const s = checks(account, r.slippage);
     if (!s.ok) return s;
     if (typeof r.long !== "boolean" || typeof r.quantity !== "string" || typeof r.leverage !== "number") return fail("bad_request", "Which order?");
+    const nonce = r.nonce ?? 0;
+    if (!isTradingNonce(nonce)) return fail("bad_request", "Which trading account?");
     try {
       const m = await fresh(network, r.market);
       if (!m.ok) return m;
       // An order against a position held here closes that first (the chain nets them), so its
       // margin and leverage wouldn't be what the review says. Closing is its own action.
       const owner = account.addresses[NETWORKS[network].evm] ?? "";
-      const held = (await subaccountPositions(await d.sender.lcd(network), subaccountId(owner, 0))).find((p) => p.marketId === m.result.id);
+      const lcd = await d.sender.lcd(network);
+      const held = (await subaccountPositions(lcd, subaccountId(owner, nonce))).find((p) => p.marketId === m.result.id);
       if (held && held.long !== r.long) return fail("opposite", `You hold a ${held.long ? "long" : "short"} here. Close it first.`);
       const plan = planOpen(m.result, { long: r.long, quantity: r.quantity, leverage: r.leverage, slippage: s.result });
       if ("problem" in plan) return fail("invalid_amount", plan.problem);
-      return await prepare(network, account, m.result, plan, 0);
+      const free = nonce > 0 ? await freeIn(lcd, owner, nonce, m.result.quoteDenom) : undefined;
+      return await prepare(network, account, m.result, plan, nonce, free);
     } catch (e) {
       return d.sender.chainFailure(e);
     }

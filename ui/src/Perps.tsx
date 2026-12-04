@@ -2,10 +2,10 @@
 // traded first, each with its day's move), and a market's screen with its mark price, the past
 // day, funding, fees, book and the account's position there.
 //
-// Trading: a market order (long or short, a size and leverage) from the default trading
-// account, which trades from the balance, and closing a position. The ticket previews the
-// order as `planOpen` works it out; the host works it out again from the chain before the
-// vault builds and grades it.
+// Trading: a market order (long or short, a size and leverage) from the trading account picked
+// to trade from (the default trades from the balance; another from its own funds), and closing
+// a position. The ticket previews the order as `planOpen` works it out; the host works it out
+// again from the chain before the vault builds and grades it.
 
 import { formatUnits, maxLeverageOf, perpQuote, planOpen, positionAt, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
@@ -19,6 +19,8 @@ import { useRequest } from "./request";
 import { usdPrice } from "./PriceChart";
 import { marketLogo } from "./marketLogos";
 import { TokenMark } from "./TokenMark";
+import { TradingSwitch } from "./Trading";
+import { readable } from "./positions";
 
 /** Without the past day's turnover (USD values off, the service down): these first. */
 const FIRST = ["BTC", "ETH", "SOL", "INJ", "XRP", "BNB", "DOGE", "SUI", "LINK", "AVAX", "TIA", "ATOM"];
@@ -93,7 +95,7 @@ function useMarkets() {
 }
 
 /** The Perps tab: every active market, searchable, the most traded first. */
-export function PerpsView({ tabs, onMarket }: { tabs: ReactNode; onMarket: (id: string) => void }) {
+export function PerpsView({ tabs, onMarket, trading, onTrading, onMove }: { tabs: ReactNode; onMarket: (id: string) => void; trading: number; onTrading: (n: number) => void; onMove?: (to: number) => void }) {
   const { value: markets, error } = useMarkets();
   const [find, setFind] = useState("");
   const shown = useMemo(() => {
@@ -107,7 +109,15 @@ export function PerpsView({ tabs, onMarket }: { tabs: ReactNode; onMarket: (id: 
     return (markets ?? []).filter((m) => !q || m.ticker.toUpperCase().includes(q)).sort((a, b) => traded(b) - traded(a) || rank(a) - rank(b) || a.ticker.localeCompare(b.ticker));
   }, [markets, find]);
   return (
-    <Screen tabs={tabs} top={<span className="title">Perps</span>}>
+    <Screen
+      tabs={tabs}
+      top={
+        <>
+          <span className="title">Perps</span>
+          <TradingSwitch active={trading} onActive={onTrading} {...(onMove ? { onMove } : {})} />
+        </>
+      }
+    >
       <input className="input" type="search" placeholder="Search markets" aria-label="Search markets" autoComplete="off" spellCheck={false} value={find} onChange={(e) => setFind(e.target.value)} />
       {error && <Callout level="amber">{error}</Callout>}
       {!markets && !error && [0, 1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: 60 }} />)}
@@ -405,9 +415,30 @@ export function PositionCard({ position, market }: { position: { long: boolean; 
 const LEVERAGE_PRESETS = [1, 2, 5, 10, 20, 50];
 
 /** The order ticket: long or short, a size in the market's base, and leverage. A market
- *  order from the default trading account, which spends the balance's quote token. */
-export function PerpOrderView({ id, long: startLong, balances, onBack, onReview }: { id: string; long: boolean; balances: Balance[] | null; onBack: () => void; onReview: (r: SendReview) => void }) {
+ *  order from trading account `trading`: the default spends the balance's quote token, another
+ *  what it has free. */
+export function PerpOrderView({
+  id,
+  long: startLong,
+  balances,
+  trading,
+  onTrading,
+  onMove,
+  onBack,
+  onReview,
+}: {
+  id: string;
+  long: boolean;
+  balances: Balance[] | null;
+  trading: number;
+  onTrading: (n: number) => void;
+  /** Move the quote token into the account trading. */
+  onMove?: (p: { from: number; to: number; denom: string }) => void;
+  onBack: () => void;
+  onReview: (r: SendReview) => void;
+}) {
   const { value: markets, error: down } = useMarkets();
+  const { value: inv } = useKept({ type: "inventory" });
   const { run, error, busy } = useRequest();
   const [long, setLong] = useState(startLong);
   const [size, setSize] = useState("");
@@ -423,20 +454,28 @@ export function PerpOrderView({ id, long: startLong, balances, onBack, onReview 
   const quote = market ? perpQuote(market.ticker) : "";
   // Balances not read yet: the host checks; read, a token not held is none of it.
   const balance = market && balances ? (balances.find((b) => b.denom === market.quoteDenom) ?? null) : null;
-  const short = balances !== null && ready !== null && BigInt(balance?.amount ?? "0") < ready.spend;
+  // What the account trading has of the quote token to spend: the balance's for the default,
+  // else what that trading account has free (none when it isn't in use yet).
+  const free = trading === 0 ? (balance?.amount ?? (balances === null ? null : "0")) : inv && market ? (inv.subaccounts.find((s) => s.nonce === trading)?.deposits.find((d) => d.denom === market.quoteDenom)?.available ?? "0") : null;
+  const short = free !== null && ready !== null && BigInt(free) < ready.spend;
   const px = market ? tickPrice(market.minPriceTick) : usdPrice;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!ready) return;
-    const r = await run({ type: "prepare_perp_order", market: id, long, quantity: size.trim(), leverage: lev, slippage });
+    const r = await run({ type: "prepare_perp_order", market: id, long, quantity: size.trim(), leverage: lev, slippage, ...(trading > 0 ? { nonce: trading } : {}) });
     if (r) onReview(r);
   }
 
   return (
     <form style={{ height: "100%" }} onSubmit={(e) => void submit(e)}>
       <Screen
-        top={<BackBar title={market ? `${long ? "Long" : "Short"} ${market.base}` : "Order"} onBack={onBack} />}
+        top={
+          <>
+            <BackBar title={market ? `${long ? "Long" : "Short"} ${market.base}` : "Order"} onBack={onBack} />
+            {market && <TradingSwitch active={trading} onActive={onTrading} quote={{ denom: market.quoteDenom, symbol: perpQuote(market.ticker), balance }} />}
+          </>
+        }
         foot={
           <>
             {error && <Callout level="amber">{error}</Callout>}
@@ -476,11 +515,27 @@ export function PerpOrderView({ id, long: startLong, balances, onBack, onReview 
               <div className="meta num send-usd">{Number(size) > 0 ? `≈ ${formatUsd(Number(size) * market.markPrice)}` : ""}</div>
               <div className="send-balance">
                 <span className="meta num">
-                  {balances === null ? "" : `Balance ${balance ? formatUnits(balance.amount, balance.decimals) : "0"} ${quote}`}
+                  {free === null ? "" : trading === 0 ? `Balance ${formatUnits(free, market.quoteDecimals)} ${quote}` : `Trading account ${trading}: ${readable(free, market.quoteDecimals)} ${quote} free`}
                 </span>
               </div>
             </section>
             {problem && <p className="error">{problem}</p>}
+            {short && onMove && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  // Into the balance: from the trading account with the most of it free.
+                  const most = (inv?.subaccounts ?? [])
+                    .filter((s) => s.nonce > 0)
+                    .map((s) => ({ nonce: s.nonce, free: BigInt(s.deposits.find((d) => d.denom === market.quoteDenom)?.available ?? "0") }))
+                    .sort((a, b) => (b.free > a.free ? 1 : b.free < a.free ? -1 : a.nonce - b.nonce))[0];
+                  onMove({ from: trading === 0 ? (most?.nonce ?? 1) : 0, to: trading, denom: market.quoteDenom });
+                }}
+              >
+                Move {quote} {trading === 0 ? "to your balance" : `to trading account ${trading}`}
+              </button>
+            )}
             <div className="field">
               <div className="leverage-head">
                 <span className="eyebrow">Leverage</span>
@@ -520,7 +575,7 @@ export function PerpOrderView({ id, long: startLong, balances, onBack, onReview 
               </div>
             </div>
             <p className="meta token-note">
-              A market order: it fills at once against the book, at no worse than {Number(protection) / 100}% past the best {long ? "ask" : "bid"}. Margin comes from your {quote} balance.
+              A market order: it fills at once against the book, at no worse than {Number(protection) / 100}% past the best {long ? "ask" : "bid"}. Margin comes from {trading === 0 ? `your ${quote} balance` : `trading account ${trading}'s ${quote}`}.
             </p>
             <PriceProtection value={protection} onChange={setProtection} note="If the book moves past this before it fills, the order fills less or not at all and only the network fee is spent. More lets it fill at a worse price." />
           </>

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { CosmosDisplay } from "../src/protocol.ts";
-import { attached, shown } from "../src/review.ts";
+import { attached, movesByRoute, shown } from "../src/review.ts";
 
 // The BIP-39 test phrase's account and the EIP-155 example key's (both published).
 const ME = "inj1npvwllfr9dqr8erajqqr6s0vxnk2ak55re90dz";
@@ -321,4 +321,37 @@ test("a contract call's attached funds read in whole tokens", () => {
   assert.match(attached({ denom: "factory/inj1x/usdt", amount: "2500000" }, fake), /^2\.5 USDT \(.+\)$/);
   // Decimals unknown: base units, as sent.
   assert.equal(attached({ denom: "inj", amount: "7" }, undefined), "7 inj");
+});
+
+test("moves between the balance and the signer's own trading accounts; into another's is a send", () => {
+  // ME's 20 bytes, then the trading account's number.
+  const mine = (n: number) => `0x9858effd232b4033e47d90003d41ec34ecaeda94${n.toString(16).padStart(24, "0")}`;
+  const theirs = `0x${"ab".repeat(20)}${"1".padStart(24, "0")}`;
+  const usdt = { denom: "peggy0xdAC17F958D2ee523a2206206994597C13D831ec7", amount: "5000000" };
+  const v = shown(
+    tx([
+      { type: "exchange_deposit", sender: ME, subaccount_id: mine(2), amount: usdt },
+      { type: "subaccount_transfer", sender: ME, source_subaccount_id: mine(2), destination_subaccount_id: mine(3), amount: usdt },
+      { type: "exchange_withdraw", sender: ME, subaccount_id: mine(3), amount: usdt },
+      { type: "exchange_withdraw", sender: ME, subaccount_id: mine(3), amount: { denom: "inj", amount: "7" } },
+      { type: "exchange_deposit", sender: ME, subaccount_id: theirs, amount: usdt },
+    ]),
+    "mainnet",
+  );
+  assert.deepEqual(v.moves, [
+    { from: null, to: 2, coin: usdt },
+    { from: 2, to: 3, coin: usdt },
+    { from: 3, to: null, coin: usdt },
+    { from: 3, to: null, coin: { denom: "inj", amount: "7" } },
+  ]);
+  assert.deepEqual(v.sends, [{ coins: [usdt], to: theirs }]);
+  assert.deepEqual(v.others, []);
+  assert.deepEqual(movesByRoute(v.moves), [
+    { from: null, to: 2, coins: [usdt] },
+    { from: 2, to: 3, coins: [usdt] },
+    { from: 3, to: null, coins: [usdt, { denom: "inj", amount: "7" }] },
+  ]);
+  // A transfer naming another's account isn't read as a move.
+  const odd = shown(tx([{ type: "subaccount_transfer", sender: ME, source_subaccount_id: mine(2), destination_subaccount_id: theirs, amount: usdt }]), "mainnet");
+  assert.deepEqual(odd.moves, []);
 });

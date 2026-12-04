@@ -24,6 +24,7 @@ import { due, Latest, WAITING_MS } from "./latest";
 import { NftsPane, NftsView, NftView } from "./Nfts";
 import { PerpMarketView, PerpOrderView, PerpsView } from "./Perps";
 import { LiquidityPane, TradingPane } from "./Inventory";
+import { MoveView, useTradingAccount } from "./Trading";
 import { RescueView } from "./Rescue";
 import { ALL_CHAINS } from "./protocol";
 import type { ActivityPage, Balance, ChainHoldings, Coin, TokenInfo, ChainView, NetworkId, Nft, NftCollection, Replies, Result, SendReview, Sent, StakingSummary, Status, TokenFilter } from "./protocol";
@@ -66,6 +67,8 @@ type View =
   /** A perpetual market, from the Perps tab or a position. */
   | { name: "perp"; market: string }
   | { name: "perp_order"; market: string; long: boolean }
+  /** Coins between the balance and a trading account, or two of them (0 is the balance). */
+  | { name: "move"; from?: number; to?: number; denom?: string; back: View }
   /** `fromList`: opened from the NFTs screen (every-chain Home), which Back returns to; else
    *  from Home's NFTs pane. */
   | { name: "nft"; collection: NftCollection; nft: Nft; fromList?: true }
@@ -165,6 +168,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const account = status.accounts[status.active] ?? status.accounts[0];
   const address = account?.addresses[COSMOS] ?? "";
   const watch = isWatch(account);
+  /** The trading account orders go from, kept on this device per account and network. */
+  const [trading, setTrading] = useTradingAccount(`${status.network}:${address}`);
   const solAddress = account?.addresses[NETWORKS[status.network].solana.caip2];
   /** The chain Home shows: the one picked, when this account has a key there. */
   const picked = chainByKey(status.network, status.chain);
@@ -654,8 +659,9 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 name: "sent",
                 sent,
                 converting: back.name === "convert",
-                // A trade goes back to its market, where the position shows.
-                ...(back.name === "perp" ? { then: back } : {}),
+                // A trade goes back to its market, where the position shows; a move, to where
+                // it was opened from.
+                ...(back.name === "perp" ? { then: back } : back.name === "move" ? { then: back.back } : {}),
                 ...(view.done ? { done: view.done } : {}),
                 ...(step ? { done: step.step === "swap" ? "Swapped" : "Approved" } : {}),
                 ...(step && step.left > 0 && view.quote ? { next: view.quote } : {}),
@@ -717,7 +723,32 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       }
       case "perp_order": {
         const market = view.market;
-        return <PerpOrderView id={market} long={view.long} balances={balances} onBack={() => setView({ name: "perp", market })} onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "perp", market }, done: "Order placed" })} />;
+        const here: View = { name: "perp_order", market, long: view.long };
+        return (
+          <PerpOrderView
+            id={market}
+            long={view.long}
+            balances={balances}
+            trading={trading}
+            onTrading={setTrading}
+            onMove={(p) => setView({ name: "move", ...p, back: here })}
+            onBack={() => setView({ name: "perp", market })}
+            onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "perp", market }, done: "Order placed" })}
+          />
+        );
+      }
+      case "move": {
+        const here = view;
+        return (
+          <MoveView
+            balances={balances}
+            {...(view.from !== undefined ? { from: view.from } : {})}
+            {...(view.to !== undefined ? { to: view.to } : {})}
+            {...(view.denom ? { denom: view.denom } : {})}
+            onBack={() => (view.back.name === "home" ? home() : setView(view.back))}
+            onReview={(review) => setView({ name: "review", review, entered: "", back: here, done: "Moved" })}
+          />
+        );
       }
       case "nfts":
         return <NftsView canSign={!watch} onOpen={(collection, nft) => setView({ name: "nft", collection, nft, fromList: true })} onBack={home} />;
@@ -842,7 +873,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               </Screen>
             );
           }
-          return <PerpsView tabs={tabs} onMarket={(market) => setView({ name: "perp", market })} />;
+          return <PerpsView tabs={tabs} onMarket={(market) => setView({ name: "perp", market })} trading={trading} onTrading={setTrading} {...(watch ? {} : { onMove: (to: number) => setView({ name: "move", ...(to > 0 ? { to } : {}), back: { name: "home" } }) })} />;
         }
         if (tab === "positions") {
           // INJ orderbook accounts and Choice liquidity are Injective's.
@@ -872,7 +903,14 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 onChange={setPositionsPane}
               />
               {positionsPane === "trading" ? (
-                <TradingPane canSign={!watch} onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "home" }, done: "Confirmed" })} onMarket={(market) => setView({ name: "perp", market })} />
+                <TradingPane
+                  canSign={!watch}
+                  active={trading}
+                  onActive={setTrading}
+                  onMove={(p) => setView({ name: "move", ...p, back: { name: "home" } })}
+                  onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "home" }, done: "Moved" })}
+                  onMarket={(market) => setView({ name: "perp", market })}
+                />
               ) : (
                 <LiquidityPane />
               )}

@@ -206,7 +206,11 @@ export type UiRequest =
   /** Trading accounts and liquidity; a trading account's free coins back to the balance. */
   | { type: "inventory" }
   | { type: "prepare_subaccount_withdraw"; nonce: number }
-  | { type: "prepare_perp_order"; market: string; long: boolean; quantity: string; leverage: number; slippage?: number }
+  /** Coins between the balance and a trading account, or between two: by nonce, 0 for the
+   *  balance (the default trading account). `amount` in base units, or "max". */
+  | { type: "prepare_trading_move"; from: number; to: number; denom: string; amount: string }
+  /** `nonce`: the trading account it trades from, the default (0) when absent. */
+  | { type: "prepare_perp_order"; market: string; long: boolean; quantity: string; leverage: number; slippage?: number; nonce?: number }
   | { type: "prepare_perp_close"; market: string; nonce: number; slippage?: number }
   /** NFTs the account holds; a collection added by its contract; one NFT sent. */
   | { type: "nfts" }
@@ -881,8 +885,12 @@ export type ActivityItem = {
   time: string;
   ok: boolean;
   kind: ActivityKind;
-  /** The message's own name, for kind "other". */
+  /** The message's own name, for kind "other"; for kind "orderbook", what it did ("Moved
+   *  to trading account 1"). */
   label?: string;
+  /** For kind "orderbook": coins moved between two of the account's trading accounts (the
+   *  balance doesn't change, so `changes` doesn't show them). */
+  moved?: Coin[];
   counterparty?: string;
   /** This account paid the fee. */
   signed: boolean;
@@ -1110,6 +1118,7 @@ export type Replies = {
   prepare_revoke_evm: SendReview;
   inventory: InventoryView;
   prepare_subaccount_withdraw: SendReview;
+  prepare_trading_move: SendReview;
   prepare_perp_order: SendReview;
   prepare_perp_close: SendReview;
   rescue: RescueSummary;

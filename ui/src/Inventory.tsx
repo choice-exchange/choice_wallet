@@ -1,12 +1,14 @@
 // Trading and Liquidity, two of the Wallet tab's panes: what the account holds beyond its
-// balance. INJ orderbook trading accounts with their positions (their free coins move back to
-// the balance from here), and Choice XYK shares and CLMM positions, each read from the chain.
+// balance. INJ orderbook trading accounts with their positions (funds move in, out and between
+// them from here, and one is picked to trade from), and Choice XYK shares and CLMM positions,
+// each read from the chain.
 // Liquidity is shown, not managed: adding and removing it happens on Choice. What each card
 // shows is worked out in positions.ts.
 
 import { shortDenom } from "@choice-wallet/chain";
 import type { ReactNode } from "react";
 
+import { MoveIcon } from "./icons";
 import { Callout, formatUsd, shortAddress } from "./kit";
 import { PositionCard } from "./Perps";
 import { useKept } from "./kept";
@@ -94,9 +96,12 @@ function Summary({ items }: { items: [string, number | null][] }) {
   );
 }
 
+/** Where a move starts: `from` and `to` by trading account (0 the balance), `denom` the coin. */
+export type MovePrefill = { from?: number; to?: number; denom?: string };
+
 /** The account's INJ orderbook trading accounts: what each holds, what backs open orders, and
- *  its positions. */
-export function TradingPane({ canSign, onReview, onMarket }: { canSign: boolean; onReview: (r: SendReview) => void; onMarket?: (id: string) => void }) {
+ *  its positions; `active` is the one orders go from. */
+export function TradingPane({ canSign, active, onActive, onMove, onReview, onMarket }: { canSign: boolean; active: number; onActive: (n: number) => void; onMove: (p: MovePrefill) => void; onReview: (r: SendReview) => void; onMarket?: (id: string) => void }) {
   const { run, error, busy } = useRequest();
   const { value: inv, error: problem } = useKept({ type: "inventory" });
   // Names, mark prices and margin ratios for the positions.
@@ -119,14 +124,26 @@ export function TradingPane({ canSign, onReview, onMarket }: { canSign: boolean;
       {inv && inv.subaccounts.length === 0 && (
         <div className="empty-card">
           <strong>No trading accounts in use</strong>
-          <span>Deposits and perp positions on the INJ orderbook show here.</span>
+          <span>A trading account keeps its own funds for perps, apart from your balance.</span>
         </div>
       )}
+      {canSign && inv && (
+        <button type="button" className="btn" onClick={() => onMove(inv.subaccounts.some((s) => s.nonce > 0) ? {} : { from: 0, to: 1 })}>
+          <MoveIcon size={16} />
+          {inv.subaccounts.some((s) => s.nonce > 0) ? "Move funds" : "Open a trading account"}
+        </button>
+      )}
       {inv?.subaccounts.map((s) => {
-        const free = s.deposits.some((d) => BigInt(d.available) > 0n);
+        const free = s.deposits.filter((d) => BigInt(d.available) > 0n);
         return (
           <section key={s.id} className="inv-card">
-            <CardHead title={s.nonce === 0 ? "Default trading account" : `Trading account ${s.nonce}`} sub={shortAddress(s.id)} subTitle={s.id} value={values.get(s.id) ?? null} />
+            <CardHead
+              title={s.nonce === 0 ? "Default trading account" : `Trading account ${s.nonce}`}
+              sub={shortAddress(s.id)}
+              subTitle={s.id}
+              value={values.get(s.id) ?? null}
+              tag={s.nonce === active ? <span className="side lev">Trading</span> : undefined}
+            />
             {s.deposits.length > 0 && (
               <div className="inv-tokens">
                 {s.deposits.map((d) => {
@@ -136,10 +153,32 @@ export function TradingPane({ canSign, onReview, onMarket }: { canSign: boolean;
                 })}
               </div>
             )}
-            {canSign && free && (
-              <button type="button" className="btn" disabled={busy} onClick={() => void withdraw(s.nonce)}>
-                Move to wallet
-              </button>
+            {canSign && (
+              <div className="inv-actions">
+                {s.nonce === 0
+                  ? free.length > 0 && (
+                      // Coins deposited into the default account trade from there, not the
+                      // balance: back to the balance, all at once.
+                      <button type="button" className="btn" disabled={busy} onClick={() => void withdraw(0)}>
+                        Move to balance
+                      </button>
+                    )
+                  : free.length > 0 && (
+                      <button type="button" className="btn" onClick={() => onMove({ from: s.nonce, to: 0, denom: free[0]!.denom })}>
+                        Move
+                      </button>
+                    )}
+                {s.nonce > 0 && (
+                  <button type="button" className="btn" onClick={() => onMove({ from: 0, to: s.nonce })}>
+                    Add funds
+                  </button>
+                )}
+                {s.nonce !== active && (
+                  <button type="button" className="btn" onClick={() => onActive(s.nonce)}>
+                    Trade here
+                  </button>
+                )}
+              </div>
             )}
             {s.positions.map((p) => (
               <button key={p.marketId} type="button" className="position-open" onClick={() => onMarket?.(p.marketId)} disabled={!onMarket} title={p.marketId}>
