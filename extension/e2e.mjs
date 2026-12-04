@@ -1178,8 +1178,9 @@ try {
   await p.click("Trading");
   await p.waitText("Default trading account", 15000);
   await p.waitText("4 USDT free");
-  // The position's card, now that its market is known: its side in the head, its size (in
-  // INJ) in the grid.
+  // The position's card, once its market is known (the markets load after the card): its side
+  // in the head, its size in INJ in the grid.
+  await p.waitText("2.5 INJ", 15000);
   const card = await p.eval(`(() => { const c = document.querySelector(".position"); return c ? [c.querySelector(".side")?.textContent, c.querySelector(".position-grid .num")?.textContent.trim()].join(" ") : ""; })()`);
   if (card !== "Long 2.5 INJ") throw new Error(`trading account's position: "${card}"`);
   await p.shot("16g2-trading");
