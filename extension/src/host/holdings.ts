@@ -17,6 +17,8 @@ import {
   evmDenom,
   fetchJupiterPrices,
   fetchPrices,
+  SOLANA_USDT,
+  WRAPPED_SOL,
   isContractAddress,
   knownToken,
   Lcd,
@@ -66,8 +68,6 @@ const PAIRS_TTL_MS = HOUR;
  *  Choice outage doesn't make tokens vanish. */
 const SEEN_MS = 7 * 24 * 3_600_000;
 /** Wrapped SOL's mint, which Jupiter prices SOL by, and Tether's USDT on Solana. */
-const WRAPPED_SOL = "So11111111111111111111111111111111111111112";
-const SOLANA_USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
 
 /** Index entries per query per page (the node's `limit`), and Blockscout transfers per page. */
 const ACTIVITY_PAGE = 50;

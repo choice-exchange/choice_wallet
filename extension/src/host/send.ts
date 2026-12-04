@@ -33,6 +33,7 @@ import {
   type Coin,
   type NetworkId,
 } from "@choice-wallet/chain";
+import { ARC_FEE_RESERVE } from "@choice-wallet/ui/amount";
 import type { AccountInfo, CosmosDisplay, DeviceRequest, Result, Risk, SendReview, Sent, TokenInfo, TxState } from "@choice-wallet/ui/protocol";
 
 import { memoFrom, type RiskFacts } from "./contacts";
@@ -121,8 +122,6 @@ export function sourceOfChain(c: AnyChain): SourceChain {
   return { key: c.key, name: c.name, caip2: c.caip2, chainId: c.chainId ?? 0, symbol: c.native.symbol, gasIsUsdc: c.gasIsUsdc === true, opStack: c.opStack === true, ...(c.added ? {} : { usdc: c.usdc }), rpcUrls: c.rpc, explorerTx: c.explorerTx };
 }
 
-/** Left on Arc for the fee, which is paid in the same USDC, when sending all of it. */
-const ARC_FEE_RESERVE = 50_000n;
 
 /** The wallet keys of a source chain's coin (the review's fee) and of its USDC. */
 export const sourceCoin = (s: Pick<SourceChain, "caip2">) => `native:${s.caip2}`;
@@ -154,6 +153,9 @@ interface Pending {
   deposit?: Omit<DepositSent, "chain" | "hash">;
   /** A governance vote, kept once broadcast. */
   vote?: { proposal: string; option: string };
+  /** Unix ms after which it isn't signed: it was graded against prices that move (a market
+   *  order, weighed against the mark price when it was prepared). */
+  expiresAt?: number;
   /** A Solana transaction, signed with the account's Solana key (./solana.ts). */
   solana?: SolanaPending;
 }
@@ -275,6 +277,10 @@ export function createSender(d: SendDeps) {
       allowZero?: boolean;
       /** A governance vote: kept once broadcast. */
       vote?: { proposal: string; option: string };
+      /** More for the risk rules, read by the caller (a derivative order's market). */
+      context?: Record<string, unknown>;
+      /** How long the review stays signable, when it was graded against moving prices. */
+      expiresMs?: number;
     },
   ): Promise<Result<SendReview>> {
     const net = NETWORKS[network];
@@ -362,7 +368,7 @@ export function createSender(d: SendDeps) {
       if (spec.returned) delete balances[cw20 ?? spec.denom];
       const decoded = await d.vault<Pick<SendReview, "digest" | "risk"> & { display: CosmosDisplay }>("decode", {
         request: built.result.request,
-        context: { balances, symbols, known_contracts: spec.knownContracts ?? [], ...(await facts) },
+        context: { balances, symbols, known_contracts: spec.knownContracts ?? [], ...(await facts), ...spec.context },
       });
       if (!decoded.ok) return decoded;
       const { digest, display, risk } = decoded.result;
@@ -375,6 +381,7 @@ export function createSender(d: SendDeps) {
         confirm: risk.confirm ?? null,
         blocked: risk.level === "blocked",
         ...(spec.vote ? { vote: spec.vote } : {}),
+        ...(spec.expiresMs ? { expiresAt: Date.now() + spec.expiresMs } : {}),
       };
       await d.session.set({ pending_send: pending });
       const tokens = await tokensFor(network, displayDenoms(network, display));
@@ -759,6 +766,10 @@ export function createSender(d: SendDeps) {
     const p = pending_send as Pending | undefined;
     if (!p || p.digest !== req.digest) return fail("not_approved", "This send expired. Review it again.");
     if (p.blocked) return fail("blocked", "The wallet won't sign this.");
+    if (p.expiresAt !== undefined && Date.now() > p.expiresAt) {
+      await d.session.remove(["pending_send"]);
+      return fail("not_approved", "Prices have moved since this was reviewed. Review it again.");
+    }
     if (p.confirm && (req.confirm ?? "").trim() !== p.confirm) return fail("confirm", `Type ${p.confirm} to continue.`);
     await d.session.remove(["pending_send"]);
     const signer = await signerOf(p.wallet);

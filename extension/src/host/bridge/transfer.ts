@@ -24,6 +24,7 @@
 
 import { CHAINS, cctpChain, word, bytesToBase58, type ChainInfo, type NetworkId } from "@choice-wallet/chain";
 import { ed25519 } from "@noble/curves/ed25519";
+import { ARC_FEE_RESERVE } from "@choice-wallet/ui/amount";
 import type { AccountInfo, BridgeEnd, BridgePending, BridgeQuote, BridgeRoutes, BridgeStatus, BridgeStep, BridgeStepInfo, Result, SendReview } from "@choice-wallet/ui/protocol";
 import {
   BRIDGE_RECEIVER,
@@ -61,7 +62,7 @@ const STEP_BYTES = 420;
  *  floor). */
 const RECEIVE_GAS = 600_000n;
 /** Left on Arc for its fee, which is paid in USDC, when bridging "max" from there. */
-const ARC_GAS_RESERVE = 50_000n;
+const ARC_GAS_RESERVE = ARC_FEE_RESERVE;
 /** A chain's endpoint gets this long for a balance on the form. */
 const BALANCE_TIMEOUT_MS = 6_000;
 /** Solana: two signatures and a priority fee, besides the burn record's rent. */

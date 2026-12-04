@@ -71,7 +71,6 @@ export function GovernanceView({
             <span className="eyebrow">Past</span>
           </div>
           <div className="token-list">{gov.past.map(row)}</div>
-          <p className="footnote">Your votes on past proposals are the ones this wallet saw or sent.</p>
         </>
       )}
     </StakeScreen>

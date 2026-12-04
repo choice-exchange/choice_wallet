@@ -1187,7 +1187,7 @@ test("a wallet page's polls never restart the auto-lock timer", async () => {
   const { service, ui } = await connected();
   ui.locks = [];
   for (let i = 0; i < 3; i++) {
-    for (const r of [{ type: "balances" }, { type: "staking" }, { type: "activity", page: 1 }, { type: "bridge_pending" }]) {
+    for (const r of [{ type: "balances" }, { type: "other_balances" }, { type: "staking" }, { type: "activity", page: 1 }, { type: "bridge_pending" }]) {
       ok(await service.handle({ ...r, poll: true }));
     }
   }

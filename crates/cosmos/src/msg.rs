@@ -116,6 +116,100 @@ pub(crate) struct ExchangeMsgWithdraw {
 /// `/injective.exchange.v2.MsgWithdraw`.
 pub const EXCHANGE_WITHDRAW: &str = "/injective.exchange.v2.MsgWithdraw";
 
+/// Injective's exchange `OrderInfo` (v2). `price` and `quantity` are `LegacyDec`s, which go on
+/// the wire as the value times 10^18 in decimal digits ("1.5" is "1500000000000000000"),
+/// in human-readable units (v2: a price in the quote token, not its base units).
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct ExchangeOrderInfo {
+    #[prost(string, tag = "1")]
+    pub(crate) subaccount_id: String,
+    #[prost(string, tag = "2")]
+    pub(crate) fee_recipient: String,
+    #[prost(string, tag = "3")]
+    pub(crate) price: String,
+    #[prost(string, tag = "4")]
+    pub(crate) quantity: String,
+    #[prost(string, tag = "5")]
+    pub(crate) cid: String,
+}
+
+/// Injective's exchange `DerivativeOrder` (v2). `trigger_price` is a nullable `LegacyDec`:
+/// absent, or "0" as Injective's front end sends a plain order, unless a stop or take;
+/// `expiration_block` is zero unless set.
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct ExchangeDerivativeOrder {
+    #[prost(string, tag = "1")]
+    pub(crate) market_id: String,
+    #[prost(message, optional, tag = "2")]
+    pub(crate) order_info: Option<ExchangeOrderInfo>,
+    #[prost(int32, tag = "3")]
+    pub(crate) order_type: i32,
+    #[prost(string, tag = "4")]
+    pub(crate) margin: String,
+    #[prost(string, optional, tag = "5")]
+    pub(crate) trigger_price: Option<String>,
+    #[prost(int64, tag = "6")]
+    pub(crate) expiration_block: i64,
+}
+
+/// Injective's exchange `MsgCreateDerivativeMarketOrder` (v2), from the wire format in
+/// InjectiveLabs/sdk-go `proto/injective/exchange/v2/{tx,order}.proto`.
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct ExchangeMsgCreateDerivativeMarketOrder {
+    #[prost(string, tag = "1")]
+    pub(crate) sender: String,
+    #[prost(message, optional, tag = "2")]
+    pub(crate) order: Option<ExchangeDerivativeOrder>,
+}
+
+/// `/injective.exchange.v2.MsgCreateDerivativeMarketOrder`.
+pub const DERIVATIVE_MARKET_ORDER: &str = "/injective.exchange.v2.MsgCreateDerivativeMarketOrder";
+
+/// `OrderType`'s numbers: BUY, SELL, BUY_ATOMIC, SELL_ATOMIC. The rest (stop, take,
+/// post-only) are orders the wallet doesn't read yet.
+pub(crate) const ORDER_BUY: i32 = 1;
+pub(crate) const ORDER_SELL: i32 = 2;
+pub(crate) const ORDER_BUY_ATOMIC: i32 = 9;
+pub(crate) const ORDER_SELL_ATOMIC: i32 = 10;
+
+/// A market ID: `0x` and 32 bytes, lowercase hex.
+pub fn is_market_id(id: &str) -> bool {
+    is_subaccount_id(id)
+}
+
+/// A `LegacyDec` from the wire (10^18 times the value, decimal digits, nothing else, no
+/// leading zero) as a plain decimal: "1500000000000000000" → "1.5", "0" → "0". `None` for
+/// anything else, so a value has one spelling.
+pub fn dec_from_wire(w: &str) -> Option<String> {
+    if w.is_empty() || w.len() > 60 || !w.bytes().all(|b| b.is_ascii_digit()) || (w.len() > 1 && w.starts_with('0')) {
+        return None;
+    }
+    let padded = format!("{w:0>19}");
+    let (int, frac) = padded.split_at(padded.len() - 18);
+    let frac = frac.trim_end_matches('0');
+    Some(if frac.is_empty() {
+        int.to_owned()
+    } else {
+        format!("{int}.{frac}")
+    })
+}
+
+/// A plain decimal ("1.5", "0", at most 18 places, no sign, no leading zero, no trailing
+/// zero after the point) as a `LegacyDec` on the wire. `None` for anything else.
+pub fn dec_to_wire(d: &str) -> Option<String> {
+    let (int, frac) = d.split_once('.').unwrap_or((d, ""));
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if int.is_empty() || int.len() > 40 || !digits(int) || (int.len() > 1 && int.starts_with('0')) {
+        return None;
+    }
+    if d.contains('.') && (frac.is_empty() || frac.len() > 18 || !digits(frac) || frac.ends_with('0')) {
+        return None;
+    }
+    let w = format!("{int}{frac:0<18}");
+    let w = w.trim_start_matches('0');
+    Some(if w.is_empty() { "0".into() } else { w.into() })
+}
+
 /// A subaccount ID as Injective writes it: `0x`, the owner's 20-byte address, a 12-byte
 /// nonce, lowercase hex.
 pub fn is_subaccount_id(id: &str) -> bool {
@@ -363,6 +457,31 @@ pub enum Msg {
         /// The coin moved.
         amount: Coin,
     },
+    /// Injective's exchange `MsgCreateDerivativeMarketOrder`: buy or sell a perpetual (or
+    /// expiry) future at once, at no worse than `price`. Prices, quantities and margin are
+    /// plain decimals in human-readable units (the quote token, the market's base).
+    DerivativeMarketOrder {
+        /// The signer.
+        sender: String,
+        /// The market (`0x` + 32 bytes).
+        market_id: String,
+        /// The subaccount it trades from (`0x` + address + nonce).
+        subaccount_id: String,
+        /// Who receives the fee's rebate share.
+        fee_recipient: String,
+        /// `buy` (long) or `sell` (short).
+        side: String,
+        /// An atomic order: filled at once at a higher fee (sent by contracts).
+        atomic: bool,
+        /// The worst price it fills at.
+        price: String,
+        /// How much of the base.
+        quantity: String,
+        /// Margin put up; "0" only reduces an open position.
+        margin: String,
+        /// The client's order ID.
+        cid: String,
+    },
     /// The tokenfactory module's `MsgChangeAdmin`: give away a denom's admin rights.
     TokenfactoryChangeAdmin {
         /// Its type URL, e.g. `/injective.tokenfactory.v1beta1.MsgChangeAdmin`.
@@ -569,6 +688,16 @@ impl Msg {
                 subaccount_id: m.subaccount_id,
                 amount: one_coin(m.amount, "MsgWithdraw.amount")?,
             }
+        } else if t == DERIVATIVE_MARKET_ORDER {
+            let m: ExchangeMsgCreateDerivativeMarketOrder = decode_exact(v, "MsgCreateDerivativeMarketOrder")?;
+            match derivative_market_order(m) {
+                Some(msg) => msg,
+                // A shape the wallet doesn't read (a stop or take, an expiry): unread, red.
+                None => Self::Unknown {
+                    type_url: any.type_url.clone(),
+                    value: any.value.clone(),
+                },
+            }
         } else if chain
             .tokenfactory
             .is_some_and(|pkg| t.strip_prefix('/').and_then(|r| r.strip_prefix(pkg)) == Some(".MsgChangeAdmin"))
@@ -622,6 +751,7 @@ impl Msg {
             Self::WasmUpdateAdmin { .. } => "/cosmwasm.wasm.v1.MsgUpdateAdmin",
             Self::WasmClearAdmin { .. } => "/cosmwasm.wasm.v1.MsgClearAdmin",
             Self::ExchangeWithdraw { .. } => EXCHANGE_WITHDRAW,
+            Self::DerivativeMarketOrder { .. } => DERIVATIVE_MARKET_ORDER,
             Self::Vote { v1: true, .. } => "/cosmos.gov.v1.MsgVote",
             Self::Vote { v1: false, .. } => "/cosmos.gov.v1beta1.MsgVote",
             Self::TokenfactoryChangeAdmin { type_url, .. }
@@ -637,6 +767,7 @@ impl Msg {
             Self::BankSend { from, .. } => Some(from),
             Self::ExecuteContract { sender, .. }
             | Self::ExchangeWithdraw { sender, .. }
+            | Self::DerivativeMarketOrder { sender, .. }
             | Self::TokenfactoryChangeAdmin { sender, .. }
             | Self::WasmUpdateAdmin { sender, .. }
             | Self::WasmClearAdmin { sender, .. } => Some(sender),
@@ -656,6 +787,40 @@ impl Msg {
             Self::Unknown { .. } | Self::UnknownJson { .. } => None,
         }
     }
+}
+
+/// A derivative market order the wallet reads: buy or sell (atomic or not), no trigger (absent or zero), no
+/// expiry, a valid market and subaccount, a price and quantity above zero. `None` otherwise.
+fn derivative_market_order(m: ExchangeMsgCreateDerivativeMarketOrder) -> Option<Msg> {
+    let o = m.order?;
+    let info = o.order_info?;
+    let (side, atomic) = match o.order_type {
+        ORDER_BUY => ("buy", false),
+        ORDER_SELL => ("sell", false),
+        ORDER_BUY_ATOMIC => ("buy", true),
+        ORDER_SELL_ATOMIC => ("sell", true),
+        _ => return None,
+    };
+    // Injective's front end sends a zero trigger on a plain order; any other is a stop or take.
+    let triggered = o.trigger_price.as_deref().is_some_and(|t| t != "0");
+    if triggered || o.expiration_block != 0 || !is_market_id(&o.market_id) || !is_subaccount_id(&info.subaccount_id) {
+        return None;
+    }
+    let price = dec_from_wire(&info.price).filter(|p| p != "0")?;
+    let quantity = dec_from_wire(&info.quantity).filter(|q| q != "0")?;
+    let margin = dec_from_wire(&o.margin)?;
+    Some(Msg::DerivativeMarketOrder {
+        sender: m.sender,
+        market_id: o.market_id,
+        subaccount_id: info.subaccount_id,
+        fee_recipient: info.fee_recipient,
+        side: side.into(),
+        atomic,
+        price,
+        quantity,
+        margin,
+        cid: info.cid,
+    })
 }
 
 #[derive(Deserialize)]
@@ -844,5 +1009,141 @@ mod tests {
         for bad in ["", "ab", "1inj", "inj!", "in j", &"a".repeat(129)] {
             assert!(!is_valid_denom(bad), "{bad:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod dec_tests {
+    use super::{dec_from_wire, dec_to_wire};
+
+    #[test]
+    fn legacy_decs_have_one_spelling_each_way() {
+        for (wire, plain) in [
+            ("0", "0"),
+            ("1", "0.000000000000000001"),
+            ("1000000000000000000", "1"),
+            ("1500000000000000000", "1.5"),
+            ("181890000000000000000", "181.89"),
+            ("107000000000000000", "0.107"),
+        ] {
+            assert_eq!(dec_from_wire(wire).as_deref(), Some(plain), "{wire}");
+            assert_eq!(dec_to_wire(plain).as_deref(), Some(wire), "{plain}");
+        }
+        for w in ["", "00", "01", "-1", "1.0", " 1", "1e18"] {
+            assert_eq!(dec_from_wire(w), None, "{w:?}");
+        }
+        for d in [
+            "",
+            ".5",
+            "5.",
+            "1.50",
+            "01",
+            "-1",
+            "+1",
+            "1e3",
+            "0.0000000000000000001",
+            "1,5",
+        ] {
+            assert_eq!(dec_to_wire(d), None, "{d:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod derivative_order_tests {
+    use super::*;
+    use prost::Message as _;
+
+    const INJ: Chain = Chain {
+        chain_id: "injective-1",
+        bech32_prefix: "inj",
+        key: crate::chain::KeyKind::EthSecp256k1 {
+            pub_key_type_url: "/test.PubKey",
+        },
+        tokenfactory: None,
+        amino_names: &[],
+    };
+    const MARKET: &str = "0x9b9980167ecc3645ff1a5517886652d94a0825e54a77d2057cbbe3ebee015963";
+    const SUB: &str = "0x9858effd232b4033e47d90003d41ec34ecaeda94000000000000000000000000";
+
+    fn plain() -> ExchangeMsgCreateDerivativeMarketOrder {
+        ExchangeMsgCreateDerivativeMarketOrder {
+            sender: "inj1sender".into(),
+            order: Some(ExchangeDerivativeOrder {
+                market_id: MARKET.into(),
+                order_info: Some(ExchangeOrderInfo {
+                    subaccount_id: SUB.into(),
+                    fee_recipient: String::new(),
+                    price: "6000000000000000000".into(),
+                    quantity: "10000000000000000000".into(),
+                    cid: String::new(),
+                }),
+                order_type: ORDER_BUY,
+                margin: "12000000000000000000".into(),
+                trigger_price: None,
+                expiration_block: 0,
+            }),
+        }
+    }
+
+    fn decoded(m: &ExchangeMsgCreateDerivativeMarketOrder) -> Msg {
+        let any = Any {
+            type_url: DERIVATIVE_MARKET_ORDER.into(),
+            value: m.encode_to_vec(),
+        };
+        Msg::decode(&any, &INJ).expect("decodes")
+    }
+
+    #[test]
+    fn a_plain_order_is_read() {
+        assert!(matches!(decoded(&plain()), Msg::DerivativeMarketOrder { .. }));
+        // A zero trigger is what Injective's front end sends on a plain order.
+        let mut m = plain();
+        m.order.as_mut().unwrap().trigger_price = Some("0".into());
+        assert!(matches!(decoded(&m), Msg::DerivativeMarketOrder { .. }));
+    }
+
+    /// Every shape the wallet doesn't read stays unread (red `unknown_message`), never a plain
+    /// buy or sell: a stop or take, post-only, an expiry, a bad ID, a zero price or size.
+    #[test]
+    fn shapes_it_does_not_read_stay_unknown() {
+        type Edit = fn(&mut ExchangeDerivativeOrder);
+        let edits: Vec<(&str, Edit)> = vec![
+            ("unspecified type", |o| o.order_type = 0),
+            ("STOP_BUY", |o| o.order_type = 3),
+            ("STOP_SELL", |o| o.order_type = 4),
+            ("TAKE_BUY", |o| o.order_type = 5),
+            ("TAKE_SELL", |o| o.order_type = 6),
+            ("BUY_PO", |o| o.order_type = 7),
+            ("SELL_PO", |o| o.order_type = 8),
+            ("type 11", |o| o.order_type = 11),
+            ("a trigger price", |o| {
+                o.trigger_price = Some("5000000000000000000".into())
+            }),
+            ("an empty trigger", |o| o.trigger_price = Some(String::new())),
+            ("an expiry", |o| o.expiration_block = 100),
+            ("a short market ID", |o| o.market_id = "0x12".into()),
+            ("an uppercase market ID", |o| {
+                o.market_id = MARKET.to_uppercase().replacen("0X", "0x", 1)
+            }),
+            ("no market ID", |o| o.market_id = String::new()),
+            ("a bad subaccount", |o| {
+                o.order_info.as_mut().unwrap().subaccount_id = "0x01".into()
+            }),
+            ("a zero price", |o| o.order_info.as_mut().unwrap().price = "0".into()),
+            ("a zero size", |o| o.order_info.as_mut().unwrap().quantity = "0".into()),
+            ("an empty margin", |o| o.margin = String::new()),
+            ("a signed margin", |o| o.margin = "-1".into()),
+            ("a margin with a leading zero", |o| o.margin = "012".into()),
+            ("no order info", |o| o.order_info = None),
+        ];
+        for (what, edit) in edits {
+            let mut m = plain();
+            edit(m.order.as_mut().unwrap());
+            assert!(matches!(decoded(&m), Msg::Unknown { .. }), "{what}");
+        }
+        let mut m = plain();
+        m.order = None;
+        assert!(matches!(decoded(&m), Msg::Unknown { .. }), "no order");
     }
 }

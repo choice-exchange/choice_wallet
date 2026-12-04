@@ -53,18 +53,16 @@ function setup() {
 
 test("create, lock and unlock a wallet", async () => {
   const { service, local, session, locks } = setup();
-  const first = (await service.handle({ type: "status" })) as { ok: true; result: { phrase: string } };
-  assert.match(first.result.phrase, /^[a-z]+ [a-z]+ [a-z]+$/);
-  assert.deepEqual(first, {
+  assert.deepEqual(await service.handle({ type: "status" }), {
     ok: true,
-    result: { hasWallet: false, unlocked: false, network: "mainnet", chain: "injective", wallets: [], accounts: [], active: 0, added: [], phrase: first.result.phrase },
+    result: { hasWallet: false, unlocked: false, network: "mainnet", chain: "all", wallets: [], accounts: [], active: 0, added: [], phrase: "" },
   });
 
   const created = await service.handle({ type: "create", secret: { mnemonic: PHRASE }, password: PASSWORD });
   assert.ok(created.ok);
   const s = created.result as { unlocked: boolean; wallets: { type: string; name: string }[]; accounts: { addresses: Record<string, string> }[] };
   assert.equal(s.unlocked, true);
-  assert.deepEqual(s.wallets.map((w) => [w.type, w.name]), [["mnemonic", "Recovery phrase 1"]]);
+  assert.deepEqual(s.wallets.map((w) => [w.type, w.name]), [["mnemonic", "Wallet 1"]]);
   assert.equal(s.accounts[0]?.addresses["cosmos:injective-1"], "inj1npvwllfr9dqr8erajqqr6s0vxnk2ak55re90dz");
   assert.equal(s.accounts[0]?.addresses["eip155:1776"], "0x9858EfFD232B4033E47d90003D41EC34EcaEda94");
   assert.deepEqual(locks.scheduled, [15]);
@@ -76,7 +74,7 @@ test("create, lock and unlock a wallet", async () => {
   assert.ok(!sent.includes(session.data.get("unlock_key") as string));
 
   const locked = await service.handle({ type: "lock" });
-  assert.deepEqual((locked as { result: unknown }).result, { hasWallet: true, unlocked: false, network: "mainnet", chain: "injective", wallets: [], accounts: [], active: 0, added: [], phrase: first.result.phrase });
+  assert.deepEqual((locked as { result: unknown }).result, { hasWallet: true, unlocked: false, network: "mainnet", chain: "all", wallets: [], accounts: [], active: 0, added: [], phrase: "" });
   assert.equal(session.data.has("unlock_key"), false);
   assert.equal(locks.cancelled, 1);
 

@@ -201,13 +201,14 @@ try {
   const text = () => evalIn("document.body.innerText");
   const waitText = async (t, ms = 15000) => {
     for (let n = 0; n < ms; n += 200) {
-      if ((await text()).includes(t)) return;
+      // Labels may be set in capitals by the stylesheet: the words count, not their case.
+      if ((await text()).toLowerCase().includes(t.toLowerCase())) return;
       await sleep(200);
     }
     throw new Error(`timed out waiting for "${t}"; page: ${(await text()).slice(-600)}`);
   };
   const click = async (t) => {
-    const ok = await evalIn(`(() => { const t = ${JSON.stringify(t)}; const b = [...document.querySelectorAll("button")].find((b) => (b.textContent.trim() === t || b.getAttribute("aria-label") === t) && !b.disabled); if (b) b.click(); return !!b; })()`);
+    const ok = await evalIn(`(() => { const t = ${JSON.stringify(t)}; const b = [...document.querySelectorAll("button")].find((b) => (b.textContent.trim() === t || b.getAttribute("aria-label") === t || b.querySelector(".setting-label")?.textContent === t) && !b.disabled); if (b) b.click(); return !!b; })()`);
     if (!ok) throw new Error(`no enabled button "${t}"`);
   };
   /** Out of any screen opened over the tabs (Settings, a picker), onto the Wallet tab's Tokens
@@ -218,7 +219,7 @@ try {
       if (!backed) break;
       await sleep(200);
     }
-    await toWallet();
+    await click("Home");
     await sleep(200);
     await click("Tokens");
   };
@@ -226,7 +227,8 @@ try {
   const settings = async () => {
     await toWallet();
     await sleep(200);
-    await settings();
+    await click("Settings");
+    await waitText("Lock now");
   };
   const fill = (selector, index, value) =>
     evalIn(`(() => { const el = document.querySelectorAll(${JSON.stringify(selector)})[${index}];
@@ -237,7 +239,7 @@ try {
   const landed = async () => {
     for (let n = 0; ; n += 500) {
       const t = await text();
-      if (t.includes("It's in a block.")) break;
+      if (t.includes("It went through.")) break;
       if (t.includes("Failed") || t.includes("Not confirmed yet")) throw new Error(`did not land: ${t}`);
       if (n > 90000) throw new Error("timed out waiting for the block");
       await sleep(500);
@@ -304,7 +306,7 @@ try {
       await send("Emulation.setFocusEmulationEnabled", { enabled: true }, w);
       await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 600, deviceScaleFactor: 2, mobile: false }, w);
       const inW = async (expr) => (await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }, w)).result.value;
-      for (let n = 0; !(await inW(`document.body.innerText.includes(${JSON.stringify(expect)})`)); n += 200) {
+      for (let n = 0; !(await inW(`document.body.innerText.toLowerCase().includes(${JSON.stringify(expect.toLowerCase())})`)); n += 200) {
         if (n > 30000) throw new Error(`approval window never said "${expect}": ${await inW("document.body.innerText")}`);
         await sleep(200);
       }
@@ -331,18 +333,20 @@ try {
   };
 
   // 1. Import (no screenshot: the phrase is on screen).
-  await waitText("I have a recovery phrase");
-  await click("I have a recovery phrase");
-  await waitText("Import a recovery phrase");
+  await waitText("I already have a wallet");
+  await click("I already have a wallet");
+  await waitText("Enter your recovery phrase");
   await fill("textarea", 0, readFileSync(phraseFile, "utf8").trim());
   await click("Continue");
   await fill("input[type=password]", 0, PASSWORD);
   await fill("input[type=password]", 1, PASSWORD);
-  await click("Create wallet");
+  await click("Restore wallet");
+  await waitText("Open my wallet", 30000);
+  await click("Open my wallet");
   await waitText("Account 1");
 
   // 2. Testnet, from the chain sheet on Home (endpoints stay the defaults).
-  await click("Chain: Injective. Change chain");
+  await click("Chain: All networks. Change chain");
   await waitText("Test networks");
   await sleep(1500);
   // Opening the sheet leaves nothing scrolled (it slides up from below its place).
@@ -351,7 +355,7 @@ try {
   await shot("live-0-chains-mainnet");
   await click("Test networks");
   await waitText("Test tokens only.");
-  await evalIn(`document.querySelectorAll(".chain-row")[0].click()`);
+  await evalIn(`document.querySelectorAll(".chain-row")[1].click()`);
   await waitText("Manage", 20000); // home with balances loaded
   const from = await evalIn(`document.querySelector("[aria-label='Copy address']").title`);
   const before = { from: await injOf(from), to: null };
@@ -420,7 +424,8 @@ try {
     // The second account: found at import if it has history, else added now.
     const rows = await evalIn(`[...document.querySelectorAll(".account-row")].length`);
     if (rows < 2) {
-      await evalIn(`[...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? "").startsWith("Add an account to")).click()`);
+      await click("Add account");
+      await evalIn(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("New account from")).click()`);
       await waitText("Manage", 20000);
       await evalIn(`document.querySelector(".account-switch").click()`);
       await waitText("Accounts");
@@ -439,9 +444,10 @@ try {
     console.log(`watching ${name} ${me} and ${otherName} ${second}`);
 
     await settings();
-    await waitText("All accounts");
+    await click("Notifications");
     await click("All accounts");
-    await click("Save");
+    await waitText("Lock now");
+    await toWallet();
     await waitText("Manage", 20000);
 
     // The service worker, with what it shows recorded on the way to the browser.
@@ -474,7 +480,7 @@ try {
     const was = await injOf(second);
     await click("Send");
     await waitText("Balance");
-    await fill('input[placeholder^="inj1"]', 0, second);
+    await fill('input[aria-label="To"]', 0, second);
     await fill('input[inputmode="decimal"]', 0, amount);
     await click("Review");
     await waitText("Review send", 30000);
@@ -527,7 +533,7 @@ try {
       const symbol = await evalIn(`document.querySelector(".unit")?.textContent ?? ""`);
       await click("Send");
       await waitText("Balance");
-      await fill('input[placeholder^="inj1"]', 0, second);
+      await fill('input[aria-label="To"]', 0, second);
       await fill("input[inputmode=decimal]", 0, "1");
       await click("Review");
       await waitText("Review send", 30000);
@@ -562,11 +568,17 @@ try {
     const near = (a, b) => (a > b ? a - b : b - a) <= 1000n; // share rounding
     const openStaking = async () => {
       for (let n = 0; n < 30000; n += 300) {
-        const ok = await evalIn(`(() => { const b = [...document.querySelectorAll("nav.tabbar button")].find((t) => t.textContent.trim() === "Stake"); if (b) b.click(); return !!b; })()`);
-        if (ok) return waitText("Unstaking takes");
+        // No Stake button in the tab bar: INJ's screen, then its Stake tile.
+        await toWallet();
+        const ok = await evalIn(`(() => { const t = document.querySelector('.token[title="inj"]'); if (t) t.click(); return !!t; })()`);
+        if (ok) {
+          await waitText("Token details");
+          await click("Stake");
+          return waitText("Unstaking takes");
+        }
         await sleep(300);
       }
-      throw new Error("no Stake tab");
+      throw new Error("no INJ to open the Stake tab from");
     };
     /** Click the first element matching `selector` once it shows (the summary refreshes). */
     const clickWhen = async (selector) => {
@@ -602,7 +614,7 @@ try {
     await fill("input[inputmode=decimal]", 0, amount);
     await click("Review");
     const before0 = (await stakes()).get(val) ?? 0n;
-    const staked = await confirmStaking(["YOU STAKE", moniker, "Unstaking it later takes the unbonding period."], "live-k2-review-stake");
+    const staked = await confirmStaking(["You stake", moniker, "Unstaking it later takes the unbonding period."], "live-k2-review-stake");
     const m0 = staked.msgs[0];
     if (m0["@type"] !== "/cosmos.staking.v1beta1.MsgDelegate" || m0.validator_address !== val || m0.amount.amount !== sent.toString()) throw new Error(`not the reviewed stake: ${JSON.stringify(m0)}`);
     const after0 = (await stakes()).get(val) ?? 0n;
@@ -618,7 +630,7 @@ try {
     await fill("input[inputmode=decimal]", 0, (Number(half) / 1e18).toString());
     await click("Review");
     const entriesBefore = (await unbonding(val)).length;
-    const unstaked = await confirmStaking(["YOU UNSTAKE", moniker, "Starts unstaking"], "live-k3-review-unstake");
+    const unstaked = await confirmStaking(["You unstake", moniker, "Starts unstaking"], "live-k3-review-unstake");
     if (unstaked.msgs[0]["@type"] !== "/cosmos.staking.v1beta1.MsgUndelegate") throw new Error("not an undelegation");
     const entries = await unbonding(val);
     if (entries.length !== entriesBefore + 1) throw new Error("no new unbonding entry");
@@ -626,11 +638,11 @@ try {
 
     // Cancel that unstaking: it is staked again.
     await openStaking();
-    await waitText("UNSTAKING", 30000);
+    await waitText("Unstaking", 30000);
     const height = entries[entries.length - 1].creation_height;
     await shot("live-k4-unstaking");
     await evalIn(`[...document.querySelectorAll(".token")].find((t) => t.innerText.includes("${moniker}") && t.querySelector(".pill")).querySelector(".pill").click()`);
-    const cancelled = await confirmStaking(["YOU STAKE AGAIN", moniker], "live-k5-review-cancel");
+    const cancelled = await confirmStaking(["You stake again", moniker], "live-k5-review-cancel");
     const c0 = cancelled.msgs[0];
     if (c0["@type"] !== "/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation") throw new Error("not a cancellation");
     console.log("cancelled", cancelled.hash, "entry from height", c0.creation_height, "(newest was", height + ")");
@@ -648,7 +660,7 @@ try {
     await click("Review");
     const moving = (await stakes()).get(val) ?? 0n;
     const dstBefore = (await stakes()).get(dst) ?? 0n;
-    const moved = await confirmStaking(["YOU MOVE", moniker, dstName], "live-k6-review-move");
+    const moved = await confirmStaking(["You move", moniker, dstName], "live-k6-review-move");
     const r0 = moved.msgs[0];
     if (r0["@type"] !== "/cosmos.staking.v1beta1.MsgBeginRedelegate" || r0.validator_dst_address !== dst || r0.amount.amount !== moving.toString()) throw new Error(`not the reviewed move: ${JSON.stringify(r0)}`);
     const now = await stakes();
@@ -659,7 +671,7 @@ try {
     await openStaking();
     if (await evalIn(`[...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Claim all" && !b.disabled)`)) {
       await click("Claim all");
-      const claimed = await confirmStaking(["YOU CLAIM"], "live-k7-review-claim");
+      const claimed = await confirmStaking(["You claim"], "live-k7-review-claim");
       if (!claimed.msgs.every((m) => m["@type"] === "/cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward")) throw new Error("not reward claims");
       console.log("claimed", claimed.hash, `from ${claimed.msgs.length} validator(s)`);
     } else {
@@ -721,7 +733,7 @@ try {
         await click("Approvals and grants");
         for (let n = 0; n < 60000; n += 300) {
           const t = await text();
-          if (!t.includes("Approvals and grants") && (t.includes("PERMISSIONS") || t.includes("TOKEN ALLOWANCES") || t.includes("Nothing here"))) return t;
+          if (!t.includes("Approvals and grants") && (t.includes("Permissions") || t.includes("Token allowances") || t.includes("Nothing here"))) return t;
           await sleep(300);
         }
         throw new Error(`the Approvals screen didn't load: ${await text()}`);
@@ -738,7 +750,7 @@ try {
       await waitText("Review revoke", 30000);
       const rv = await text();
       if (!rv.includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
-      for (const w of ["YOU TAKE BACK", "Send your tokens", "Fee allowance", "Staking rewards come to this account again"]) if (!rv.includes(w)) throw new Error(`the revoke review doesn't say "${w}"`);
+      for (const w of ["You take back", "Send your tokens", "Fee allowance", "Staking rewards come to this account again"]) if (!rv.includes(w)) throw new Error(`the revoke review doesn't say "${w}"`);
       await shot("live-a4-review-revoke");
       await click("Confirm");
       const revokeHash = await landed();
@@ -824,7 +836,7 @@ try {
     await shot("live-c3-review");
     const before = await injOf(to);
     await click("Confirm and send");
-    for (let n = 0; !(await text()).includes("It's in a block."); n += 500) {
+    for (let n = 0; !(await text()).includes("It went through."); n += 500) {
       if (n > 90000) throw new Error("timed out waiting for the block");
       await sleep(500);
     }
@@ -843,6 +855,7 @@ try {
     // listed and moved back to the balance, checked on chain. Put some in first (a dev
     // script's MsgDeposit to trading account 1). `recipient` and `amount` are ignored.
     const me = await evalIn(`document.querySelector("[aria-label='Copy address']").title`);
+    await click("Positions");
     await click("Trading");
     await waitText("Trading account", 60000);
     await shot("live-i1-inventory");
@@ -873,7 +886,8 @@ try {
     const name = (await evalIn(`document.querySelector(".account-switch").getAttribute("aria-label")`)).match(/^Account: (.+)\. Switch accounts$/)[1];
     await evalIn(`document.querySelector(".account-switch").click()`);
     await waitText("Accounts");
-    await evalIn(`[...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? "").startsWith("Add an account to")).click()`);
+    await click("Add account");
+      await evalIn(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("New account from")).click()`);
     await waitText("Manage", 20000);
     const rescuer = await evalIn(`document.querySelector("[aria-label='Copy address']").title`);
     const rescuerName = (await evalIn(`document.querySelector(".account-switch").getAttribute("aria-label")`)).match(/^Account: (.+)\. Switch accounts$/)[1];
@@ -890,7 +904,7 @@ try {
     if ((await injOf(me)) > 0n) {
     await click("Send");
     await waitText("Balance");
-    await fill('input[placeholder^="inj1"]', 0, rescuer);
+    await fill('input[aria-label="To"]', 0, rescuer);
     await click("Max");
     await click("Review");
     await waitText("Review send", 30000);
@@ -976,7 +990,7 @@ try {
     await switchTo(rescuerName);
     await click("Send");
     await waitText("Balance");
-    await fill('input[placeholder^="inj1"]', 0, me);
+    await fill('input[aria-label="To"]', 0, me);
     await click("Max");
     await click("Review");
     await waitText("Review send", 30000);
@@ -993,7 +1007,7 @@ try {
     const openNfts = async () => {
       await toWallet();
       await waitText("Manage", 20000);
-      await evalIn(`[...document.querySelectorAll("button.token")].find((b) => b.textContent.includes("CW721 and ERC721")).click()`);
+      await click("NFTs");
       // Collection names sit in upper-cased labels: look in the text, not as rendered.
       for (const name of ["Choice Wallet Test NFTs ·", "Choice Wallet Test EVM NFTs ·"]) {
         for (let n = 0; !(await evalIn(`document.body.textContent.includes(${JSON.stringify(name)})`)); n += 500) {
@@ -1017,11 +1031,11 @@ try {
     await shot("live-n2-nft");
     await fill('input[aria-label="Recipient"]', 0, to);
     await click("Review");
-    await waitText("YOU SEND AN NFT", 30000);
+    await waitText("You send an NFT", 30000);
     if (!(await text()).includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
     await shot("live-n3-review-cw721");
     await click("Confirm and send");
-    for (let n = 0; !(await text()).includes("It's in a block."); n += 500) {
+    for (let n = 0; !(await text()).includes("It went through."); n += 500) {
       if (n > 90000) throw new Error("timed out waiting for the block");
       await sleep(500);
     }
@@ -1036,11 +1050,11 @@ try {
     await waitText("Token ID");
     await fill('input[aria-label="Recipient"]', 0, to);
     await click("Review");
-    await waitText("YOU SEND AN NFT", 30000);
+    await waitText("You send an NFT", 30000);
     if (!(await text()).includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
     await shot("live-n4-review-erc721");
     await click("Confirm and send");
-    for (let n = 0; !(await text()).includes("It's in a block."); n += 1000) {
+    for (let n = 0; !(await text()).includes("It went through."); n += 1000) {
       if (n > 240000) throw new Error("timed out waiting for the receipt");
       await sleep(1000);
     }
@@ -1104,14 +1118,14 @@ try {
       throw new Error(`no token row for ${address}`);
     };
     await click("Swap");
-    await waitText("YOU PAY");
+    await waitText("You pay");
     await click("Choose the token to pay");
     await pick(WINJ);
     await click("Choose the token to get");
     await pick(USDT_T, "peggy0x87aB3B4C8661e07D6372361211B96ed4Dc36B1B5");
     await fill('input[aria-label="Amount to pay"]', 0, amount);
-    await waitText("At least", 30000);
-    const shownMin = (await text()).split("\n")[(await text()).split("\n").indexOf("At least") + 1] ?? "";
+    await waitText("You'll get at least", 30000);
+    const shownMin = (await text()).split("\n")[(await text()).split("\n").findIndex((l) => l.toLowerCase() === "you'll get at least") + 1] ?? "";
     await shot("live-w3-quote");
     const minimum = BigInt(Math.round(Number(shownMin.split(" ")[0]) * 1e6));
     console.log("quote: at least", shownMin);
@@ -1126,9 +1140,9 @@ try {
       if (!t.includes("Injective (EVM)") && !t.includes("Injective testnet (EVM)")) throw new Error("the review isn't for the EVM side");
       await shot(`live-w4-step${step}`);
       const swapping = t.includes("Review swap");
-      console.log(`step ${step}:`, swapping ? "swap" : t.includes("TO TAKE THROUGH PERMIT2") ? "Permit2 approval" : "token approval");
+      console.log(`step ${step}:`, swapping ? "swap" : t.includes("To take through Permit2") ? "Permit2 approval" : "token approval");
       await click(swapping ? "Confirm swap" : "Approve");
-      for (let n = 0; !(await text()).includes("It's in a block."); n += 500) {
+      for (let n = 0; !(await text()).includes("It went through."); n += 500) {
         if (n > 90000 || /Failed|Not confirmed yet/.test(await text())) throw new Error(`step ${step} didn't land: ${await text()}`);
         await sleep(500);
       }
@@ -1204,7 +1218,7 @@ try {
         console.log(`  step ${step}:`, final ? last : "approval");
         await click(final ? (last === "Review swap" ? "Confirm swap" : "Confirm and bridge") : "Approve");
         if (final) return;
-        for (let n = 0; !(await text()).includes("It's in a block."); n += 500) {
+        for (let n = 0; !(await text()).includes("It went through."); n += 500) {
           if (n > 90000 || /Failed|Not confirmed yet/.test(await text())) throw new Error(`step ${step} didn't land: ${await text()}`);
           await sleep(500);
         }
@@ -1223,17 +1237,17 @@ try {
       await click("Back");
       await waitText("Manage", 20000);
       await click("Swap");
-      await waitText("YOU PAY");
+      await waitText("You pay");
       await click("Choose the token to pay");
       await pick(WINJ);
       await click("Choose the token to get");
       await pick(USDC_T);
       await fill('input[aria-label="Amount to pay"]', 0, "0.2");
-      await waitText("At least", 30000);
+      await waitText("You'll get at least", 30000);
       await evalIn(`[...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Review"))?.click()`);
       console.log("swapping 0.2 wINJ for testnet USDC:");
       await steps("Review swap", "live-b3-swap");
-      for (let n = 0; !(await text()).includes("It's in a block."); n += 500) {
+      for (let n = 0; !(await text()).includes("It went through."); n += 500) {
         if (n > 90000 || /Failed|Not confirmed yet/.test(await text())) throw new Error(`the swap didn't land: ${await text()}`);
         await sleep(500);
       }
@@ -1261,9 +1275,9 @@ try {
     await fill('input[aria-label="Amount of USDC"]', 0, amount);
     await waitText("Circle's fee", 30000);
     const lines = (await text()).split("\n");
-    const leastShown = lines[lines.indexOf("Arrives") + 1] ?? "";
+    const leastShown = lines[lines.findIndex((l) => l.toLowerCase() === "you get at least") + 1] ?? "";
     const minimum = BigInt(Math.round(Number(leastShown.replace(/[^0-9.]/g, "")) * 1e6));
-    console.log("quote:", leastShown, "|", lines[lines.indexOf("Circle's fee") + 1]);
+    console.log("quote:", leastShown, "|", lines[lines.findIndex((l) => l.toLowerCase() === "circle's fee") + 1]);
     await shot("live-b4-quote");
     await evalIn(`[...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Review"))?.click()`);
     console.log("bridging:");
@@ -1329,9 +1343,9 @@ try {
     await fill('input[aria-label="Amount of USDC"]', 0, amount);
     await waitText("Circle's fee", 30000);
     const lines = (await text()).split("\n");
-    const leastShown = lines[lines.indexOf("Arrives") + 1] ?? "";
+    const leastShown = lines[lines.findIndex((l) => l.toLowerCase() === "you get at least") + 1] ?? "";
     const minimum = BigInt(Math.round(Number(leastShown.replace(/[^0-9.]/g, "")) * 1e6));
-    console.log("quote:", leastShown, "|", lines[lines.indexOf("Circle's fee") + 1], "|", lines[lines.indexOf("Time") + 1]);
+    console.log("quote:", leastShown, "|", lines[lines.findIndex((l) => l.toLowerCase() === "circle's fee") + 1], "|", lines[lines.findIndex((l) => l.toLowerCase() === "time") + 1]);
     await shot("live-i2-quote");
     await evalIn(`[...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Review"))?.click()`);
     console.log("bridging in:");
@@ -1343,11 +1357,11 @@ try {
       const t = await text();
       if (!t.includes("On Base Sepolia, its fee paid in ETH.")) throw new Error("the review isn't for Base Sepolia");
       await shot(`live-i3-step${step}`);
-      const final = t.includes("YOU BRIDGE FROM");
+      const final = t.includes("You bridge from");
       console.log(`  step ${step}:`, final ? "the burn" : "approval");
       await click(final ? "Confirm and bridge" : "Approve");
       if (final) break;
-      for (let n = 0; !(await text()).includes("It's in a block."); n += 500) {
+      for (let n = 0; !(await text()).includes("It went through."); n += 500) {
         if (n > 90000 || /Failed|Not confirmed yet/.test(await text())) throw new Error(`step ${step} didn't land: ${await text()}`);
         await sleep(500);
       }
@@ -1362,14 +1376,14 @@ try {
     await shot("live-i4-confirmed");
     if ((await text()).includes("Finish it here")) {
       await click("Finish it here");
-      for (let n = 0; !(await text()).includes("YOU RECEIVE"); n += 300) {
+      for (let n = 0; !(await text()).includes("You receive"); n += 300) {
         if (n > 30000) throw new Error(`no review for the mint: ${await text()}`);
         await sleep(300);
       }
       if (!(await text()).includes("Injective testnet (EVM)")) throw new Error("the mint's review isn't for Injective");
       await shot("live-i5-mint");
       await click("Confirm");
-      for (let n = 0; !(await text()).includes("It's in a block."); n += 500) {
+      for (let n = 0; !(await text()).includes("It went through."); n += 500) {
         if (n > 90000 || /Failed|Not confirmed yet/.test(await text())) throw new Error(`the mint didn't land: ${await text()}`);
         await sleep(500);
       }
@@ -1415,7 +1429,7 @@ try {
     await evalIn(`document.querySelector(".chain-pill").click()`);
     await waitText("Base Sepolia");
     await evalIn(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Base Sepolia").click()`);
-    await waitText("Gas on Base Sepolia", 20000);
+    await waitText("Pays fees on Base Sepolia", 20000);
     await shot("live-x2-home-base");
     await click("Bridge");
     for (let n = 0; !(await evalIn(`!document.querySelector('[aria-label="Choose the chain"]').disabled`)); n += 300) {
@@ -1428,9 +1442,9 @@ try {
     await fill('input[aria-label="Amount of USDC"]', 0, amount);
     await waitText("Circle's fee", 30000);
     const lines = (await text()).split("\n");
-    const leastShown = lines[lines.indexOf("Arrives") + 1] ?? "";
+    const leastShown = lines[lines.findIndex((l) => l.toLowerCase() === "you get at least") + 1] ?? "";
     const minimum = BigInt(Math.round(Number(leastShown.replace(/[^0-9.]/g, "")) * 1e6));
-    console.log("quote:", leastShown, "|", lines[lines.indexOf("Circle's fee") + 1], "|", lines[lines.indexOf("Delivered by") + 1]);
+    console.log("quote:", leastShown, "|", lines[lines.findIndex((l) => l.toLowerCase() === "circle's fee") + 1], "|", lines[lines.findIndex((l) => l.toLowerCase() === "delivered by") + 1]);
     await shot("live-x3-quote");
     await evalIn(`[...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Review"))?.click()`);
     for (let step = 1; ; step++) {
@@ -1441,12 +1455,12 @@ try {
       const t = await text();
       if (!t.includes("On Base Sepolia, its fee paid in ETH.")) throw new Error("the review isn't for Base Sepolia");
       await shot(`live-x4-step${step}`);
-      const final = t.includes("YOU BRIDGE FROM");
-      if (final && !t.includes("TO ARBITRUM SEPOLIA")) throw new Error("the burn doesn't go to Arbitrum Sepolia");
+      const final = t.includes("You bridge from");
+      if (final && !t.includes("To Arbitrum Sepolia")) throw new Error("the burn doesn't go to Arbitrum Sepolia");
       console.log(`  step ${step}:`, final ? "the burn" : "approval");
       await click(final ? "Confirm and bridge" : "Approve");
       if (final) break;
-      for (let n = 0; !(await text()).includes("It's in a block."); n += 500) {
+      for (let n = 0; !(await text()).includes("It went through."); n += 500) {
         if (n > 90000 || /Failed|Not confirmed yet/.test(await text())) throw new Error(`step ${step} didn't land: ${await text()}`);
         await sleep(500);
       }
@@ -1478,13 +1492,13 @@ try {
     await waitText("Solana Devnet");
     await sleep(1500); // each chain's total
     await shot("live-sol0-chains");
-    await evalIn(`document.querySelectorAll(".chain-row")[1].click()`);
+    await evalIn(`document.querySelectorAll(".chain-row")[2].click()`);
     await waitSol();
     await sleep(1500);
     await shot("live-sol1-home");
     await click("Receive");
     // Section heads are uppercase on screen, and in innerText.
-    await waitText("SOLANA DEVNET ADDRESS");
+    await waitText("Solana Devnet address");
     const me = await evalIn(`document.querySelector("code.address").textContent.trim()`);
     console.log("Solana address", me);
     await shot("live-sol2-receive");
@@ -1497,6 +1511,8 @@ try {
     await fill('input[aria-label="Amount"]', 0, amount);
     await fill('input[aria-label="To"]', 0, recipient);
     await click("Review");
+    await waitText("More details", 30000);
+    await evalIn(`document.querySelector("details.advanced").open = true`);
     await waitText("Simulated on", 30000);
     if (!(await text()).includes("Solana Devnet")) throw new Error("the review isn't for Solana Devnet");
     await shot("live-sol3-review");
@@ -1564,7 +1580,7 @@ try {
     }
     for (const [hash, text] of rows) console.log(" ", hash.startsWith("0x") ? "EVM   " : "Cosmos", text);
     if (!rows.some(([hash]) => hash.startsWith("0x"))) throw new Error("no EVM transaction in Activity");
-    if (await evalIn(`document.body.innerText.includes("Blockscout didn't answer")`)) throw new Error("Blockscout didn't answer");
+    if (await evalIn(`document.body.innerText.toLowerCase().includes("blockscout didn't answer")`)) throw new Error("Blockscout didn't answer");
     await shot("live-activity");
     console.log("LIVE ACTIVITY OK");
   } else if (tokenContract === "site") {
@@ -1647,13 +1663,13 @@ try {
     await click("Back");
     await waitText(symbol);
     await openToken(`cw20:${cw}`);
-    await waitText("Convert to bank token");
+    await waitText("Convert");
     await shot("live-c1-token");
 
     // Send.
     await click("Send");
     await waitText("Balance");
-    await fill('input[placeholder^="inj1"]', 0, recipient);
+    await fill('input[aria-label="To"]', 0, recipient);
     await fill("input[inputmode=decimal]", 0, amount);
     await click("Review");
     await waitText("Review send", 30000);
@@ -1737,7 +1753,7 @@ try {
     await waitText("Account 1");
     await evalIn(`[...document.querySelectorAll(".token")].find((t) => t.title === "evm:${tokenContract.toLowerCase()}").click()`);
     await waitText("Balance");
-    await fill('input[placeholder^="inj1"]', 0, recipient);
+    await fill('input[aria-label="To"]', 0, recipient);
     await fill("input[inputmode=decimal]", 0, amount);
     await click("Review");
     await waitText("Review send", 30000);
@@ -1745,12 +1761,12 @@ try {
     if (!review.includes("Injective testnet (EVM)")) throw new Error("the review is not for Injective testnet's EVM side; stopping");
     const to = (await evalIn(`document.querySelector(".recipient").textContent`)).trim();
     const before = { from: await tokenOf(sender), to: await tokenOf(to), inj: BigInt(await evmRpc("eth_getBalance", [sender, "latest"])) };
-    console.log("review: to", to, "| from", sender, "| fee", review.split("\n")[review.split("\n").indexOf("Network fee") + 1], "| estimated on", review.split("\n")[review.split("\n").indexOf("Estimated on") + 1]);
+    console.log("review: to", to, "| from", sender, "| fee", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "network fee") + 1], "| estimated on", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "estimated on") + 1]);
     await shot("live-t2-review");
     await click("Confirm and send");
     for (let n = 0; ; n += 500) {
       const t = await text();
-      if (t.includes("It's in a block.")) break;
+      if (t.includes("It went through.")) break;
       if (t.includes("Failed") || t.includes("Not confirmed yet")) throw new Error(`send did not land: ${t}`);
       if (n > 90000) throw new Error("timed out waiting for the block");
       await sleep(500);
@@ -1777,7 +1793,7 @@ try {
   // 3. Send.
   await click("Send");
   await waitText("Balance");
-  await fill('input[placeholder^="inj1"]', 0, recipient);
+  await fill('input[aria-label="To"]', 0, recipient);
   await fill("input[inputmode=decimal]", 0, amount);
   await click("Review");
   await waitText("Review send", 30000);
@@ -1785,12 +1801,12 @@ try {
   if (!review.includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
   const to = (await evalIn(`document.querySelector(".recipient").textContent`)).trim();
   before.to = await injOf(to);
-  console.log("review: to", to, "| fee", review.split("\n")[review.split("\n").indexOf("Network fee") + 1], "| simulated on", review.split("\n")[review.split("\n").indexOf("Simulated on") + 1]);
+  console.log("review: to", to, "| fee", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "network fee") + 1], "| simulated on", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "simulated on") + 1]);
   await shot("live-2-review");
   await click("Confirm and send");
   for (let n = 0; ; n += 500) {
     const t = await text();
-    if (t.includes("It's in a block.")) break;
+    if (t.includes("It went through.")) break;
     if (t.includes("Failed") || t.includes("Not confirmed yet")) throw new Error(`send did not land: ${t}`);
     if (n > 90000) throw new Error("timed out waiting for the block");
     await sleep(500);

@@ -11,17 +11,20 @@
 // - The vault is stateless: every call that needs a key gets the keystore and unlock key
 //   from here. UI pages never see either.
 
-import { chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, usdValue, type Fetch, type NetworkId } from "@choice-wallet/chain";
-import type { AccountInfo, Balance, NotifyMode, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
+import { CHART_RANGES, chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, type Fetch, type NetworkId } from "@choice-wallet/chain";
+import { ALL_CHAINS } from "@choice-wallet/ui/protocol";
+import type { AccountInfo, Balance, ChainHoldings, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
 import { DEFAULT_FILTER } from "@choice-wallet/ui/token-filter";
 
 import { createDapps, type DappReply } from "./dapp";
 import { createAddedChains } from "./addedchains";
 import { createGov } from "./gov";
+import { createChanges, createCharts, priced as withPrice, withChange } from "./changes";
 import { createEvmChains, evmChains as evmChainsOf, type ChainEndpoints } from "./evmchains";
 import { createSender, sourceOfChain } from "./send";
 import { createApprovals } from "./approvals";
 import { createInventory } from "./inventory";
+import { createPerps } from "./perps";
 import { createNfts } from "./nfts";
 import { createRescue } from "./rescue";
 import { createContacts } from "./contacts";
@@ -32,9 +35,9 @@ import { createSolana } from "./solana";
 import { createPermit2 } from "./permit2";
 import { createSeaport } from "./seaport";
 import { createSwaps } from "./swap";
-import { createWallets, isWatch } from "./wallets";
+import { createWallets, isWatch, safetyWordsOn } from "./wallets";
 import { settled as cachesSettled } from "./cache";
-import { createSnapshots } from "./snapshots";
+import { createSnapshots, type Part } from "./snapshots";
 import { createWatcher, DEFAULT_MODE, type Notice } from "./watch";
 import { addressKey, turns } from "./util";
 
@@ -87,7 +90,7 @@ const WALLET_KEYS = ["vault", "wallets", "keystore", "kind", "accounts", "active
 
 /** What a reset keeps: the device's settings, and caches of public data (token details,
  *  pairs, prices). Everything else in local storage goes. */
-const DEVICE_KEYS = new Set(["network", "chain", "endpoints", "evm_endpoints", "evm_index", "solana_endpoints", "chain_endpoints", "chain_history", "added_chains", "auto_lock", "notify", "prices", "dev_reopen", "cache_tokens", "cache_erc20", "cache_pairs", "cache_prices", "cache_solana_tokens", "choice_seen", "anti_phishing"]);
+const DEVICE_KEYS = new Set(["network", "chain", "endpoints", "evm_endpoints", "evm_index", "solana_endpoints", "chain_endpoints", "chain_history", "added_chains", "auto_lock", "notify", "prices", "dev_reopen", "cache_tokens", "cache_erc20", "cache_pairs", "cache_prices", "cache_solana_tokens", "choice_seen", "anti_phishing", "safety_words"]);
 /** Solana token descriptions, one item per mint, before they moved into a bounded cache:
  *  removed on the next start (run-2 C12). */
 const OLD_SOLANA_TOKENS = "solana_token:";
@@ -203,6 +206,8 @@ export function createService(d: Deps) {
     turn: records,
   });
   const evmChains = createEvmChains({ fetch: d.fetch, local: d.local, prices: showPrices, owned, turn: records });
+  const changes = createChanges({ fetch: d.fetch, prices: showPrices });
+  const charts = createCharts({ fetch: d.fetch, prices: showPrices });
   const added = createAddedChains({ fetch: d.fetch, local: d.local, turn: records, ...(d.resizeImage ? { resize: d.resizeImage } : {}) });
   const sender = createSender({
     vault: d.vault,
@@ -269,6 +274,7 @@ export function createService(d: Deps) {
   };
   const nfts = createNfts({ sender, local: d.local, vault: d.vault });
   const inventory = createInventory({ sender });
+  const perps = createPerps({ sender, fetch: d.fetch, prices: showPrices });
   const rescue = createRescue({ sender, local: d.local, vault: d.vault, accounts: async () => (await wallets.stored()).accounts, turn: records });
   const contacts = createContacts({
     vault: d.vault,
@@ -349,11 +355,27 @@ export function createService(d: Deps) {
 
   /** Keep the account's latest answer for the next time the popup opens. Never in the way
    *  of the answer itself. */
-  function keep(net: NetworkId, account: AccountInfo, part: "balances" | "staking" | "activity", value: unknown) {
+  function keep(net: NetworkId, account: AccountInfo, part: Part, value: unknown) {
     const address = account.addresses[NETWORKS[net].cosmos] ?? "";
     // Checked in the snapshots' turn: an account removed while its answer was on the way
     // keeps no saved view.
     void snapshots.save(net, address, part, value, () => owned(address)).catch(() => {});
+  }
+
+  /** What the account holds beside Injective: Solana, and each EVM chain. Never an error: a
+   *  side that can't be asked says so. The chain on screen (or `fresh`) is read now. */
+  async function otherBalances(net: NetworkId, account: AccountInfo, fresh?: string): Promise<Pick<Replies["balances"], "solana"> & { chains: ChainHoldings[] }> {
+    const picked = fresh ?? (await wallets.chain());
+    // Prices are mainnet's only: a test token is worth nothing, so it shows none.
+    const [held, sol, chains, moved] = await Promise.all([
+      solana.holdings(net, account),
+      sender.solanaPrices(net).catch(() => new Map<string, string>()),
+      evmChains.all(net, account, picked),
+      changes(net),
+    ]);
+    const priced = (x: Balance) => withChange(withPrice(x, sol), moved);
+    const each = chains.map((c) => ({ ...c, balances: c.balances.map((x) => withChange(x, moved)) }));
+    return { ...(held ? { solana: { ...held, balances: held.balances.map(priced) } } : {}), chains: each };
   }
 
   async function snapshot(net: NetworkId, account: AccountInfo): Promise<SnapshotView | null> {
@@ -363,7 +385,7 @@ export function createService(d: Deps) {
     const filter = await tokenFilter(net);
     const out: SnapshotView = {};
     type Value<K extends keyof SnapshotView> = NonNullable<SnapshotView[K]>["value"];
-    if (snap.balances) out.balances = { at: snap.balances.at, value: { ...(snap.balances.value as Value<"balances">), filter, prices: await showPrices() } };
+    if (snap.balances) out.balances = { at: snap.balances.at, value: { ...(snap.balances.value as Value<"balances">), ...(snap.others?.value as object | undefined), filter, prices: await showPrices() } };
     if (snap.staking) out.staking = { at: snap.staking.at, value: snap.staking.value as Value<"staking"> };
     if (snap.activity) out.activity = { at: snap.activity.at, value: { ...(snap.activity.value as Value<"activity">), filter } };
     return out;
@@ -473,6 +495,8 @@ export function createService(d: Deps) {
         prices: await showPrices(),
         autoLock: await lockAfter(),
         notify: await notifyMode(),
+        words: await wallets.wordsForSettings(),
+        safetyWords: safetyWordsOn(await d.local.get(["safety_words", "anti_phishing"])),
       },
     };
   }
@@ -518,7 +542,11 @@ export function createService(d: Deps) {
     return next;
   }
 
-  async function saveSettings(net: unknown, lcd: unknown, evm: unknown, evmIndex: unknown, prices: unknown, autoLock: unknown, notify?: unknown, solana?: unknown, chain?: unknown): Promise<UiResponse<Settings>> {
+  async function saveSettings(net: unknown, lcd: unknown, evm: unknown, evmIndex: unknown, prices: unknown, autoLock: unknown, notify?: unknown, solana?: unknown, chain?: unknown, safetyWords?: unknown): Promise<UiResponse<Settings>> {
+    if (safetyWords !== undefined && typeof safetyWords !== "boolean") return err("bad_request", "safetyWords must be true or false.");
+    // A switch tapped in Settings names no network: it saves on the one in use now, so a
+    // Settings page opened before the network changed elsewhere doesn't switch it back.
+    if (net === undefined) net = await network();
     if (!isNetworkId(net)) return err("bad_request", "Unknown network.");
     if (notify !== undefined && !NOTIFY_MODES.includes(notify as NotifyMode)) return err("bad_request", `notify must be one of ${NOTIFY_MODES.join(", ")}.`);
     if (prices !== undefined && typeof prices !== "boolean") return err("bad_request", "prices must be true or false.");
@@ -570,6 +598,7 @@ export function createService(d: Deps) {
       ...(prices === undefined ? {} : { prices }),
       ...(autoLock === undefined ? {} : { auto_lock: autoLock }),
       ...(notify === undefined ? {} : { notify }),
+      ...(safetyWords === undefined ? {} : { safety_words: safetyWords }),
     });
     if (autoLock !== undefined && (await unlockKey()) !== undefined) await touch();
     if (notify !== undefined) {
@@ -670,7 +699,8 @@ export function createService(d: Deps) {
         return wallets.reveal(r.password, r.wallet, r.index);
       case "change_password":
         return wallets.changePassword(r.password, r.new_password, MIN_PASSWORD);
-      case "reset": {
+      case "reset":
+      case "forgot_password": {
         // The sites connected until now, told after the reset drops their grants.
         const wereConnected = Object.keys(((await d.local.get(["connections"])) as { connections?: Record<string, unknown> }).connections ?? {});
         // In the records' turn: a grant or record writer's read and write never straddle the
@@ -678,7 +708,8 @@ export function createService(d: Deps) {
         const out = await records(async () => {
           const per = solanaMintKeys((await wallets.stored()).accounts);
           const rest = ((await d.local.keys?.()) ?? []).filter((k) => !DEVICE_KEYS.has(k));
-          return wallets.reset(r.password, [...new Set([...WALLET_KEYS, ...per, ...rest, ...(await snapshots.keys())])]);
+          const keys = [...new Set([...WALLET_KEYS, ...per, ...rest, ...(await snapshots.keys())])];
+          return r.type === "reset" ? wallets.reset(r.password, keys) : wallets.forgotten(r.confirm, keys);
         });
         if (out.ok) {
           dapps.rejectAll("The wallet was reset.");
@@ -702,14 +733,21 @@ export function createService(d: Deps) {
         const next = r.network ?? before;
         // Switching networks keeps the chain where it has one there (no Polygon on the test
         // networks: Injective's then).
-        if (!chainByKey(next, r.chain) && !(r.network && r.network !== before && chainByKey(before, r.chain))) return err("bad_request", "Unknown chain.");
-        const chain = chainByKey(next, r.chain) ? r.chain : "injective";
+        if (r.chain !== ALL_CHAINS && !chainByKey(next, r.chain) && !(r.network && r.network !== before && chainByKey(before, r.chain))) return err("bad_request", "Unknown chain.");
+        const chain = r.chain === ALL_CHAINS || chainByKey(next, r.chain) ? r.chain : "injective";
         await d.local.set({ chain, ...(r.network ? { network: r.network } : {}) });
         if (r.network && r.network !== before) d.notify();
         return { ok: true, result: await status() };
       }
       case "chain_search":
         return added.search(await network(), r.query);
+      case "price_chart":
+        if (typeof r.denom !== "string" || !(CHART_RANGES as readonly string[]).includes(r.range)) return err("bad_request", "No such chart.");
+        return { ok: true, result: await charts(await network(), r.denom, r.range) };
+      case "perp_markets":
+        return perps.markets(await network());
+      case "perp_book":
+        return perps.book(await network(), r.market);
       case "add_chain":
       case "remove_chain": {
         const a = await active();
@@ -720,7 +758,7 @@ export function createService(d: Deps) {
         return { ok: true, result: await status() };
       }
       case "save_settings":
-        return saveSettings(r.network, r.lcd, r.evm, r.evmIndex, r.prices, r.autoLock, r.notify, r.solana, r.chain);
+        return saveSettings(r.network, r.lcd, r.evm, r.evmIndex, r.prices, r.autoLock, r.notify, r.solana, r.chain, r.safetyWords);
       case "seen":
         await watcher.seen();
         return { ok: true, result: null };
@@ -746,6 +784,7 @@ export function createService(d: Deps) {
         return contacts.check(a.net, r.to);
       }
       case "balances":
+      case "other_balances":
       case "snapshot":
       case "activity":
       case "solana_activity":
@@ -773,6 +812,8 @@ export function createService(d: Deps) {
       case "prepare_revoke_evm":
       case "inventory":
       case "prepare_subaccount_withdraw":
+      case "prepare_perp_order":
+      case "prepare_perp_close":
       case "rescue":
       case "set_rescue":
       case "prepare_rescue_grant":
@@ -785,27 +826,23 @@ export function createService(d: Deps) {
       case "tx_status": {
         const a = await active((r as { poll?: unknown }).poll === true);
         if ("ok" in a) return a;
-        if ((r.type === "prepare_send" || r.type === "prepare_convert" || r.type === "prepare_stake" || r.type === "prepare_vote" || r.type === "prepare_revoke" || r.type === "prepare_revoke_erc20" || r.type === "prepare_revoke_evm" || r.type === "prepare_swap" || r.type === "prepare_bridge" || r.type === "prepare_bridge_receive" || r.type === "prepare_bridge_reclaim" || r.type === "prepare_nft_send" || r.type === "prepare_rescue" || r.type === "prepare_rescue_grant" || r.type === "prepare_subaccount_withdraw") && isWatch(a.account)) {
+        if ((r.type === "prepare_send" || r.type === "prepare_convert" || r.type === "prepare_stake" || r.type === "prepare_vote" || r.type === "prepare_revoke" || r.type === "prepare_revoke_erc20" || r.type === "prepare_revoke_evm" || r.type === "prepare_swap" || r.type === "prepare_bridge" || r.type === "prepare_bridge_receive" || r.type === "prepare_bridge_reclaim" || r.type === "prepare_nft_send" || r.type === "prepare_rescue" || r.type === "prepare_rescue_grant" || r.type === "prepare_subaccount_withdraw" || r.type === "prepare_perp_order" || r.type === "prepare_perp_close") && isWatch(a.account)) {
           return err("watch_only", "This account is watch-only. Switch to one that can sign.");
         }
         if (r.type === "snapshot") return { ok: true, result: await snapshot(a.net, a.account) };
         if (r.type === "balances") {
-          const picked = await wallets.chain();
-          const [b, held, prices, chains] = await Promise.all([
-            sender.balances(a.net, a.account),
-            solana.holdings(a.net, a.account),
-            sender.solanaPrices(a.net).catch(() => new Map<string, string>()),
-            evmChains.all(a.net, a.account, picked),
-          ]);
-          if (!b.ok) return b;
-          const priced = (x: Balance) => {
-            const p = prices.get(x.denom);
-            return p ? { ...x, priceUsd: p, usd: usdValue(x.amount, x.decimals, p) } : x;
-          };
-          const sol = held ? { ...held, balances: held.balances.map(priced) } : null;
-          const result = { ...b.result, ...(sol ? { solana: sol } : {}), chains };
-          keep(a.net, a.account, "balances", result);
-          return { ok: true, result: { ...result, filter: await tokenFilter(a.net), prices: await showPrices() } };
+          const [read, others, moved] = await Promise.all([sender.balances(a.net, a.account), r.part === "injective" ? null : otherBalances(a.net, a.account), changes(a.net)]);
+          if (!read.ok) return read;
+          const b = { ...read, result: { ...read.result, balances: read.result.balances.map((x) => withChange(x, moved)) } };
+          // Each side is kept as its own part, so neither's answer rewrites the other's.
+          keep(a.net, a.account, "balances", b.result);
+          if (others) keep(a.net, a.account, "others", others);
+          return { ok: true, result: { ...b.result, ...others, filter: await tokenFilter(a.net), prices: await showPrices() } };
+        }
+        if (r.type === "other_balances") {
+          const others = await otherBalances(a.net, a.account, typeof r.chain === "string" ? r.chain : undefined);
+          keep(a.net, a.account, "others", others);
+          return { ok: true, result: { network: a.net, ...others } };
         }
         if (r.type === "solana_activity") return solana.activity(a.net, a.account, typeof r.before === "string" ? r.before : undefined);
         if (r.type === "chain_activity") return evmChains.activity(a.net, a.account, String(r.chain), typeof r.page === "number" ? r.page : 1);
@@ -848,6 +885,8 @@ export function createService(d: Deps) {
         if (r.type === "prepare_revoke_evm") return approvals.prepareEvmRevoke(a.net, a.account, r);
         if (r.type === "inventory") return inventory.summary(a.net, a.account);
         if (r.type === "prepare_subaccount_withdraw") return inventory.prepareWithdraw(a.net, a.account, r.nonce);
+        if (r.type === "prepare_perp_order") return perps.prepareOrder(a.net, a.account, r);
+        if (r.type === "prepare_perp_close") return perps.prepareClose(a.net, a.account, r);
         if (r.type === "rescue") return rescue.summary(a.net, a.account);
         if (r.type === "set_rescue") return rescue.set(a.account, r.address);
         if (r.type === "prepare_rescue_grant") return rescue.prepareGrant(a.net, a.account);
@@ -862,7 +901,9 @@ export function createService(d: Deps) {
           // Any EVM chain on the wallet's list, by key ("base") or CAIP-2 ID.
           const c = chainByKey(a.net, r.chain) ?? (typeof r.chain === "string" ? chainByCaip2(a.net, r.chain) : undefined);
           if (!c || c.kind !== "evm") return err("bad_request", "Not a chain the wallet knows.");
-          return sender.status(a.net, r.hash, sourceOfChain(c));
+          const st = await sender.status(a.net, r.hash, sourceOfChain(c));
+          if (st.ok && st.result.state !== "pending") evmChains.landed(a.net, c.key);
+          return st;
         }
         return sender.status(a.net, r.hash);
       }

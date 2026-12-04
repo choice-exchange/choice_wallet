@@ -41,6 +41,30 @@ test("the account's Solana side: its address (Phantom's for the phrase), SOL and
   assert.ok(down.solana?.down && down.balances.length > 0);
 });
 
+test("Injective's balances are asked without the other chains, which have their own request", async () => {
+  const net = chain({ balances: { inj: INJ } });
+  const { service } = await wallet(net);
+  type B = { balances: unknown[]; solana?: Holdings; chains?: unknown[] };
+  const inj = ok<B>(await service.handle({ type: "balances", part: "injective" }));
+  assert.ok(inj.balances.length > 0);
+  assert.deepEqual([inj.solana, inj.chains], [undefined, undefined]);
+  const others = ok<B>(await service.handle({ type: "other_balances" }));
+  assert.equal(others.solana?.address, ME_SOL);
+  assert.ok(others.chains!.length > 0);
+
+  // What's kept on disk has both, and Injective's next answer leaves the others there.
+  ok(await service.handle({ type: "balances", part: "injective" }));
+  await new Promise((r) => setTimeout(r, 20));
+  const snap = ok<{ balances?: { value: B } }>(await service.handle({ type: "snapshot" }));
+  assert.deepEqual(snap.balances?.value.solana, others.solana);
+  assert.deepEqual(snap.balances?.value.chains, others.chains);
+  assert.equal(snap.balances?.value.balances.length, inj.balances.length);
+
+  // Locked: nothing, like every read of the account.
+  ok(await service.handle({ type: "lock" }));
+  assert.equal((await service.handle({ type: "other_balances" })).ok, false);
+});
+
 test("SOL to another wallet: built, read by the vault, signed, sent, followed until it lands", async () => {
   const net = chain({ balances: { inj: INJ } });
   const { service } = await wallet(net);
@@ -124,7 +148,7 @@ test("the chain Home shows, and the test networks, picked without touching endpo
   const net = chain({ balances: { inj: INJ } });
   const { service } = await wallet(net);
   type S = { chain: string; network: string };
-  assert.equal(ok<S>(await service.handle({ type: "status" })).chain, "injective");
+  assert.equal(ok<S>(await service.handle({ type: "status" })).chain, "all");
   const picked = ok<S>(await service.handle({ type: "pick_chain", chain: "solana" }));
   assert.deepEqual([picked.chain, picked.network], ["solana", "mainnet"]);
   ok(await service.handle({ type: "save_settings", network: "mainnet", lcd: ["https://my-lcd.example"] }));

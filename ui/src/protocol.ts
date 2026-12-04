@@ -37,8 +37,8 @@ export type LedgerSolana = { path: string; public_key: string };
 
 export type NewSecret = { mnemonic: string } | { private_key: string };
 
-export type { Nft, NftCollection, NftStandard } from "@choice-wallet/chain";
-import type { AddedChain, NftCollection, NftStandard, Proposal, VoteCast, VoteOptionName } from "@choice-wallet/chain";
+export type { Nft, NftCollection, NftStandard, PerpBook, PerpMarket } from "@choice-wallet/chain";
+import type { AddedChain, ChartRange, NftCollection, NftStandard, PerpBook, PerpMarket, PricePoint, Proposal, VoteCast, VoteOptionName } from "@choice-wallet/chain";
 /** The account's NFTs by collection; `evmDown`: no EVM endpoint answered, so ERC721s may be
  *  missing. */
 /** `evmDown` or `cwDown`: that side's endpoints didn't answer, so its NFTs may be missing.
@@ -91,6 +91,9 @@ export type UiRequest =
   | { type: "reveal_secret"; password: string; wallet?: string; index?: number }
   | { type: "change_password"; password: string; new_password: string }
   | { type: "reset"; password: string }
+  /** The password is forgotten: the same reset without it, taken only while the wallet is
+   *  locked, with the word the user typed. */
+  | { type: "forgot_password"; confirm: "ERASE" }
   | { type: "settings" }
   /** Switch to `network`, with these LCD, EVM and Blockscout endpoints for it (`null`: the
    *  defaults; left out: unchanged; an empty Blockscout list turns it off). */
@@ -106,7 +109,8 @@ export type UiRequest =
    *  that find its history (an empty list turns that off). */
   | {
       type: "save_settings";
-      network: NetworkId;
+      /** Left out: the network in use (a switch saved on its own). */
+      network?: NetworkId;
       lcd?: string[] | null;
       evm?: string[] | null;
       evmIndex?: string[] | null;
@@ -115,8 +119,18 @@ export type UiRequest =
       prices?: boolean;
       autoLock?: number;
       notify?: NotifyMode;
+      safetyWords?: boolean;
     }
-  | { type: "balances"; poll?: boolean }
+  | { type: "balances"; poll?: boolean; part?: "injective" }
+  /** A token's USD price over `range`, for its screen. */
+  | { type: "price_chart"; denom: string; range: ChartRange }
+  /** The INJ orderbook's active perpetual markets, and one market's book. */
+  | { type: "perp_markets" }
+  | { type: "perp_book"; market: string }
+  /** What the account holds beside Injective (`balances` with `part: "injective"` leaves it
+   *  out, so no other chain's endpoints hold Injective's answer up). `chain`: read again now,
+   *  not from the minute's copy. */
+  | { type: "other_balances"; chain?: ChainView; poll?: boolean }
   /** What the account in use showed last (balances, staking, the first page of activity),
    *  from disk: drawn at once while the chain is asked again. */
   | { type: "snapshot" }
@@ -192,6 +206,8 @@ export type UiRequest =
   /** Trading accounts and liquidity; a trading account's free coins back to the balance. */
   | { type: "inventory" }
   | { type: "prepare_subaccount_withdraw"; nonce: number }
+  | { type: "prepare_perp_order"; market: string; long: boolean; quantity: string; leverage: number; slippage?: number }
+  | { type: "prepare_perp_close"; market: string; nonce: number; slippage?: number }
   /** NFTs the account holds; a collection added by its contract; one NFT sent. */
   | { type: "nfts" }
   /** `tokenIds`: for an EVM collection that can't list what is held, the IDs held (whole
@@ -230,6 +246,8 @@ export type RecipientCheck = { contact?: Contact; mine?: string; takesMemo: bool
 /** The chain the wallet shows: Injective (its inj1 and 0x forms), or the account's Solana key. */
 /** A chain by its key in `CHAINS` (chain/src/chains.ts): "injective", "solana", "base"… */
 export type ChainView = string;
+/** Every chain together: what Home shows until a chain is picked. Never a chain's key. */
+export const ALL_CHAINS = "all";
 
 export type Status = {
   hasWallet: boolean;
@@ -244,8 +262,9 @@ export type Status = {
   active: number;
   /** The chains the user added, on both networks' lists. */
   added: AddedChain[];
-  /** This install's anti-phishing phrase: three random words the wallet's own screens show
-   *  (unlock, approvals), so a page drawing a look-alike can't. Never given to sites. */
+  /** This install's safety words (anti-phishing): three random words the wallet's own screens
+   *  show (unlock, approvals), so a page drawing a look-alike can't. Never given to sites.
+   *  Empty unless turned on in Settings. */
   phrase: string;
 };
 
@@ -267,6 +286,8 @@ export type TokenInfo = {
 export type Balance = TokenInfo & {
   amount: string;
   usd?: number;
+  /** How far its price moved over the past 24 hours, as a fraction, when known. */
+  change24h?: number;
   /** Choice has priced it within the past week: it trades somewhere real. Filters only;
    *  `priceUsd` is the price to show. */
   onChoice?: boolean;
@@ -518,7 +539,13 @@ export type SendReview = {
   /** On an OP Stack chain: the most its Ethereum data fee can be (wei of its coin), which it
    *  charges besides gas. */
   dataFee?: string;
+  /** A derivative order from the wallet's own screens: its market as the host read it to
+   *  build and grade the order. */
+  perp?: PerpReviewMarket;
 };
+
+/** What the review names of an order's market. `takerFee`: a fraction, 0.0005 is 0.05%. */
+export type PerpReviewMarket = { id: string; ticker: string; base: string; quote: string; quoteDecimals: number; takerFee: number };
 
 /** One step of a bridge transfer, as its quote said: on the chain the USDC is on (the
  *  approval, the burn), or on the destination when nobody minted it (`receive`). */
@@ -629,7 +656,7 @@ export type InventoryView = {
     id: string;
     nonce: number;
     deposits: { denom: string; available: string; total: string }[];
-    positions: { marketId: string; long: boolean; quantity: string; entryPrice: string; margin: string }[];
+    positions: { marketId: string; long: boolean; quantity: string; entryPrice: string; margin: string; cumulativeFundingEntry: string }[];
   }[];
   xyk: { pool: string; share: string; amount: string; totalShare: string; assets: Coin[] }[];
   clmm: {
@@ -809,6 +836,8 @@ export type ValidatorInfo = {
   active: boolean;
   /** Place in the active set by voting power, 1 first. */
   rank: number | null;
+  /** The share of recent blocks it signed, 0 to 1; absent when the chain didn't say. */
+  uptime?: number;
 };
 
 export type StakingSummary = {
@@ -914,6 +943,10 @@ export type Settings = {
   autoLock: number;
   /** Notifications for tokens in and out, and the wallet's own transactions landing. */
   notify: NotifyMode;
+  /** Show the safety words on the unlock and approval screens (off unless turned on), and
+   *  the words. */
+  safetyWords: boolean;
+  words: string;
 };
 
 /** What an account holds on one EVM chain (`chain` is its key). */
@@ -1012,6 +1045,7 @@ export type Replies = {
   change_password: Status;
   remove_wallet: Status;
   reset: Status;
+  forgot_password: Status;
   settings: Settings;
   pick_chain: Status;
   chain_search: ListedChain[];
@@ -1034,6 +1068,11 @@ export type Replies = {
      *  and USDC; `down` when the chain's endpoints didn't answer. */
     chains?: ChainHoldings[];
   };
+  /** `[unix seconds, USD]`, oldest first; null when nothing charts this token. */
+  price_chart: PricePoint[] | null;
+  perp_markets: PerpMarket[];
+  perp_book: PerpBook;
+  other_balances: Required<Pick<Replies["balances"], "chains">> & Pick<Replies["balances"], "network" | "solana">;
   solana_activity: { items: ActivityItem[]; tokens: Record<string, TokenInfo>; next: string | null };
   /** `indexed`: an index looked for history; without one, only what the wallet sent there. */
   chain_activity: { items: ActivityItem[]; tokens: Record<string, TokenInfo>; next: number | null; indexed: boolean; indexDown?: true };
@@ -1069,6 +1108,8 @@ export type Replies = {
   prepare_revoke_evm: SendReview;
   inventory: InventoryView;
   prepare_subaccount_withdraw: SendReview;
+  prepare_perp_order: SendReview;
+  prepare_perp_close: SendReview;
   rescue: RescueSummary;
   set_rescue: RescueSummary;
   prepare_rescue_grant: SendReview;

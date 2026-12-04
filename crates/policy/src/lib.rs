@@ -155,6 +155,10 @@ pub struct Context {
     /// swap screen weighs itself.
     #[serde(default)]
     pub site_swap: Option<SiteSwap>,
+    /// INJ orderbook derivative markets the host read from the user's endpoint, by market ID
+    /// (`0x…`): what weighs an order's worst price. A market not here can't be weighed.
+    #[serde(default)]
+    pub perp_markets: BTreeMap<String, PerpMarketFacts>,
     /// Contracts this account has used before.
     #[serde(default)]
     pub known_contracts: Vec<String>,
@@ -285,6 +289,33 @@ pub struct SiteSwap {
     /// gain); `None` when either token can't be priced.
     #[serde(default)]
     pub lost_bps: Option<i64>,
+}
+
+/// A derivative market as the host read it: plain decimals, as the chain's v2 queries give
+/// them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PerpMarketFacts {
+    /// "INJ/USDC PERP".
+    pub ticker: String,
+    /// The mark price, in the quote token.
+    pub mark: String,
+    /// The quote token's symbol, for the margin ("USDT").
+    #[serde(default)]
+    pub quote: String,
+    /// Where liquidation starts, as a share of the position's value.
+    #[serde(default)]
+    pub maintenance_margin_ratio: String,
+    /// The quote token's denom: an order from the default trading account takes its margin
+    /// and fee from the balance of it.
+    #[serde(default)]
+    pub quote_denom: String,
+    /// The quote token's decimals, for the margin in base units.
+    #[serde(default)]
+    pub quote_decimals: u32,
+    /// The taker fee rate, a plain decimal ("0.0005" is 0.05%).
+    #[serde(default)]
+    pub taker_fee: String,
 }
 
 /// A Solana token account as the host's RPC describes it.

@@ -83,7 +83,7 @@ test("each EVM chain beside Injective: the account's coin and USDC, priced by De
   // Arc's coin is its USDC: only the token is listed.
   assert.deepEqual(b.chains?.find((h) => h.chain === "arc")?.balances.map((x) => x.denom), ["usdc:eip155:5042"]);
   // DefiLlama was asked one fixed list: every chain's coin and USDC, nothing about the account.
-  const asked = net.state.priceAsks.find((u) => u.includes("coins.llama.fi"))!;
+  const asked = net.state.priceAsks.find((u) => u.includes("coins.llama.fi/prices"))!;
   assert.ok(asked.includes(`base:${CHAINS.mainnet.find((c) => c.key === "base")!.usdc}`));
   assert.ok(!asked.toLowerCase().includes(ME_EVM.slice(2).toLowerCase()));
 });
@@ -171,4 +171,22 @@ test("history on Base: what the wallet sent, and what an index finds, each read 
   ok(await service.handle({ type: "save_settings", network: "mainnet", chain: { key: "base", index: [] } }));
   assert.equal(ok<Page>(await service.handle({ type: "chain_activity", chain: "base" })).indexed, false);
   assert.equal(code(await service.handle({ type: "chain_activity", chain: "solana" })), "bad_request");
+});
+
+test("every chain together until one is picked, kept across networks, and never taken for a chain", async () => {
+  const { service, local } = await wallet();
+  const chainNow = async () => ok<{ chain: string }>(await service.handle({ type: "status" })).chain;
+  local.data.delete("chain");
+  assert.equal(await chainNow(), "all");
+  ok(await service.handle({ type: "pick_chain", chain: "base" }));
+  assert.equal(await chainNow(), "base");
+  ok(await service.handle({ type: "pick_chain", chain: "all", network: "testnet" }));
+  assert.equal(await chainNow(), "all");
+  ok(await service.handle({ type: "pick_chain", chain: "all", network: "mainnet" }));
+  assert.equal(await chainNow(), "all");
+  // Something stored that is no chain is Injective, as before.
+  local.data.set("chain", "nonsense");
+  assert.equal(await chainNow(), "injective");
+  assert.equal(code(await service.handle({ type: "pick_chain", chain: "nonsense" })), "bad_request");
+  assert.equal((await service.handle({ type: "chain_activity", chain: "all", page: 1 })).ok, false);
 });

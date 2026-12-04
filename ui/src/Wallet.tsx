@@ -1,7 +1,7 @@
-// The unlocked wallet: three tabs (Wallet, Activity, Settings), and the flows that open
+// The unlocked wallet: four tabs (Home, Swap, Stake, Activity), and the flows that open
 // over them full screen (receive, a token, send, convert, manage tokens).
 
-import { chainByKey, chainList, formatShort, NETWORKS, usdValue } from "@choice-wallet/chain";
+import { chainByKey, chainList, formatShort, formatUnits, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { AccountMark, AccountsView, isWatch } from "./Accounts";
@@ -9,23 +9,28 @@ import { AddChainView } from "./AddChain";
 import { GovernanceView } from "./Governance";
 import { ApprovalsView } from "./Approvals";
 import { BridgeView, newBridgeDraft, type BridgeDraft } from "./Bridge";
-import { ChainPill, ChainSheet, chainName, type ChainRow } from "./Chains";
+import { AllHome } from "./AllHome";
+import { ChainMark, ChainPill, ChainSheet, chainName, type ChainRow } from "./Chains";
+import { everywhere, type Part } from "./everywhere";
 import { ContactsView, type Draft } from "./Contacts";
 import { ActivityPane } from "./Activity";
 import { merge, type ActivityState } from "./activityState";
 import { Kept, KeptContext } from "./kept";
 import { useBackend } from "./backend";
-import { chainTotal, EvmHome, holdsLine, InjectiveHome, SolanaHome, solanaTotal } from "./Home";
-import { CheckIcon, ChevronDownIcon, CopyIcon, GlobeIcon, SettingsIcon, StakeIcon, SwapIcon, WalletIcon } from "./icons";
-import { formatUsd, PillTabs, Screen, shortAddress } from "./kit";
-import { NftsView, NftView } from "./Nfts";
+import { ago, chainTotal, EvmHome, InjectiveHome, SolanaHome, solanaTotal } from "./Home";
+import { ChartIcon, TrendIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CopyIcon, SettingsIcon, WalletIcon } from "./icons";
+import { BackBar, formatUsd, PillTabs, Screen } from "./kit";
+import { due, Latest, WAITING_MS } from "./latest";
+import { NftsPane, NftsView, NftView } from "./Nfts";
+import { PerpMarketView, PerpOrderView, PerpsView } from "./Perps";
 import { LiquidityPane, TradingPane } from "./Inventory";
 import { RescueView } from "./Rescue";
-import type { ActivityPage, Balance, ChainHoldings, ChainView, NetworkId, Nft, NftCollection, Replies, SendReview, Sent, StakingSummary, Status, TokenFilter } from "./protocol";
+import { ALL_CHAINS } from "./protocol";
+import type { ActivityPage, Balance, ChainHoldings, Coin, TokenInfo, ChainView, NetworkId, Nft, NftCollection, Replies, Result, SendReview, Sent, StakingSummary, Status, TokenFilter } from "./protocol";
 import { newDraft, SwapView, type SwapDraft } from "./Swap";
 import { Receive } from "./Receive";
 import { useRequest } from "./request";
-import { Review, SendForm, SentView } from "./Send";
+import { Review, SendForm, SentView, type SendDraft } from "./Send";
 import { SettingsView } from "./Settings";
 import { StakingView } from "./Staking";
 import { ConvertForm, TokenView } from "./Token";
@@ -34,45 +39,71 @@ import { applyFilter, DEFAULT_FILTER } from "./tokenFilter";
 import { TokenMark } from "./TokenMark";
 import { TokensView } from "./Tokens";
 
-type Tab = "wallet" | "swap" | "bridge" | "stake";
-/** The Wallet tab's panes, under its pills: Trading and Liquidity are Injective's. */
-type Pane = "tokens" | "trading" | "liquidity" | "activity";
+/** Swap, Bridge and Stake have no button in the tab bar: they open from Home and a token's
+ *  screen. */
+type Tab = "wallet" | "perps" | "swap" | "bridge" | "stake" | "positions" | "activity";
+/** Home's panes, under its pills: NFTs are Injective's. */
+type Pane = "tokens" | "nfts";
+/** The Positions tab's panes: INJ orderbook trading accounts, and Choice liquidity. */
+type PositionsPane = "trading" | "liquidity";
 
 /** A flow opened over the tabs; "home" is the tabs themselves. */
 type View =
   | { name: "home" }
   | { name: "accounts" }
-  | { name: "receive" }
+  /** `chain`: whose address, once chosen (Home showing every chain asks first). */
+  | { name: "receive"; chain?: ChainView }
   | { name: "token"; denom: string }
-  | { name: "send"; denom?: string }
+  | { name: "send"; denom?: string; draft?: SendDraft }
   | { name: "convert"; denom: string }
   | { name: "review"; review: SendReview; entered: string; back: View; validators?: Record<string, string>; rewards?: Record<string, string>; proposals?: Record<string, string>; quote?: string; bridgeQuote?: string; done?: string }
-  | { name: "sent"; sent: Sent; converting: boolean; done?: string; save?: Draft; next?: string; nextBridge?: string; bridge?: { from: string; to: string; waitMs: number } }
+  | { name: "sent"; sent: Sent; converting: boolean; summary?: { amount: string; to: string }; done?: string; save?: Draft; next?: string; nextBridge?: string; bridge?: { from: string; to: string; waitMs: number }; then?: View }
   | { name: "settings" }
   | { name: "approvals" }
   | { name: "rescue" }
   | { name: "contacts"; prefill?: Draft }
   | { name: "nfts" }
-  | { name: "nft"; collection: NftCollection; nft: Nft }
+  /** A perpetual market, from the Perps tab or a position. */
+  | { name: "perp"; market: string }
+  | { name: "perp_order"; market: string; long: boolean }
+  /** `fromList`: opened from the NFTs screen (every-chain Home), which Back returns to; else
+   *  from Home's NFTs pane. */
+  | { name: "nft"; collection: NftCollection; nft: Nft; fromList?: true }
   | { name: "tokens" }
   | { name: "add_chain" };
 
 const COSMOS = "cosmos:injective-1";
-/** While the wallet is on screen, its balances are read again this often. */
-const REFRESH_MS = 15_000;
+/** When Receive was last open, and on which chain. */
+const WAITING_KEY = "choice_waiting";
+type Waiting = { at: number; chain: string };
+function setWaiting(w: Waiting) {
+  try {
+    localStorage.setItem(WAITING_KEY, JSON.stringify(w));
+  } catch {
+    // Home only reads less often.
+  }
+}
+function waiting(): Waiting | null {
+  try {
+    const w = JSON.parse(localStorage.getItem(WAITING_KEY) ?? "null") as Partial<Waiting> | null;
+    return typeof w?.at === "number" && typeof w.chain === "string" ? { at: w.at, chain: w.chain } : null;
+  } catch {
+    return null;
+  }
+}
 
 const TABS: readonly (readonly [Tab, string, typeof WalletIcon])[] = [
-  ["wallet", "Wallet", WalletIcon],
-  ["swap", "Swap", SwapIcon],
-  ["bridge", "Bridge", GlobeIcon],
-  ["stake", "Stake", StakeIcon],
+  ["wallet", "Home", WalletIcon],
+  ["perps", "Perps", TrendIcon],
+  ["positions", "Positions", ChartIcon],
+  ["activity", "Activity", ClockIcon],
 ];
 
 function TabBar({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
   return (
     <nav className="tabbar" aria-label="Sections">
       {TABS.map(([t, label, Icon]) => (
-        <button key={t} type="button" aria-current={t === tab ? "page" : undefined} onClick={() => onTab(t)}>
+        <button key={t} type="button" aria-current={t === tab || (t === "wallet" && tab === "bridge") ? "page" : undefined} onClick={() => onTab(t)}>
           <Icon size={20} />
           <span>{label}</span>
         </button>
@@ -85,6 +116,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const backend = useBackend();
   const [tab, setTab] = useState<Tab>("wallet");
   const [pane, setPane] = useState<Pane>("tokens");
+  const [positionsPane, setPositionsPane] = useState<PositionsPane>("trading");
   /** The Stake tab's pane: staking, or governance. */
   const [stakePane, setStakePane] = useState<"staking" | "governance">("staking");
   const [view, setView] = useState<View>({ name: "home" });
@@ -98,6 +130,10 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const [chains, setChains] = useState<ChainHoldings[] | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [staking, setStaking] = useState<StakingSummary | null>(null);
+  /** The last staking read failed: with none kept, the staked INJ isn't known. */
+  const [stakingDown, setStakingDown] = useState(false);
+  /** Whose history Activity shows while Home shows every chain. */
+  const [history, setHistory] = useState<ChainView>("injective");
   const [swapDraft, setSwapDraft] = useState<SwapDraft>(() => newDraft(NETWORKS[status.network].feeDenom));
   const [swapNote, setSwapNote] = useState<string | null>(null);
   const [bridgeDraft, setBridgeDraft] = useState<BridgeDraft>(newBridgeDraft);
@@ -106,8 +142,16 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const [readAt, setReadAt] = useState<number | null>(null);
   /** The chain answered for this account: what's on disk is older. */
   const answered = useRef(false);
+  /** The same, for the chains beside Injective, and whether they couldn't be read. */
+  const othersAnswered = useRef(false);
+  const [othersDown, setOthersDown] = useState(false);
   /** The next reload is a timer's or a broadcast's, not the user's. */
-  const polled = useRef(false);
+  const polled = useRef<"full" | "quick" | "landed" | null>(null);
+  /** When Home last read everything, for the timer. */
+  const lastFull = useRef(0);
+  const [reads] = useState(() => ({ injective: new Latest(), others: new Latest(), staking: new Latest() }));
+  /** Filter changes so far: an answer read before one doesn't put the old filter back. */
+  const filterSaves = useRef(0);
   /** The screen, tab, network and account the last reload was for. */
   const shownFor = useRef("");
   const [savedActivity, setSavedActivity] = useState<ActivityPage | null>(null);
@@ -124,6 +168,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const solAddress = account?.addresses[NETWORKS[status.network].solana.caip2];
   /** The chain Home shows: the one picked, when this account has a key there. */
   const picked = chainByKey(status.network, status.chain);
+  /** Home shows every chain together. What opens from it is Injective's unless it says. */
+  const showAll = status.chain === ALL_CHAINS;
   const chain: ChainView = picked && picked.kind !== "injective" && account?.addresses[picked.caip2] ? picked.key : "injective";
   /** Home is on an EVM chain beside Injective: which, and what the account holds there. */
   const evmChain = picked?.kind === "evm" && chain === picked.key ? picked : undefined;
@@ -144,10 +190,17 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     setSolana(null);
     setChains(null);
     setStaking(null);
+    setStakingDown(false);
+    setHistory("injective");
     setReadAt(null);
     setSavedActivity(null);
     activity.current = null;
     answered.current = false;
+    othersAnswered.current = false;
+    setOthersDown(false);
+    // Reads still out were for the last account.
+    for (const r of Object.values(reads)) r.reset();
+    lastFull.current = 0;
     setSwapDraft(newDraft(NETWORKS[status.network].feeDenom));
     setBridgeDraft(newBridgeDraft());
     let live = true;
@@ -156,11 +209,13 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       const { balances: b, staking: st, activity } = r.result;
       if (b && !answered.current) {
         setBalances(b.value.balances);
-        setSolana(b.value.solana ?? null);
-        setChains(b.value.chains ?? null);
         setFilter(b.value.filter);
         setPrices(b.value.prices);
         setReadAt(b.at);
+      }
+      if (b && !othersAnswered.current) {
+        setSolana(b.value.solana ?? null);
+        setChains(b.value.chains ?? null);
       }
       if (st) setStaking((now) => now ?? st.value);
       if (activity) setSavedActivity(activity.value);
@@ -180,16 +235,19 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   useEffect(() => {
     // A timer's or a broadcast's reload is a poll, not the user's use (run-2 C10); one that
     // follows the user's own input (a tab, back home) isn't.
-    const again = () => {
+    const again = (why: "full" | "quick" | "landed") => {
       if (document.visibilityState === "visible") {
-        polled.current = true;
+        polled.current = why;
         setRefresh((n) => n + 1);
       }
     };
-    const timer = setInterval(again, REFRESH_MS);
+    const timer = setInterval(() => {
+      const why = due(Date.now(), lastFull.current, waiting()?.at ?? null);
+      if (why) again(why);
+    }, WAITING_MS);
     const off = backend.onRefresh?.(() => {
       activityStale();
-      again();
+      again("landed");
     });
     return () => {
       clearInterval(timer);
@@ -197,34 +255,76 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     };
   }, []);
 
+  // Receive is open: funds may be on their way, so Home reads more often for a while. Kept
+  // past the popup, which closes when the user goes to send them.
+  const receiving = view.name === "receive" ? (view.chain ?? chain) : null;
+  useEffect(() => {
+    if (receiving === null) return;
+    const mark = () => setWaiting({ at: Date.now(), chain: receiving });
+    mark();
+    return mark;
+  }, [receiving]);
+
   useEffect(() => {
     // A poll only when the timer or a broadcast alone asked: a tick on another screen, or
     // one that lands with the user's own move (home, a tab, the network, the account), is
     // not, so the user's return home still counts as use.
     const key = `${view.name} ${tab} ${status.network} ${address}`;
-    const poll = polled.current && key === shownFor.current;
-    polled.current = false;
+    const poll = polled.current !== null && key === shownFor.current;
+    // The timer's reads wait for the one on its way; a broadcast's are asked at once, since
+    // that one may have been read before what landed.
+    const timer = poll && polled.current !== "landed";
+    const quick = poll && polled.current === "quick";
+    polled.current = null;
     shownFor.current = key;
     if (view.name !== "home" || tab !== "wallet") return;
-    let live = true;
+    if (!quick) lastFull.current = Date.now();
+    void reads.injective.read(timer, async (current) => {
+      await saving.current;
+      const saved = filterSaves.current;
+      const r = await run({ type: "balances", part: "injective", poll });
+      if (!r || !current()) return;
+      setBalances(r.balances);
+      // What the user changed while this was read stands.
+      if (saved === filterSaves.current) setFilter(r.filter);
+      setPrices(r.prices);
+      setEvmDown(r.evmDown === true);
+      setReadAt(Date.now());
+      answered.current = true;
+    });
+    const fresh = quick ? waiting()?.chain : undefined;
+    // Quick reads are for the chain funds are coming to.
+    if (!quick || (fresh && fresh !== "injective")) {
+      void reads.others.read(timer, async (current) => {
+        let r: Result<Replies["other_balances"]> | null = null;
+        try {
+          r = await backend.send({ type: "other_balances", poll, ...(fresh ? { chain: fresh } : {}) });
+        } catch {
+          // Counted as down below.
+        }
+        if (!current()) return;
+        setOthersDown(!r?.ok);
+        if (!r?.ok) return;
+        setSolana(r.result.solana ?? null);
+        setChains(r.result.chains);
+        othersAnswered.current = true;
+      });
+    }
     // Staking loads beside the balances; if it fails the wallet still shows.
     // A failure keeps what's on screen (the saved summary, or the last answer).
-    void backend.send({ type: "staking", poll }).then((r) => live && r.ok && setStaking(r.result));
-    void saving.current.then(() => run({ type: "balances", poll })).then((r) => {
-      if (live && r) {
-        setBalances(r.balances);
-        setSolana(r.solana ?? null);
-        setChains(r.chains ?? []);
-        setFilter(r.filter);
-        setPrices(r.prices);
-        setEvmDown(r.evmDown === true);
-        setReadAt(Date.now());
-        answered.current = true;
-      }
-    });
-    return () => {
-      live = false;
-    };
+    if (!quick) {
+      void reads.staking.read(timer, async (current) => {
+        let r: Result<StakingSummary> | null = null;
+        try {
+          r = await backend.send({ type: "staking", poll });
+        } catch {
+          // Counted as down below.
+        }
+        if (!current()) return;
+        setStakingDown(!r?.ok);
+        if (r?.ok) setStaking(r.result);
+      });
+    }
   }, [view.name, tab, refresh, status.network, address]);
 
   /** Back to the tabs, on the one in use: a flow started from Stake ends on Stake. */
@@ -237,9 +337,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       tab={tab}
       onTab={(t) => {
         if (t === "wallet" && tab !== "wallet") setRefresh((n) => n + 1);
-        // A bridge not started yet goes from the chain on screen, as each chain's Bridge
-        // button did.
-        if (t === "bridge" && tab !== "bridge" && !bridgeDraft.amount) openBridge(chain);
         setTab(t);
       }}
     />
@@ -247,6 +344,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   /** Apply a filter change now; put it back if the host refuses it. */
   const changeFilter = (next: TokenFilter) => {
     const before = filter;
+    filterSaves.current++;
     setFilter(next);
     saving.current = saving.current
       .then(() => backend.send({ type: "save_token_filter", filter: next }))
@@ -262,13 +360,18 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     await saving.current;
     const r = await backend.send({ type: "add_token", address: contract });
     if (!r.ok) return r.error.message;
+    filterSaves.current++;
     setFilter(r.result.filter);
-    const b = await backend.send({ type: "balances" });
-    if (b.ok) {
+    // In the reads' order: one that started before the token was added can't put back a list
+    // without it.
+    await reads.injective.read(false, async (current) => {
+      const b = await backend.send({ type: "balances", part: "injective" });
+      if (!b.ok || !current()) return;
       setBalances(b.result.balances);
       setFilter(b.result.filter);
       setEvmDown(b.result.evmDown === true);
-    }
+      answered.current = true;
+    });
     return null;
   };
   const sorted = balances ? applyFilter(balances, filter, NETWORKS[status.network].feeDenom) : null;
@@ -300,7 +403,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
         chain: c.key,
         ...(account?.addresses[c.caip2] ? { address: account.addresses[c.caip2]! } : {}),
         total: t?.text ?? (chains === null ? null : `0 ${c.native.symbol}`),
-        holds: h ? holdsLine(h.balances) : "",
       };
       return { row, usd: t?.usd, held: h?.balances.some((b) => BigInt(b.amount) > 0n) === true };
     });
@@ -309,7 +411,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       chain: "injective",
       address,
       total: balances === null ? null : totalUsd !== undefined ? formatUsd(totalUsd) : `${formatShort((BigInt(balances.find((b) => b.denom === "inj")?.amount ?? "0") + stakedAll).toString(), 18, 4)} INJ`,
-      holds: sorted?.shown.length ? `${sorted.shown.length} ${sorted.shown.length === 1 ? "token" : "tokens"}` : "",
     },
     {
       chain: "solana",
@@ -318,15 +419,31 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       ...(!solAddress && account?.account.derivation === "ledger" && backend.ledger && backend.openLedgerPage
         ? { add: { label: "Add from your Ledger", run: () => backend.openLedgerPage?.("solana") } }
         : {}),
-      total: solTotal?.text ?? (balances === null ? null : "0 SOL"),
-      holds: solana ? holdsLine(solana.balances) : "",
+      total: solTotal?.text ?? (chains === null ? null : "0 SOL"),
     },
     ...evmRows.filter((r) => r.held).map((r) => r.row),
     ...evmRows.filter((r) => !r.held).map((r) => r.row),
   ];
-  // Every chain together, when each one's total is in USD.
-  const everyUsd = totalUsd !== undefined && (!solAddress || solTotal?.usd !== undefined) && chains !== null && evmRows.every((r) => !r.row.address || r.usd !== undefined);
-  const allUsd = everyUsd ? formatUsd(totalUsd + (solTotal?.usd ?? 0) + evmRows.reduce((t, r) => t + (r.usd ?? 0), 0)) : undefined;
+  // Every chain together. One that didn't answer reports zeros, so it counts as missing.
+  const stakedUsd = injPrice && prices ? usdValue(stakedAll.toString(), 18, injPrice) : undefined;
+  const parts: Part[] = [
+    { chain: "injective", name: chainName("injective", status.network), state: balances !== null ? "ready" : error ? "down" : "loading", balances: sorted?.shown ?? [] },
+    ...(evmDown ? [{ chain: "injective", name: "Injective's EVM tokens", state: "down" as const, balances: [] }] : []),
+    ...(staking === null ? [{ chain: "injective", name: "staked INJ", state: stakingDown ? ("down" as const) : ("loading" as const), balances: [] }] : []),
+    ...(solAddress
+      ? [{ chain: "solana", name: chainName("solana", status.network), state: chains === null ? (othersDown ? ("down" as const) : ("loading" as const)) : !solana || solana.down ? ("down" as const) : ("ready" as const), balances: solana?.balances ?? [] }]
+      : []),
+    ...chainList(status.network)
+      .filter((c) => c.kind === "evm" && account?.addresses[c.caip2])
+      .map((c): Part => {
+        const h = chains?.find((x) => x.chain === c.key);
+        return { chain: c.key, name: chainName(c.key, status.network), state: chains === null ? (othersDown ? "down" : "loading") : !h || h.down ? "down" : "ready", balances: h?.balances ?? [] };
+      }),
+  ];
+  const all = everywhere(parts, prices, { held: stakedAll > 0n, ...(stakedUsd !== undefined ? { usd: stakedUsd } : {}) });
+  const allUsd = all.usd === undefined ? undefined : formatUsd(all.usd);
+  /** Chains to read history on: Injective, Solana, and wherever something is held. */
+  const histories = chainRows.filter((r) => r.address && (r.chain === "injective" || r.chain === "solana" || all.holdings.some((h) => h.chain === r.chain)));
 
   /** The next step of a swap, once the last one landed; back to the form if its quote ran out. */
   async function nextSwapStep(quote: string) {
@@ -367,6 +484,13 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
 
   /** The bridge form, from `from` (empty: wherever the USDC is), to Injective unless that's
    *  where it starts. */
+  /** Home's Bridge: one not started yet goes from the chain on screen. */
+  function goBridge() {
+    // With every chain shown, it starts wherever the USDC is.
+    if (!bridgeDraft.amount) openBridge(showAll ? "" : chain);
+    else setTab("bridge");
+  }
+
   function openBridge(from: string) {
     setBridgeDraft((d) => ({ ...d, from, to: d.to && d.to !== from ? d.to : from === "injective" ? "" : "injective" }));
     setTab("bridge");
@@ -380,13 +504,35 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       case "accounts":
         return <AccountsView status={status} onStatus={(s) => onStatus(s)} onBack={home} />;
       case "receive":
+        // Funds sent on the wrong chain can be lost: which one is the first question.
+        if (showAll && !view.chain) {
+          return (
+            <Screen top={<BackBar title="Receive" onBack={home} />}>
+              <h1 className="page-title">Which network?</h1>
+              <p className="lead">Pick the one you&apos;re sending from. Tokens sent on a different network can be lost.</p>
+              <div className="token-list">
+                {chainRows
+                  .filter((r) => r.address)
+                  .map((r) => (
+                    <button key={r.chain} className="token" onClick={() => setView({ name: "receive", chain: r.chain })}>
+                      <ChainMark chain={r.chain} network={status.network} />
+                      <span className="name">
+                        <span className="symbol">{chainName(r.chain, status.network)}</span>
+                      </span>
+                      <ChevronRightIcon size={16} />
+                    </button>
+                  ))}
+              </div>
+            </Screen>
+          );
+        }
         return (
           <Receive
             addresses={account?.addresses ?? {}}
             network={status.network}
-            chain={chain}
+            chain={view.chain ?? chain}
             ledger={account?.account.derivation === "ledger"}
-            onBack={home}
+            onBack={() => (showAll ? setView({ name: "receive" }) : home())}
             onBridgeIn={() => openBridge("")}
           />
         );
@@ -409,8 +555,24 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
           <TokenView
             token={t}
             feeDenom={NETWORKS[status.network].feeDenom}
+            network={status.network}
+            prices={prices}
             canSign={!watch}
             onSend={() => setView({ name: "send", denom: t.denom })}
+            onReceive={() => setView({ name: "receive" })}
+            onSwap={() => {
+              setSwapDraft({ ...newDraft(NETWORKS[status.network].feeDenom), from: t.denom, to: t.denom === NETWORKS[status.network].feeDenom ? "" : NETWORKS[status.network].feeDenom });
+              setTab("swap");
+              setView({ name: "home" });
+            }}
+            onActivity={() => {
+              setTab("activity");
+              setView({ name: "home" });
+            }}
+            onStake={() => {
+              setTab("stake");
+              setView({ name: "home" });
+            }}
             onConvert={() => setView({ name: "convert", denom: t.denom })}
             {...(t.denom.toLowerCase() === `erc20:${NETWORKS[status.network].cctp.usdc}`.toLowerCase() ? { onBridge: () => openBridge("injective") } : {})}
             onBack={home}
@@ -421,15 +583,20 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
         return (
           <SendForm
             balances={
-              chain === "solana"
+              showAll
+                ? all.holdings.map((h) => h.balance)
+                : chain === "solana"
                 ? (solana?.balances ?? []).filter((b) => BigInt(b.amount) > 0n)
                 : evmChain
                   ? (evmHeld?.balances ?? []).filter((b) => BigInt(b.amount) > 0n)
                   : (sorted?.shown ?? [])
             }
+            network={status.network}
+            prices={prices}
             accounts={status.accounts.filter((_, i) => i !== status.active)}
             denom={view.denom}
-            onReview={(review, entered, denom) => setView({ name: "review", review, entered, back: { name: "send", denom } })}
+            draft={view.draft}
+            onReview={(review, entered, draft) => setView({ name: "review", review, entered, back: { name: "send", denom: draft.denom, draft } })}
             onBack={home}
           />
         );
@@ -454,10 +621,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             onRescue={() => setView({ name: "rescue" })}
             onContacts={() => setView({ name: "contacts" })}
             onBack={home}
-            onDone={() => {
-              onStatus();
-              home();
-            }}
+            onRefresh={() => onStatus()}
           />
         );
       case "rescue":
@@ -490,6 +654,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 name: "sent",
                 sent,
                 converting: back.name === "convert",
+                // A trade goes back to its market, where the position shows.
+                ...(back.name === "perp" ? { then: back } : {}),
                 ...(view.done ? { done: view.done } : {}),
                 ...(step ? { done: step.step === "swap" ? "Swapped" : "Approved" } : {}),
                 ...(step && step.left > 0 && view.quote ? { next: view.quote } : {}),
@@ -499,6 +665,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 ...(crossing?.step === "burn" ? { bridge: { from: crossing.fromKey, to: crossing.to, waitMs: crossing.toKey === "injective" && crossing.delivery === "anyone" && status.network === "mainnet" ? 60_000 : 0 } } : {}),
                 ...(crossing?.step === "receive" ? { done: "Minted" } : {}),
                 ...(save ? { save } : {}),
+                ...(sentTo?.sends.length === 1 && sentTo.sends[0]!.coins.length === 1 ? { summary: summaryOf(sentTo.sends[0]!, view.review.tokens) } : {}),
               });
             }}
             onCancel={() => setView(view.back)}
@@ -508,10 +675,11 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
         return (
           <SentView
             sent={view.sent}
-            onDone={home}
+            onDone={view.then ? () => setView(view.then!) : home}
             onSave={view.save ? () => setView({ name: "contacts", prefill: view.save! }) : undefined}
             onNext={view.next ? () => void nextSwapStep(view.next!) : view.nextBridge ? () => void nextBridgeStep(view.nextBridge!) : undefined}
             converting={view.converting}
+            summary={view.summary}
             bridge={view.bridge}
             finishAfterMs={view.bridge?.waitMs ?? 0}
             onFinish={view.bridge ? () => void finishBridge(view.bridge!.from, view.sent.hash) : undefined}
@@ -535,8 +703,24 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             onBack={home}
           />
         );
+      case "perp": {
+        const market = view.market;
+        return (
+          <PerpMarketView
+            id={market}
+            canSign={!watch}
+            onBack={home}
+            onOrder={(long) => setView({ name: "perp_order", market, long })}
+            onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "perp", market }, done: "Closed" })}
+          />
+        );
+      }
+      case "perp_order": {
+        const market = view.market;
+        return <PerpOrderView id={market} long={view.long} balances={balances} onBack={() => setView({ name: "perp", market })} onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "perp", market }, done: "Order placed" })} />;
+      }
       case "nfts":
-        return <NftsView canSign={!watch} onOpen={(collection, nft) => setView({ name: "nft", collection, nft })} onBack={home} />;
+        return <NftsView canSign={!watch} onOpen={(collection, nft) => setView({ name: "nft", collection, nft, fromList: true })} onBack={home} />;
       case "nft":
         return (
           <NftView
@@ -544,8 +728,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             nft={view.nft}
             canSign={!watch}
             accounts={status.accounts}
-            onReview={(review, entered) => setView({ name: "review", review, entered, back: { name: "nft", collection: view.collection, nft: view.nft } })}
-            onBack={() => setView({ name: "nfts" })}
+            onReview={(review, entered) => setView({ name: "review", review, entered, back: { name: "nft", collection: view.collection, nft: view.nft, ...(view.fromList ? { fromList: true as const } : {}) } })}
+            onBack={() => (view.fromList ? setView({ name: "nfts" }) : home())}
           />
         );
       case "home": {
@@ -555,6 +739,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               key={`${address} ${status.network}`}
               network={status.network}
               canSign={!watch}
+              prices={prices}
               draft={bridgeDraft}
               onDraft={setBridgeDraft}
               note={bridgeNote}
@@ -595,6 +780,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             <StakingView
               key={`${address} ${status.network}`}
               initial={staking}
+              balance={balances?.find((b) => b.denom === "inj")}
+              prices={prices}
               canSign={!watch}
               onReview={(review, validators, rewards) => setView({ name: "review", review, entered: "", back: { name: "home" }, validators, rewards, done: "Confirmed" })}
               tabs={tabs}
@@ -605,9 +792,10 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
         if (tab === "swap" && chain !== "injective") {
           return (
             <Screen tabs={tabs} top={<span className="title">Swap</span>}>
-              <div className="surface-hero">
+              <div className="empty-card">
                 <TokenMark denom="inj" symbol="INJ" known />
-                <p className="lead">Swaps run on Injective. Bring USDC over from {chainName(chain, status.network)} to swap it.</p>
+                <strong>Swaps happen on Injective</strong>
+                <span>Bring USDC over from {chainName(chain, status.network)} to swap it.</span>
               </div>
               <button
                 className="btn btn-gold"
@@ -626,6 +814,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             <SwapView
               key={`${address} ${status.network}`}
               network={status.network}
+              prices={prices}
               canSign={!watch}
               draft={swapDraft}
               onDraft={setSwapDraft}
@@ -638,27 +827,76 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             />
           );
         }
-        // The Wallet tab: the chain's figure, Send and Receive, and its panes under pills.
-        const panes: readonly (readonly [Pane, string])[] =
-          chain === "injective"
-            ? [
-                ["tokens", "Tokens"],
-                ["trading", "Trading"],
-                ["liquidity", "Liquidity"],
-                ["activity", "Activity"],
-              ]
-            : [
-                ["tokens", "Tokens"],
-                ["activity", "Activity"],
-              ];
-        const shownPane: Pane = panes.some(([p]) => p === pane) ? pane : "tokens";
-        const pills = <PillTabs label="Wallet" options={panes} value={shownPane} onChange={setPane} />;
-        const paneBody =
-          shownPane === "activity" ? (
-            chain === "solana" ? (
+        if (tab === "perps") {
+          if (chain !== "injective" && !showAll) {
+            return (
+              <Screen tabs={tabs} top={<span className="title">Perps</span>}>
+                <div className="empty-card">
+                  <TokenMark denom="inj" symbol="INJ" known />
+                  <strong>Perps are on Injective</strong>
+                  <span>Perpetual markets trade on Injective&apos;s orderbook.</span>
+                </div>
+                <button className="btn btn-quiet" onClick={() => void pickChain("injective")}>
+                  Use Injective
+                </button>
+              </Screen>
+            );
+          }
+          return <PerpsView tabs={tabs} onMarket={(market) => setView({ name: "perp", market })} />;
+        }
+        if (tab === "positions") {
+          // INJ orderbook accounts and Choice liquidity are Injective's.
+          if (chain !== "injective" && !showAll) {
+            return (
+              <Screen tabs={tabs} top={<span className="title">Positions</span>}>
+                <div className="empty-card">
+                  <TokenMark denom="inj" symbol="INJ" known />
+                  <strong>Positions are on Injective</strong>
+                  <span>Trading accounts and liquidity live on Injective.</span>
+                </div>
+                <button className="btn btn-quiet" onClick={() => void pickChain("injective")}>
+                  Use Injective
+                </button>
+              </Screen>
+            );
+          }
+          return (
+            <Screen tabs={tabs} top={<span className="title">Positions</span>}>
+              <PillTabs
+                label="Positions"
+                options={[
+                  ["trading", "Trading"],
+                  ["liquidity", "Liquidity"],
+                ]}
+                value={positionsPane}
+                onChange={setPositionsPane}
+              />
+              {positionsPane === "trading" ? (
+                <TradingPane canSign={!watch} onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "home" }, done: "Confirmed" })} onMarket={(market) => setView({ name: "perp", market })} />
+              ) : (
+                <LiquidityPane />
+              )}
+            </Screen>
+          );
+        }
+        if (tab === "activity") {
+          /** Whose history is on screen. */
+          const seen = !showAll ? chain : histories.some((r) => r.chain === history) ? history : "injective";
+          return (
+            <Screen tabs={tabs} top={<span className="title">Activity</span>}>
+              {showAll && histories.length > 1 && (
+                <div className="pill-tabs chain-tabs" role="tablist" aria-label="Network">
+                  {histories.map((r) => (
+                    <button key={r.chain} type="button" role="tab" aria-selected={r.chain === seen} className={r.chain === seen ? "pill pill-gold" : "pill"} onClick={() => setHistory(r.chain)}>
+                      {chainName(r.chain, status.network)}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {seen === "solana" ? (
               <ActivityPane key={`${address} solana`} network={status.network} chain="solana" />
-            ) : evmChain ? (
-              <ActivityPane key={`${address} ${evmChain.key}`} network={status.network} chain={evmChain.key} />
+            ) : seen !== "injective" ? (
+              <ActivityPane key={`${address} ${seen}`} network={status.network} chain={seen} />
             ) : (
               // This session's, or else the copy saved on disk (shown, then read again).
               <ActivityPane
@@ -668,12 +906,21 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 kept={activity.current ?? (savedActivity ? merge(null, savedActivity, 1, 0) : null)}
                 onKeep={(s) => (activity.current = s)}
               />
-            )
-          ) : shownPane === "trading" ? (
-            <TradingPane canSign={!watch} onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "home" }, done: "Confirmed" })} />
-          ) : shownPane === "liquidity" ? (
-            <LiquidityPane />
-          ) : null;
+            )}
+            </Screen>
+          );
+        }
+        // Home: the chain's figure, the actions, and its panes under pills.
+        const panes: readonly (readonly [Pane, string])[] =
+          chain === "injective"
+            ? [
+                ["tokens", "Tokens"],
+                ["nfts", "NFTs"],
+              ]
+            : [["tokens", "Tokens"]];
+        const shownPane: Pane = panes.some(([p]) => p === pane) ? pane : "tokens";
+        const pills = panes.length > 1 ? <PillTabs label="Home" options={panes} value={shownPane} onChange={setPane} /> : null;
+        const paneBody = shownPane === "nfts" ? <NftsPane canSign={!watch} onOpen={(collection, nft) => setView({ name: "nft", collection, nft })} /> : null;
         const openAccounts = () => setView({ name: "accounts" });
         return (
           <Screen
@@ -691,9 +938,17 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                     <span className="account-name">{account?.name}</span>
                     <ChevronDownIcon size={16} />
                   </button>
-                  <CopyAddress address={chain !== "injective" ? (account?.addresses[picked?.caip2 ?? ""] ?? address) : address} />
+                  {showAll ? (
+                    // Which address depends on the chain: Receive asks.
+                    <button className="address-copy" onClick={() => setView({ name: "receive" })}>
+                      <span>My addresses</span>
+                      <ChevronRightIcon size={12} />
+                    </button>
+                  ) : (
+                    <CopyAddress address={chain !== "injective" ? (account?.addresses[picked?.caip2 ?? ""] ?? address) : address} />
+                  )}
                 </div>
-                <ChainPill chain={chain} network={status.network} onClick={() => setPicking(true)} />
+                <ChainPill chain={showAll ? ALL_CHAINS : chain} network={status.network} onClick={() => setPicking(true)} />
                 {/* Lock is in Settings ("Lock now"), and the wallet locks itself when idle. */}
                 <button className="icon-btn" aria-label="Settings" onClick={() => setView({ name: "settings" })}>
                   <SettingsIcon />
@@ -703,12 +958,12 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             overlay={
               picking && (
                 <ChainSheet
-                  chain={chain}
+                  chain={showAll ? ALL_CHAINS : chain}
                   network={status.network}
                   rows={chainRows}
                   {...(allUsd ? { all: allUsd } : {})}
                   onPick={(c) => void pickChain(c)}
-                  onTestnet={(on) => void pickChain(chain, on ? "testnet" : "mainnet")}
+                  onTestnet={(on) => void pickChain(showAll ? ALL_CHAINS : chain, on ? "testnet" : "mainnet")}
                   onAdd={() => {
                     setPicking(false);
                     setView({ name: "add_chain" });
@@ -718,26 +973,54 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               )
             }
           >
-            {chain === "solana" && solAddress ? (
+            {showAll ? (
+              <AllHome
+                all={all}
+                network={status.network}
+                prices={prices}
+                watch={watch}
+                staked={stakedAll > 0n ? { amount: stakedAll.toString(), usd: stakedUsd, change24h: balances?.find((b) => b.denom === "inj")?.change24h } : null}
+                hidden={sorted?.hidden.length ?? 0}
+                error={error}
+                note={error && balances !== null && readAt !== null ? `Couldn't update. Showing balances from ${ago(readAt)}.` : null}
+                onSend={() => setView({ name: "send" })}
+                onReceive={() => setView({ name: "receive" })}
+                onSwap={() => setTab("swap")}
+                onBridge={goBridge}
+                onHolding={(h) => setView(h.chain === "injective" ? { name: "token", denom: h.balance.denom } : { name: "send", denom: h.balance.denom })}
+                onStake={() => setTab("stake")}
+                onTokens={() => setView({ name: "tokens" })}
+                onNfts={() => setView({ name: "nfts" })}
+                onTrading={() => {
+                  setPositionsPane("trading");
+                  setTab("positions");
+                }}
+              />
+            ) : chain === "solana" && solAddress ? (
               <SolanaHome
+                prices={prices}
                 network={status.network}
                 holdings={solana ?? null}
                 total={solTotal}
                 watch={watch}
                 onSend={(denom) => setView({ name: "send", ...(denom ? { denom } : {}) })}
                 onReceive={() => setView({ name: "receive" })}
-                onBridge={() => openBridge("solana")}
+                onSwap={() => setTab("swap")}
+                onBridge={goBridge}
                 pills={pills}
                 pane={paneBody}
               />
             ) : evmChain ? (
               <EvmHome
+                prices={prices}
                 chain={evmChain}
                 holdings={evmHeld}
                 total={evmHeld ? chainTotal(evmChain, evmHeld.balances, prices) : null}
                 watch={watch}
                 onSend={(denom) => setView({ name: "send", ...(denom ? { denom } : {}) })}
                 onReceive={() => setView({ name: "receive" })}
+                onSwap={() => setTab("swap")}
+                {...(evmChain.added ? {} : { onBridge: goBridge })}
                 pills={pills}
                 pane={paneBody}
               />
@@ -756,10 +1039,11 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 evmDown={evmDown}
                 onSend={() => setView({ name: "send" })}
                 onReceive={() => setView({ name: "receive" })}
+                onSwap={() => setTab("swap")}
+                onBridge={goBridge}
                 onStake={() => setTab("stake")}
                 onTokens={() => setView({ name: "tokens" })}
                 onToken={(denom) => setView({ name: "token", denom })}
-                onNfts={() => setView({ name: "nfts" })}
                 pills={pills}
                 pane={paneBody}
               />
@@ -769,6 +1053,13 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       }
     }
   }
+}
+
+/** A send in words, from the vault's decode. */
+function summaryOf(s: { to: string; coins: Coin[] }, tokens: Record<string, TokenInfo>): { amount: string; to: string } {
+  const c = s.coins[0]!;
+  const t = tokens[c.denom];
+  return { amount: t ? `${formatUnits(c.amount, t.decimals)} ${t.symbol}` : `${c.amount} ${shortDenom(c.denom)}`, to: s.to };
 }
 
 /** The account's address under its name: copies on a click. */
@@ -787,7 +1078,7 @@ function CopyAddress({ address }: { address: string }) {
         })
       }
     >
-      <span className="mono">{copied ? "Copied" : shortAddress(address)}</span>
+      <span>{copied ? "Copied" : "Copy address"}</span>
       {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
     </button>
   );

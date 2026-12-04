@@ -14,7 +14,7 @@ type Summary = {
   unbondingTotal: string;
   stakes: { validator: string; amount: string; rewards: string }[];
   unbonding: { validator: string; height: string }[];
-  validators: { address: string; moniker: string; active: boolean; rank: number | null; jailed: boolean }[];
+  validators: { address: string; moniker: string; active: boolean; rank: number | null; jailed: boolean; uptime?: number }[];
   unbondingDays: number;
 };
 
@@ -43,8 +43,26 @@ test("staking summary: stakes, rewards rounded down, unbonding, and validators o
       ["Jailed", null, false],
     ],
   );
+  assert.deepEqual(
+    s.validators.map((v) => v.uptime),
+    [0.9989, undefined, undefined],
+  );
   assert.equal(s.unbondingDays, 21);
   assert.deepEqual(net.state.unhandled, []);
+});
+
+test("staking summary: an endpoint without uptimes leaves them out, and nothing else", async () => {
+  const net = chain();
+  net.state.slashingDown = true;
+  const { service } = await wallet(net);
+  const s = ok<Summary>(await service.handle({ type: "staking" }));
+  assert.deepEqual(
+    s.validators.map((v) => [v.moniker, v.uptime]),
+    [
+      ["Bravo", undefined],
+      ["Alpha", undefined],
+    ],
+  );
 });
 
 test("stake: built, graded and signed as reviewed; max keeps a reserve for fees", async () => {

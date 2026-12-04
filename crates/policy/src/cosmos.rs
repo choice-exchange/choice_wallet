@@ -6,7 +6,7 @@ use choice_wallet_evm::U256;
 use serde_json::json;
 
 use crate::addresses::{known_contract, own_name, recipient, same};
-use crate::amounts::{Outflows, UNLIMITED, balance};
+use crate::amounts::{Outflows, UNLIMITED, balance, decimal_units, product_units};
 use crate::text::{clip, date, msg_name, short};
 use crate::{Assessment, Context, Finding, Level, finding, site};
 
@@ -717,6 +717,29 @@ fn message(
                 )
             });
         }
+        Msg::DerivativeMarketOrder {
+            sender,
+            market_id,
+            subaccount_id,
+            side,
+            atomic,
+            price,
+            quantity,
+            margin,
+            ..
+        } => derivative_order(
+            ctx,
+            sender,
+            market_id,
+            subaccount_id,
+            side == "buy",
+            *atomic,
+            price,
+            quantity,
+            margin,
+            outflows,
+            out,
+        ),
         Msg::WasmClearAdmin { contract, .. } => out.push(finding(
             "contract_admin",
             Level::Red,
@@ -732,6 +755,160 @@ fn message(
             ),
             json!({ "type_url": type_url }),
         )),
+    }
+}
+
+/// A worst price this far past the mark price, against the trader, is amber; this far, red.
+const ORDER_FAR_AMBER: f64 = 0.05;
+const ORDER_FAR_RED: f64 = 0.20;
+/// Leverage from here is amber: a move of a few percent starts liquidation.
+const ORDER_LEVERAGE_AMBER: f64 = 20.0;
+/// The thresholds above are reached when within this of them: in floats, 6.3 against a mark
+/// of 6 is 0.04999999999999997 past it, which is 5%.
+const ORDER_EPSILON: f64 = 1e-9;
+
+/// A derivative market order: what it opens or closes, weighed against the market's mark price
+/// when the host read it. Margin "0" only reduces a position (the chain's reduce-only order).
+#[allow(clippy::too_many_arguments)]
+fn derivative_order(
+    ctx: &Context,
+    sender: &str,
+    market_id: &str,
+    subaccount_id: &str,
+    buy: bool,
+    atomic: bool,
+    price: &str,
+    quantity: &str,
+    margin: &str,
+    outflows: Option<&mut Outflows>,
+    out: &mut Vec<Finding>,
+) {
+    let facts = ctx.perp_markets.get(market_id);
+    let name = facts.map_or_else(|| format!("market {}", short(market_id)), |f| f.ticker.clone());
+    let params = json!({
+        "market_id": market_id,
+        "subaccount_id": subaccount_id,
+        "side": if buy { "buy" } else { "sell" },
+        "price": price,
+        "quantity": quantity,
+        "margin": margin,
+        "atomic": atomic,
+    });
+    let owner = format!("0x{}", subaccount_id.get(2..42).unwrap_or(""));
+    if !same(sender, &owner) {
+        out.push(finding(
+            "exchange_order_other",
+            Level::Amber,
+            format!("Trades from another account's trading account {}.", short(&owner)),
+            params.clone(),
+        ));
+    }
+    let num = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
+    let (p, q, m) = (
+        num(price).unwrap_or(0.0),
+        num(quantity).unwrap_or(0.0),
+        num(margin).unwrap_or(0.0),
+    );
+    let reduce = margin == "0";
+    // "at up to 6.06", "for at least 5.9".
+    let bound = if buy { "at up to" } else { "for at least" };
+    let fee = if atomic { ", filled at once at a higher fee" } else { "" };
+    // A site's order is never weighed, whatever the context carries: only the wallet's own
+    // trade screen passes the market it read, and the rules here trust that read (DESIGN.md,
+    // Perps trading). Keyed on the site, so a host that someday adds a mark to site reviews
+    // doesn't lower a site's order from red without a change here.
+    let mark = facts
+        .and_then(|f| num(&f.mark))
+        .filter(|v| *v > 0.0 && ctx.origin.is_none());
+    let Some(mark) = mark else {
+        out.push(finding(
+            "order_unweighed",
+            Level::Red,
+            format!(
+                "{} {quantity} on {name} {bound} {price}{fee}, a price the wallet can't check against the market.",
+                if buy { "Buys" } else { "Sells" }
+            ),
+            params,
+        ));
+        return;
+    };
+    let quote = facts
+        .map(|f| f.quote.as_str())
+        .filter(|q| !q.is_empty())
+        .unwrap_or("of the quote token");
+    // What the position is worth: at the worst price or the mark, whichever is more, so
+    // leverage is never read low (a sell's worst price is under the mark).
+    let exposure = p.max(mark) * q;
+    let what = if reduce {
+        format!(
+            "Reduces a {} on {name}: {} up to {quantity} {bound} {price}{fee}. It can't open a new position.",
+            if buy { "short" } else { "long" },
+            if buy { "buys" } else { "sells" },
+        )
+    } else {
+        let lev = if m > 0.0 {
+            format!(" ({:.1}×)", exposure / m)
+        } else {
+            String::new()
+        };
+        format!(
+            "Opens a {} of {quantity} on {name} {bound} {price}{fee}, putting up {margin} {quote} of margin{lev}.",
+            if buy { "long" } else { "short" },
+        )
+    };
+    out.push(finding("derivative_order", Level::Info, what, params.clone()));
+    // From the default trading account (nonce 0), a new position's margin and fee come out of
+    // the balance, so they're weighed against it like a send (amounts.rs). The fee is at the
+    // worst price, the most it can be.
+    let default_account =
+        subaccount_id.len() == 66 && subaccount_id.get(42..).is_some_and(|n| n.bytes().all(|b| b == b'0'));
+    if let (Some(o), Some(f)) = (outflows, facts)
+        && !reduce
+        && default_account
+        && same(sender, &owner)
+        && !f.quote_denom.is_empty()
+        && let Some(units) = decimal_units(margin, f.quote_decimals)
+    {
+        // Exact from the decimals; in floats only if one isn't plain (a host's "1e-7").
+        let fee = product_units(&[price, quantity, &f.taker_fee], f.quote_decimals).unwrap_or_else(|| {
+            let rate = num(&f.taker_fee).unwrap_or(0.0).max(0.0);
+            let fee = (p * q * rate * 10f64.powi(f.quote_decimals.min(38) as i32)).ceil();
+            if fee.is_finite() && fee > 0.0 { fee as u128 } else { 0 }
+        });
+        o.add_margin(
+            &f.quote_denom,
+            units.checked_add(&U256::from_u128(fee)).unwrap_or(U256::MAX),
+        );
+    }
+    let worse = if buy { (p - mark) / mark } else { (mark - p) / mark };
+    if worse + ORDER_EPSILON >= ORDER_FAR_AMBER {
+        out.push(finding(
+            "order_price_far",
+            if worse + ORDER_EPSILON >= ORDER_FAR_RED {
+                Level::Red
+            } else {
+                Level::Amber
+            },
+            format!(
+                "Its worst price is {:.1}% {} the mark price, {mark}: in a thin book it can fill that far off.",
+                worse * 100.0,
+                if buy { "above" } else { "below" }
+            ),
+            params.clone(),
+        ));
+    }
+    if !reduce && m > 0.0 {
+        let lev = exposure / m;
+        if lev + ORDER_EPSILON >= ORDER_LEVERAGE_AMBER {
+            let mmr = facts.and_then(|f| num(&f.maintenance_margin_ratio)).unwrap_or(0.0);
+            let room = ((1.0 / lev - mmr) * 100.0).max(0.0);
+            out.push(finding(
+                "order_leverage_high",
+                Level::Amber,
+                format!("At {lev:.0}× leverage, a move of about {room:.1}% against it starts liquidation."),
+                params,
+            ));
+        }
     }
 }
 

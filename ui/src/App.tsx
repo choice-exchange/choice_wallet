@@ -1,11 +1,12 @@
 // Getting in: create or import a wallet, set its password, unlock it. The unlocked wallet
 // is `Wallet`.
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import mark from "./assets/choice-mark.svg";
 import { useBackend } from "./backend";
-import { BackBar, Callout, Phrase, Screen } from "./kit";
+import { CheckIcon, EyeIcon, EyeOffIcon, GlobeIcon, LockIcon, SwapIcon, WarningIcon } from "./icons";
+import { BackBar, Callout, Phrase, Screen, Segmented } from "./kit";
 import type { NewSecret, Reply, Result, Status, UiRequest } from "./protocol";
 import { Wallet } from "./Wallet";
 
@@ -17,9 +18,13 @@ type View =
   | { name: "welcome" }
   | { name: "backup"; phrase: string }
   | { name: "confirm"; phrase: string }
-  | { name: "import"; what: "mnemonic" | "private_key" }
+  /** `value`: what was entered, when coming back to fix it. */
+  | { name: "import"; what: "mnemonic" | "private_key"; value?: string }
   | { name: "password"; secret: NewSecret; created: boolean }
   | { name: "unlock"; phrase: string }
+  | { name: "forgot"; phrase: string }
+  /** Just made or restored: what to know before going in. */
+  | { name: "done"; status: Status; created: boolean }
   | { name: "home"; status: Status };
 
 const MIN_PASSWORD = 8;
@@ -27,19 +32,26 @@ const MIN_PASSWORD = 8;
 export function App() {
   const backend = useBackend();
   const [view, setView] = useState<View>({ name: "loading" });
+  /** The screen as of the last move. React draws it, and runs effects' cleanups, only later:
+   *  a reply landing in between must already see it. */
+  const at = useRef<View["name"]>("loading");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  function move(v: View) {
+    at.current = v.name;
+    setView(v);
+  }
   function show(s: Status) {
     setError(null);
-    setView(s.unlocked ? { name: "home", status: s } : s.hasWallet ? { name: "unlock", phrase: s.phrase } : { name: "welcome" });
+    move(s.unlocked ? { name: "home", status: s } : s.hasWallet ? { name: "unlock", phrase: s.phrase } : { name: "welcome" });
   }
   function go(v: View) {
     setError(null);
-    setView(v);
+    move(v);
   }
 
-  async function run<R extends UiRequest>(req: R, then: (reply: Reply<R>) => void) {
+  async function run<R extends UiRequest>(req: R, then: (reply: Reply<R>) => void, failed?: (code: string) => string | void) {
     setError(null);
     setBusy(true);
     let r: Result<Reply<R>>;
@@ -52,7 +64,10 @@ export function App() {
       setBusy(false);
     }
     if (r.ok) then(r.result);
-    else setError(r.error.code === "wrong_password" ? "Wrong password." : r.error.message);
+    else {
+      const said = failed?.(r.error.code);
+      setError(said ? said : r.error.code === "wrong_password" ? "Wrong password." : r.error.message);
+    }
   }
 
   useEffect(() => {
@@ -62,17 +77,24 @@ export function App() {
   // A lock (auto-lock, or another page) or a reset sends an open wallet page back to the
   // unlock screen, and whatever it showed, a revealed phrase or key included, goes with it.
   // Unlocked from another page, it comes back.
-  const watching = view.name === "home" || view.name === "unlock" ? view.name : null;
+  const watching = view.name === "home" || view.name === "unlock" || view.name === "forgot" || view.name === "done" ? view.name : null;
   useEffect(() => {
     if (!watching) return;
-    return backend.onRefresh?.(() => {
+    // A reply that lands after this page moved on (an erase here also refreshes every page)
+    // mustn't take it off the screen it went to.
+    let live = true;
+    const stop = backend.onRefresh?.(() => {
       backend.send({ type: "status", poll: true }).then(
         (r) => {
-          if (r.ok && (r.result.unlocked !== (watching === "home") || !r.result.hasWallet)) show(r.result);
+          if (live && at.current === watching && r.ok && (r.result.unlocked !== (watching === "home" || watching === "done") || !r.result.hasWallet)) show(r.result);
         },
         () => {},
       );
     });
+    return () => {
+      live = false;
+      stop?.();
+    };
   }, [watching]);
 
   const err = error && <p className="error">{error}</p>;
@@ -94,10 +116,7 @@ export function App() {
                 Create a new wallet
               </button>
               <button className="btn" onClick={() => go({ name: "import", what: "mnemonic" })}>
-                I have a recovery phrase
-              </button>
-              <button className="btn btn-quiet" onClick={() => go({ name: "import", what: "private_key" })}>
-                Import a private key
+                I already have a wallet
               </button>
               <p className="footnote">{FOOTNOTE}</p>
             </>
@@ -107,8 +126,19 @@ export function App() {
             <span className="logo-glow">
               <img className="logo" src={mark} alt="" />
             </span>
-            <h1 className="page-title">Choice Wallet</h1>
-            <p className="lead">Self-custody for Injective.</p>
+            <h1 className="page-title">Welcome to Choice</h1>
+            <p className="lead">Your crypto, all in one place.</p>
+            <ul className="perks">
+              <li>
+                <SwapIcon size={18} /> Send, swap and stake in a few taps
+              </li>
+              <li>
+                <GlobeIcon size={18} /> Injective, Solana, Base and more
+              </li>
+              <li>
+                <LockIcon size={18} /> Only you hold the keys
+              </li>
+            </ul>
           </div>
         </Screen>
       );
@@ -123,11 +153,21 @@ export function App() {
         />
       );
     case "import":
-      return <Import what={view.what} onNext={(secret) => go({ name: "password", secret, created: false })} onBack={() => go({ name: "welcome" })} />;
+      return (
+        <Import
+          key={view.what}
+          what={view.what}
+          {...(view.value ? { initial: view.value } : {})}
+          error={error}
+          onWhat={(what) => go({ name: "import", what })}
+          onNext={(secret) => go({ name: "password", secret, created: false })}
+          onBack={() => go({ name: "welcome" })}
+        />
+      );
     case "password":
       return (
         <SetPassword
-          step={view.created}
+          created={view.created}
           busy={busy}
           error={error}
           // Back is the step before: a created phrase's check (the phrase kept), or the import.
@@ -135,14 +175,36 @@ export function App() {
             go(
               view.created && "mnemonic" in view.secret
                 ? { name: "confirm", phrase: view.secret.mnemonic }
-                : { name: "import", what: "mnemonic" in view.secret ? "mnemonic" : "private_key" },
+                : entered(view.secret),
             )
           }
-          onSubmit={(password) => void run({ type: "create", secret: view.secret, password, imported: !view.created }, show)}
+          onSubmit={(password) =>
+            void run(
+              { type: "create", secret: view.secret, password, imported: !view.created },
+              (status) => go({ name: "done", status, created: view.created }),
+              // Only the vault knows a phrase's checksum: a wrong one goes back to be fixed.
+              (code) => {
+                if (view.created || code !== BAD_SECRET) return;
+                move(entered(view.secret));
+                return "mnemonic" in view.secret ? "That phrase doesn't work. Check the spelling and the order of your words." : "That key doesn't work. Check that you copied all of it.";
+              },
+            )
+          }
         />
       );
+    case "done":
+      return <Done status={view.status} created={view.created} onOpen={() => show(view.status)} />;
     case "unlock":
-      return <Unlock busy={busy} error={error} phrase={view.phrase} onSubmit={(password) => void run({ type: "unlock", password }, show)} />;
+      return <Unlock busy={busy} error={error} phrase={view.phrase} onForgot={() => go({ name: "forgot", phrase: view.phrase })} onSubmit={(password) => void run({ type: "unlock", password }, show)} />;
+    case "forgot":
+      return (
+        <Forgot
+          busy={busy}
+          error={error}
+          onBack={() => go({ name: "unlock", phrase: view.phrase })}
+          onErase={() => void run({ type: "forgot_password", confirm: ERASE }, () => go({ name: "import", what: "mnemonic" }))}
+        />
+      );
     case "home":
       return (
         <Wallet
@@ -154,37 +216,114 @@ export function App() {
   }
 }
 
-/** A new recovery phrase, to write down. */
-export function Backup({ phrase, title = "New wallet", step = "Step 1 of 3", onNext, onBack }: { phrase: string; title?: string; step?: string; onNext: () => void; onBack: () => void }) {
+/** The vault's word for a phrase or key that isn't one. */
+const BAD_SECRET = "keystore";
+
+/** The import screen again, with what was entered. */
+const entered = (secret: NewSecret): View =>
+  "mnemonic" in secret ? { name: "import", what: "mnemonic", value: secret.mnemonic } : { name: "import", what: "private_key", value: secret.private_key };
+
+/** How far along: a bar for each step. */
+function Steps({ at, of }: { at: number; of: number }) {
+  return (
+    <div className="step-bar" role="img" aria-label={`Step ${at} of ${of}`}>
+      {Array.from({ length: of }, (_, i) => (
+        <span key={i} className={i < at ? "on" : ""} />
+      ))}
+    </div>
+  );
+}
+
+/** A new recovery phrase, to write down. The words aren't drawn until asked for, so nobody
+ *  beside the user sees them before they're ready. */
+export function Backup({ phrase, title = "New wallet", steps = 3, onNext, onBack }: { phrase: string; title?: string; steps?: number; onNext: () => void; onBack: () => void }) {
+  const [shown, setShown] = useState(false);
   return (
     <Screen
       top={<BackBar title={title} onBack={onBack} />}
       foot={
-        <button className="btn btn-gold" onClick={onNext}>
-          I wrote them down
-        </button>
+        shown ? (
+          <button key="next" className="btn btn-gold" onClick={onNext}>
+            I wrote them down
+          </button>
+        ) : (
+          <button key="show" className="btn btn-gold" onClick={() => setShown(true)}>
+            <EyeIcon size={18} /> Show my words
+          </button>
+        )
       }
     >
-      <div className="eyebrow">{step}</div>
-      <h1 className="page-title">Your recovery phrase</h1>
-      <p className="lead">Write these words down in order.</p>
-      <div className="surface">
-        <ol className="words">
-          {phrase.split(" ").map((w, i) => (
-            <li key={i}>{w}</li>
-          ))}
-        </ol>
-      </div>
-      <Callout level="amber">Anyone with these words can take your funds.</Callout>
+      <Steps at={1} of={steps} />
+      <h1 className="page-title">{shown ? "Write these down" : "Save your recovery phrase"}</h1>
+      {shown ? (
+        <>
+          <p className="lead">In order, on paper. Keep it somewhere safe.</p>
+          <div className="surface">
+            <ol className="words">
+              {phrase.split(" ").map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+            </ol>
+          </div>
+          <Callout level="amber">Anyone with these words can take your funds.</Callout>
+        </>
+      ) : (
+        <>
+          <p className="lead">Next you&apos;ll see {phrase.split(" ").length} words. They&apos;re the only way to get your wallet back if you lose this device or forget your password.</p>
+          <ul className="tips">
+            <li>
+              <CheckIcon size={18} />
+              <span>Grab a pen and paper</span>
+            </li>
+            <li>
+              <EyeOffIcon size={18} />
+              <span>Make sure nobody can see your screen</span>
+            </li>
+            <li>
+              <LockIcon size={18} />
+              <span>Never share them. Choice will never ask for them, and nobody can recover them for you</span>
+            </li>
+          </ul>
+        </>
+      )}
     </Screen>
   );
 }
 
-/** Ask for three of the words back, so a phrase that wasn't written down can't get here. */
+/** A random number below `n`. */
+function below(n: number): number {
+  const rnd = new Uint32Array(1);
+  crypto.getRandomValues(rnd);
+  return (rnd[0] ?? 0) % n;
+}
+
+/** Three of the words, each beside two others from the phrase, for `Confirm` to ask. */
+function drawQuestions(words: string[]): { i: number; options: string[] }[] {
+  const idx = new Set<number>();
+  while (idx.size < 3) idx.add(below(words.length));
+  return [...idx]
+    .sort((a, b) => a - b)
+    .map((i) => {
+      const others = [...new Set(words)].filter((w) => w !== words[i]);
+      const options = [words[i]!];
+      while (options.length < 3 && others.length > 0) options.push(...others.splice(below(others.length), 1));
+      // Shuffled, so the right one isn't always first.
+      for (let k = options.length - 1; k > 0; k--) {
+        const j = below(k + 1);
+        [options[k], options[j]] = [options[j]!, options[k]!];
+      }
+      return { i, options };
+    });
+}
+
+/** Three of the words to pick out, each beside two others from the phrase, so a phrase that
+ *  wasn't written down is noticed before the wallet is used. Nothing says which pick is right
+ *  until Continue, and a slip draws three new questions: tapping until something turns green
+ *  doesn't get through. */
 export function Confirm({
   phrase,
   title = "New wallet",
-  step = "Step 2 of 3",
+  steps = 3,
   busy = false,
   error = null,
   onDone,
@@ -192,31 +331,30 @@ export function Confirm({
 }: {
   phrase: string;
   title?: string;
-  step?: string;
+  steps?: number;
   busy?: boolean;
   error?: string | null;
   onDone: () => void;
   onBack: () => void;
 }) {
   const words = phrase.split(" ");
-  const [picks] = useState(() => {
-    const idx = new Set<number>();
-    const rnd = new Uint32Array(1);
-    while (idx.size < 3) {
-      crypto.getRandomValues(rnd);
-      idx.add((rnd[0] ?? 0) % words.length);
-    }
-    return [...idx].sort((a, b) => a - b);
-  });
+  const [asked, setAsked] = useState(() => drawQuestions(words));
   const [answers, setAnswers] = useState<Record<number, string>>({});
-  const ok = picks.every((i) => (answers[i] ?? "").trim().toLowerCase() === words[i]);
+  const [missed, setMissed] = useState(false);
+  const answered = asked.every(({ i }) => answers[i] !== undefined);
+  const check = () => {
+    if (asked.every(({ i }) => answers[i] === words[i])) return onDone();
+    setAsked(drawQuestions(words));
+    setAnswers({});
+    setMissed(true);
+  };
   return (
     <Screen
       top={<BackBar title={title} onBack={onBack} />}
       foot={
         <>
           {error && <p className="error">{error}</p>}
-          <button className="btn btn-gold" disabled={!ok || busy} onClick={onDone}>
+          <button className="btn btn-gold" disabled={!answered || busy} onClick={check}>
             {busy ? "Adding…" : "Continue"}
           </button>
           <button className="btn btn-quiet" onClick={onBack}>
@@ -225,44 +363,62 @@ export function Confirm({
         </>
       }
     >
-      <div className="eyebrow">{step}</div>
-      <h1 className="page-title">Check your backup</h1>
-      <p className="lead">Enter these words from your phrase.</p>
-      {picks.map((i) => (
-        <label key={i} className="field">
+      <Steps at={2} of={steps} />
+      <h1 className="page-title">Quick check</h1>
+      <p className="lead">Look at your paper and tap the right word.</p>
+      {asked.map(({ i, options }) => (
+        <div key={i} className="field" role="group" aria-label={`Word ${i + 1}`}>
           <span className="eyebrow">Word {i + 1}</span>
-          <input
-            className="input"
-            autoComplete="off"
-            spellCheck={false}
-            value={answers[i] ?? ""}
-            onChange={(e) => setAnswers({ ...answers, [i]: e.target.value })}
-          />
-        </label>
+          <div className="word-choices">
+            {options.map((w) => {
+              const picked = answers[i] === w;
+              return (
+                <button key={w} type="button" className={picked ? "picked" : ""} aria-pressed={picked} onClick={() => setAnswers({ ...answers, [i]: w })}>
+                  {w}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       ))}
+      <p className="error" role="status">
+        {missed ? "That didn't match your words. Check your paper: these are new ones to find." : ""}
+      </p>
     </Screen>
   );
 }
 
+/** Words a recovery phrase can have. */
+const PHRASE_WORDS = [12, 15, 18, 21, 24];
+
 export function Import({
   what,
-  title = "Import",
+  title = "I already have a wallet",
+  initial = "",
   busy = false,
   error = null,
+  onWhat,
   onNext,
   onBack,
 }: {
   what: "mnemonic" | "private_key";
   title?: string;
+  initial?: string;
   busy?: boolean;
   error?: string | null;
+  /** Switch between a phrase and a key; left out, there is no switch. */
+  onWhat?: (what: "mnemonic" | "private_key") => void;
   onNext: (s: NewSecret) => void;
   onBack: () => void;
 }) {
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(initial);
+  const [shown, setShown] = useState(false);
   const phrase = what === "mnemonic";
+  const words = value.trim() ? value.trim().split(/\s+/).length : 0;
+  const ok = phrase ? PHRASE_WORDS.includes(words) : /^(0x)?[0-9a-f]{64}$/i.test(value.trim());
   function submit(e: FormEvent) {
     e.preventDefault();
+    if (!ok || busy) return;
     const v = phrase ? value.trim().toLowerCase().split(/\s+/).join(" ") : value.trim();
     onNext(phrase ? { mnemonic: v } : { private_key: v });
   }
@@ -273,40 +429,64 @@ export function Import({
         foot={
           <>
             {error && <p className="error">{error}</p>}
-            <button className="btn btn-gold" type="submit" disabled={!value.trim() || busy}>
+            <button className="btn btn-gold" type="submit" disabled={!ok || busy}>
               {busy ? (phrase ? "Looking for its accounts…" : "Adding…") : "Continue"}
             </button>
           </>
         }
       >
-        <h1 className="page-title">{phrase ? "Import a recovery phrase" : "Import a private key"}</h1>
-        <p className="lead">It stays on this device, encrypted.</p>
+        {onWhat && (
+          <Segmented
+            label="What you have"
+            options={[
+              ["mnemonic", "Recovery phrase"],
+              ["private_key", "Private key"],
+            ]}
+            value={what}
+            onChange={onWhat}
+          />
+        )}
+        <h1 className="page-title">{phrase ? "Enter your recovery phrase" : "Enter your private key"}</h1>
+        <p className="lead">{phrase ? "Type or paste your words with a space between each." : "A long code of letters and numbers for a single account."}</p>
         {phrase ? (
           <textarea
-            className="textarea"
-            rows={5}
+            className={shown ? "textarea phrase-entry" : "textarea phrase-entry masked"}
+            rows={4}
+            aria-label="Recovery phrase"
             autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
             spellCheck={false}
-            placeholder="Words separated by spaces"
+            autoFocus
+            placeholder="Your words, in order"
             value={value}
             onChange={(e) => setValue(e.target.value)}
           />
         ) : (
-          <input className="input mono" type="password" autoComplete="off" placeholder="Hex private key" value={value} onChange={(e) => setValue(e.target.value)} />
+          <input className="input mono" type={shown ? "text" : "password"} aria-label="Private key" autoComplete="off" spellCheck={false} autoFocus placeholder="Your private key" value={value} onChange={(e) => setValue(e.target.value)} />
         )}
+        <div className="entry-row">
+          <span className={ok ? "meta good" : "meta"} role="status">
+            {phrase ? (words === 0 ? "Usually 12 or 24 words" : ok ? `${words} words` : `${words} ${words === 1 ? "word" : "words"} so far`) : value.trim() && !ok ? "64 letters and numbers, 0 to 9 and a to f" : ""}
+          </span>
+          <button type="button" className="link" onClick={() => setShown(!shown)}>
+            {shown ? "Hide" : "Show"}
+          </button>
+        </div>
+        <Callout level="info">It stays on this device, encrypted. Choice never sees it.</Callout>
       </Screen>
     </form>
   );
 }
 
 function SetPassword({
-  step,
+  created,
   busy,
   error,
   onBack,
   onSubmit,
 }: {
-  step: boolean;
+  created: boolean;
   busy: boolean;
   error: string | null;
   onBack: () => void;
@@ -314,74 +494,174 @@ function SetPassword({
 }) {
   const [a, setA] = useState("");
   const [b, setB] = useState("");
-  const ok = [...a].length >= MIN_PASSWORD && a === b;
+  const [shown, setShown] = useState(false);
+  const length = [...a].length;
+  const ok = length >= MIN_PASSWORD && a === b;
   const mismatch = b.length > 0 && a !== b && b.length >= a.length;
+  const short = MIN_PASSWORD - length;
+  const type = shown ? "text" : "password";
   return (
     <form
       style={{ height: "100%" }}
       onSubmit={(e) => {
         e.preventDefault();
-        if (ok) onSubmit(a.normalize("NFC"));
+        if (ok && !busy) onSubmit(a.normalize("NFC"));
       }}
     >
       <Screen
-        top={<BackBar title="New wallet" onBack={onBack} />}
+        top={<BackBar title={created ? "New wallet" : "I already have a wallet"} onBack={onBack} />}
         foot={
           <>
             {error && <p className="error">{error}</p>}
             <button className="btn btn-gold" type="submit" disabled={!ok || busy}>
-              {busy ? "Encrypting…" : "Create wallet"}
+              {busy ? "Securing your wallet…" : created ? "Create wallet" : "Restore wallet"}
             </button>
           </>
         }
       >
-        {step && <div className="eyebrow">Step 3 of 3</div>}
+        <Steps at={created ? 3 : 2} of={created ? 3 : 2} />
         <h1 className="page-title">Set a password</h1>
-        <p className="lead">It unlocks this wallet on this device.</p>
-        <input className="input" type="password" placeholder={`At least ${MIN_PASSWORD} characters`} value={a} onChange={(e) => setA(e.target.value)} />
-        <input className="input" type="password" placeholder="Repeat it" value={b} onChange={(e) => setB(e.target.value)} />
-        {mismatch && <p className="error">The passwords don't match.</p>}
+        <p className="lead">It unlocks Choice on this device. If you forget it, only your {created ? "recovery phrase" : "recovery phrase or private key"} gets you back in.</p>
+        <input className="input" type={type} aria-label="Password" autoComplete="off" spellCheck={false} autoFocus placeholder="Password" value={a} onChange={(e) => setA(e.target.value)} />
+        <div className="entry-row">
+          <span className={length >= MIN_PASSWORD ? "meta good" : "meta"} role="status">
+            {length === 0 ? `At least ${MIN_PASSWORD} characters` : short > 0 ? `${short} more ${short === 1 ? "character" : "characters"}` : length < 16 ? "Long enough. Longer is safer" : "Great length"}
+          </span>
+          <button type="button" className="link" onClick={() => setShown(!shown)}>
+            {shown ? "Hide" : "Show"}
+          </button>
+        </div>
+        <input className="input" type={type} aria-label="Repeat the password" autoComplete="off" spellCheck={false} placeholder="Type it again" value={b} onChange={(e) => setB(e.target.value)} />
+        {mismatch && <p className="error">The passwords don&apos;t match yet.</p>}
+        <span className="meta">Tip: a few random words are strong and easy to remember.</span>
       </Screen>
     </form>
   );
 }
 
-function Unlock({ busy, error, phrase, onSubmit }: { busy: boolean; error: string | null; phrase: string; onSubmit: (password: string) => void }) {
-  const [p, setP] = useState("");
+/** Made or restored, with the safety words if they're turned on. */
+function Done({ status, created, onOpen }: { status: Status; created: boolean; onOpen: () => void }) {
+  const n = status.accounts.length;
+  return (
+    <Screen
+      foot={
+        <button className="btn btn-gold" autoFocus onClick={onOpen}>
+          Open my wallet
+        </button>
+      }
+    >
+      <div className="welcome">
+        <span className="done-mark">
+          <CheckIcon size={36} />
+        </span>
+        <h1 className="page-title">{created ? "You're all set" : "Your wallet is back"}</h1>
+        <p className="lead">{created || n === 1 ? "Your wallet is ready to use." : `We found ${n} accounts with history.`}</p>
+        {status.phrase && (
+          <div className="surface safety">
+            <span className="eyebrow">Your safety words</span>
+            <strong>{status.phrase}</strong>
+            <span className="meta">You&apos;ll see these when you unlock or approve something. If they&apos;re wrong or missing, it&apos;s a fake. They aren&apos;t your recovery phrase.</span>
+          </div>
+        )}
+      </div>
+    </Screen>
+  );
+}
+
+/** What the user types to erase the wallet. */
+const ERASE = "ERASE";
+
+/** The password can't be recovered: erase the wallet, then restore it from its phrase. */
+function Forgot({ busy, error, onBack, onErase }: { busy: boolean; error: string | null; onBack: () => void; onErase: () => void }) {
+  const [typed, setTyped] = useState("");
+  const ok = typed.trim().toUpperCase() === ERASE;
   return (
     <form
       style={{ height: "100%" }}
       onSubmit={(e) => {
         e.preventDefault();
-        onSubmit(p.normalize("NFC"));
+        if (ok && !busy) onErase();
       }}
     >
       <Screen
+        top={<BackBar title="Forgot password" onBack={onBack} />}
         foot={
           <>
             {error && <p className="error">{error}</p>}
-            <button className="btn btn-gold" type="submit" disabled={!p || busy}>
-              {busy ? "Unlocking…" : "Unlock"}
+            <button className="btn btn-danger" type="submit" disabled={!ok || busy}>
+              {busy ? "Erasing…" : "Erase and restore"}
             </button>
-            <p className="footnote">{FOOTNOTE}</p>
+            <button className="btn btn-quiet" type="button" onClick={onBack}>
+              Go back
+            </button>
           </>
         }
       >
+        <h1 className="page-title">Forgot your password?</h1>
+        <p className="lead">It can&apos;t be recovered. You can erase this wallet, then restore it with your recovery phrase and set a new password.</p>
+        <Callout level="red">This removes every wallet from Choice Wallet. Without its recovery phrase or private key, a wallet and its funds are lost for good. Ledger keys stay on the Ledger.</Callout>
+        <p className="meta">Chrome may keep copies of what is erased until the extension is removed. To clear them, remove the extension and add it again.</p>
+        <label className="field">
+          <span className="eyebrow">Type {ERASE} to confirm</span>
+          <input className="input" autoComplete="off" autoCapitalize="characters" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
+        </label>
+      </Screen>
+    </form>
+  );
+}
+
+function Unlock({ busy, error, phrase, onForgot, onSubmit }: { busy: boolean; error: string | null; phrase: string; onForgot: () => void; onSubmit: (password: string) => void }) {
+  const [p, setP] = useState("");
+  /** Typing again puts the last error away; the next try shows its own. */
+  const [typed, setTyped] = useState(false);
+  const wrong = error !== null && !typed;
+  /** A wrong password says so in the button itself; anything else (the wallet unreachable)
+   *  goes under the field, where a longer sentence fits. */
+  const inButton = wrong && error === "Wrong password.";
+  return (
+    <form
+      style={{ height: "100%" }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        setTyped(false);
+        onSubmit(p.normalize("NFC"));
+      }}
+    >
+      <Screen foot={<p className="footnote">{FOOTNOTE}</p>}>
         <div className="welcome">
           <span className="logo-glow">
-              <img className="logo" src={mark} alt="" />
-            </span>
+            <img className="logo" src={mark} alt="" />
+          </span>
           <h1 className="page-title">Welcome back</h1>
           <Phrase phrase={phrase} />
-          <input
-            className="input"
-            type="password"
-            autoFocus
-            placeholder="Password"
-            aria-label="Password"
-            value={p}
-            onChange={(e) => setP(e.target.value)}
-          />
+          <div className="unlock-form">
+            <input
+              className={wrong ? "input invalid" : "input"}
+              type="password"
+              autoFocus
+              placeholder="Password"
+              aria-label="Password"
+              aria-invalid={wrong}
+              {...(wrong && !inButton ? { "aria-describedby": "unlock-error" } : {})}
+              value={p}
+              onChange={(e) => {
+                setP(e.target.value);
+                setTyped(true);
+              }}
+            />
+            {wrong && !inButton && (
+              <p className="field-error" id="unlock-error" role="alert">
+                <WarningIcon size={14} />
+                {error}
+              </p>
+            )}
+            <button className={inButton ? "btn btn-danger" : "btn btn-gold"} type="submit" disabled={!p || busy}>
+              {busy ? "Unlocking…" : inButton ? <span role="alert">Wrong password</span> : "Unlock"}
+            </button>
+            <button className="btn btn-quiet" type="button" disabled={busy} onClick={onForgot}>
+              Forgot password?
+            </button>
+          </div>
         </div>
       </Screen>
     </form>

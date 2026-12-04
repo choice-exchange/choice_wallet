@@ -11,9 +11,10 @@
 //
 // While unlocked, the vault key (the "unlock key") is in session storage, as before. A
 // device from before vaults has `keystore` and `kind` instead: the first unlock moves it
-// into a vault as "Recovery phrase 1" (or "Imported key 1"), keeping the account list.
+// into a vault as "Wallet 1" (or "Imported key 1"), keeping the account list.
 
 import { addedChains, CHAINS, chainByKey, cleanText, NETWORKS, type NetworkId } from "@choice-wallet/chain";
+import { ALL_CHAINS } from "@choice-wallet/ui/protocol";
 import type { AccountInfo, NewSecret, Result, Status, WalletInfo } from "@choice-wallet/ui/protocol";
 
 import type { Store } from "./service";
@@ -52,6 +53,13 @@ function onAddedChains(addresses: Record<string, string>): Record<string, string
 
 export const isWatch = (a: AccountInfo) => a.account.derivation === "watch";
 export const isLedger = (a: AccountInfo) => a.account.derivation === "ledger";
+
+/** Whether the safety words show: turned on in Settings, or an install that had them before
+ *  the setting existed (its words made, the setting never written). */
+export function safetyWordsOn(local: Record<string, unknown>): boolean {
+  if (local["safety_words"] !== undefined) return local["safety_words"] === true;
+  return typeof local["anti_phishing"] === "string" && local["anti_phishing"] !== "";
+}
 /** The paths a Ledger account may use: Injective's coin type, either layout. */
 const LEDGER_PATH = /^m\/44'\/60'\/\d{1,9}'\/0\/\d{1,9}$/;
 /** A Ledger account's key in its Solana app: Ledger Live's layout, `m/44'/501'/n'`. */
@@ -83,7 +91,7 @@ type Stored = {
   active: number;
 };
 
-/** "Recovery phrase 3", "Imported key 2", "Account 7": one more than the highest so far. */
+/** "Wallet 3", "Imported key 2", "Account 7": one more than the highest so far. */
 function next(prefix: string, names: readonly string[]): string {
   const re = new RegExp(`^${prefix} (\\d+)$`);
   const n = Math.max(0, ...names.map((x) => Number(re.exec(x)?.[1] ?? 0)));
@@ -95,7 +103,16 @@ function isNewSecret(secret: unknown): secret is NewSecret {
   const shape = secret as Partial<Record<"mnemonic" | "private_key", unknown>> | null;
   return typeof shape === "object" && shape !== null && Object.keys(shape).length === 1 && (typeof shape.mnemonic === "string" || typeof shape.private_key === "string");
 }
-const walletPrefix = (type: Wallet["type"]) => (type === "mnemonic" ? "Recovery phrase" : type === "ledger" ? "Ledger" : "Imported key");
+const walletPrefix = (type: Wallet["type"]) => (type === "mnemonic" ? "Wallet" : type === "ledger" ? "Ledger" : "Imported key");
+/** Phrases were named "Recovery phrase 1" before they were "Wallet 1": one still under that
+ *  name takes the new one, unless another wallet has it. */
+function renamed(wallets: Wallet[]): Wallet[] {
+  const taken = new Set(wallets.map((w) => w.name));
+  return wallets.map((w) => {
+    const n = w.type === "mnemonic" ? /^Recovery phrase (\d+)$/.exec(w.name)?.[1] : undefined;
+    return n && !taken.has(`Wallet ${n}`) ? { ...w, name: `Wallet ${n}` } : w;
+  });
+}
 const cleanName = (name: unknown) => (typeof name === "string" ? cleanText(name.replace(/\s+/g, " "), MAX_NAME) : "");
 
 export function createWallets(h: WalletsHost) {
@@ -108,7 +125,7 @@ export function createWallets(h: WalletsHost) {
       accounts?: AccountInfo[];
       active_account?: unknown;
     };
-    const wallets = Array.isArray(got.wallets) ? got.wallets : [];
+    const wallets = renamed(Array.isArray(got.wallets) ? got.wallets : []);
     // Lists from before names or wallets: "Account 1", …; the one wallet there was.
     const accounts = (got.accounts ?? []).map((a, i) => ({
       ...a,
@@ -137,16 +154,18 @@ export function createWallets(h: WalletsHost) {
     return typeof unlock_key === "string" ? unlock_key : undefined;
   }
 
-  /** The chain picked on Home, if the network has it; Injective otherwise. */
+  /** The chain picked on Home, if the network has it (Injective otherwise); every chain
+   *  together until one is picked. */
   async function chain(): Promise<Status["chain"]> {
     const { chain } = await h.local.get(["chain"]);
+    if (chain === undefined || chain === ALL_CHAINS) return ALL_CHAINS;
     return chainByKey(await h.network(), chain) ? (chain as string) : "injective";
   }
 
   /** This install's anti-phishing phrase, made once: three random words. Only the wallet's
    *  pages read it (sites never get a status; content scripts can't read local storage). */
   let making: Promise<string> | null = null;
-  async function phrase(): Promise<string> {
+  async function words(): Promise<string> {
     const { anti_phishing } = await h.local.get(["anti_phishing"]);
     if (typeof anti_phishing === "string" && anti_phishing) return anti_phishing;
     making ??= (async () => {
@@ -156,6 +175,25 @@ export function createWallets(h: WalletsHost) {
       return words;
     })().finally(() => (making = null));
     return making;
+  }
+
+  /** The words, for Settings to show before they're turned on. A new install's words are
+   *  made here, so its choice (off) is written first: words with no choice written are an
+   *  install from before the setting (see `phrase`). */
+  async function wordsForSettings(): Promise<string> {
+    const stored = await h.local.get(["safety_words", "anti_phishing"]);
+    if (!safetyWordsOn(stored) && stored["safety_words"] === undefined) await h.local.set({ safety_words: false });
+    return words();
+  }
+
+  /** The safety words, when they're turned on. An install from before the setting showed
+   *  them always, and its user was told a missing phrase means a look-alike: they stay on
+   *  there, written down as a choice, until the user turns them off. */
+  async function phrase(): Promise<string> {
+    const stored = await h.local.get(["safety_words", "anti_phishing"]);
+    if (!safetyWordsOn(stored)) return "";
+    if (stored["safety_words"] === undefined) await h.local.set({ safety_words: true });
+    return words();
   }
 
   async function status(): Promise<Status> {
@@ -572,6 +610,21 @@ export function createWallets(h: WalletsHost) {
     if (!s.vault) return err("locked", "Unlock the wallet first.");
     const bad = await checkPassword(s.vault, password);
     if (bad) return bad;
+    return erase(walletKeys);
+  }
+
+  /** The same, for a forgotten password: only while locked, so someone at an unlocked wallet
+   *  still needs the password to reset it, and only with the typed word. It opens nothing:
+   *  no secret is read. A keystore from before vaults can go this way too. */
+  async function forgotten(confirm: unknown, walletKeys: readonly string[]): Promise<UiResponse<Status>> {
+    const s = await stored();
+    if (!s.vault && !s.keystore) return err("no_wallet", "There is no wallet on this device.");
+    if (confirm !== "ERASE") return err("bad_request", "Type ERASE to confirm.");
+    if ((await unlockKey()) !== undefined) return err("unlocked", "The wallet is unlocked. Reset it in Settings.");
+    return erase(walletKeys);
+  }
+
+  async function erase(walletKeys: readonly string[]): Promise<UiResponse<Status>> {
     await h.session.remove(["unlock_key", "pending_send", "pending_device", "permit2_cancelled", "swap_quote"]);
     await h.local.remove([...walletKeys]);
     h.cancelLock();
@@ -614,6 +667,8 @@ export function createWallets(h: WalletsHost) {
     chain,
     unlockKey,
     noteLock,
+    words,
+    wordsForSettings,
     create: serial(create),
     unlock: serial(unlock),
     addWallet: serial(addWallet),
@@ -627,6 +682,7 @@ export function createWallets(h: WalletsHost) {
     reveal,
     changePassword: serial(changePassword),
     reset: serial(reset),
+    forgotten: serial(forgotten),
     inUse,
     signer,
   };

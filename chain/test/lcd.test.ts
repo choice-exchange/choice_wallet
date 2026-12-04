@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { Lcd } from "../src/lcd.ts";
 import { NETWORKS } from "../src/networks.ts";
 import { ChainError, Unreachable, type Fetch } from "../src/pool.ts";
-import { adapterCw20, adapterDenom, cw20Address, cw20Denom, describeToken, otherForm, shortDenom } from "../src/tokens.ts";
+import { adapterCw20, adapterDenom, boundErc20, cw20Address, cw20Denom, describeToken, knownToken, otherForm, shortDenom } from "../src/tokens.ts";
 import { ethMessage, rawTx, resultData, transferCall, transferLog } from "./evm-fixture.ts";
 
 const ADDR = "inj1npvwllfr9dqr8erajqqr6s0vxnk2ak55re90dz";
@@ -321,4 +321,14 @@ test("EVM transactions: the hash and logs from the result; a reverted one's hash
   assert.equal(await c.txByEvmHash(`0x${"12".repeat(32)}`), null);
   await assert.rejects(c.txByEvmHash("0x12"), RangeError);
   assert.ok(calls.every((x) => x.startsWith("GET a.example/cosmos/tx/v1beta1/txs")));
+});
+
+test("testnet's USDT and USDC are on the list, with the ERC20s they are", () => {
+  const usdt = "peggy0x87aB3B4C8661e07D6372361211B96ed4Dc36B1B5";
+  const usdc = `erc20:${NETWORKS.testnet.cctp.usdc}`;
+  assert.deepEqual(knownToken("testnet", usdt), { denom: usdt, symbol: "USDT", name: "Tether USD (Peggy)", decimals: 6, known: true });
+  assert.equal(knownToken("testnet", usdc)?.symbol, "USDC");
+  assert.equal(boundErc20("testnet", usdt), "0xaDC7bcB5d8fe053Ef19b4E0C861c262Af6e0db60");
+  assert.equal(boundErc20("testnet", usdc), NETWORKS.testnet.cctp.usdc);
+  assert.equal(knownToken("mainnet", usdt), null);
 });

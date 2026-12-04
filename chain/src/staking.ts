@@ -18,6 +18,8 @@ export interface Validator {
   /** Bonded tokens: its voting power. */
   tokens: bigint;
   jailed: boolean;
+  /** The ed25519 key it signs blocks with (base64), which its uptime is recorded under. */
+  consensusKey?: string;
 }
 
 export interface Delegation {
@@ -38,6 +40,11 @@ export interface Unbonding {
 const MONIKER_MAX = 40;
 const VALOPER = /^[a-z]{1,16}valoper1[02-9ac-hj-np-z]{6,90}$/;
 const DIGITS = /^[0-9]{1,78}$/;
+/** 32 bytes of base64. */
+const ED25519 = /^[A-Za-z0-9+/]{43}=$/;
+/** A consensus address, its 20 bytes captured (the rest is the checksum). */
+const VALCONS = /^[a-z]{1,16}valcons1([02-9ac-hj-np-z]{32})[02-9ac-hj-np-z]{6}$/;
+const BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 /** A chain decimal (`"0.050000000000000000"`). */
 const DEC = /^([0-9]{1,78})(?:\.([0-9]{1,18}))?$/;
 
@@ -78,6 +85,8 @@ export function parseValidators(body: unknown): Validator[] {
     if (!isObject(v)) throw new Down("malformed validator");
     const d = isObject(v["description"]) ? v["description"] : {};
     const c = isObject(v["commission"]) && isObject(v["commission"]["commission_rates"]) ? v["commission"]["commission_rates"] : {};
+    const pk = isObject(v["consensus_pubkey"]) ? v["consensus_pubkey"] : {};
+    const key = pk["@type"] === "/cosmos.crypto.ed25519.PubKey" && typeof pk["key"] === "string" && ED25519.test(pk["key"]) ? pk["key"] : null;
     return {
       address: valoper(v["operator_address"]),
       moniker: text(d["moniker"], MONIKER_MAX),
@@ -85,6 +94,7 @@ export function parseValidators(body: unknown): Validator[] {
       commission: rate(c["rate"]),
       tokens: amount(v["tokens"]),
       jailed: v["jailed"] === true,
+      ...(key ? { consensusKey: key } : {}),
     };
   });
 }
@@ -145,4 +155,42 @@ export function parseUnbondingTime(body: unknown): number {
   const m = /^([0-9]{1,10})(?:\.[0-9]+)?s$/.exec(String(p["unbonding_time"] ?? ""));
   if (!m) throw new Down("malformed staking params");
   return Number(m[1]);
+}
+
+/** `signed_blocks_window` from `/cosmos/slashing/v1beta1/params`. */
+export function parseSignedWindow(body: unknown): bigint {
+  const p = isObject(body) && isObject(body["params"]) ? body["params"] : {};
+  const window = amount(p["signed_blocks_window"]);
+  if (window <= 0n) throw new Down("malformed slashing params");
+  return window;
+}
+
+/** `/cosmos/slashing/v1beta1/signing_infos`: the share of the last `window` blocks each
+ *  validator signed, 0 to 1, by `consensusId`. One with no blocks counted yet, or a malformed
+ *  record, is left out. */
+export function parseUptimes(body: unknown, window: bigint): Map<string, number> {
+  if (!isObject(body) || !Array.isArray(body["info"])) throw new Down("no signing infos");
+  const out = new Map<string, number>();
+  for (const i of body["info"]) {
+    if (!isObject(i)) continue;
+    const id = VALCONS.exec(String(i["address"]))?.[1];
+    const { index_offset: offset, missed_blocks_counter: missed } = i;
+    if (!id || typeof offset !== "string" || !DIGITS.test(offset) || typeof missed !== "string" || !DIGITS.test(missed)) continue;
+    // A validator new to the set has had fewer blocks to sign than the window holds.
+    const counted = BigInt(offset) < window ? BigInt(offset) : window;
+    if (counted === 0n || BigInt(missed) > counted) continue;
+    out.set(id, Number(((counted - BigInt(missed)) * 1_000_000n) / counted) / 1_000_000);
+  }
+  return out;
+}
+
+/** A consensus key's address (the first 20 bytes of its SHA-256) as bech32 spells it, without
+ *  prefix or checksum: 160 bits, 32 characters. */
+export async function consensusId(key: string): Promise<string> {
+  const bytes = Uint8Array.from(atob(key), (c) => c.charCodeAt(0));
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).slice(0, 20);
+  let bits = hash.reduce((n, b) => (n << 8n) | BigInt(b), 0n);
+  let out = "";
+  for (let i = 0; i < 32; i++, bits >>= 5n) out = BECH32[Number(bits & 31n)] + out;
+  return out;
 }

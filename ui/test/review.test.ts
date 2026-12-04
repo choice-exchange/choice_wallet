@@ -298,3 +298,17 @@ test("Solana approval cards: one per token account", () => {
   // Two simulated delegates, two accounts: both shown.
   assert.deepEqual(cards([], [simulated(X, "7"), simulated(Y, "8")]), ["7", "8"]);
 });
+
+test("a derivative market order from the signer's own trading account is a trade; a close has no margin", () => {
+  const MARKET = `0x${"79".repeat(32)}`;
+  const SUB = `0x9858effd232b4033e47d90003d41ec34ecaeda94${"2".padStart(24, "0")}`;
+  const order = (sender: string, margin: string) => ({ type: "derivative_market_order", sender, market_id: MARKET, subaccount_id: SUB, fee_recipient: sender, side: "sell", atomic: false, price: "5.9", quantity: "3.5", margin, cid: "" });
+  const v = shown(tx([order(ME, "0"), order(ME, "12.5")]), "mainnet");
+  assert.deepEqual(v.trades, [
+    { marketId: MARKET, side: "sell", price: "5.9", quantity: "3.5", margin: "0", reduce: true, nonce: 2 },
+    { marketId: MARKET, side: "sell", price: "5.9", quantity: "3.5", margin: "12.5", reduce: false, nonce: 2 },
+  ]);
+  assert.deepEqual(v.others, []);
+  // Signed by someone else (as `MsgExec` would run it): named, not carded as this account's.
+  assert.deepEqual(shown(tx([order(THEM, "1")]), "mainnet").others, ["derivative_market_order"]);
+});

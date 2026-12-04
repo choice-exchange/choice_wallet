@@ -26,7 +26,18 @@ function Tile({ text, small }: { text: string; small?: boolean }) {
 export const nftLabel = (n: Nft) => n.name || `#${n.tokenId}`;
 const standardName = { cw721: "CW721", erc721: "ERC721", erc1155: "ERC1155" } as const;
 
+/** The NFTs screen, opened from the every-chain Home. */
 export function NftsView({ canSign, onOpen, onBack }: { canSign: boolean; onOpen: (c: NftCollection, n: Nft) => void; onBack: () => void }) {
+  return (
+    <Screen top={<BackBar title="NFTs" onBack={onBack} />}>
+      <NftsPane canSign={canSign} onOpen={onOpen} />
+    </Screen>
+  );
+}
+
+/** The account's NFTs by collection, and a way to add a missing collection: the NFTs screen's
+ *  body, and Home's NFTs pane. */
+export function NftsPane({ canSign, onOpen }: { canSign: boolean; onOpen: (c: NftCollection, n: Nft) => void }) {
   const { run, error, busy } = useRequest();
   const { value: list, error: problem, update } = useKept({ type: "nfts" });
   const [adding, setAdding] = useState(false);
@@ -48,7 +59,7 @@ export function NftsView({ canSign, onOpen, onBack }: { canSign: boolean; onOpen
 
   const count = list?.collections.reduce((n, c) => n + c.items.length, 0) ?? 0;
   return (
-    <Screen top={<BackBar title="NFTs" onBack={onBack} />}>
+    <>
       {problem && <Callout level="amber">{problem}</Callout>}
       {!list && !problem && <p className="meta">Looking for NFTs…</p>}
       {list && count === 0 && <p className="empty">No NFTs found. Add a collection by its contract if one is missing.</p>}
@@ -122,7 +133,7 @@ export function NftsView({ canSign, onOpen, onBack }: { canSign: boolean; onOpen
         )
       )}
       <p className="footnote">{canSign ? "Found from your history and checked with each collection." : "Watch-only: this account can't send them."}</p>
-    </Screen>
+    </>
   );
 }
 

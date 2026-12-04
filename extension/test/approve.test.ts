@@ -257,7 +257,7 @@ test("the window shows a long host whole, its registered domain set apart", () =
 
 test("the anti-phishing phrase renders on the wallet's screens", () => {
   const html = renderToStaticMarkup(createElement(Phrase, { phrase: "abandon ability able" }));
-  assert.match(html.replace(/<[^>]+>/g, ""), /^Your phrase: abandon ability able\. Wrong or missing\? Not Choice Wallet\.$/);
+  assert.match(html.replace(/<[^>]+>/g, ""), /^Your safety words: abandon ability able\. If they(&#x27;|')re wrong or missing, this isn(&#x27;|')t Choice Wallet\.$/);
   assert.equal(renderToStaticMarkup(createElement(Phrase, { phrase: undefined })), "");
 });
 

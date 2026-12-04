@@ -120,6 +120,8 @@ let usdcHeld = false;
 /** Tx index searches asked (Activity's), to see a tab revisit ask nothing. */
 let txSearches = 0;
 const txSearchLog = [];
+/** Accounts the fake LCD says have never staked. */
+const unstaked = new Set();
 const lcd = createServer((req, res) => {
   const reply = (status, body) => {
     res.writeHead(status, { "content-type": "application/json", "access-control-allow-origin": "*", "access-control-allow-headers": "content-type" });
@@ -242,6 +244,21 @@ const lcd = createServer((req, res) => {
       return reply(200, { proposal: prop });
     }
     if (p === "/cosmos/staking/v1beta1/pool") return reply(200, { pool: { bonded_tokens: "2000000000000000000000", not_bonded_tokens: "0" } });
+    // One perpetual market, INJ/USDT PERP (the long's), at a mark of 25 with a book either side.
+    if (p === "/injective/exchange/v2/derivative/markets") {
+      return reply(200, {
+        markets: [
+          {
+            market: { ticker: "INJ/USDT PERP", quote_denom: USDT, market_id: `0x${"ab".repeat(32)}`, initial_margin_ratio: "0.05", maintenance_margin_ratio: "0.02", maker_fee_rate: "-0.0001", taker_fee_rate: "0.001", isPerpetual: true, status: "Active", min_price_tick_size: "0.001", min_quantity_tick_size: "0.001", min_notional: "1", quote_decimals: 6 },
+            mark_price: "25.000000000000000000",
+            mid_price_and_tob: { mid_price: "25", best_buy_price: "24.99", best_sell_price: "25.01" },
+          },
+        ],
+      });
+    }
+    if (p === `/injective/exchange/v2/derivative/orderbook/0x${"ab".repeat(32)}`) {
+      return reply(200, { buys_price_level: [{ p: "24.99", q: "40" }, { p: "24.9", q: "120" }], sells_price_level: [{ p: "25.01", q: "35" }, { p: "25.1", q: "90" }] });
+    }
     // The account's default trading account (nonce 0): 10 USDT, 4 of it free, and a long.
     if (p === "/injective/exchange/v2/exchange/subaccountDeposits") {
       const mine = (url.searchParams.get("subaccount_id") ?? "").endsWith("0".repeat(24));
@@ -270,9 +287,18 @@ const lcd = createServer((req, res) => {
     // rewards waiting, and 1 INJ unstaking.
     const val = (address, moniker, tokens) => ({ operator_address: address, jailed: false, status: "BOND_STATUS_BONDED", tokens, description: { moniker, website: "" }, commission: { commission_rates: { rate: "0.050000000000000000" } } });
     if (p === "/cosmos/staking/v1beta1/validators") {
-      return reply(200, { validators: [val(VAL_B, "Bravo Validator", "900000000000000000000000"), val(VAL_A, "Alpha Validator", "100000000000000000000000")], pagination: { next_key: null } });
+      return reply(200, { validators: [{ ...val(VAL_B, "Bravo Validator", "900000000000000000000000"), consensus_pubkey: { "@type": "/cosmos.crypto.ed25519.PubKey", key: "Z78utMFhMjee0HZVQSjfmHOYFXTrGhIXVVBJKzTU+ic=" } }, val(VAL_A, "Alpha Validator", "100000000000000000000000")], pagination: { next_key: null } });
     }
+    // Bravo's uptime is on record (its key is the test key below); Alpha's isn't.
+    if (p === "/cosmos/slashing/v1beta1/params") return reply(200, { params: { signed_blocks_window: "100000" } });
+    if (p === "/cosmos/slashing/v1beta1/signing_infos") return reply(200, { info: [{ address: "injvalcons16rq58g3h562knnruajcd4sh2jhugkf4nd7gcad", index_offset: "62625663", missed_blocks_counter: "110" }], pagination: { next_key: null } });
     if (p === "/cosmos/staking/v1beta1/params") return reply(200, { params: { unbonding_time: "1814400s", bond_denom: "inj" } });
+    // An account that has never staked.
+    if ([...unstaked].some((a) => p.includes(a))) {
+      if (p.endsWith("/unbonding_delegations")) return reply(200, { unbonding_responses: [] });
+      if (p.endsWith("/rewards")) return reply(200, { rewards: [], total: [] });
+      if (p.startsWith("/cosmos/staking/v1beta1/delegations/")) return reply(200, { delegation_responses: [] });
+    }
     if (p.startsWith("/cosmos/staking/v1beta1/delegations/")) {
       return reply(200, { delegation_responses: [{ delegation: { delegator_address: tail, validator_address: VAL_A, shares: "2.0" }, balance: { denom: "inj", amount: "2000000000000000000" } }] });
     }
@@ -382,7 +408,7 @@ const proc = spawn(chrome, [
 ], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** Out of any screen opened over the tabs (Settings, a picker), onto the Wallet tab's Tokens
+/** Out of any screen opened over the tabs (Settings, a picker), onto Home's Tokens
  *  pane. */
 async function toWallet(pg) {
   for (let i = 0; i < 4; i++) {
@@ -390,13 +416,37 @@ async function toWallet(pg) {
     if (!backed) break;
     await sleep(150);
   }
-  await pg.click("Wallet");
-  await pg.click("Tokens");
+  await pg.click("Home");
+  // Only Injective's Home has panes.
+  await sleep(50);
+  await pg.eval(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Tokens")?.click()`);
 }
-/** Settings: the gear on the Wallet tab's top bar. */
+/** The Stake tab, which has no button in the tab bar: INJ's screen, then its Stake tile. */
+async function toStake(pg) {
+  await toWallet(pg);
+  for (let t = 0; t < 15000 && !(await pg.eval(`!!document.querySelector('.token[title="inj"]')`)); t += 100) await sleep(100);
+  await pg.eval(`document.querySelector('.token[title="inj"]').click()`);
+  await pg.waitText("Token details");
+  await pg.click("Stake");
+}
+/** Settings: the gear on Home's top bar, once its rows are drawn. */
 async function settings(pg) {
   await toWallet(pg);
   await pg.click("Settings");
+  for (let t = 0; t < 5000 && !(await pg.eval(`!!document.querySelector(".settings")`)); t += 100) await sleep(100);
+}
+/** The servers of the chain picked on Home. */
+async function servers(pg) {
+  await settings(pg);
+  await pg.click("Network servers");
+  await pg.waitText("One per line, tried in order.");
+}
+/** Save what was typed there: back on Settings, then on Home, at `text`. */
+async function saveServers(pg, text = "Manage") {
+  await pg.click("Save");
+  await pg.waitText("Lock now");
+  await toWallet(pg);
+  await pg.waitText(text, 15000);
 }
 
 const problems = [];
@@ -468,7 +518,8 @@ try {
       },
       async waitText(text, ms = 8000) {
         for (let t = 0; t < ms; t += 100) {
-          if (await page.eval(`document.body.innerText.includes(${JSON.stringify(text)})`)) return;
+          // Labels may be set in capitals by the stylesheet: the words count, not their case.
+          if (await page.eval(`document.body.innerText.toLowerCase().includes(${JSON.stringify(text.toLowerCase())})`)) return;
           await sleep(100);
         }
         throw new Error(`timed out waiting for "${text}"; page: ${await page.eval("document.body.innerText")}${problems.length ? `\nproblems so far:\n${problems.join("\n")}` : ""}`);
@@ -478,7 +529,7 @@ try {
         // while its screen loads (Settings' Save) gets up to 5 s.
         let ok = false;
         for (let t = 0; t < 5000 && !ok; t += 100) {
-          ok = await page.eval(`(() => { const t = ${JSON.stringify(text)}; const b = [...document.querySelectorAll("button")].find((b) => (b.textContent.trim() === t || b.getAttribute("aria-label") === t) && !b.disabled); if (b) b.click(); return !!b; })()`);
+          ok = await page.eval(`(() => { const t = ${JSON.stringify(text)}; const b = [...document.querySelectorAll("button")].find((b) => (b.textContent.trim() === t || b.getAttribute("aria-label") === t || b.querySelector(".setting-label")?.textContent === t) && !b.disabled); if (b) b.click(); return !!b; })()`);
           if (!ok) await sleep(100);
         }
         if (!ok) throw new Error(`no enabled button "${text}"; page: ${await page.eval("document.body.innerText")}`);
@@ -515,14 +566,37 @@ try {
   await p.waitText("Create a new wallet");
   await p.shot("01-welcome");
   await p.click("Create a new wallet");
-  await p.waitText("Your recovery phrase");
+  await p.waitText("Save your recovery phrase");
+  if (await p.eval(`document.querySelectorAll(".words li").length`)) throw new Error("the words are drawn before they're asked for");
+  await p.shot("01b-backup-before");
+  await p.click("Show my words");
+  await p.waitText("Write these down");
   const words = await p.eval(`[...document.querySelectorAll(".words li")].map((li) => li.textContent)`);
   console.log("generated phrase has", words.length, "words");
   await p.shot("02-backup");
   await p.click("I wrote them down");
-  await p.waitText("Check your backup");
-  const asked = await p.eval(`[...document.querySelectorAll("label")].map((l) => parseInt(l.textContent.slice(5), 10))`);
-  for (const [i, n] of asked.entries()) await p.fill("label input", i, words[n - 1]);
+  await p.waitText("Quick check");
+  const continueOff = () => p.eval(`document.querySelector(".foot .btn-gold").disabled`);
+  /** Taps an answer to each question: the right word, or a wrong one for the first. */
+  const tapWords = async (slip) => {
+    const asked = await p.eval(`[...document.querySelectorAll(".field[role=group]")].map((g) => [parseInt(g.getAttribute("aria-label").slice(5), 10), [...g.querySelectorAll("button")].map((b) => b.textContent)])`);
+    if (asked.length !== 3 || asked.some(([n, o]) => !o.includes(words[n - 1]))) throw new Error("the backup check doesn't offer the right words");
+    for (const [k, [n, options]] of asked.entries()) {
+      const at = options.findIndex((w) => (k === 0 && slip ? w !== words[n - 1] : w === words[n - 1]));
+      await p.eval(`document.querySelectorAll(".field[role=group]")[${k}].querySelectorAll("button")[${at}].click()`);
+    }
+  };
+  if (!(await continueOff())) throw new Error("the backup check passes with nothing picked");
+  await tapWords(true);
+  // Nothing says which pick is wrong (tapping until one turns green would pass it).
+  if (await p.eval(`document.querySelectorAll(".word-choices .right, .word-choices .wrong").length`)) throw new Error("the backup check shows which word is right");
+  if (await continueOff()) throw new Error("Continue stays off with every question answered");
+  await p.click("Continue");
+  await p.waitText("That didn't match your words");
+  if (!(await p.eval(`document.body.innerText.includes("Quick check")`))) throw new Error("a wrong word got past the backup check");
+  if (!(await continueOff())) throw new Error("a slip leaves the old answers picked");
+  await p.shot("02b-confirm-slip");
+  await tapWords(false);
   await p.shot("03-confirm");
   await p.click("Continue");
   await p.waitText("Set a password");
@@ -533,12 +607,41 @@ try {
   // form's first submit button, and dropped the new phrase).
   await p.eval(`document.querySelectorAll("input[type=password]")[1].focus()`);
   await p.press("Enter");
+  await p.waitText("You're all set");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("safety words")`)) throw new Error("the safety words show without being turned on");
+  await p.shot("04b-done");
+  await p.click("Open my wallet");
   await p.waitText("Account 1");
+  // A new wallet opens on every network together. The rest of this is Injective's.
+  await p.waitText("Trading and liquidity");
+  await p.shot("04c-home-all");
+  await p.click("Chain: All networks. Change chain");
+  await p.waitText("Everything in one place");
+  await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Injective").click()`);
+  await p.waitText("Liquidity");
   if (live) {
     // The default mainnet endpoints, from the browser: a fresh account has no tokens.
-    await p.waitText("No tokens yet.", 20000);
+    await p.waitText("Add your first tokens", 20000);
     console.log("live: mainnet endpoints answered (no tokens yet)");
     await p.shot("05-home-empty");
+  }
+  /** Max writes the amount, in a field that can still be typed over: that ends Max, and
+   *  Max again puts it back. */
+  async function maxShows(field, want) {
+    const read = () => p.eval(`(() => { const i = document.querySelector(${JSON.stringify(field)}); return i.disabled ? "disabled" : i.value; })()`);
+    const until = async (v) => {
+      for (let t = 0; t < 3000 && (await read()) !== v; t += 100) await sleep(100);
+      if ((await read()) !== v) throw new Error(`Max: the field says "${await read()}", not "${v}"`);
+    };
+    await until(want);
+    await p.fill(field, 0, "1");
+    await until("1");
+    await p.click("Max");
+    await until(want);
+    await p.click("Clear");
+    await until("");
+    await p.click("Max");
+    await until(want);
   }
   /** The QR code on screen must read back as the address beside it. */
   async function checkQr(png, address) {
@@ -564,16 +667,36 @@ try {
   console.log("addresses", addrs);
   me0x = addrs[1];
 
-  // 2. Lock, wrong password, unlock.
+  // 2. Lock, wrong password, unlock. The safety words show only while turned on in Settings.
   await settings(p);
   await p.click("Lock now");
-  await p.waitText("Unlock");
+  await p.waitText("Welcome back");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("safety words")`)) throw new Error("the unlock screen shows safety words without being asked to");
+  await p.shot("06c-unlock");
+  await p.fill("input[type=password]", 0, "correct horse battery staple");
+  await p.click("Unlock");
+  await p.waitText("Account 1");
+  const turnWords = async () => {
+    await settings(p);
+    await p.waitText("Show safety words");
+    await p.click("Show safety words");
+  };
+  await turnWords();
+  const safety = await p.eval(`document.querySelector(".safety strong").textContent`);
+  await p.eval(`document.querySelector(".safety").scrollIntoView({ block: "center" })`);
+  await p.shot("06d-settings-words");
+  await p.click("Lock now");
+  await p.waitText("Your safety words: " + safety);
+  await p.shot("06e-unlock-words");
   await p.fill("input[type=password]", 0, "wrong password!");
   await p.click("Unlock");
-  await p.waitText("Wrong password.");
+  await p.waitText("Wrong password");
   await p.shot("07-wrong-password");
   await p.fill("input[type=password]", 0, "correct horse battery staple");
   await p.click("Unlock");
+  await p.waitText("Account 1");
+  await turnWords();
+  await toWallet(p);
   await p.waitText("Account 1");
 
   // 3. A fresh page while unlocked goes straight home (the unlock key is in session storage).
@@ -585,13 +708,11 @@ try {
   console.log("reopened: still unlocked, same addresses");
 
   // 4. Point the wallet at the fake LCD.
-  await settings(p);
-  await p.waitText("Tried in order, one per line.");
+  await servers(p);
   await p.fill("textarea", 0, lcdUrl);
   await p.fill("textarea", 2, lcdUrl); // Blockscout too
-  await p.shot("08-settings");
-  await p.click("Save");
-  await p.waitText("USDT");
+  await p.shot("08-settings-servers");
+  await saveServers(p, "USDT");
   // The look-alike USDT is unlisted and unpriced: hidden, behind a row that says so.
   await p.waitText("1 hidden token");
   const homeTokens = () => p.eval(`[...document.querySelectorAll(".token-list .token")].map((li) => li.innerText.replace(/\\s+/g, " "))`);
@@ -618,7 +739,7 @@ try {
   await p.shot("09b-tokens");
   await p.click("Show USDT"); // only the hidden one offers "Show"
   await p.waitText("Hidden tokens stay in your account.");
-  if (await p.eval(`document.body.innerText.includes("Unlisted")`)) throw new Error("the token is still hidden");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("unlisted")`)) throw new Error("the token is still hidden");
   await p.click("Back");
   await p.waitText("factory/inj1");
   await p.close();
@@ -656,7 +777,7 @@ try {
   await p.shot("09d-token-added");
   await p.click("Back");
   await p.waitText("LUMA");
-  if (await p.eval(`document.body.innerText.includes("EVM tokens may be missing")`)) throw new Error("the EVM endpoints didn't answer from the browser");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("evm tokens may be missing")`)) throw new Error("the EVM endpoints didn't answer from the browser");
   console.log("add token: a non-token refused, LUMA (EVM-only) added from the live EVM side");
 
   // 4d. A CW20, added by its contract: its own screen, and the review of a conversion into
@@ -670,19 +791,21 @@ try {
   await p.click("Back");
   await p.waitText("SHROOM");
   await p.eval(`document.querySelector('.token[title="cw20:${CW20}"]').click()`);
-  await p.waitText("Convert to bank token");
+  await p.waitText("Convert");
+  // Whole: a look-alike copies an address's ends.
   await p.waitText(CW20);
   await p.shot("09e-token-cw20");
   await p.click("Convert to bank token");
   await p.waitText("You get the same amount of SHROOM");
   await p.click("Max");
+  await maxShows('input[aria-label="Amount"]', "3");
   await p.click("Review");
   await p.waitText("Review conversion", 15000);
   await p.waitText("Same token, other form, one for one.");
   const eyebrows = await p.eval(`[...document.querySelectorAll(".eyebrow")].map((e) => e.textContent).join(" | ")`);
   if (!eyebrows.includes("You convert · CW20") || !eyebrows.includes("You get · Bank token")) throw new Error(`conversion review: ${eyebrows}`);
   await p.waitText("3 SHROOM");
-  if (await p.eval(`document.body.innerText.includes("runs its own code")`)) throw new Error("the adapter shouldn't get a contract note");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("runs its own code")`)) throw new Error("the adapter shouldn't get a contract note");
   await p.shot("09f-review-conversion");
   await p.click("Cancel");
   await p.waitText("You get the same amount of SHROOM");
@@ -698,6 +821,8 @@ try {
   await p.close();
   p = await openPopup();
   await p.waitText("USDT");
+  // Read live, so it can land after the rest has settled.
+  await p.waitText("SHROOM", 20000);
   let shownBefore = [];
   for (let t = 0, last = ""; t < 10000; t += 500) {
     await sleep(500);
@@ -724,8 +849,10 @@ try {
   // what's there; 1 INJ from FRIEND then notifies, and counts on the toolbar icon until the
   // wallet opens.
   await settings(p);
+  await p.click("Notifications");
   await p.waitText("All accounts");
-  const mode = await p.eval(`document.querySelector('[aria-label="Notifications"] [aria-pressed="true"]')?.textContent`);
+  await p.shot("08b-settings-notify");
+  const mode = await p.eval(`document.querySelector('[role=radio][aria-checked="true"] .setting-label')?.textContent`);
   if (mode !== "This account") throw new Error(`notifications default: ${mode}`);
   await toWallet(p);
   const sw = await serviceWorker();
@@ -764,9 +891,10 @@ try {
   // again and have the wallet read everything again, in the middle of later checks.
   incoming = false;
   await settings(p);
-  await p.waitText("All accounts");
+  await p.click("Notifications");
   await p.click("Off");
-  await p.click("Save");
+  await p.waitText("Lock now");
+  await toWallet(p);
   await p.waitText("1 hidden token");
   if (await sw.eval(`chrome.alarms.get("watch").then((a) => !!a)`)) throw new Error("the watcher's alarm stayed after notifications went off");
   console.log("notifications: 1 INJ in notified once, counted, cleared on open");
@@ -775,7 +903,7 @@ try {
   const THEM_EVM = "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F";
   await p.click("Send");
   await p.waitText("Balance 5 INJ");
-  await p.fill('input[placeholder^="inj1"]', 0, THEM_EVM);
+  await p.fill('input[aria-label="To"]', 0, THEM_EVM);
   await p.click("Choose a token");
   await p.waitText("Choose a token");
   await p.shot("10-token-picker");
@@ -787,7 +915,18 @@ try {
   await p.waitText("Review send");
   await p.waitText("1.5 INJ");
   await p.waitText(`You entered ${THEM_EVM}`);
+  // The endpoint that simulated it shows without opening anything (SECURITY.md).
   await p.waitText(`127.0.0.1:${lcd.address().port}`);
+  // The address is drawn in fours, but selecting it copies the address alone.
+  const copies = await p.eval(`(() => { const r = document.querySelector(".recipient"); getSelection().selectAllChildren(r); const s = getSelection().toString(); getSelection().removeAllRanges(); return s === r.textContent; })()`);
+  if (!copies) throw new Error("selecting the recipient copies more than the address");
+  // Cancelling comes back to what was typed.
+  await p.click("Cancel");
+  await p.waitText("Balance 5 INJ");
+  const keptForm = await p.eval(`[document.querySelector('input[aria-label="To"]').value, document.querySelector("input[inputmode=decimal]").value].join(" ")`);
+  if (keptForm !== `${THEM_EVM} 1.5`) throw new Error(`a cancelled review lost the form: ${keptForm}`);
+  await p.click("Review");
+  await p.waitText("Review send", 15000);
   // 82,771 gas simulated × 1.3 = 107,603 gas, at 160000000 inj per gas.
   await p.waitText("0.00001721648 INJ");
   const review = await p.eval("document.body.innerText");
@@ -795,7 +934,8 @@ try {
   console.log("review to", to);
   await p.shot("12-review");
   await p.click("Confirm and send");
-  await p.waitText("Sent", 15000);
+  await p.waitText("It went through.", 15000);
+  await p.waitText("1.5 INJ");
   await p.shot("13-sent");
   if (broadcasts.length !== 1) throw new Error(`expected one broadcast, got ${broadcasts.length}`);
   const tx = Buffer.from(broadcasts[0], "base64");
@@ -809,8 +949,9 @@ try {
   // 6. Max: the review shows the risk rules' amber finding. Cancel sends nothing.
   await p.click("Send");
   await p.waitText("Balance 5 INJ");
-  await p.fill('input[placeholder^="inj1"]', 0, THEM_EVM);
+  await p.fill('input[aria-label="To"]', 0, THEM_EVM);
   await p.click("Max");
+  await maxShows('input[aria-label="Amount"]', "5");
   await p.click("Review");
   await p.waitText("Sends more than half of this account's INJ.");
   await p.shot("14-review-max");
@@ -824,7 +965,10 @@ try {
   await p.waitText("Account 1");
   await p.click("Activity");
   await p.waitText("1 from hidden tokens", 15000);
-  const rows = () => p.eval(`[...document.querySelectorAll(".activity")].map((r) => r.innerText.replace(/\\s+/g, " "))`);
+  // The tab first draws the copy saved on disk (the token screens read activity before the
+  // send), then reads the chain again: the send shows once that read lands.
+  await p.waitText("-1.5 INJ", 15000);
+  const rows =() => p.eval(`[...document.querySelectorAll(".activity")].map((r) => r.innerText.replace(/\\s+/g, " "))`);
   const shownRows = await rows();
   console.log("activity", shownRows);
   const [sent, luma, approved, usdt] = shownRows;
@@ -850,8 +994,38 @@ try {
   await p.click("1 from hidden tokens");
   if ((await rows()).length !== 5) throw new Error("the hidden row didn't open");
   await settings(p);
-  await p.waitText("Tried in order, one per line.");
+  await p.waitText("Auto-lock");
   await p.shot("16-settings-tab");
+  await p.eval(`document.querySelector(".body").scrollTop = 1e5`);
+  await p.shot("16a-settings-end");
+  // A choice takes effect at once, and coming back lands where the list was left.
+  const at = () => p.eval(`document.querySelector(".body").scrollTop`);
+  await p.eval(`document.querySelector(".body").scrollTop = 160`);
+  await p.click("Auto-lock");
+  await p.waitText("without use");
+  await p.shot("16a2-settings-lock");
+  await p.click("1 hour");
+  await p.waitText("Change password");
+  if ((await at()) !== 160) throw new Error(`Settings came back at ${await at()}`);
+  for (const [after, name] of [[60, "15 minutes"], [15, null]]) {
+    let kept;
+    for (let t = 0; t < 3000 && kept !== after; t += 100) {
+      await sleep(100);
+      kept = await p.eval(`chrome.storage.local.get("auto_lock").then((s) => s.auto_lock)`);
+    }
+    if (kept !== after) throw new Error(`auto-lock kept as ${kept}, not ${after}`);
+    if (name) {
+      await p.click("Auto-lock");
+      await p.click(name);
+    }
+  }
+  // USD values off, shown on Home straight away; then on again.
+  await p.click("Show USD values");
+  await toWallet(p);
+  await p.waitText("1 hidden token");
+  if (await p.eval(`chrome.storage.local.get("prices").then((s) => s.prices)`)) throw new Error("USD values stayed on");
+  await settings(p);
+  await p.click("Show USD values");
   await toWallet(p);
   await p.waitText("1 hidden token");
   // Back to Activity within the minute: drawn at once from what the tab had, nothing asked.
@@ -879,7 +1053,7 @@ try {
   if (!(await stakingRow()).includes("3.05")) throw new Error(`staking row: ${await stakingRow()}`);
   await p.shot("16b-home-staking");
   await p.eval(`[...document.querySelectorAll(".token")].find((b) => b.innerText.includes("Staked INJ")).click()`);
-  await p.waitText("YOUR VALIDATORS");
+  await p.waitText("Your validators");
   await p.waitText("Alpha Validator");
   await p.waitText("Unstaking takes 21 days.");
   await p.waitText("Bravo Validator · back");
@@ -888,19 +1062,68 @@ try {
   await p.waitText("Pick a validator");
   const picked = await p.eval(`[...document.querySelectorAll(".token .symbol")].map((e) => e.textContent).join(",")`);
   if (picked !== "Bravo Validator,Alpha Validator") throw new Error(`picker: ${picked}`);
+  // Sorted by uptime, then back to front: Bravo's is known, so it stays first. By name, Alpha is.
+  const menuOpen = () => p.eval(`!!document.querySelector(".dropdown-menu")`);
+  const menuFocus = () => p.eval(`document.activeElement.textContent`);
+  const openMenu = () => p.eval(`document.querySelector(".dropdown-pill").click()`).then(() => sleep(150));
+  const sortBy = async (label) => {
+    await openMenu();
+    await p.eval(`[...document.querySelectorAll('.dropdown-menu [role="option"]')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+  };
+  // The menu: opens on the current choice; arrows wrap; Escape and a click outside close it,
+  // Escape giving the pill its focus back.
+  await openMenu();
+  if ((await menuFocus()) !== "Staked amount") throw new Error(`menu opens on ${await menuFocus()}`);
+  await p.shot("16d0-sort-menu");
+  await p.press("ArrowUp", "ArrowUp", 38);
+  if ((await menuFocus()) !== "Name") throw new Error(`arrow up: ${await menuFocus()}`);
+  await p.press("Escape", "Escape", 27);
+  if ((await menuOpen()) || !(await p.eval(`document.activeElement.className === "dropdown-pill"`))) throw new Error("Escape should close the menu, back to its pill");
+  await p.press("ArrowDown", "ArrowDown", 40);
+  await sleep(150);
+  await p.press("ArrowDown", "ArrowDown", 40);
+  await p.press("Enter");
+  await sleep(100);
+  const sortPill = await p.eval(`document.querySelector(".dropdown-pill").textContent`);
+  if (sortPill !== "Sort byVoting power") throw new Error(`picked by keyboard: ${sortPill}`);
+  if (await menuOpen()) throw new Error("picking should close the menu");
+  await openMenu();
+  await p.eval(`document.querySelector(".title").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`);
+  await sleep(100);
+  if (await menuOpen()) throw new Error("a click outside should close the menu");
+  const order = () => p.eval(`[...document.querySelectorAll(".token .moniker")].map((e) => e.textContent[0]).join("")`);
+  await sortBy("Uptime");
+  await p.waitText("99.89%");
+  await p.click("Highest first");
+  await p.waitText("Lowest first");
+  if ((await order()) !== "BA") throw new Error(`by uptime: ${await order()}`);
+  await p.shot("16d1-validators-by-uptime");
+  await sortBy("Name");
+  await p.waitText("A to Z");
+  if ((await order()) !== "AB") throw new Error(`by name: ${await order()}`);
+  await sortBy("Staked amount");
+  await p.waitText("Highest first");
   await p.fill('input[aria-label="Search validators"]', 0, "brav");
-  await p.waitText("5% commission · 90% of stake");
+  await p.waitText("Keeps 5% · 99.89% up");
   await p.shot("16d-validator-picker");
   await p.eval(`document.querySelector(".token").click()`);
-  await p.waitText("With Bravo Validator");
+  await p.waitText("Getting it back takes 21 days");
+  await p.waitText("Bravo Validator");
+  await p.waitText("Balance");
+  await p.fill('input[aria-label="Amount in INJ"]', 0, "500");
+  await p.waitText("That's more INJ than you have.");
+  await p.fill('input[aria-label="Amount in INJ"]', 0, "0.5");
+  await p.waitText("≈ $");
+  await p.shot("16d2-stake-amount");
   await p.click("Max");
   await p.waitText("Keeps 0.01 INJ for fees.");
+  await maxShows('input[aria-label="Amount in INJ"]', "4.99");
   await p.click("Review");
   await p.waitText("Review staking", 15000);
-  await p.waitText("YOU STAKE");
+  await p.waitText("You stake");
   await p.waitText("Bravo Validator");
   await p.waitText("Unstaking it later takes the unbonding period.");
-  if (await p.eval(`document.body.innerText.includes("more than half")`)) throw new Error("staking all you have shouldn't warn about your balance");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("more than half")`)) throw new Error("staking all you have shouldn't warn about your balance");
   await p.shot("16e-review-stake");
   await p.click("Confirm");
   await p.waitText("Confirmed", 15000);
@@ -910,16 +1133,16 @@ try {
   await p.shot("16f-staked");
   await p.click("Done");
   // Done goes back to the tab the flow started on: Stake.
-  await p.waitText("YOUR VALIDATORS");
+  await p.waitText("Your validators");
   // Claim all: the review shows what is waiting (0.05 INJ with Alpha); cancelled here.
   await p.click("Claim all");
   await p.waitText("Review staking", 15000);
-  await p.waitText("YOU CLAIM");
+  await p.waitText("You claim");
   await p.waitText("0.05 INJ");
   await p.waitText("At least this much");
   await p.shot("16g-review-claim");
   await p.click("Cancel");
-  await p.waitText("YOUR VALIDATORS");
+  await p.waitText("Your validators");
   await toWallet(p);
   await p.waitText("Account 1");
   if (broadcasts.length !== 2) throw new Error("a cancelled claim was broadcast");
@@ -928,7 +1151,7 @@ try {
   // 7b1. Governance, the Stake tab's other pane: the proposal in voting with its count so far
   // and the passed one; a Yes vote reviewed as a vote, signed and broadcast, then shown as
   // this account's.
-  await p.click("Stake");
+  await toStake(p);
   await p.click("Governance");
   await p.waitText("Not voted", 15000);
   await p.waitText("Passed");
@@ -939,8 +1162,8 @@ try {
   await p.shot("16g4-proposal");
   await p.click("Yes");
   await p.waitText("Review vote", 15000);
-  await p.waitText("YOU VOTE");
-  await p.waitText("ON PROPOSAL 714");
+  await p.waitText("You vote");
+  await p.waitText("On proposal 714");
   await p.waitText("Launch INJ/WBTC and NEXO/USDC");
   await p.waitText("You can change your vote until voting ends.");
   await p.shot("16g5-review-vote");
@@ -954,34 +1177,83 @@ try {
   await toWallet(p);
   console.log("governance: 714 in voting and 713 passed listed, a Yes vote reviewed as a vote, broadcast, shown as this account's");
 
-  // 7b2. Trading and Liquidity, the Wallet tab's other panes: the default trading account's
+  // 7b2. Trading and Liquidity, the Positions tab's panes: the default trading account's
   // USDT (part of it backing orders) and its long; no Choice liquidity.
+  await p.click("Positions");
   await p.click("Trading");
   await p.waitText("Default trading account", 15000);
   await p.waitText("4 USDT free");
-  await p.waitText("Long 2.5");
+  // The position's card, once its market is known (the markets load after the card): its side
+  // in the head, its size in INJ in the grid.
+  await p.waitText("2.5 INJ", 15000);
+  const card = await p.eval(`(() => { const c = document.querySelector(".position"); return c ? [c.querySelector(".side")?.textContent, c.querySelector(".position-grid .num")?.textContent.trim()].join(" ") : ""; })()`);
+  if (card !== "Long 2.5 INJ") throw new Error(`trading account's position: "${card}"`);
   await p.shot("16g2-trading");
+  // Trading from the wallet: the long's market from its card; closing it (a sell with no
+  // margin) reviewed as a close; then a new long of 0.2 INJ at 5×, reviewed as one.
+  await p.eval(`document.querySelector(".position-open").click()`);
+  await p.waitText("Your position", 15000);
+  await p.shot("16g2a-perp-market");
+  // Price protection for the close, picked: 5% under the 24.99 bid is 23.7405, down to the
+  // 0.001 tick. The review names the market from the host's read (units per INJ, the fee).
+  await p.eval(`document.querySelector("details.advanced").open = true`);
+  await p.click("5%");
+  await p.waitText("Price protection: 5%");
+  await p.shot("16g2a2-close-protection");
+  await p.click("Close long");
+  await p.waitText("Review order", 15000);
+  await p.waitText("You close a long");
+  await p.waitText("23.74 USDT per INJ");
+  await p.waitText("Trading fee, at most");
+  await p.waitText("Reduces a long on INJ/USDT PERP");
+  await p.shot("16g2b-review-close");
+  {
+    const before = broadcasts.length;
+    await p.click("Confirm close");
+    await p.waitText("Closed", 15000);
+    if (broadcasts.length !== before + 1 || !Buffer.from(broadcasts[before], "base64").includes(Buffer.from("/injective.exchange.v2.MsgCreateDerivativeMarketOrder"))) throw new Error("the close wasn't broadcast");
+  }
+  await p.click("Done");
+  await p.waitText("Your position", 15000);
+  await p.click("Long");
+  await p.waitText("Leverage", 15000);
+  await p.fill(".amount-input", 0, "0.2");
+  await p.click("5×");
+  await p.waitText("Review long");
+  await p.shot("16g2c-order-ticket");
+  await p.click("Review long");
+  await p.waitText("You open a long", 15000);
+  await p.waitText("Opens a long of 0.2 on INJ/USDT PERP");
+  await p.shot("16g2d-review-order");
+  {
+    const before = broadcasts.length;
+    await p.click("Confirm order");
+    await p.waitText("Order placed", 15000);
+    if (broadcasts.length !== before + 1) throw new Error("the order wasn't broadcast");
+  }
+  await p.click("Done");
+  await toWallet(p);
+  await p.click("Positions");
   await p.click("Liquidity");
   await p.waitText("No liquidity in Choice pools.");
-  await p.click("Tokens");
+  await toWallet(p);
   await p.waitText("Manage");
-  // NFTs: the index has more transfers than the wallet reads (spam), so the list says some may
-  // be missing rather than drop held NFTs unsaid (run-6).
-  await p.waitText("CW721 and ERC721");
-  if (!(await p.eval(`(() => { const b = [...document.querySelectorAll("button.token")].find((x) => x.querySelector(".symbol")?.textContent === "NFTs"); b?.click(); return !!b; })()`))) throw new Error("no NFTs row");
+  // NFTs, Home's other pane: the index has more transfers than the wallet reads (spam), so the
+  // list says some may be missing rather than drop held NFTs unsaid (run-6).
+  await p.click("NFTs");
   // Up to five pages of the index and a check of each NFT named: under load this has taken 47 s.
   await p.waitText("Some NFTs may not be listed here.", 90000);
   await p.shot("16g3-nfts-partial");
-  await p.click("Back");
+  await p.click("Tokens");
   await p.waitText("Manage");
-  console.log("panes: Trading (a trading account, what's free, its long), Liquidity (none), back to Tokens");
+  console.log("panes: Trading (a trading account, what's free, its long), its market: the long closed and a new one opened, each reviewed and broadcast; Liquidity (none), back to Tokens");
 
   // 7c. Approvals and grants, from Settings: rewards redirected (red), a grant that can send
   // everything (red), a fee allowance and a SHROOM allowance; "Revoke all" takes all four back
   // in one transaction.
   await settings(p);
   await p.click("Approvals and grants");
-  await p.waitText("PERMISSIONS", 20000);
+  await p.waitText("Permissions", 20000);
   await p.waitText("Your staking rewards go to");
   await p.waitText("Send your tokens");
   await p.waitText("Pays fees from your INJ");
@@ -990,7 +1262,7 @@ try {
   await p.shot("16h-approvals");
   await p.click("Revoke all 4");
   await p.waitText("Review revoke", 15000);
-  await p.waitText("YOU TAKE BACK");
+  await p.waitText("You take back");
   for (const line of ["Send your tokens", "Fee allowance", "Staking rewards come to this account again", "SHROOM allowance"]) await p.waitText(line);
   await p.waitText("Removes");
   await p.shot("16i-review-revoke");
@@ -1025,7 +1297,7 @@ try {
   await p.click("Send");
   await p.waitText("Balance");
   await p.click("Contacts");
-  await p.waitText("ADDRESS BOOK");
+  await p.waitText("Address book");
   await p.shot("16l-send-to");
   await p.eval(`[...document.querySelectorAll(".token")].find((b) => b.textContent.includes("My exchange")).click()`);
   await p.waitText("My exchange, from your address book");
@@ -1038,7 +1310,7 @@ try {
   await p.click("Cancel");
   await p.waitText("Balance");
   // Pasting a contact's address brings its memo too; clear it.
-  await p.fill('input[placeholder^="inj1"]', 0, EXCHANGE);
+  await p.fill('input[aria-label="To"]', 0, EXCHANGE);
   await p.waitText("My exchange, from your address book");
   for (let t = 0; t < 3000 && (await p.eval(`document.querySelector('input[aria-label="Memo"]').value`)) !== "101234567"; t += 100) await sleep(100);
   await p.fill('input[aria-label="Memo"]', 0, "");
@@ -1049,13 +1321,30 @@ try {
   await p.shot("16n-review-no-memo");
   await p.click("Cancel");
   await p.waitText("Balance");
-  await p.fill('input[placeholder^="inj1"]', 0, FOUND_EXCHANGE);
-  await p.fill('input[aria-label="Memo"]', 0, "");
+  // The memo that came with the contact (kept over the cancel) goes with it.
+  for (let t = 0; t < 3000 && (await p.eval(`document.querySelector('input[aria-label="Memo"]')?.value`)) !== "101234567"; t += 100) await sleep(100);
+  await p.fill('input[aria-label="To"]', 0, "");
+  await p.waitText("My exchange");
+  await p.shot("16n2-send-quick");
+  if (await p.eval(`document.querySelector('input[aria-label="Memo"]')?.value`)) throw new Error("a contact's memo stayed for another recipient");
+  // Offered under an empty To: a tap brings the address and its memo.
+  await p.click("My exchange");
+  const quick = await p.eval(`[document.querySelector('input[aria-label="To"]').value, document.querySelector('input[aria-label="Memo"]').value].join(" ")`);
+  if (quick !== `${EXCHANGE} 101234567`) throw new Error(`the contact offered filled in: ${quick}`);
+  // Through a review and back, the wallet's memo still leaves with its recipient.
+  await p.fill("input[inputmode=decimal]", 0, "0.5");
+  await p.click("Review");
+  await p.waitText("To My exchange from your address book.", 15000);
+  await p.click("Cancel");
+  await p.waitText("Balance");
+  await p.fill('input[aria-label="To"]', 0, FOUND_EXCHANGE);
+  await sleep(100);
+  if (await p.eval(`document.querySelector('input[aria-label="Memo"]')?.value`)) throw new Error("a contact's memo survived a cancelled review into another recipient");
   await p.waitText("This looks like an exchange: its deposits carry a memo. Add yours below.");
   await p.shot("16o-send-found-exchange");
   await p.fill('input[aria-label="Memo"]', 0, "555");
   await p.fill("input[inputmode=decimal]", 0, "0.5");
-  if (await p.eval(`document.body.innerText.includes("This looks like an exchange")`)) throw new Error("the memo note stayed after a memo was typed");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("this looks like an exchange")`)) throw new Error("the memo note stayed after a memo was typed");
   await p.click("Review");
   await p.waitText("Review send", 15000);
   await p.waitText("555");
@@ -1086,11 +1375,10 @@ try {
   const settingsLoaded = async () => {
     for (let t = 0; t < 10000 && !(await p.eval(`document.querySelector("#lcd-endpoints")?.value.includes(${JSON.stringify(lcdUrl)}) ?? false`)); t += 100) await sleep(100);
   };
-  await settings(p);
+  await servers(p);
   await settingsLoaded();
   await p.fill("textarea", 1, lcdUrl);
-  await p.click("Save");
-  await p.waitText("Manage", 15000);
+  await saveServers(p);
   // Approvals again, now on the mock EVM endpoint: an NFT collection approved to Seaport (as
   // listing on Talis leaves it) is listed by name. A listing signed here is kept as the wallet
   // keeps one; where Seaport's cancel-all moves nothing (Injective's EVM) it isn't offered, and
@@ -1118,8 +1406,7 @@ try {
   // NFTs, on the mock EVM endpoint: an ERC721 that doesn't enumerate, its NFT past the index's
   // spam. Added by contract alone it asks for the token ID; with an ID not held it says so; with
   // the ID held (ownerOf checks it) it is listed (run-6).
-  await p.waitText("CW721 and ERC721");
-  if (!(await p.eval(`(() => { const b = [...document.querySelectorAll("button.token")].find((x) => x.querySelector(".symbol")?.textContent === "NFTs"); b?.click(); return !!b; })()`))) throw new Error("no NFTs row");
+  await p.click("NFTs");
   await p.waitText("Some NFTs may not be listed here.", 90000);
   await p.click("Add a collection");
   await p.fill('input[aria-label="Collection contract"]', 0, CATS);
@@ -1130,10 +1417,10 @@ try {
   await p.waitText("This account doesn't hold #8.", 30000);
   await p.fill('input[aria-label="Token IDs"]', 0, "7");
   await p.click("Add");
-  await p.waitText("TEST CATS · CAT", 90000); // the heading is uppercase on screen
+  await p.waitText("Test Cats · CAT", 90000);
   await p.waitText("#7");
   await p.shot("16h5-nfts-by-token-id");
-  await p.click("Back");
+  await p.click("Tokens");
   await p.waitText("Manage");
   console.log("nfts: an ERC721 that doesn't enumerate asks for a token ID, refuses one not held, lists the one held past the index's spam");
   /** Pick a token in the swap picker once its row is there (the list loads with the screen). */
@@ -1143,17 +1430,29 @@ try {
     await p.eval(`document.querySelector(${sel}).click()`);
   };
   await p.click("Swap");
-  await p.waitText("YOU PAY");
+  await p.waitText("You pay");
   await p.click("Choose the token to get");
   await p.waitText("Swap to");
   await pickToken(USDT);
   await p.fill('input[aria-label="Amount to pay"]', 0, "0.5");
-  await p.waitText("At least", 30000);
+  await p.waitText("You'll get at least", 30000);
   await p.waitText("Choice fee");
+  await p.waitText("1 INJ ≈");
+  await p.waitText("Price protection");
   await p.shot("16p-swap-quote");
+  // The two turned around, and back: what was typed was for the other token, so it goes.
+  await p.click("Swap the two tokens around");
+  await p.waitText("Enter an amount");
+  const turned = await p.eval(`[...document.querySelectorAll(".swap-card .token-chip")].map((c) => c.textContent).join(" ")`);
+  if (turned !== "USDT INJ" || (await p.eval(`document.querySelector('input[aria-label="Amount to pay"]').value`))) throw new Error(`turned around: ${turned}`);
+  await p.click("Half");
+  if ((await p.eval(`document.querySelector('input[aria-label="Amount to pay"]').value`)) !== "1.25") throw new Error("half of 2.5 USDT isn't 1.25");
+  await p.click("Swap the two tokens around");
+  await p.fill('input[aria-label="Amount to pay"]', 0, "0.5");
+  await p.waitText("You'll get at least", 30000);
   await p.click("Review swap");
   await p.waitText("Review swap", 30000);
-  for (const t of ["YOU SWAP", "YOU GET AT LEAST", "Choice expects", "0.5 INJ", "A swap through Choice's aggregator"]) await p.waitText(t);
+  for (const t of ["You swap", "You get at least", "Choice expects", "0.5 INJ", "A swap through Choice's aggregator"]) await p.waitText(t);
   await p.shot("16q-review-swap");
   await p.click("Confirm swap");
   await p.waitText("Swapped", 15000);
@@ -1163,29 +1462,29 @@ try {
   await p.waitText("Manage", 15000);
 
   await p.click("Swap");
-  await p.waitText("YOU PAY");
+  await p.waitText("You pay");
   await p.click("Choose the token to pay");
   await p.waitText("Swap from");
   await pickToken(USDT);
   await p.click("Choose the token to get");
   await pickToken("inj");
   await p.fill('input[aria-label="Amount to pay"]', 0, "1");
-  await p.waitText("Two approvals, for this amount only", 30000);
+  await p.waitText("two quick approvals, for this amount only", 30000);
   await p.shot("16r-swap-usdt-quote");
   await p.click("Review (3 steps)");
   await p.waitText("Review approval", 30000);
-  for (const t of ["YOU ALLOW", "Permit2", "Exactly this swap's amount.", "Two more steps after this."]) await p.waitText(t);
+  for (const t of ["You allow", "Permit2", "Exactly this swap's amount.", "Two more steps after this."]) await p.waitText(t);
   await p.shot("16s-review-approve");
   await p.click("Approve");
   await p.waitText("Next step", 15000);
   await p.click("Next step");
-  await p.waitText("TO TAKE THROUGH PERMIT2", 30000);
+  await p.waitText("To take through Permit2", 30000);
   await p.waitText("Choice's aggregator");
   await p.shot("16t-review-permit2");
   await p.click("Approve");
   await p.waitText("Next step", 15000);
   await p.click("Next step");
-  await p.waitText("YOU GET AT LEAST", 30000);
+  await p.waitText("You get at least", 30000);
   await p.shot("16u-review-swap-usdt");
   await p.click("Confirm swap");
   await p.waitText("Swapped", 15000);
@@ -1215,13 +1514,13 @@ try {
   await p.shot("16v-bridge-quote");
   await p.click("Review (2 steps)");
   await p.waitText("Review approval", 30000);
-  for (const t of ["YOU ALLOW", "Circle's bridge (CCTP)", "Exactly this transfer's amount.", "Then the transfer itself."]) await p.waitText(t);
+  for (const t of ["You allow", "Circle's bridge (CCTP)", "Exactly this transfer's amount.", "Then the transfer itself."]) await p.waitText(t);
   await p.shot("16w-review-bridge-approve");
   await p.click("Approve");
   await p.waitText("Next step", 15000);
   await p.click("Next step");
   await p.waitText("Review bridge", 30000);
-  for (const t of ["YOU BRIDGE", "TO BASE", "Your own address there.", "Bridges USDC to Base over Circle's CCTP.", "Delivered by"]) await p.waitText(t);
+  for (const t of ["You bridge", "To Base", "Your own address there.", "Bridges USDC to Base over Circle's CCTP.", "Delivered by"]) await p.waitText(t);
   await p.shot("16x-review-bridge");
   await p.click("Confirm and bridge");
   await p.waitText("Bridging to Base", 20000);
@@ -1258,15 +1557,22 @@ try {
   await p.click("Chain: Injective. Change chain");
   await p.waitText("Arbitrum");
   for (let t = 0; t < 150 && (await p.eval(`document.querySelectorAll(".chain-row .skeleton").length`)) > 0; t++) await sleep(100);
+  // A row's address copies, and doesn't pick the chain: the sheet stays.
+  const solRow = `[...document.querySelectorAll("button.row-address")].find((b) => b.getAttribute("aria-label") === "Copy Solana address")`;
+  const rowAddr = await p.eval(`${solRow}.title`);
+  await p.eval(`window.__copied = null; navigator.clipboard.writeText = async (t) => { window.__copied = t; }; ${solRow}.click()`);
+  await p.waitText("Copied");
+  if ((await p.eval(`window.__copied`)) !== rowAddr) throw new Error(`the row copied ${await p.eval(`window.__copied`)}`);
+  if (!(await p.eval(`!!document.querySelector(".sheet")`))) throw new Error("copying an address picked its chain");
   await p.shot("16za-chains");
   await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Base").click()`);
-  await p.waitText("Gas on Base");
+  await p.waitText("Pays fees on Base");
   await p.shot("16zb-home-base");
   if (!(await p.eval(`document.querySelector("[aria-label='Copy address']")?.title ?? ""`)).startsWith("0x")) throw new Error("Base's Home doesn't show the 0x address");
   await p.click("Activity");
   await p.waitText("Only what this wallet sent on Base");
   await p.shot("16zd-activity-base");
-  await settings(p);
+  await servers(p);
   await p.waitText("Base (JSON-RPC)");
   const areas = await p.eval(`[...document.querySelectorAll("textarea")].map((t) => t.getAttribute("aria-label")).join(",")`);
   if (areas !== "Base endpoints,Base history") throw new Error(`Settings on Base shows: ${areas}`);
@@ -1276,6 +1582,50 @@ try {
   await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Injective").click()`);
   await p.waitText("Manage", 15000);
   console.log("chains: Base from the sheet, its coin and USDC, its Activity, and Settings with only Base's endpoints");
+
+  // 7h2. Every network together: each holding says where it is; one that doesn't answer is
+  // named and the total says "At least"; Receive asks which network.
+  {
+    const pickRow = async (name) => {
+      await p.eval(`document.querySelector(".chain-pill").click()`);
+      await p.waitText("Everything in one place");
+      await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === ${JSON.stringify(name)}).click()`);
+    };
+    await pickRow("All networks");
+    await p.waitText("Staked INJ", 30000);
+    await p.waitText("On Injective");
+    for (let t = 0; t < 30000 && (await p.eval(`document.body.innerText.toLowerCase().includes("still adding it up")`)); t += 200) await sleep(200);
+    await p.shot("16zb2-home-all");
+    const total = await p.eval(`document.querySelector(".balance-figure").textContent`);
+    const sum = await p.eval(`[...document.querySelectorAll(".body .token")].map((t) => /^\\$[0-9]/.test(t.querySelector(".amount")?.textContent ?? "") ? parseFloat(t.querySelector(".amount").textContent.replace(/[$,]/g, "")) : 0).reduce((a, b) => a + b, 0)`);
+    if (Math.abs(parseFloat(total.replace(/[$,]/g, "")) - sum) > 0.05) throw new Error(`the total ${total} isn't the rows' sum ${sum}`);
+    if (await p.eval(`!!document.querySelector("[aria-label='Copy address']")`)) throw new Error("one address offered for every network");
+    await p.click("Receive");
+    await p.waitText("Which network?");
+    await p.shot("16zb3-receive-which");
+    await p.eval(`[...document.querySelectorAll(".token")].find((b) => b.textContent === "Base").click()`);
+    await p.waitText("Base address");
+    if (!(await p.eval(`document.querySelector(".address").textContent`)).startsWith("0x")) throw new Error("Receive on Base doesn't show the 0x address");
+    await p.click("Back");
+    await p.waitText("Which network?");
+    await p.click("Back");
+    await p.waitText("Trading and liquidity");
+    // Base answers nothing.
+    await p.eval(`chrome.runtime.sendMessage({ type: "save_settings", network: "mainnet", chain: { key: "base", rpc: ["http://127.0.0.1:9"] } })`);
+    await pickRow("Base");
+    await p.waitText("Base didn't answer", 30000);
+    await pickRow("All networks");
+    await p.waitText("Couldn't check", 30000);
+    await p.waitText("At least, across all networks", 30000);
+    if (!(await p.eval(`document.querySelector(".callout").textContent.includes("Base")`))) throw new Error("the network that didn't answer isn't named");
+    await p.shot("16zb4-home-all-missing");
+    await p.eval(`chrome.runtime.sendMessage({ type: "save_settings", network: "mainnet", chain: { key: "base", rpc: null } })`);
+    await pickRow("Base");
+    await p.waitText("Pays fees on Base");
+    for (let t = 0; t < 30000 && (await p.eval(`document.body.innerText.toLowerCase().includes("base didn't answer")`)); t += 200) await sleep(200);
+    await pickRow("Injective");
+    await p.waitText("Manage", 15000);
+  }
 
   // 7i. A chain added from chainlist.org, live: found by name, its endpoints checked by the
   // service worker, its logo fetched once from DefiLlama and kept; its Home; then removed.
@@ -1297,7 +1647,7 @@ try {
   for (let t = 0; t < 150 && (await p.eval(`document.querySelectorAll(".skeleton").length`)) > 0; t++) await sleep(100);
   await p.shot("16zh-home-added-chain");
   if (await p.eval(`[...document.querySelectorAll(".quick-action")].some((b) => b.textContent.includes("Bridge"))`)) throw new Error("an added chain offers the bridge");
-  await settings(p);
+  await servers(p);
   await p.waitText("history (Blockscout or Etherscan-style)");
   const removeLabel = await p.eval(`[...document.querySelectorAll("button")].map((b) => b.textContent.trim()).find((t) => t.startsWith("Remove ")) ?? ""`);
   if (!removeLabel) throw new Error("Settings on an added chain has no Remove");
@@ -1312,11 +1662,10 @@ try {
   await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Injective").click()`);
   console.log("added chain: BNB Smart Chain found on chainlist.org, its endpoints checked, DefiLlama's logo kept, its Home, removed in Settings");
 
-  await settings(p);
+  await servers(p);
   await settingsLoaded();
   await p.fill("textarea", 1, "https://sentry.evm-rpc.injective.network\nhttps://injective-evm-rpc.publicnode.com");
-  await p.click("Save");
-  await p.waitText("Manage", 15000);
+  await saveServers(p);
 
   // 8. A site: finds the wallet through EIP-6963 (window.ethereum untouched), connects
   // through an approval window (rejected once, then approved), gets a message signed, and
@@ -1382,6 +1731,7 @@ try {
   a = await approval();
   await a.waitText("wants to connect");
   await a.waitText(addrs[0]);
+  if (await a.eval(`document.body.innerText.toLowerCase().includes("safety words")`)) throw new Error("an approval window shows safety words that are off");
   await a.shot("17-site-connect");
   await sleep(900); // the buttons wake after 800 ms in front
   await a.click("Connect");
@@ -1412,11 +1762,10 @@ try {
     // On the fake node: the real ones answer for mainnet, where this market isn't allowlisted
     // for swaps (2026-11-30), and the e2e never asks a real chain about a transaction.
     const evmTo = async (urls) => {
-      await settings(p);
+      await servers(p);
       await settingsLoaded();
       await p.fill("textarea", 1, urls);
-      await p.click("Save");
-      await p.waitText("Manage", 15000);
+      await saveServers(p);
     };
     await evmTo(lcdUrl);
     const word = (n) => n.toString(16).padStart(64, "0");
@@ -1424,7 +1773,7 @@ try {
     const data = `0x8d90dc37${word(0n)}${word(192n)}${word(5n * 10n ** 17n)}${word(1n)}${"0".repeat(24)}${addrs[1].slice(2).toLowerCase()}${word(9_999_999_999n)}${word(BigInt(market.length))}${market.toString("hex").padEnd(192, "0")}`;
     await ask("eth_sendTransaction", [{ from: addrs[1], to: "0x0000000000000000000000000000000000000068", data }]);
     a = await approval();
-    for (const t of ["YOU SWAP", "0.5 INJ", "YOU GET AT LEAST", "USDT", "INJ orderbook", "you could lose"]) await a.waitText(t, 30000);
+    for (const t of ["You swap", "0.5 INJ", "You get at least", "USDT", "INJ orderbook", "you could lose"]) await a.waitText(t, 30000);
     await a.shot("18a-site-orderbook-sale");
     await sleep(900);
     await a.click("Reject");
@@ -1492,11 +1841,12 @@ try {
   for (let t = 0; t < 50 && !(await answer()); t++) await sleep(100);
   if ((await answer()).ok !== `${solExpected}|${solText}`) throw new Error(`solana:signMessage: ${JSON.stringify(await answer())}, the vault signs ${solExpected}`);
   await settings(p);
+  await p.click("Connected sites");
   await p.waitText(lcdUrl);
-  await p.eval(`document.querySelector(".site-row")?.scrollIntoView()`);
   await p.shot("19-connected-sites");
   await p.click(`Disconnect ${lcdUrl}`);
-  await p.waitText("None. A site asks first, in its own window.");
+  await p.waitText("No connected sites");
+  await p.shot("19b-no-sites");
   await ask("eth_accounts");
   if (JSON.stringify((await answer()).ok) !== "[]") throw new Error("a disconnected site still sees the account");
   console.log("site: found by EIP-6963, connect rejected then approved, personal_sign and signArbitrary = the vault's signatures (verifyArbitrary agrees); Solana found by the Wallet Standard, signMessage = the vault's ed25519 signature; disconnected");
@@ -1507,24 +1857,47 @@ try {
   await toWallet(p);
   await p.waitText("Manage", 15000);
   await p.click("Account: Account 1. Switch accounts");
-  await p.waitText("Every wallet here opens with the same password.");
-  await p.click("Add an account to Recovery phrase 1");
+  await p.click("Add account");
+  await p.click("New account from Wallet 1");
   await p.waitText("Account 2");
   const second = v("accounts", { secret, wallet: "w", unlock_key, accounts: [{ derivation: "default", index: 1 }] }).accounts[0].addresses["cosmos:injective-1"];
   for (let t = 0; t < 5000 && (await pill()) !== second; t += 100) await sleep(100);
   if ((await pill()) !== second) throw new Error(`account 2 shows ${await pill()}, the vault derives ${second}`);
+  // Account 2 has never staked: Stake shows what staking is, and the way in.
+  unstaked.add(second);
+  await toStake(p);
+  await p.waitText("Earn with your INJ", 15000);
+  await p.shot("16c0-staking-intro");
+  if (!(await p.eval(`(() => { const b = document.querySelector(".body"); return b.scrollHeight <= b.clientHeight; })()`))) throw new Error("the staking intro doesn't fit the popup");
+  if (!(await p.eval(`document.querySelector(".foot .btn-gold")?.textContent === "Stake"`))) throw new Error("no Stake button in the intro's foot");
+  await p.click("Home");
+  await p.waitText("Account 2");
   await p.click("Account: Account 2. Switch accounts");
   // Names save when the field loses focus; headless Chrome only sends focus events to a
   // page that emulates having it.
   await send("Emulation.setFocusEmulationEnabled", { enabled: true }, p.sessionId);
-  await p.click("Edit");
-  await p.eval(`document.querySelector('input[aria-label="Name of Account 2"]').focus()`);
+  // The pencil edits one row and doesn't switch accounts; Escape drops what was typed.
+  await p.click("Edit Account 2");
+  await sleep(100);
+  if (!(await p.eval(`document.activeElement.getAttribute("aria-label") === "Name of Account 2"`))) throw new Error("the pencil should open the name to type in");
+  await p.shot("20b-account-edit");
+  await p.fill('input[aria-label="Name of Account 2"]', 0, "Nope");
+  await p.press("Escape", "Escape", 27);
+  await p.waitText("Add account");
+  if (await p.eval(`document.body.innerText.toLowerCase().includes("nope") || !!document.querySelector(".name-edit")`)) throw new Error("Escape should drop the new name");
+  await p.click("Edit Wallet 1");
+  await p.waitText("Show phrase");
+  await p.shot("20c-wallet-edit");
+  await p.click("Save name");
+  await p.click("Edit Account 2");
   await p.fill('input[aria-label="Name of Account 2"]', 0, "Trading");
-  await p.eval(`document.querySelector('input[aria-label="Name of Account 2"]').blur()`);
+  await p.press("Enter");
   await sleep(300);
-  await p.click("Done");
   await p.waitText("Trading");
-  await p.click("Add a wallet");
+  if (await p.eval(`!!document.querySelector(".name-edit")`)) throw new Error("Enter should save the name and close");
+  await p.shot("20d-accounts");
+  await p.click("Add account");
+  await p.shot("20e-add-account");
   await p.click("Watch an address");
   await p.fill('input[aria-label="Address to watch"]', 0, SENT_TO);
   await p.click("Watch");
@@ -1608,7 +1981,7 @@ try {
     const before = broadcasts.length;
     await lp.click("Send");
     await lp.waitText("Balance 5 INJ");
-    await lp.fill('input[placeholder^="inj1"]', 0, SENT_TO);
+    await lp.fill('input[aria-label="To"]', 0, SENT_TO);
     await lp.click("Choose a token");
     await lp.waitText("Choose a token");
     await lp.eval(`document.querySelector(".token-list .token").click()`);
@@ -1630,24 +2003,23 @@ try {
     await lp.waitText("Manage", 15000);
     // A swap, signed in the Ethereum app, sent to the mock EVM endpoint.
     const evmEndpoints = async (urls) => {
-      await settings(lp);
+      await servers(lp);
       for (let t = 0; t < 10000 && !(await lp.eval(`document.querySelector("#lcd-endpoints")?.value.includes(${JSON.stringify(lcdUrl)}) ?? false`)); t += 100) await sleep(100);
       await lp.fill("textarea", 1, urls);
-      await lp.click("Save");
-      await lp.waitText("Manage", 15000);
+      await saveServers(lp);
     };
     await evmEndpoints(lcdUrl);
     const evmBefore = evmRaw.length;
     await lp.click("Swap");
-    await lp.waitText("YOU PAY");
+    await lp.waitText("You pay");
     await lp.click("Choose the token to get");
     await lp.waitText("Swap to");
     for (let t = 0; t < 15000 && !(await lp.eval(`!!document.querySelector('.token[title="${USDT}"]')`)); t += 100) await sleep(100);
     await lp.eval(`document.querySelector('.token[title="${USDT}"]').click()`);
     await lp.fill('input[aria-label="Amount to pay"]', 0, "0.1");
-    await lp.waitText("At least", 30000);
+    await lp.waitText("You'll get at least", 30000);
     await lp.click("Review swap");
-    await lp.waitText("YOU SWAP", 30000);
+    await lp.waitText("You swap", 30000);
     await lp.click("Confirm swap");
     await lp.waitText("Ethereum app", 10000);
     await lp.shot("21e2-ledger-confirm-evm");
@@ -1677,14 +2049,14 @@ try {
   // 10. Security: the phrase behind the password; a new password (the old one stops
   // working); then the wallet removed, back to the welcome screen.
   await settings(p);
-  await p.waitText("Tried in order, one per line.");
-  await p.click("Show Recovery phrase 1");
+  await p.click("Recovery phrase");
   await p.fill('input[aria-label="Password"]', 0, "wrong password!");
   await p.click("Show");
   await p.waitText("Wrong password.");
   await p.fill('input[aria-label="Password"]', 0, "correct horse battery staple");
   await p.click("Show");
-  await p.waitText(words[11]);
+  // The list itself: a random word can be in the warning already on screen.
+  for (let t = 0; t < 8000 && (await p.eval(`document.querySelectorAll(".words li").length`)) === 0; t += 100) await sleep(100);
   const revealed = await p.eval(`[...document.querySelectorAll(".words li")].map((li) => li.textContent).join(" ")`);
   if (revealed !== words.join(" ")) throw new Error(`the phrase shown isn't the wallet's: ${revealed.split(" ").length} words shown, ${revealed.split(" ").filter((w, i) => w !== words[i]).length} differ`);
   {
@@ -1715,12 +2087,12 @@ try {
   await p.fill('input[aria-label="Repeat the new password"]', 0, "a brand new passphrase");
   await p.shot("22-change-password");
   await p.click("Change password");
-  await p.waitText("Tried in order, one per line.");
+  await p.waitText("Lock now");
   await p.click("Lock now");
   await p.waitText("Unlock");
   await p.fill("input[type=password]", 0, "correct horse battery staple");
   await p.click("Unlock");
-  await p.waitText("Wrong password.");
+  await p.waitText("Wrong password");
   await p.fill("input[type=password]", 0, "a brand new passphrase");
   await p.click("Unlock");
   await p.waitText("Manage", 15000);
@@ -1731,6 +2103,90 @@ try {
   await p.click("Reset");
   await p.waitText("Create a new wallet");
   console.log("security: phrase shown after the password, password changed (old refused), everything reset");
+
+  // 11. A forgotten password: from the unlock screen, only after typing the word, everything
+  // goes; this page goes on to restoring, another open one to the welcome screen. The phrase
+  // brings the same account back under a new password.
+  {
+    const restore = async (password) => {
+      await p.waitText("Enter your recovery phrase");
+      await p.fill("textarea", 0, words.join(" "));
+      await p.click("Continue");
+      await p.waitText("Set a password");
+      await p.fill("input[type=password]", 0, password);
+      await p.fill("input[type=password]", 1, password);
+      await p.click("Restore wallet");
+      await p.waitText("Your wallet is back", 30000);
+      await p.click("Open my wallet");
+      await p.waitText("Account 1");
+    };
+    await p.click("I already have a wallet");
+    await p.waitText("Enter your recovery phrase");
+    const off = () => p.eval(`document.querySelector(".foot .btn-gold").disabled`);
+    await p.shot("23b-import");
+    await p.fill("textarea", 0, words.slice(0, 11).join(" "));
+    await p.waitText("11 words so far");
+    if (!(await off())) throw new Error("a phrase one word short goes on");
+    // A phrase whose checksum fails comes back to be fixed, as it was entered.
+    const broken = Array(12).fill("abandon").join(" ");
+    await p.fill("textarea", 0, broken);
+    await p.click("Continue");
+    await p.waitText("Set a password");
+    await p.fill("input[type=password]", 0, "a password to forget");
+    await p.fill("input[type=password]", 1, "a password to forget");
+    await p.click("Restore wallet");
+    await p.waitText("Enter your recovery phrase", 30000);
+    if ((await p.eval(`document.querySelector("textarea").value`)) !== broken) throw new Error("the phrase to fix was lost");
+    if (!(await p.eval(`document.querySelector(".foot .error")?.textContent`))) throw new Error("no word on what was wrong with the phrase");
+    await p.shot("23c-import-wrong");
+    await p.click("Private key");
+    await p.waitText("Enter your private key");
+    await p.fill("input", 0, "0x1234");
+    if (!(await off())) throw new Error("a short private key goes on");
+    await p.shot("23d-import-key");
+    await p.click("Recovery phrase");
+    await restore("a password to forget");
+    const refused = await p.eval(`chrome.runtime.sendMessage({ type: "forgot_password", confirm: "ERASE" }).then((r) => r.error?.code)`);
+    if (refused !== "unlocked") throw new Error(`an unlocked wallet answered forgot_password with ${refused}`);
+    await settings(p);
+    await p.click("Lock now");
+    await p.waitText("Forgot password?");
+    await p.shot("24-unlock-forgot");
+    await p.click("Forgot password?");
+    await p.waitText("Forgot your password?");
+    await p.shot("25-forgot");
+    const fits = await p.eval(`(() => { const b = document.querySelector(".body"); return b.scrollHeight <= b.clientHeight && document.documentElement.scrollWidth <= innerWidth; })()`);
+    if (!fits) throw new Error("the forgot-password screen doesn't fit the popup");
+    const eraseOff = () => p.eval(`document.querySelector(".btn-danger").disabled`);
+    if (!(await eraseOff())) throw new Error("Erase works before the word is typed");
+    await p.fill(".field input", 0, "ERAS");
+    if (!(await eraseOff())) throw new Error("Erase works with the wrong word");
+    await p.click("Go back");
+    await p.waitText("Welcome back");
+    await p.click("Forgot password?");
+    const other = await openPopup();
+    await other.waitText("Welcome back");
+    await p.fill(".field input", 0, "erase");
+    await p.shot("26-forgot-typed");
+    await p.click("Erase and restore");
+    await p.waitText("Enter your recovery phrase");
+    await other.waitText("Create a new wallet");
+    await other.close();
+    await sleep(500); // the refresh this page was sent too doesn't take it to the welcome screen
+    await p.waitText("Enter your recovery phrase");
+    await restore("a brand new password");
+    await settings(p);
+    await p.click("Lock now");
+    await p.waitText("Forgot password?");
+    await p.fill("input[type=password]", 0, "a password to forget");
+    await p.click("Unlock");
+    await p.waitText("Wrong password");
+    await p.fill("input[type=password]", 0, "a brand new password");
+    await p.click("Unlock");
+    await p.waitText("Account 1", 15000);
+    if ((await p.eval(`chrome.runtime.sendMessage({ type: "status" }).then((r) => JSON.stringify(r.result.accounts[0].addresses))`)).includes(addrs[0]) === false) throw new Error("the restored account isn't the same one");
+    console.log("forgot password: refused while unlocked, erased after the typed word, restored under a new password (old refused)");
+  }
 
   // 7. A web page can't talk to the service worker: there is no externally_connectable, so
   // chrome.runtime isn't even exposed to it.

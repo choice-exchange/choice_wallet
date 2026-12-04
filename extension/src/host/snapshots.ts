@@ -21,7 +21,7 @@ const ACTIVITY_ROWS = 30;
 const REWRITE_MS = 5 * 60_000;
 const INDEX = "snapshots";
 
-export type Part = "balances" | "staking" | "activity";
+export type Part = "balances" | "others" | "staking" | "activity";
 type Stamped = { at: number; value: unknown };
 export type Snapshot = Partial<Record<Part, Stamped>>;
 

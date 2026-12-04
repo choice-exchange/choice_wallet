@@ -30,8 +30,12 @@ const KNOWN: Readonly<Record<NetworkId, Readonly<Record<string, Entry>>>> = {
     peggy0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2: ["WETH", "Wrapped Ether (Peggy)", 18],
     "ibc/C4CFF46FD6DE35CA4CF4CE031E643C8FDC9BA4B99AE598E9B0ED98FE3A2319F9": ["ATOM", "Cosmos Hub", 6],
   },
+  // Checked 2026-11-30 against two testnet LCDs: the INJ faucet's USDT, which the orderbook's
+  // USDT markets quote in, and Circle's USDC, which its USDC perps take (CCTP pins it too).
   testnet: {
     inj: ["INJ", "Injective", 18],
+    "erc20:0x0C382e685bbeeFE5d3d9C29e29E341fEE8E84C5d": ["USDC", "USD Coin", 6],
+    peggy0x87aB3B4C8661e07D6372361211B96ed4Dc36B1B5: ["USDT", "Tether USD (Peggy)", 6],
   },
 };
 
@@ -47,7 +51,10 @@ const KNOWN_PAIRS: Readonly<Record<NetworkId, Readonly<Record<string, string | n
     peggy0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2: "0xa407A455613dB1f88e8E8eD330F31a4cA531C1eD",
     "ibc/C4CFF46FD6DE35CA4CF4CE031E643C8FDC9BA4B99AE598E9B0ED98FE3A2319F9": "0x67F24D38c67E047ad0e7824AFdAeE1CA53Ade7E8",
   },
-  testnet: {},
+  // Checked 2026-11-30, the same two testnet LCDs agreeing.
+  testnet: {
+    peggy0x87aB3B4C8661e07D6372361211B96ed4Dc36B1B5: "0xaDC7bcB5d8fe053Ef19b4E0C861c262Af6e0db60",
+  },
 };
 
 /** The ERC20 contract a denom is on Injective EVM, when the wallet can say without asking an

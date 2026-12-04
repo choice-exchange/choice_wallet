@@ -75,6 +75,16 @@ pub(crate) enum OwnMsg {
     },
     /// Injective: `amount` from the signer's trading subaccount back to its balance.
     ExchangeWithdraw { subaccount_id: String, amount: Coin },
+    /// Injective: a derivative market order from the signer's own subaccount: `side` `buy`
+    /// or `sell`, plain decimals; margin "0" only reduces a position.
+    DerivativeMarketOrder {
+        market_id: String,
+        subaccount_id: String,
+        side: String,
+        price: String,
+        quantity: String,
+        margin: String,
+    },
     /// A fee allowance for `grantee`: up to `spend_limit`, for `allowed_messages` only.
     FeeGrant {
         grantee: String,
@@ -204,6 +214,30 @@ pub(crate) fn cosmos(p: CosmosParams) -> Result<Value, VaultError> {
             }
             OwnMsg::ExchangeWithdraw { subaccount_id, amount } => {
                 builder::exchange_withdraw(chain, &from, &subaccount_id, &amount)?
+            }
+            OwnMsg::DerivativeMarketOrder {
+                market_id,
+                subaccount_id,
+                side,
+                price,
+                quantity,
+                margin,
+            } => {
+                let buy = match side.as_str() {
+                    "buy" => true,
+                    "sell" => false,
+                    _ => return Err(VaultError::bad("side must be buy or sell")),
+                };
+                builder::derivative_market_order(
+                    chain,
+                    &from,
+                    &market_id,
+                    &subaccount_id,
+                    buy,
+                    &price,
+                    &quantity,
+                    &margin,
+                )?
             }
             OwnMsg::FeeGrant {
                 grantee,

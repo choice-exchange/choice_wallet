@@ -71,8 +71,9 @@ export {
 export { contractNames, explorerTxUrl, isNetworkId, MIN_GAS_PRICE, NETWORKS, SEAPORT, type Network, type NetworkId } from "./networks.ts";
 export { Budget, Busy, ChainError, Down, isObject, Pool, readAtMost, siteBudget, TooLarge, Unconfirmed, Unreachable, type Fetch } from "./pool.ts";
 export { fetchKeplrList, fetchMetaMaskList, KEPLR_LIST, listedHost, METAMASK_LIST, parseKeplr, parseMetaMask, siteBlocked, type Blocklists, type HostList, type MetaMaskList } from "./blocklist.ts";
-export { CHOICE_PRICES, CLIENT, fetchJupiterPrices, fetchLlamaPrices, fetchPrices, JUPITER_PRICES, LLAMA_PRICES, priceAddress, usdValue, valueLost, type PriceList } from "./prices.ts";
-export { clmmAmounts, clmmPositions, decFloor, subaccountId, subaccounts, SUBACCOUNTS, xykPositions, type ClmmPosition, type Deposit, type Position, type Subaccount, type XykPosition } from "./inventory.ts";
+export { CHART_RANGES, CHOICE_PRICES, CLIENT, fetchJupiterPrices, fetchLlamaChanges, fetchLlamaChart, LLAMA_CHART, fetchLlamaPrices, fetchPrices, JUPITER_PRICES, LLAMA_PRICES, priceAddress, SOLANA_USDT, usdValue, valueLost, WRAPPED_SOL, type ChartRange, type PriceList, type PricePoint } from "./prices.ts";
+export { clmmAmounts, clmmPositions, decFloor, subaccountId, subaccountPositions, subaccounts, SUBACCOUNTS, xykPositions, type ClmmPosition, type Deposit, type Position, type Subaccount, type XykPosition } from "./inventory.ts";
+export { fetchPerpStats, fromE18, fundingEstimate, maxLeverageOf, parseMarket, PERP_STATS, perpBase, perpBook, perpMarkets, perpQuote, planClose, planOpen, positionAt, toE18, type BookLevel, type OrderPlan, type OrderProblem, type PerpBook, type PerpDay, type PerpMarket } from "./perps.ts";
 export {
   cw721Candidates,
   cw721CandidatesRead,

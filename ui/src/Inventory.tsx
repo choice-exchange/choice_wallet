@@ -6,6 +6,7 @@
 import { formatShort, shortDenom } from "@choice-wallet/chain";
 
 import { Callout, shortAddress } from "./kit";
+import { PositionCard } from "./Perps";
 import { useKept } from "./kept";
 import type { SendReview, TokenInfo } from "./protocol";
 import { useRequest } from "./request";
@@ -19,9 +20,11 @@ const skeleton = [0, 1].map((i) => <div key={i} className="skeleton" style={{ he
 
 /** The account's INJ orderbook trading accounts: what each holds, what backs open orders, and
  *  its positions. */
-export function TradingPane({ canSign, onReview }: { canSign: boolean; onReview: (r: SendReview) => void }) {
+export function TradingPane({ canSign, onReview, onMarket }: { canSign: boolean; onReview: (r: SendReview) => void; onMarket?: (id: string) => void }) {
   const { run, error, busy } = useRequest();
   const { value: inv, error: problem } = useKept({ type: "inventory" });
+  // Names, mark prices and margin ratios for the positions.
+  const { value: markets } = useKept({ type: "perp_markets" });
 
   async function withdraw(nonce: number) {
     const r = await run({ type: "prepare_subaccount_withdraw", nonce });
@@ -51,25 +54,19 @@ export function TradingPane({ canSign, onReview }: { canSign: boolean; onReview:
                 <span className="meta">{d.available === d.total ? "free" : `${amount(t, d.denom, d.available)} free`}</span>
               </div>
             ))}
-            {s.positions.map((p) => (
-              <div className="row" key={p.marketId}>
-                <span title={p.marketId}>
-                  {p.long ? "Long" : "Short"} {p.quantity.replace(/\.?0+$/, "")} <span className="meta">· {shortAddress(p.marketId)}</span>
-                </span>
-                <span className="meta" style={{ whiteSpace: "nowrap" }}>
-                  Margin {p.margin.replace(/\.?0+$/, "")}
-                </span>
-              </div>
-            ))}
             {canSign && free && (
               <button type="button" className="btn" disabled={busy} onClick={() => void withdraw(s.nonce)}>
                 Move to wallet
               </button>
             )}
+            {s.positions.map((p) => (
+              <button key={p.marketId} type="button" className="position-open" onClick={() => onMarket?.(p.marketId)} disabled={!onMarket} title={p.marketId}>
+                <PositionCard position={p} market={markets?.find((m) => m.id === p.marketId)} />
+              </button>
+            ))}
           </div>
         );
       })}
-      <p className="footnote">Read from the chain. What backs open orders stays until they close.</p>
     </>
   );
 }
@@ -124,7 +121,6 @@ export function LiquidityPane() {
           </span>
         </div>
       ))}
-      <p className="footnote">Amounts are estimates from each pool&apos;s price. Add or remove liquidity on Choice.</p>
     </>
   );
 }

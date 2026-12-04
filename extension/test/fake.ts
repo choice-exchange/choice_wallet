@@ -51,6 +51,27 @@ export const BLOCKED_SITE = "https://app.drainer.example";
 export const BLOCKED_COSMOS_SITE = "https://injective-claim.example";
 const BLOCKLIST_FILLER = Array.from({ length: 1000 }, (_, i) => `filler-${i}.example`);
 export const INJ_USDT_MARKET = "0xa508cb32923323679f29a032c70342c147c17d0145625922b0ef22e955c844c0";
+/** INJ/USDC PERP, as mainnet's (2026-12-03), at a mark of 6 with 5.99 bid and 6.01 ask. */
+export const INJ_PERP = "0x790aee464fbbd02cf4476444554c71d1225f7edfe15e6dc7f874c455fd883d31";
+export const INJ_PERP_JSON = {
+  market: {
+    ticker: "INJ/USDC PERP",
+    quote_denom: "erc20:0xa00C59fF5a080D2b954d0c75e46E22a0c371235a",
+    market_id: INJ_PERP,
+    initial_margin_ratio: "0.033333000000000000",
+    maintenance_margin_ratio: "0.015000000000000000",
+    maker_fee_rate: "-0.000050000000000000",
+    taker_fee_rate: "0.000500000000000000",
+    isPerpetual: true,
+    status: "Active",
+    min_price_tick_size: "0.000100000000000000",
+    min_quantity_tick_size: "0.010000000000000000",
+    min_notional: "1.000000000000000000",
+    quote_decimals: 6,
+  },
+  mark_price: "6.000000000000000000",
+  mid_price_and_tob: { mid_price: "6.000000000000000000", best_buy_price: "5.990000000000000000", best_sell_price: "6.010000000000000000" },
+};
 export const SCAM = "factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqe2hm49/usdt";
 
 export function memory(): Store & { data: Map<string, unknown> } {
@@ -254,6 +275,7 @@ const validatorJson = (address: string, moniker: string, tokens: bigint, jailed 
 export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<string, bigint>; cw20?: Record<string, bigint>; account?: boolean; gasUsed?: string; pricesDown?: boolean } = {}) {
   const state = {
     balances: opts.balances ?? { inj: 5n * INJ },
+    slashingDown: false,
     evm: opts.evm ?? {},
     /** More 0x accounts that hold `evm` and may send, like ME (a Ledger's, say). */
     evmAlso: [] as string[],
@@ -299,6 +321,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     /** Times the token pairs and denom metadata were asked. */
     pairCalls: 0,
     metadataCalls: 0,
+    /** ME's derivative positions, by subaccount nonce (chain decimals). */
+    perpPositions: {} as Record<number, { market_id: string; isLong: boolean; quantity: string; entry_price: string; margin: string }[]>,
     /** Other accounts (inj1…) that exist and hold 5 INJ. */
     funded: new Set<string>(),
     /** ME's stakes, unbonding entries and rewards (chain decimals) by validator. */
@@ -620,6 +644,14 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       if (p === "/MetaMask/eth-phishing-detect/main/src/config.json") return json(200, { version: 2, tolerance: 1, fuzzylist: [], whitelist: state.blocklists.allow, blacklist: state.blocklists.metamask });
       if (p === "/chainapsis/phishing-block-list/main/block-list.txt") return new Response(state.blocklists.keplr.join("\n"));
     }
+    // Derivative markets, and ME's trading accounts (deposits empty; `perpPositions`).
+    if (p === "/injective/exchange/v2/derivative/markets") return json(200, { markets: [INJ_PERP_JSON] });
+    if (p === "/injective/exchange/v2/exchange/subaccountDeposits") return json(200, { deposits: {} });
+    const subPositions = /^\/injective\/exchange\/v2\/subaccount_positions\/(0x[0-9a-f]{64})$/.exec(p)?.[1];
+    if (subPositions) {
+      const nonce = subPositions.slice(2, 42) === ME_EVM.slice(2).toLowerCase() ? parseInt(subPositions.slice(42), 16) : -1;
+      return json(200, { state: (state.perpPositions[nonce] ?? []).map(({ market_id, ...position }) => ({ market_id, subaccount_id: subPositions, position })) });
+    }
     // A spot market: INJ/USDT (run-6, the swap precompile's sales).
     if (p === `/injective/exchange/v2/spot/markets/${INJ_USDT_MARKET}`) return json(200, { market: { ticker: "INJ/USDT", base_denom: "inj", quote_denom: USDT, market_id: INJ_USDT_MARKET } });
     if (url.host === "icons.llamao.fi") {
@@ -632,9 +664,13 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       const known: Record<string, number> = { So11111111111111111111111111111111111111112: 150, [SOL_USDC]: 0.9999 };
       return json(200, Object.fromEntries((url.searchParams.get("ids") ?? "").split(",").filter((m) => known[m]).map((m) => [m, { usdPrice: known[m], decimals: 6 }])));
     }
+    if (url.host === "coins.llama.fi" && p.startsWith("/percentage/")) {
+      state.priceAsks.push(url.toString());
+      return json(200, { coins: { "injective:0x0000000000000000000000000000000000000000": 7, "ethereum:0x0000000000000000000000000000000000000000": -2.5 } });
+    }
     if (url.host === "coins.llama.fi" && p.startsWith("/prices/current/")) {
       state.priceAsks.push(url.toString());
-      const known: Record<string, number> = { [`base:${BASE_USDC}`.toLowerCase()]: 0.9998, "base:0x0000000000000000000000000000000000000000": 3000, "binance:0x0000000000000000000000000000000000000000": 600 };
+      const known: Record<string, number> = { [`base:${BASE_USDC}`.toLowerCase()]: 0.9998, "base:0x0000000000000000000000000000000000000000": 3000, "binance:0x0000000000000000000000000000000000000000": 600, "ethereum:0x0000000000000000000000000000000000000000": 3000 };
       const keys = decodeURIComponent(p.slice("/prices/current/".length)).split(",");
       return json(200, { coins: Object.fromEntries(keys.filter((k) => known[k.toLowerCase()]).map((k) => [k, { price: known[k.toLowerCase()], symbol: "?", confidence: 0.99 }])) });
     }
@@ -868,9 +904,15 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       return json(404, { code: 5, message: "client metadata for denom", details: [] });
     }
     if (p === "/cosmos/staking/v1beta1/validators") {
-      return json(200, { validators: [validatorJson(VAL_B, "Bravo", 900n * INJ), validatorJson(VAL_A, "Alpha", 100n * INJ)], pagination: { next_key: null } });
+      return json(200, { validators: [{ ...validatorJson(VAL_B, "Bravo", 900n * INJ), consensus_pubkey: { "@type": "/cosmos.crypto.ed25519.PubKey", key: "Z78utMFhMjee0HZVQSjfmHOYFXTrGhIXVVBJKzTU+ic=" } }, validatorJson(VAL_A, "Alpha", 100n * INJ)], pagination: { next_key: null } });
     }
     if (p === `/cosmos/staking/v1beta1/validators/${VAL_JAILED}`) return json(200, { validator: validatorJson(VAL_JAILED, "Jailed", 5n * INJ, true) });
+    // Bravo's uptime is on record; Alpha's isn't.
+    if (p === "/cosmos/slashing/v1beta1/params") return json(200, { params: { signed_blocks_window: "100000" } });
+    if (p === "/cosmos/slashing/v1beta1/signing_infos") {
+      if (state.slashingDown) return json(501, { code: 12, message: "Not Implemented", details: [] });
+      return json(200, { info: [{ address: "injvalcons16rq58g3h562knnruajcd4sh2jhugkf4nd7gcad", index_offset: "62625663", missed_blocks_counter: "110" }], pagination: { next_key: null } });
+    }
     if (p === "/cosmos/staking/v1beta1/params") return json(200, { params: { unbonding_time: "1814400s", bond_denom: "inj" } });
     if (p === "/cosmos/gov/v1/proposals") {
       const voting = url.searchParams.get("proposal_status") === "PROPOSAL_STATUS_VOTING_PERIOD";

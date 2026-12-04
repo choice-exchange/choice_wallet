@@ -3,13 +3,14 @@
 // in it is the only guarantee. A token that isn't INJ needs two approvals first, each for
 // this swap's amount only; the flow walks through them.
 
-import { formatShort, formatUnits, parseUnits } from "@choice-wallet/chain";
+import { formatShort, formatUnits, parseUnits, usdValue } from "@choice-wallet/chain";
+import { inputText, swapMax } from "./amount";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
-import { ArrowDownIcon, ChevronDownIcon } from "./icons";
+import { ChevronDownIcon, SwapIcon } from "./icons";
 import { useKept } from "./kept";
-import { BackBar, Callout, Screen, Segmented, tokenSub } from "./kit";
+import { BackBar, Callout, formatUsd, Screen, Segmented, tokenSub } from "./kit";
 import type { NetworkId, SendReview, SwapQuote, SwapToken } from "./protocol";
 import { errorText, useRequest } from "./request";
 import { LOST_WARN, ValueLost } from "./valueLost";
@@ -37,6 +38,7 @@ export function newDraft(feeDenom: string): SwapDraft {
 
 export function SwapView({
   network,
+  prices,
   canSign,
   draft,
   onDraft,
@@ -45,6 +47,8 @@ export function SwapView({
   tabs,
 }: {
   network: NetworkId;
+  /** Dollar values are on: a price can be known and still not be shown. */
+  prices: boolean;
   canSign: boolean;
   draft: SwapDraft;
   onDraft: (d: SwapDraft) => void;
@@ -124,6 +128,7 @@ export function SwapView({
     return (
       <TokenPicker
         title={picking === "from" ? "Swap from" : "Swap to"}
+        prices={prices}
         tokens={(list ?? []).filter((t) => (picking === "from" ? BigInt(t.amount ?? "0") > 0n : t.denom !== draft.from))}
         onPick={(d) => {
           if (picking === "from") set({ from: d, to: d === draft.to ? "" : draft.to, max: false, amount: "" });
@@ -138,6 +143,13 @@ export function SwapView({
   const q = quote?.q;
   const out = q && to ? formatShort(q.amountOut, to.decimals, 6) : "";
   const steps = q?.steps.filter((s) => s !== "swap").length ?? 0;
+  const usd = (t: SwapToken | undefined, a: string | undefined) => (prices && t?.priceUsd && a ? `≈ ${formatUsd(usdValue(a, t.decimals, t.priceUsd))}` : "");
+  const paying = q?.amountIn ?? (amount === "max" ? (from && swapMax(from)) : (amount ?? undefined));
+  const entry = draft.max ? (from ? inputText(swapMax(from), from.decimals) : "") : draft.amount;
+  /** "1 INJ ≈ 6.05 USDT", from the quote's own amounts. */
+  const rate = q && from && to && BigInt(q.amountIn) > 0n ? formatShort(((BigInt(q.amountOut) * 10n ** BigInt(from.decimals)) / BigInt(q.amountIn)).toString(), to.decimals, 6) : null;
+  const held = BigInt(from?.amount ?? "0");
+  const protection = SLIPPAGE.find(([v]) => v === draft.slippage)?.[1] ?? "";
   return (
     <Screen
       tabs={tabs}
@@ -146,48 +158,72 @@ export function SwapView({
         <>
           {error && <Callout level="amber">{error}</Callout>}
           <button className="btn btn-gold" disabled={!canSign || !q || busy || quoting} onClick={() => void review()}>
-            {!canSign ? "Watch-only" : busy ? "Checking…" : steps > 0 ? `Review (${steps + 1} steps)` : "Review swap"}
+            {!canSign ? "Watch-only" : busy ? "Checking…" : !to ? "Choose a token" : !amount ? "Enter an amount" : quoting ? "Finding the best price…" : steps > 0 ? `Review (${steps + 1} steps)` : "Review swap"}
           </button>
         </>
       }
     >
       {note && <Callout level="amber">{note}</Callout>}
-      <div className="surface-hero">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span className="eyebrow">You pay</span>
-          <Chip token={from} placeholder="Pick a token" label="Choose the token to pay" onClick={() => setPicking("from")} />
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
-          <input
-            className="amount-input"
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="0.0"
-            aria-label="Amount to pay"
-            value={draft.max ? "Max" : draft.amount}
-            disabled={draft.max}
-            onChange={(e) => set({ amount: e.target.value })}
-          />
-          <button type="button" className={draft.max ? "pill pill-gold" : "pill"} onClick={() => set({ max: !draft.max })} disabled={!from}>
-            {draft.max ? "Clear" : "Max"}
-          </button>
-        </div>
-        {from && (
-          <div className="meta" style={{ marginTop: 6 }}>
-            Balance {formatUnits(from.amount ?? "0", from.decimals)} {from.symbol}
-            {draft.max && from.denom === "inj" ? ". Keeps 0.01 INJ for fees." : ""}
+      <div className="swap-cards">
+        <section className="swap-card" aria-label="You pay">
+          <div className="swap-line">
+            <span className="eyebrow">You pay</span>
+            {/* Always drawn, so the card doesn't grow when the balance comes in: off until there
+                is something to take half of. */}
+            <span className="swap-quick">
+              <button type="button" className="pill" disabled={held <= 0n} onClick={() => from && set({ max: false, amount: formatUnits((held / 2n).toString(), from.decimals) })}>
+                Half
+              </button>
+              <button type="button" className={draft.max ? "pill pill-gold" : "pill"} disabled={held <= 0n} onClick={() => set({ max: !draft.max, amount: "" })}>
+                {draft.max ? "Clear" : "Max"}
+              </button>
+            </span>
           </div>
-        )}
-        <div className="convert-arrow" aria-hidden="true">
-          <ArrowDownIcon size={18} />
-        </div>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span className="eyebrow">You get</span>
-          <Chip token={to} placeholder="Pick a token" label="Choose the token to get" onClick={() => setPicking("to")} />
-        </div>
-        <div className="hero num" style={{ marginTop: 10, minHeight: 36, fontSize: out.length > 14 ? 22 : 28 }}>
-          {quoting ? <span className="skeleton" style={{ display: "inline-block", width: 120, height: 28 }} /> : out ? `≈ ${out}` : ""}
-        </div>
+          <div className="swap-line">
+            <input
+              className={entry.length > 10 ? "amount-input long" : "amount-input"}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="0"
+              aria-label="Amount to pay"
+              value={entry}
+              onChange={(e) => set({ amount: e.target.value, max: false })}
+            />
+            <Chip token={from} placeholder="Choose" label="Choose the token to pay" onClick={() => setPicking("from")} />
+          </div>
+          <div className="swap-line meta num">
+            <span>{usd(from, paying)}</span>
+            {from && (
+              <span>
+                Balance {formatShort(from.amount ?? "0", from.decimals, 6)} {from.symbol}
+              </span>
+            )}
+          </div>
+          {draft.max && from?.denom === "inj" && <div className="meta">Keeps 0.01 INJ for fees.</div>}
+          {from && !from.known && <div className="meta mono">{from.denom}</div>}
+        </section>
+        <button
+          type="button"
+          className="swap-flip"
+          aria-label="Swap the two tokens around"
+          disabled={!to || busy}
+          onClick={() => to && set({ from: to.denom, to: from?.denom ?? "", amount: "", max: false })}
+        >
+          <SwapIcon size={18} />
+        </button>
+        <section className="swap-card" aria-label="You get">
+          <span className="eyebrow">{out ? "You get about" : "You get"}</span>
+          <div className="swap-line">
+            <div className="hero num swap-out" style={{ fontSize: out.length > 10 ? 22 : 30 }}>
+              {quoting ? <span className="skeleton" style={{ display: "inline-block", width: 110, height: 28 }} /> : out ? out : <span className="swap-none">0</span>}
+            </div>
+            <Chip token={to} placeholder="Choose" label="Choose the token to get" onClick={() => setPicking("to")} />
+          </div>
+          <div className="swap-line meta num">
+            <span>{usd(to, q?.amountOut)}</span>
+          </div>
+          {to && !to.known && <div className="meta mono">{to.denom}</div>}
+        </section>
       </div>
       {problem && <p className="error">{problem}</p>}
       {quoteError && <Callout level="amber">{quoteError}</Callout>}
@@ -195,32 +231,49 @@ export function SwapView({
       {q && from && to && (
         <div className="well rows">
           <div className="row">
-            <span>At least</span>
+            <span>You&apos;ll get at least</span>
             <span className="num">
               {formatShort(q.minimumOut, to.decimals, 6)} {to.symbol}
             </span>
           </div>
-          <div className="row">
-            <span>Route</span>
-            <span>{q.legs.map((l) => `${venueName(l.venue)}${l.portionBps < 10_000 ? ` ${l.portionBps / 100}%` : ""}`).join(", ") || "Choice"}</span>
-          </div>
+          {rate !== null && (
+            <div className="row">
+              <span>Rate</span>
+              <span className="num">
+                1 {from.symbol} ≈ {rate} {to.symbol}
+              </span>
+            </div>
+          )}
           <div className="row">
             <span>Choice fee</span>
             <span>{q.fee ? `${(q.fee.bps / 100).toFixed(2)}%` : "None"}</span>
           </div>
-          {steps > 0 && (
-            <div className="row">
-              <span>First</span>
-              <span>{steps === 2 ? "Two approvals, for this amount only" : "One approval, for this amount only"}</span>
-            </div>
-          )}
+          <div className="row">
+            <span>Price protection</span>
+            <span>{protection}</span>
+          </div>
         </div>
       )}
-      <div className="field">
-        <span className="eyebrow">Slippage</span>
-        <Segmented label="Slippage" options={SLIPPAGE} value={draft.slippage} onChange={(v) => set({ slippage: v })} />
-      </div>
-      <p className="footnote">Quotes and routes from Choice. Network: {network === "testnet" ? "Injective testnet" : "Injective"} (EVM).</p>
+      {q && from && to && steps > 0 && (
+        <Callout level="info">
+          {steps === 2 ? "First, two quick approvals" : "First, one quick approval"}, for this amount only. Each has its own small network fee.
+        </Callout>
+      )}
+      <details className="advanced">
+        <summary>More options</summary>
+        <div className="advanced-body">
+          <span className="eyebrow">Price protection (slippage)</span>
+          <Segmented label="Slippage" options={SLIPPAGE} value={draft.slippage} onChange={(v) => set({ slippage: v })} />
+          <span className="meta">If the price moves against you by more than this, the swap stops and only the network fee is spent. Higher lets you get less.</span>
+          {q && (
+            <div className="row">
+              <span>Route</span>
+              <span>{q.legs.map((l) => `${venueName(l.venue)}${l.portionBps < 10_000 ? ` ${l.portionBps / 100}%` : ""}`).join(", ") || "Choice"}</span>
+            </div>
+          )}
+          <span className="meta">Quotes and routes from Choice. Network: {network === "testnet" ? "Injective testnet" : "Injective"} (EVM).</span>
+        </div>
+      </details>
     </Screen>
   );
 }
@@ -235,23 +288,38 @@ function Chip({ token, placeholder, label, onClick }: { token: SwapToken | undef
   );
 }
 
-function TokenPicker({ title, tokens, onPick, onBack }: { title: string; tokens: SwapToken[]; onPick: (denom: string) => void; onBack: () => void }) {
+function TokenPicker({ title, prices, tokens, onPick, onBack }: { title: string; prices: boolean; tokens: SwapToken[]; onPick: (denom: string) => void; onBack: () => void }) {
+  const [text, setText] = useState("");
+  const find = text.trim().toLowerCase();
+  // By symbol, name or the whole denom: an unlisted token's name is its maker's to choose, so
+  // its denom stays under it in the list.
+  const list = tokens.filter((t) => !find || t.symbol.toLowerCase().includes(find) || t.name.toLowerCase().includes(find) || t.denom.toLowerCase().includes(find));
   return (
     <Screen top={<BackBar title={title} onBack={onBack} />}>
+      {tokens.length > 4 && <input className="input" placeholder="Search tokens" aria-label="Search tokens" autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />}
       {tokens.length === 0 && <p className="empty">Nothing to swap here yet.</p>}
+      {tokens.length > 0 && list.length === 0 && <p className="empty">No token by that name.</p>}
       <div className="token-list">
-        {tokens.map((t) => (
+        {list.map((t) => (
           <button key={t.denom} className="token" title={t.denom} onClick={() => onPick(t.denom)}>
             <TokenMark denom={t.denom} symbol={t.symbol} known={t.known} />
             <span className="name">
-              <span className="symbol">{t.symbol}</span>
+              <span className="symbol">
+                {t.symbol}
+                {!t.known && <span className="flag">Unlisted</span>}
+              </span>
               <span className={t.known ? "sub" : "sub denom"}>{tokenSub(t)}</span>
             </span>
-            {t.amount !== undefined && <span className="amount">{formatShort(t.amount, t.decimals)}</span>}
+            {t.amount !== undefined && (
+              <span className="value">
+                <span className="amount">{formatShort(t.amount, t.decimals)}</span>
+                {prices && t.priceUsd && <span className="usd">{formatUsd(usdValue(t.amount, t.decimals, t.priceUsd))}</span>}
+              </span>
+            )}
           </button>
         ))}
       </div>
-      <p className="footnote">Add a token by its contract in Wallet, Manage.</p>
+      <p className="footnote">Tokens on Injective. Add one by its contract in Home, Manage.</p>
     </Screen>
   );
 }

@@ -1,6 +1,7 @@
 // Send: the form (with its token picker), the review, and the sent screen.
 
-import { chainByCaip2, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, parseUnits, shortDenom, usdValue } from "@choice-wallet/chain";
+import { chainByCaip2, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
+import { feeInMax, inputText, parseEntered, sendMax } from "./amount";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { useBackend } from "./backend";
@@ -9,67 +10,67 @@ import { ArrowDownIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, Extern
 import { BackBar, Callout, formatUsd, Screen, shortAddress, tokenSub } from "./kit";
 import { DeviceStep } from "./Ledger";
 import { BridgeCard, MintCard } from "./Bridge";
-import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState } from "./protocol";
-import { errorText, useRequest } from "./request";
+import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, PerpReviewMarket, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState } from "./protocol";
+import { useRequest } from "./request";
 import { permissionName } from "./permissions";
-import { shown, spenderName, visible, type Shown, type StakeLine, type VoteLine } from "./review";
+import { shown, spenderName, visible, type Shown, type StakeLine, type TradeLine, type VoteLine } from "./review";
 import { TokenMark } from "./TokenMark";
 import { ValueLost } from "./valueLost";
 
-/** An amount typed into a form: base units (or "max"), or what's wrong with it. */
-/** SOL kept back by Max: the fee, with room for a priority fee. */
-const SOL_FEE_RESERVE = 1_000_000n;
+/** What was typed into the form, kept while its review is open: cancelling comes back to it.
+ *  `filled` goes with it, so a memo the wallet filled in still leaves with its recipient. */
+export type SendDraft = { denom: string; to: string; memo: string; amount: string; max: boolean; filled: { to: string; memo: string } | null };
 
-export function parseEntered(amount: string, max: boolean, token: Balance): { parsed: string | null; problem: string | null } {
-  // On Solana, Max is the amount itself (SOL less what the fee may take).
-  if (max && token.chain) {
-    const all = BigInt(token.amount) - (token.denom === "sol" ? SOL_FEE_RESERVE : 0n);
-    return all > 0n ? { parsed: all.toString(), problem: null } : { parsed: null, problem: `Not enough ${token.symbol} to send.` };
-  }
-  if (max) return { parsed: "max", problem: null };
-  if (!amount.trim()) return { parsed: null, problem: null };
-  try {
-    const v = parseUnits(amount, token.decimals);
-    if (v === 0n) return { parsed: null, problem: "Enter an amount above zero." };
-    if (v > BigInt(token.amount)) return { parsed: null, problem: `That's more ${token.symbol} than you have.` };
-    return { parsed: v.toString(), problem: null };
-  } catch (e) {
-    return { parsed: null, problem: errorText(e) };
-  }
-}
+/** Shaped like an Injective address: an account's, a contract's, or a 0x one. */
+const INJECTIVE_LIKE = /^(inj1([02-9ac-hj-np-z]{38}|[02-9ac-hj-np-z]{58})|0x[0-9a-f]{40})$/i;
+/** People offered under an empty To. */
+const MAX_QUICK = 4;
 
 /** An address worth asking the host about. */
 const ADDRESS = /^(inj1[02-9ac-hj-np-z]{38}|0x[0-9a-fA-F]{40})$/;
 
 export function SendForm({
   balances,
+  network,
+  prices,
   accounts,
   denom: initial,
+  draft,
   onReview,
   onBack,
 }: {
+  /** What can be sent: one chain's, or every chain's. */
   balances: Balance[];
+  network: NetworkId;
+  /** Dollar values are on: a price can be known and still not be shown. */
+  prices: boolean;
   /** The user's other accounts, to send to. */
   accounts: AccountInfo[];
   denom?: string | undefined;
-  onReview: (review: SendReview, entered: string, denom: string) => void;
+  /** What was typed before a review that was cancelled. */
+  draft?: SendDraft | undefined;
+  onReview: (review: SendReview, entered: string, draft: SendDraft) => void;
   onBack: () => void;
 }) {
   const backend = useBackend();
-  const [denom, setDenom] = useState(initial ?? balances[0]?.denom ?? "");
+  const [denom, setDenom] = useState(draft?.denom ?? initial ?? balances[0]?.denom ?? "");
   const [picking, setPicking] = useState(false);
   const [choosing, setChoosing] = useState(false);
-  const [to, setTo] = useState("");
-  const [memo, setMemo] = useState("");
+  const [to, setTo] = useState(draft?.to ?? "");
+  const [memo, setMemo] = useState(draft?.memo ?? "");
+  const [memoOpen, setMemoOpen] = useState(false);
   // A memo the wallet filled in, and for which recipient: it goes when the recipient
   // changes, unless the user has since changed it.
-  const filled = useRef<{ to: string; memo: string } | null>(null);
-  const [amount, setAmount] = useState("");
-  const [max, setMax] = useState(false);
+  const filled = useRef<{ to: string; memo: string } | null>(draft?.filled ?? null);
+  const [amount, setAmount] = useState(draft?.amount ?? "");
+  const [max, setMax] = useState(draft?.max ?? false);
   const [contacts, setContacts] = useState<Contact[] | null>(null);
   const [check, setCheck] = useState<RecipientCheck | null>(null);
   const { run, error, busy } = useRequest();
   const token = balances.find((b) => b.denom === denom);
+  /** Which chain a token is on: said wherever the same symbol could be on another. */
+  const on = (b: Balance) => (b.chain ? chainByCaip2(network, b.chain)?.name : undefined) ?? NETWORKS[network].name;
+  const several = new Set(balances.map((b) => b.chain ?? "")).size > 1;
 
   useEffect(() => {
     void backend.send({ type: "contacts" }).then((r) => setContacts(r.ok ? r.result : []));
@@ -133,6 +134,12 @@ export function SendForm({
               key={b.denom}
               className="token"
               onClick={() => {
+                // Another chain: an address meant for one may be nobody's on the other.
+                if (token && b.chain !== token.chain) {
+                  setTo("");
+                  setMemo("");
+                  filled.current = null;
+                }
                 setDenom(b.denom);
                 setMax(false);
                 setPicking(false);
@@ -141,9 +148,12 @@ export function SendForm({
               <TokenMark denom={b.denom} symbol={b.symbol} known={b.known} />
               <span className="name">
                 <span className="symbol">{b.symbol}</span>
-                <span className={b.known ? "sub" : "sub denom"}>{tokenSub(b)}</span>
+                <span className={b.known ? "sub" : "sub denom"}>{several ? (b.known ? `On ${on(b)}` : `${on(b)} · ${tokenSub(b)}`) : tokenSub(b)}</span>
               </span>
-              <span className="amount">{formatShort(b.amount, b.decimals)}</span>
+              <span className="value">
+                <span className="amount">{formatShort(b.amount, b.decimals)}</span>
+                {prices && b.usd !== undefined && <span className="usd">{formatUsd(b.usd)}</span>}
+              </span>
             </button>
           ))}
         </div>
@@ -152,6 +162,7 @@ export function SendForm({
   }
 
   const { parsed, problem } = parseEntered(amount, max, token);
+  const entry = max ? inputText(sendMax(token), token.decimals) : amount;
   // An EVM-only token moves in an EVM transaction, which has no memo; nor does a send on
   // Solana or another EVM chain.
   const solana = token.chain?.startsWith("solana:") === true;
@@ -160,11 +171,24 @@ export function SendForm({
   const entered = to.trim();
   const badAddress = entered !== "" && (solana ? !isSolanaAddress(entered) : elsewhere ? !/^0x[0-9a-fA-F]{40}$/.test(entered) : false);
 
+  // A hint only: the host decides what an Injective address is.
+  const unlike = entered !== "" && !solana && !elsewhere && !INJECTIVE_LIKE.test(entered);
+  const typedUsd = prices && parsed && token.priceUsd ? usdValue(max ? sendMax(token) : parsed, token.decimals, token.priceUsd) : undefined;
+  const memoShown = !evmOnly && (memoOpen || memo !== "" || check?.takesMemo === true || Boolean(check?.contact?.memo));
+  // The user's own accounts, then contacts. A contact is an Injective address (an exchange's,
+  // often): its 0x form on another chain may be nobody's, so it's offered on Injective only.
+  const quick = [
+    ...accounts.map((a) => ({ key: `a${a.name}`, name: a.name, address: a.addresses[token.chain ?? "cosmos:injective-1"] ?? "", memo: "" })),
+    ...(token.chain ? [] : (contacts ?? []).map((c) => ({ key: c.id, name: c.name, address: c.address, memo: c.memo }))),
+  ]
+    .filter((q) => q.address)
+    .slice(0, MAX_QUICK);
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!parsed || !token) return;
     const review = await run({ type: "prepare_send", denom: token.denom, to: entered, amount: parsed, ...(evmOnly || !memo.trim() ? {} : { memo: memo.trim() }) });
-    if (review) onReview(review, entered, token.denom);
+    if (review) onReview(review, entered, { denom: token.denom, to, memo, amount, max, filled: filled.current });
   }
 
   return (
@@ -175,40 +199,49 @@ export function SendForm({
           <>
             {error && <Callout level="amber">{error}</Callout>}
             <button className="btn btn-gold" type="submit" disabled={!parsed || !to.trim() || badAddress || busy}>
-              {busy ? "Checking…" : "Review"}
+              {busy ? "Checking…" : !parsed ? "Enter an amount" : !entered ? "Choose who it's for" : "Review"}
             </button>
           </>
         }
       >
-        <div className="surface-hero">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span className="eyebrow">Amount</span>
-            <button type="button" className="token-chip" onClick={() => setPicking(true)} aria-label="Choose a token">
-              <TokenMark denom={token.denom} symbol={token.symbol} known={token.known} small />
-              {token.symbol}
-              <ChevronDownIcon size={16} />
-            </button>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
-            <input
-              className="amount-input"
-              inputMode="decimal"
-              autoComplete="off"
-              placeholder="0.0"
-              aria-label="Amount"
-              value={max ? "Max" : amount}
-              disabled={max}
-              onChange={(e) => setAmount(e.target.value)}
-            />
-            <button type="button" className={max ? "pill pill-gold" : "pill"} onClick={() => setMax(!max)}>
+        <section className="send-amount" aria-label="How much">
+          <button type="button" className="token-chip" onClick={() => setPicking(true)} aria-label="Choose a token">
+            <TokenMark denom={token.denom} symbol={token.symbol} known={token.known} small />
+            {token.symbol}
+            {several && <span className="meta">on {on(token)}</span>}
+            <ChevronDownIcon size={16} />
+          </button>
+          <input
+            className={entry.length > 12 ? "amount-input long" : "amount-input"}
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="0"
+            aria-label="Amount"
+            value={entry}
+            onChange={(e) => {
+              setMax(false);
+              setAmount(e.target.value);
+            }}
+          />
+          <div className="meta num send-usd">{typedUsd !== undefined ? `≈ ${formatUsd(typedUsd)}` : ""}</div>
+          <div className="send-balance">
+            <span className="meta">
+              Balance {formatUnits(token.amount, token.decimals)} {token.symbol}
+            </span>
+            <button
+              type="button"
+              className={max ? "pill pill-gold" : "pill"}
+              onClick={() => {
+                setMax(!max);
+                setAmount("");
+              }}
+            >
               {max ? "Clear" : "Max"}
             </button>
           </div>
-          <div className="meta" style={{ marginTop: 6 }}>
-            Balance {formatUnits(token.amount, token.decimals)} {token.symbol}
-          </div>
-          {!token.known && <div className="meta mono" style={{ marginTop: 4 }}>{token.denom}</div>}
-        </div>
+          {max && feeInMax(token) && <span className="meta">The network fee comes out of this. The review shows the exact amount.</span>}
+          {!token.known && <div className="meta mono">{token.denom}</div>}
+        </section>
         {problem && <p className="error">{problem}</p>}
         <div className="field">
           <div className="section-head" style={{ marginTop: 0 }}>
@@ -219,7 +252,7 @@ export function SendForm({
           </div>
           <input
             className="input mono"
-            placeholder={solana ? "Solana address" : elsewhere ? "0x…" : "inj1… or 0x…"}
+            placeholder={solana ? "Paste a Solana address" : elsewhere ? `Paste an address on ${elsewhere.name}` : "Paste an address"}
             aria-label="To"
             autoComplete="off"
             spellCheck={false}
@@ -227,6 +260,25 @@ export function SendForm({
             onChange={(e) => setTo(e.target.value)}
           />
           {badAddress && <span className="error">{solana ? "That isn't a Solana address." : `That isn't an address on ${elsewhere?.name ?? "this chain"}.`}</span>}
+          {unlike && <span className="meta warn">That doesn&apos;t look like an Injective address. They start with inj1 or 0x.</span>}
+          {entered === "" && quick.length > 0 && (
+            <div className="quick-people">
+              {quick.map((q) => (
+                <button
+                  key={q.key}
+                  type="button"
+                  className="pill"
+                  onClick={() => {
+                    setTo(q.address);
+                    setMemo(q.memo);
+                    filled.current = q.memo ? { to: q.address, memo: q.memo } : null;
+                  }}
+                >
+                  {q.name}
+                </button>
+              ))}
+            </div>
+          )}
           {check?.mine && <span className="meta">Your account {check.mine}</span>}
           {check?.contact && <span className="meta">{check.contact.name}, from your address book</span>}
         </div>
@@ -238,17 +290,25 @@ export function SendForm({
         )}
         {solana && <p className="meta">On {token.chain === NETWORKS.mainnet.solana.caip2 ? "Solana" : "Solana Devnet"}, from this account&apos;s Solana address.</p>}
         {elsewhere && <p className="meta">On {elsewhere.name}, from this account&apos;s 0x address there.</p>}
-        {!evmOnly && (
+        {!evmOnly && !memoShown && (
+          <button type="button" className="link add-memo" onClick={() => setMemoOpen(true)}>
+            Add a memo (exchanges often need one)
+          </button>
+        )}
+        {memoShown && (
           <label className="field">
             <span className="eyebrow">Memo</span>
             <input
               className="input mono"
-              placeholder="Optional"
+              placeholder={check?.takesMemo ? "The memo your exchange gave you" : "Optional"}
               aria-label="Memo"
               autoComplete="off"
               spellCheck={false}
               value={memo}
-              onChange={(e) => setMemo(e.target.value)}
+              onChange={(e) => {
+                setMemoOpen(true);
+                setMemo(e.target.value);
+              }}
             />
             {check?.contact?.memo && memo.trim() === check.contact.memo && <span className="meta">The memo saved for {check.contact.name}.</span>}
           </label>
@@ -260,6 +320,19 @@ export function SendForm({
 
 /** The approval screen. Everything on it comes from the vault's decode of the transaction
  *  that will be signed, not from what the form asked for. */
+/** An address in full, in fours so it can be read against another. Every group looks the
+ *  same: a lookalike copies an address's ends, so they mustn't stand out. The gaps are
+ *  drawn, not typed: copied, it is the address. */
+function FullAddress({ address }: { address: string }) {
+  return (
+    <code className="mono recipient">
+      {(address.match(/.{1,4}/gs) ?? []).map((g, i) => (
+        <span key={i}>{g}</span>
+      ))}
+    </code>
+  );
+}
+
 /** What a token is, in a word or two, for a review: an unlisted token's symbol is
  *  whatever its creator chose, so its contract or denom goes with it. */
 export function realName(denom: string, t: TokenInfo | undefined): string | null {
@@ -326,6 +399,8 @@ export function Review({
   const staking = view.stakes.length > 0 && view.sends.length === 0 && view.converts.length === 0;
   const revoking = view.revokes.length > 0 && view.sends.length === 0 && view.converts.length === 0 && view.stakes.length === 0;
   const voting = view.votes.length > 0 && view.sends.length === 0 && view.converts.length === 0 && view.stakes.length === 0;
+  const trades = view.trades ?? [];
+  const trading = trades.length > 0;
   const gasGrant = review.display.kind !== "evm_transaction" && ((review.display as { messages?: { type?: string }[] }).messages ?? []).some((m) => m.type === "fee_grant");
   const symbol = (key: string) => tokens[key]?.symbol ?? shortDenom(key);
   const named = (v: string) => validators[v] || shortAddress(v);
@@ -368,7 +443,7 @@ export function Review({
     <Screen
       top={
         <BackBar
-          title={review.rescue ? "Review rescue" : gasGrant ? "Review gas" : view.moves.length > 0 ? "Review move" : bridging ? "Review bridge" : swapping ? "Review swap" : approving ? "Review approval" : revoking ? "Review revoke" : voting ? "Review vote" : staking ? "Review staking" : converting ? "Review conversion" : "Review send"}
+          title={review.rescue ? "Review rescue" : trading ? "Review order" : gasGrant ? "Review gas" : view.moves.length > 0 ? "Review move" : bridging ? "Review bridge" : swapping ? "Review swap" : approving ? "Review approval" : revoking ? "Review revoke" : voting ? "Review vote" : staking ? "Review staking" : converting ? "Review conversion" : "Review send"}
           onBack={onCancel}
         />
       }
@@ -383,7 +458,13 @@ export function Review({
             disabled={busy || blocked || needsWord}
             onClick={() => void confirm()}
           >
-            {bridging
+            {trading
+              ? busy
+                ? "Placing…"
+                : trades.every((t) => t.reduce)
+                  ? "Confirm close"
+                  : "Confirm order"
+              : bridging
               ? busy
                 ? "Sending…"
                 : minting
@@ -460,15 +541,16 @@ export function Review({
           })}
           <hr className="divider" style={{ margin: "14px 0 12px" }} />
           <div className="eyebrow">To</div>
-          <code className="mono recipient" style={{ display: "block", marginTop: 6, fontSize: 14, lineHeight: "21px" }}>
-            {m.to}
-          </code>
+          <FullAddress address={m.to} />
           {entered.toLowerCase() !== m.to.toLowerCase() && (
             <div className="meta" style={{ marginTop: 4, wordBreak: "break-all" }}>
               You entered {entered}
             </div>
           )}
         </div>
+      ))}
+      {trades.map((t, i) => (
+        <TradeCard key={`t${i}`} trade={t} market={review.perp?.id === t.marketId ? review.perp : null} />
       ))}
       {view.moves.length > 0 && (
         <div className="surface-hero">
@@ -492,9 +574,7 @@ export function Review({
           </div>
           <hr className="divider" style={{ margin: "14px 0 12px" }} />
           <div className="eyebrow">To</div>
-          <code className="mono recipient" style={{ display: "block", marginTop: 6, fontSize: 14, lineHeight: "21px" }}>
-            {n.to}
-          </code>
+          <FullAddress address={n.to} />
           {entered && entered.toLowerCase() !== n.to.toLowerCase() && (
             <div className="meta" style={{ marginTop: 4, wordBreak: "break-all" }}>
               You entered {entered}
@@ -603,8 +683,8 @@ export function Review({
         <div className="row">
           <span>Network fee</span>
           <span className="num">
-            {view.fee.map(coin).join(" + ") || "None"}
-            {usd(view.fee) && <span className="meta"> {usd(view.fee)}</span>}
+            {usd(view.fee) && <>{usd(view.fee)!.replace("≈ <", "Under ")} </>}
+            <span className={usd(view.fee) ? "meta fee-exact" : "fee-exact"}>{view.fee.map(coin).join(" + ") || "None"}</span>
           </span>
         </div>
         {review.dataFee && source && (
@@ -632,6 +712,9 @@ export function Review({
             <span>{view.memo}</span>
           </div>
         )}
+      </div>
+      {(view.sends.length > 0 || view.nfts.length > 0) && !review.rescue && <p className="meta">Check the amount and the whole address. A send can&apos;t be undone.</p>}
+      <div className="well rows">
         <div className="row">
           <span>{view.evm ? "Estimated on" : "Simulated on"}</span>
           <span>{review.checkedBy}</span>
@@ -772,6 +855,7 @@ export function SentView({
   onDone,
   onSave,
   onNext,
+  summary,
   converting = false,
   done,
   bridge,
@@ -784,6 +868,8 @@ export function SentView({
   onSave?: (() => void) | undefined;
   /** A swap's next step, offered once this one is in a block. */
   onNext?: (() => void) | undefined;
+  /** A plain send, in words: how much, and to whom. */
+  summary?: { amount: string; to: string } | undefined;
   converting?: boolean;
   done?: string;
   /** A bridge transfer's burn, on `from` (a chain key): followed, once in a block, until it
@@ -857,10 +943,10 @@ export function SentView({
   const s = state.state;
   let title = { pending: converting ? "Converting" : "Sending", slow: "Not confirmed yet", success: done ?? (converting ? "Converted" : "Sent"), failed: "Failed" }[s];
   let lead = {
-    pending: "Waiting for the next block.",
+    pending: "This usually takes a few seconds.",
     slow: "Check the explorer for its status.",
-    success: "It's in a block.",
-    failed: ("log" in state && state.log) || "The chain rejected it.",
+    success: "It went through.",
+    failed: ("log" in state && state.log) || "The network rejected it.",
   }[s];
   // It went out and no answer said it arrived: it may still land, so it isn't sent again.
   if (sent.unconfirmed && s === "pending") lead = "It went out, but no node confirmed it. Wait for it here before sending again.";
@@ -888,15 +974,6 @@ export function SentView({
     <Screen
       foot={
         <>
-          {crossing?.mintUrl ? (
-            <button className="btn" onClick={() => backend.openLink(crossing.mintUrl!)}>
-              View on {bridge?.to} <ExternalIcon size={16} />
-            </button>
-          ) : (
-            <button className="btn" onClick={() => backend.openLink(crossing?.phase === "stuck" ? crossing.track : sent.explorer)}>
-              {crossing?.phase === "stuck" ? "Open the bridge site" : "View on explorer"} <ExternalIcon size={16} />
-            </button>
-          )}
           {finish ? (
             <button className="btn btn-gold" onClick={onFinish}>
               Finish it here
@@ -908,6 +985,15 @@ export function SentView({
           ) : (
             <button className={onNext ? "btn" : "btn btn-gold"} onClick={onDone}>
               Done
+            </button>
+          )}
+          {crossing?.mintUrl ? (
+            <button className="btn btn-quiet" onClick={() => backend.openLink(crossing.mintUrl!)}>
+              View on {bridge?.to} <ExternalIcon size={16} />
+            </button>
+          ) : (
+            <button className="btn btn-quiet" onClick={() => backend.openLink(crossing?.phase === "stuck" ? crossing.track : sent.explorer)}>
+              {crossing?.phase === "stuck" ? "Open the bridge site" : "View on explorer"} <ExternalIcon size={16} />
             </button>
           )}
           {onSave && s !== "failed" && (
@@ -925,6 +1011,12 @@ export function SentView({
           {icon === "slow" && <ClockIcon size={28} />}
         </span>
         <h1 className="page-title">{title}</h1>
+        {summary && s !== "failed" && (
+          <p className="sent-summary">
+            <strong className="num">{summary.amount}</strong>
+            <span className="meta" title={summary.to}>to {shortAddress(summary.to)}</span>
+          </p>
+        )}
         <p className={s === "failed" ? "error" : "lead"}>{lead}</p>
         <code className="pill mono" title={sent.hash} data-hash={sent.hash}>
           {shortAddress(sent.hash)}
@@ -958,4 +1050,57 @@ export function networkName(d: Record<string, unknown>, network: NetworkId): str
     return `${net.name}${kind === "evm_transaction" ? " (EVM)" : ""}`;
   }
   return net.name;
+}
+
+/** A derivative market order: what it opens or closes, its worst price and the margin. The
+ *  market's name and units are the host's read it was graded against (`market`); without
+ *  one, its ID and no units. */
+function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewMarket | null }) {
+  const base = m?.base ?? "";
+  const quote = m?.quote ?? "";
+  const long = trade.side === "buy" ? !trade.reduce : trade.reduce;
+  // The chain takes the taker fee with the margin; the order doesn't carry it, so it is worked
+  // out here from the market's rate: at most, since it is on the worst price.
+  const feeMost = m ? Number(trade.price) * Number(trade.quantity) * m.takerFee : null;
+  return (
+    <div className="surface-hero">
+      <div className="eyebrow">{trade.reduce ? `You close a ${long ? "long" : "short"}` : `You open a ${long ? "long" : "short"}`}</div>
+      <div className="hero num" style={{ fontSize: 28 }}>
+        {trade.quantity} {base}
+      </div>
+      <div className="meta" title={trade.marketId}>
+        {m ? m.ticker : shortAddress(trade.marketId)}
+      </div>
+      <hr className="divider" style={{ margin: "14px 0 12px" }} />
+      <div className="rows">
+        <div className="row">
+          <span>{trade.side === "buy" ? "Price, at most" : "Price, at least"}</span>
+          <span className="num">
+            {trade.price} {quote}
+            {base ? ` per ${base}` : ""}
+          </span>
+        </div>
+        {!trade.reduce && (
+          <div className="row">
+            <span>Margin from your balance</span>
+            <span className="num">
+              {trade.margin} {quote}
+            </span>
+          </div>
+        )}
+        {feeMost !== null && (
+          <div className="row">
+            <span>Trading fee, at most</span>
+            <span className="num">
+              {String(Number(feeMost.toFixed(Math.min(m!.quoteDecimals, 6))))} {quote}
+            </span>
+          </div>
+        )}
+        <div className="row">
+          <span>Trading account</span>
+          <span>{trade.nonce === 0 ? "Default" : `${trade.nonce}`}</span>
+        </div>
+      </div>
+    </div>
+  );
 }
