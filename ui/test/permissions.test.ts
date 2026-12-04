@@ -34,6 +34,10 @@ test("only order messages are called orderbook trading", () => {
   assert.equal(permissionName("/injective.exchange.v2.MsgExternalTransfer"), "External Transfer for you");
 });
 
+test("Injective's Compat contract call is named as the contract call it runs", () => {
+  assert.equal(permissionName("/injective.wasmx.v1.MsgExecuteContractCompat"), permissionName("/cosmwasm.wasm.v1.MsgExecuteContract"));
+});
+
 // Allowances were red only from 2^128 (ERC20, Permit2) or never (CW20, fee allowances), so
 // one for the whole balance, or a fee allowance with no limit, showed in the normal colour.
 test("an allowance is red when it can take all there is, amber when capped below a known balance", () => {

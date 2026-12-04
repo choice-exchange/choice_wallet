@@ -203,6 +203,17 @@ const SIGNER_FIELD: Record<string, string> = {
   "/ibc.applications.transfer.v1.MsgTransfer": "sender",
 };
 
+/** A contract call's message: an object in wasmd's `MsgExecuteContract`, a JSON string in
+ *  Injective's `MsgExecuteContractCompat` (which the chain runs as the same call). */
+function contractMsg(msg: unknown): unknown {
+  if (typeof msg !== "string") return msg;
+  try {
+    return JSON.parse(msg);
+  } catch {
+    return undefined;
+  }
+}
+
 function messageSigner(tx: IndexedTx, address: string): boolean {
   return tx.messages.some((m) => {
     const type = String(m["@type"] ?? "");
@@ -342,9 +353,9 @@ export function summarize(tx: IndexedTx, address: string, evm?: EvmView): Activi
     if (cw20 && other?.startsWith("factory/") && other.endsWith(`/${cw20}`) && same) return kindOf("convert");
     return kindOf("swap"); // one token out, another in
   }
-  if (t === "/cosmwasm.wasm.v1.MsgExecuteContract") {
+  if (t === "/cosmwasm.wasm.v1.MsgExecuteContract" || t === "/injective.wasmx.v1.MsgExecuteContractCompat") {
     // A CW20 `transfer` reads as a send to its recipient.
-    const call = first["msg"];
+    const call = contractMsg(first["msg"]);
     const to = typeof call === "object" && call !== null ? (call as Record<string, unknown>)["transfer"] : undefined;
     const recipient = typeof to === "object" && to !== null ? (to as Record<string, unknown>)["recipient"] : undefined;
     if (downs === 1 && ups === 0 && typeof recipient === "string" && changes[0]!.denom === `cw20:${str("contract")}`) return kindOf("send", recipient);

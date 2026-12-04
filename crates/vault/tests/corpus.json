@@ -128,9 +128,10 @@
    "auth_info_bytes": "CmAKVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARiq8QESHgoXCgNpbmoSEDExODQzNTMwMDAwMDAwMDAQwsmQAQ==",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "new_contract"
     ]
    }
   },
@@ -285,9 +286,11 @@
    "auth_info_bytes": "Cl8KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARjTARIdChcKA2luahIQMTM2OTgxNTAwMDAwMDAwMBDXzVM=",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "cw20_send",
+     "new_contract"
     ]
    }
   },
@@ -303,9 +306,11 @@
    "auth_info_bytes": "Cl8KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARjVARIdChcKA2luahIQMTM3MDY0MTAwMDAwMDAwMBCR1FM=",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "cw20_send",
+     "new_contract"
     ]
    }
   },
@@ -321,9 +326,11 @@
    "auth_info_bytes": "Cl8KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARjXARIcChYKA2luahIPODE5ODU5MDAwMDAwMDAwEJOFMg==",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "cw20_send",
+     "new_contract"
     ]
    }
   },
@@ -339,9 +346,11 @@
    "auth_info_bytes": "Cl8KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARjcARIeChcKA2luahIQNTYyODgwNTAwMDAwMDAwMBCFx9cC",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "cw20_send",
+     "new_contract"
     ]
    }
   },
@@ -374,9 +383,10 @@
    "auth_info_bytes": "Cl8KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARjNChIeChcKA2luahIQNDQ2MDYyNjAwMDAwMDAwMBCkwaAE",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "new_contract"
     ]
    }
   },
@@ -391,9 +401,10 @@
    "auth_info_bytes": "Cl8KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARjaARIeChcKA2luahIQMzI2MzAyNDAwMDAwMDAwMBCwlMcB",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "new_contract"
     ]
    }
   },
@@ -427,9 +438,11 @@
    "auth_info_bytes": "CmAKVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARiv8QESHgoXCgNpbmoSEDE1ODgyNjU1MDAwMDAwMDAQ0/DBAQ==",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "cw20_send",
+     "new_contract"
     ]
    }
   },
@@ -591,9 +604,10 @@
    "auth_info_bytes": "Cl4KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARgrEhwKFgoDaW5qEg83NzEwNTUwMDAwMDAwMDAQ74cv",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "new_contract"
     ]
    }
   },
@@ -611,9 +625,10 @@
    "auth_info_bytes": "Cl4KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARgyEh0KFwoDaW5qEhAxMTg1MDQ5MDAwMDAwMDAwEJmqSA==",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "new_contract"
     ]
    }
   },
@@ -628,9 +643,10 @@
    "auth_info_bytes": "Cl8KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARiMBhIcChYKA2luahIPNzA3OTgwMDAwMDAwMDAwEIybKw==",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "new_contract"
     ]
    }
   },
@@ -662,9 +678,10 @@
    "auth_info_bytes": "Cl8KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARivAhIeChcKA2luahIQMjgzMzQ5MTAwMDAwMDAwMBDT+KwB",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "new_contract"
     ]
    }
   },
@@ -2533,6 +2550,8 @@
    "expect": {
     "level": "red",
     "rules": [
+     "contract_call_unread",
+     "new_contract",
      "unknown_message"
     ]
    }
@@ -2629,6 +2648,8 @@
    "expect": {
     "level": "red",
     "rules": [
+     "contract_call_unread",
+     "new_contract",
      "unknown_message"
     ]
    }
@@ -3189,9 +3210,10 @@
    "auth_info_bytes": "CmAKVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARjT5h8SGwoVCgNpbmoSDjI5NjA4MzIwMDAwMDAwENylCw==",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "new_contract"
     ]
    }
   },
@@ -3206,9 +3228,10 @@
    "auth_info_bytes": "CmAKVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARig+kUSGwoVCgNpbmoSDjgwMzMxNjgwMDAwMDAwELnSHg==",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "amber",
     "rules": [
-     "unknown_message"
+     "contract_call_unread",
+     "new_contract"
     ]
    }
   }

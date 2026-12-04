@@ -249,11 +249,14 @@ pub(crate) fn render_msg(m: &Msg) -> Result<Value, Error> {
             insert_nonempty(&mut v, "to_address", to);
             Ok(json!({ "type": "cosmos-sdk/MsgSend", "value": v }))
         }
+        // Injective's `MsgExecuteContractCompat` isn't rendered: no amino JSON for one has been
+        // checked against a chain signature yet. It falls to the refusal below.
         Msg::ExecuteContract {
             sender,
             contract,
             funds,
             json,
+            compat: false,
             ..
         } => {
             let mut v = Map::new();

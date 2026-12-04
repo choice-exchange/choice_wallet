@@ -116,6 +116,51 @@ pub(crate) struct ExchangeMsgWithdraw {
 /// `/injective.exchange.v2.MsgWithdraw`.
 pub const EXCHANGE_WITHDRAW: &str = "/injective.exchange.v2.MsgWithdraw";
 
+/// Injective's wasmx `MsgExecuteContractCompat`: a contract call with the contract message and
+/// the funds as strings, so EIP-712 can carry it. The chain runs it as wasmd's
+/// `MsgExecuteContract` with the same sender, contract and message, and the funds parsed
+/// (`keeper/msg_server.go` `ExecuteContractCompat`). Written from the wire format in
+/// `proto/injective/wasmx/v1/tx.proto`, like the exchange messages.
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct WasmxMsgExecuteContractCompat {
+    #[prost(string, tag = "1")]
+    pub(crate) sender: String,
+    #[prost(string, tag = "2")]
+    pub(crate) contract: String,
+    #[prost(string, tag = "3")]
+    pub(crate) msg: String,
+    #[prost(string, tag = "4")]
+    pub(crate) funds: String,
+}
+
+/// `/injective.wasmx.v1.MsgExecuteContractCompat`.
+pub const EXECUTE_CONTRACT_COMPAT: &str = "/injective.wasmx.v1.MsgExecuteContractCompat";
+
+/// `MsgExecuteContractCompat.funds` as the coins the call carries: `"0"` (what dapps send)
+/// or empty for none, else `<amount><denom>` joined by commas (`"5inj,7peggy0x…"`).
+///
+/// The chain is looser (`sdk.ParseCoinsNormalized`): it trims spaces, truncates decimal
+/// amounts, drops zero coins and sorts. Only the one spelling with none of that is read:
+/// whole canonical amounts above zero, no spaces, each denom once. `None` for any other
+/// string, which the wallet then shows unread rather than guess what the chain makes of it.
+pub(crate) fn compat_funds(s: &str) -> Option<Vec<Coin>> {
+    if s.is_empty() || s == "0" {
+        return Some(Vec::new());
+    }
+    let mut coins: Vec<Coin> = Vec::new();
+    for part in s.split(',') {
+        // Every byte before the first non-digit is ASCII, so this is a character boundary.
+        let at = part.bytes().position(|b| !b.is_ascii_digit())?;
+        let (amount, denom) = part.split_at(at);
+        let coin = Coin::new(denom, amount).ok()?;
+        if coins.iter().any(|c| c.denom == coin.denom) {
+            return None;
+        }
+        coins.push(coin);
+    }
+    Some(coins)
+}
+
 /// Injective's exchange `OrderInfo` (v2). `price` and `quantity` are `LegacyDec`s, which go on
 /// the wire as the value times 10^18 in decimal digits ("1.5" is "1500000000000000000"),
 /// in human-readable units (v2: a price in the quote token, not its base units).
@@ -307,7 +352,8 @@ pub enum Msg {
         /// Coins sent.
         amount: Vec<Coin>,
     },
-    /// `cosmwasm.wasm.v1.MsgExecuteContract`.
+    /// `cosmwasm.wasm.v1.MsgExecuteContract`, or Injective's `MsgExecuteContractCompat`,
+    /// which the chain runs as that same call.
     ExecuteContract {
         /// Sender.
         sender: String,
@@ -319,6 +365,9 @@ pub enum Msg {
         json: String,
         /// What the call is, when we recognise it.
         call: ContractCall,
+        /// Sent as Injective's `MsgExecuteContractCompat` (else wasmd's message).
+        #[serde(skip)]
+        compat: bool,
     },
     /// `cosmos.authz.v1beta1.MsgGrant`: let `grantee` act as `granter`. High risk.
     AuthzGrant {
@@ -560,6 +609,24 @@ impl Msg {
                 funds: coins_from_proto(m.funds)?,
                 json,
                 call,
+                compat: false,
+            }
+        } else if t == EXECUTE_CONTRACT_COMPAT {
+            let m: WasmxMsgExecuteContractCompat = decode_exact(v, "MsgExecuteContractCompat")?;
+            match compat_funds(&m.funds) {
+                Some(funds) => Self::ExecuteContract {
+                    call: cosmwasm::parse(m.msg.as_bytes())?,
+                    sender: m.sender,
+                    contract: m.contract,
+                    funds,
+                    json: m.msg,
+                    compat: true,
+                },
+                // Funds written some other way: unread, red.
+                None => Self::Unknown {
+                    type_url: any.type_url.clone(),
+                    value: any.value.clone(),
+                },
             }
         } else if t == authz::MsgGrant::type_url() {
             let m: authz::MsgGrant = decode_exact(v, "MsgGrant")?;
@@ -735,7 +802,8 @@ impl Msg {
     pub fn type_url(&self) -> &str {
         match self {
             Self::BankSend { .. } => "/cosmos.bank.v1beta1.MsgSend",
-            Self::ExecuteContract { .. } => "/cosmwasm.wasm.v1.MsgExecuteContract",
+            Self::ExecuteContract { compat: false, .. } => "/cosmwasm.wasm.v1.MsgExecuteContract",
+            Self::ExecuteContract { compat: true, .. } => EXECUTE_CONTRACT_COMPAT,
             Self::AuthzGrant { .. } => "/cosmos.authz.v1beta1.MsgGrant",
             Self::AuthzExec { .. } => "/cosmos.authz.v1beta1.MsgExec",
             Self::AuthzRevoke { .. } => "/cosmos.authz.v1beta1.MsgRevoke",
@@ -857,7 +925,8 @@ impl Msg {
     /// carries them, for `chain`. Known types with unexpected fields are kept raw, because a
     /// field we don't know could change what the message does. Bank sends and contract
     /// calls keep the contract message exactly as written; the other types (grants,
-    /// `MsgExec`, admin changes, …) go through the decoder shared with amino JSON.
+    /// `MsgExec`, admin changes, Injective's `MsgExecuteContractCompat`, whose message is
+    /// already a string, …) go through the decoder shared with amino JSON.
     pub fn from_proto_json(text: &str, chain: &Chain) -> Result<Self, Error> {
         let TypeOnly { type_url } =
             serde_json::from_str(text).map_err(|_| Error::Json("message without @type".into()))?;
@@ -883,6 +952,7 @@ impl Msg {
                         contract: m.contract,
                         funds: coins_from_json(m.funds)?,
                         json,
+                        compat: false,
                     }
                 }
                 Err(_) => unknown(),
@@ -1145,5 +1215,148 @@ mod derivative_order_tests {
         let mut m = plain();
         m.order = None;
         assert!(matches!(decoded(&m), Msg::Unknown { .. }), "no order");
+    }
+}
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+    use prost::Message as _;
+
+    const INJ: Chain = Chain {
+        chain_id: "injective-1",
+        bech32_prefix: "inj",
+        key: crate::chain::KeyKind::EthSecp256k1 {
+            pub_key_type_url: "/test.PubKey",
+        },
+        tokenfactory: None,
+        amino_names: &[],
+    };
+    const CW20: &str = "inj1c6lxety9hqn9q4khwqvjcfa24c2qeqvvfsg4fm";
+    const TRANSFER: &str = r#"{"transfer":{"recipient":"inj1them","amount":"5"}}"#;
+
+    fn coin(denom: &str, amount: &str) -> Coin {
+        Coin::new(denom, amount).unwrap()
+    }
+
+    fn compat(msg: &str, funds: &str) -> Any {
+        Any {
+            type_url: EXECUTE_CONTRACT_COMPAT.into(),
+            value: WasmxMsgExecuteContractCompat {
+                sender: "inj1me".into(),
+                contract: CW20.into(),
+                msg: msg.into(),
+                funds: funds.into(),
+            }
+            .encode_to_vec(),
+        }
+    }
+
+    #[test]
+    fn funds_have_one_spelling() {
+        let erc20 = "erc20:0xa00C59fF5a080D2b954d0c75e46E22a0c371235a";
+        for (s, want) in [
+            ("0", vec![]),
+            ("", vec![]),
+            ("5inj", vec![coin("inj", "5")]),
+            // From the corpus: a Choice aggregator swap paying in an ERC20-backed denom.
+            (
+                "77411327erc20:0xa00C59fF5a080D2b954d0c75e46E22a0c371235a",
+                vec![coin(erc20, "77411327")],
+            ),
+            (
+                "5inj,7factory/inj1x/sub",
+                vec![coin("inj", "5"), coin("factory/inj1x/sub", "7")],
+            ),
+            // The chain sorts; the order written changes nothing it does.
+            ("7peggy0xdAC1,5inj", vec![coin("peggy0xdAC1", "7"), coin("inj", "5")]),
+        ] {
+            assert_eq!(compat_funds(s), Some(want), "{s:?}");
+        }
+        let long = format!("{}inj", "9".repeat(79));
+        for bad in [
+            "0inj",
+            "05inj",
+            "00",
+            "5 inj",
+            " 5inj",
+            "5inj ",
+            " 0",
+            "1.5inj",
+            ".5inj",
+            "5inj,5inj",
+            "5inj,",
+            ",5inj",
+            "5inj,,7atom",
+            "inj",
+            "5",
+            "5in",
+            "5inj;7atom",
+            "+5inj",
+            "-5inj",
+            "5\u{e9}inj",
+            "\u{663}inj",
+            "5ïnj",
+            long.as_str(),
+        ] {
+            assert_eq!(compat_funds(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_compat_call_reads_as_the_contract_call_the_chain_runs() {
+        let m = Msg::decode(&compat(TRANSFER, "0"), &INJ).unwrap();
+        assert_eq!(
+            m,
+            Msg::ExecuteContract {
+                sender: "inj1me".into(),
+                contract: CW20.into(),
+                funds: vec![],
+                json: TRANSFER.into(),
+                call: ContractCall::Cw20Transfer {
+                    recipient: "inj1them".into(),
+                    amount: "5".into(),
+                },
+                compat: true,
+            }
+        );
+        assert_eq!((m.type_url(), m.signer()), (EXECUTE_CONTRACT_COMPAT, Some("inj1me")));
+        let Msg::ExecuteContract { funds, .. } = Msg::decode(&compat("{}", "5inj,7atom1"), &INJ).unwrap() else {
+            panic!("a contract call");
+        };
+        assert_eq!(funds, vec![coin("inj", "5"), coin("atom1", "7")]);
+    }
+
+    #[test]
+    fn funds_it_does_not_read_stay_unknown_and_bad_calls_are_refused() {
+        for funds in ["1.5inj", "0inj", " 5inj", "5inj,5inj"] {
+            let any = compat("{}", funds);
+            assert_eq!(
+                Msg::decode(&any, &INJ).unwrap(),
+                Msg::Unknown {
+                    type_url: EXECUTE_CONTRACT_COMPAT.into(),
+                    value: any.value.clone(),
+                },
+                "{funds:?}"
+            );
+        }
+        // The chain refuses a message that isn't JSON; so does the wallet, as for wasmd's.
+        assert_eq!(
+            Msg::decode(&compat("not json", "0"), &INJ).unwrap_err(),
+            Error::ContractJson
+        );
+        // A field the message doesn't have (tag 5) doesn't round-trip.
+        let mut any = compat("{}", "0");
+        any.value.extend_from_slice(&[0x2a, 0x01, b'x']);
+        assert_eq!(
+            Msg::decode(&any, &INJ).unwrap_err(),
+            Error::NonCanonical("MsgExecuteContractCompat")
+        );
+    }
+
+    #[test]
+    fn the_wallet_does_not_render_compat_as_amino_json() {
+        let m = Msg::decode(&compat(TRANSFER, "0"), &INJ).unwrap();
+        assert!(crate::amino::render_msg(&m).is_err());
     }
 }

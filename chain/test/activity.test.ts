@@ -121,6 +121,29 @@ test("CW20 tokens: a transfer is a send, someone else's is a receive", () => {
   assert.deepEqual(back.changes, [{ denom: `cw20:${CW}`, amount: "7" }]);
 });
 
+// Injective's MsgExecuteContractCompat carries the contract message as a JSON string; the
+// chain runs it as the same call, and Choice's front end sends its CosmWasm routes as one.
+test("a Compat contract call reads as the call it runs", () => {
+  const exec = { "@type": "/injective.wasmx.v1.MsgExecuteContractCompat", sender: ME, contract: CW, msg: JSON.stringify({ transfer: { recipient: THEM, amount: "5" } }), funds: "0" };
+  const out = summarize(tx(35, [exec], [...feePaidBy(ME), wasm({ action: "transfer", from: ME, to: THEM, amount: "5" })]), ME);
+  assert.equal(out.kind, "send");
+  assert.equal(out.counterparty, THEM);
+  assert.equal(out.signed, true);
+
+  const other = { ...exec, contract: POOL, msg: JSON.stringify({ provide_liquidity: {} }) };
+  const lp = summarize(
+    tx(36, [other], [...feePaidBy(ME), ...move(ME, POOL, "1inj"), ...move(ME, POOL, `1${USDT}`), ...move(POOL, ME, "5factory/inj1pool/lp")]),
+    ME,
+  );
+  assert.equal(lp.kind, "contract");
+  assert.equal(lp.counterparty, POOL);
+
+  // A message that isn't JSON is still a call to the contract, never a send.
+  const junk = summarize(tx(37, [{ ...exec, msg: "{not json" }], [...feePaidBy(ME), wasm({ action: "transfer", from: ME, to: THEM, amount: "5" })]), ME);
+  assert.equal(junk.kind, "contract");
+  assert.equal(junk.counterparty, CW);
+});
+
 test("CW20 adapter conversions, both ways, read as conversions", () => {
   const toBank = { "@type": "/cosmwasm.wasm.v1.MsgExecuteContract", sender: ME, contract: CW, msg: { send: { contract: ADAPTER, amount: "9", msg: "" } }, funds: [] };
   const a = summarize(
