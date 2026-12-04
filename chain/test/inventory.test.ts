@@ -1,13 +1,17 @@
 // Inventory: chain decimals, a subaccount's ID, XYK shares valued from their pair (only when
-// the pair names the share), and CLMM amounts from liquidity and price.
+// the pair names the share), CLMM amounts from liquidity and price, and reads that go out side
+// by side within their limit.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { clmmAmounts, decFloor, subaccountId, xykPositions } from "../src/inventory.ts";
+import { clmmAmounts, clmmPositions, decFloor, limit, subaccountId, subaccounts, xykPositions } from "../src/inventory.ts";
 import { Lcd } from "../src/lcd.ts";
 import { NETWORKS } from "../src/networks.ts";
 import type { Fetch } from "../src/pool.ts";
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const tick = () => new Promise((r) => setTimeout(r, 5));
 
 test("chain decimals round down; subaccount IDs are address and nonce", () => {
   assert.equal(decFloor("20000000000000000.000000000000000000"), 20000000000000000n);
@@ -36,7 +40,6 @@ test("CLMM amounts: below the range all token0, above all token1, inside both", 
 test("XYK: a held share is valued from its pair; a token that only looks like one isn't", async () => {
   const PAIR = "inj17lpu6atwwtdnn6t9fuedhstqkrzsqh42l2jz0w";
   const FAKE = "inj1nk9x9ajk4rgkzhqjjn7hr6w0k0jg2kj0knl55v";
-  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   const fetch: Fetch = async (input) => {
     const url = new URL(String(input));
     if (url.pathname.endsWith("/node_info")) return json({ default_node_info: { network: "injective-1" } });
@@ -54,4 +57,95 @@ test("XYK: a held share is valued from its pair; a token that only looks like on
   assert.deepEqual(got, [
     { pool: PAIR, share: `factory/${PAIR}/lp`, amount: 10n, totalShare: 100n, assets: [{ denom: "inj", amount: 100n }, { denom: `cw20:${FAKE}`, amount: 50n }] },
   ]);
+});
+
+test("a limit runs every read, never more than n at once", async () => {
+  const at = limit(3);
+  let out = 0;
+  let peak = 0;
+  const got = await Promise.all(
+    Array.from({ length: 10 }, (_, i) =>
+      at(async () => {
+        peak = Math.max(peak, ++out);
+        await tick();
+        out--;
+        return i;
+      }),
+    ),
+  );
+  assert.deepEqual(got, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.equal(peak, 3);
+  // A failed read gives its turn back.
+  await assert.rejects(at(async () => Promise.reject(new Error("x"))));
+  assert.equal(await at(async () => "after"), "after");
+  assert.throws(() => limit(0), RangeError);
+});
+
+test("subaccounts: every nonce asked side by side, by nonce; a refusal is none, the network isn't", async () => {
+  const OWNER = "0x9858effd232b4033e47d90003d41ec34ecaeda94";
+  let out = 0;
+  let peak = 0;
+  let down = false;
+  const fetch: Fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/node_info")) return json({ default_node_info: { network: "injective-1" } });
+    if (down) throw new TypeError("fetch failed");
+    peak = Math.max(peak, ++out);
+    await tick();
+    out--;
+    const id = url.searchParams.get("subaccount_id") ?? url.pathname.split("/").at(-1)!;
+    const nonce = parseInt(id.slice(42), 16);
+    if (url.pathname.endsWith("/subaccountDeposits")) {
+      if (nonce === 2) return json({ code: 12, message: "Not Implemented", details: [] }, 501);
+      return json({ deposits: nonce === 7 ? { inj: { available_balance: "5.5", total_balance: "9.0" } } : {} });
+    }
+    return json({ state: nonce === 3 ? [{ market_id: "0xab", position: { isLong: true, quantity: "1", entry_price: "2", margin: "3", cumulative_funding_entry: "0" } }] : [] });
+  };
+  const lcd = new Lcd(NETWORKS.mainnet, ["https://a.example"], fetch, 1000);
+  const got = await subaccounts(lcd, OWNER, 10, limit(4));
+  assert.deepEqual(
+    got.map((s) => [s.nonce, s.deposits.length, s.positions.length]),
+    [
+      [3, 0, 1],
+      [7, 1, 0],
+    ],
+  );
+  assert.deepEqual(got[1]!.deposits, [{ denom: "inj", available: 5n, total: 9n }]);
+  assert.equal(peak, 4);
+  down = true;
+  await assert.rejects(subaccounts(lcd, OWNER, 3));
+});
+
+test("CLMM: positions read side by side, each pool's price once", async () => {
+  const MANAGER = "inj1eag2kjzs5ma5sflxvlhaacdxxpvdjg4ny7yg3g";
+  const POOL = "inj17lpu6atwwtdnn6t9fuedhstqkrzsqh42l2jz0w";
+  const ME = "inj1nk9x9ajk4rgkzhqjjn7hr6w0k0jg2kj0knl55v";
+  const asked: string[] = [];
+  let out = 0;
+  let peak = 0;
+  const fetch: Fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/node_info")) return json({ default_node_info: { network: "injective-1" } });
+    const m = /\/contract\/([^/]+)\/smart\/(.+)$/.exec(url.pathname)!;
+    const q = JSON.parse(atob(decodeURIComponent(m[2]!))) as Record<string, Record<string, unknown>>;
+    asked.push(Object.keys(q)[0]!);
+    peak = Math.max(peak, ++out);
+    await tick();
+    out--;
+    if (q["tokens"]) return json({ data: { tokens: ["1", "2", "3"] } });
+    if (q["get_slot0"]) return json({ data: { sqrt_price: String(2n ** 96n) } });
+    const id = q["position_with_fees"]!["token_id"];
+    return json({ data: { position: { pool_address: POOL, token0: { native_token: { denom: "inj" } }, token1: { native_token: { denom: "usdt" } }, tick_lower: -100, tick_upper: 100 }, liquidity: id === "2" ? "0" : "1000000", tokens_owed_0: "0", tokens_owed_1: "0" } });
+  };
+  const lcd = new Lcd(NETWORKS.mainnet, ["https://a.example"], fetch, 1000);
+  const got = await clmmPositions(lcd, MANAGER, ME);
+  assert.deepEqual(
+    got.map((p) => [p.id, p.inRange]),
+    [
+      ["1", true],
+      ["3", true],
+    ],
+  );
+  assert.deepEqual(asked.filter((a) => a === "get_slot0"), ["get_slot0"]);
+  assert.ok(peak > 1, `peak ${peak}`);
 });

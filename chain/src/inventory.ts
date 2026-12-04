@@ -15,13 +15,42 @@
 //   page, then `position_with_fees` for its pool, range, liquidity and fees owed. Amounts
 //   come from the liquidity and the pool's price (`get_slot0`, a Q96 square root; Uniswap v3
 //   math in floating point: display only).
+//
+// Reads go out side by side, at most `READS_AT_ONCE` at a time (shared across one inventory
+// through a `Limit`): a public endpoint far away takes about half a second a read, and an
+// account with a few pools needs dozens.
 
 import type { Lcd } from "./lcd.ts";
 import { ChainError, isObject } from "./pool.ts";
 
 /** Subaccount nonces asked. */
 export const SUBACCOUNTS = 10;
+/** Reads one inventory has out at once. */
+export const READS_AT_ONCE = 8;
 const CONTRACT = /^inj1[02-9ac-hj-np-z]{38,58}$/;
+
+/** Runs `f` once fewer than its `n` reads are out; the readers below share one. */
+export type Limit = <R>(f: () => Promise<R>) => Promise<R>;
+
+/** A `Limit` of `n` reads at once. Each read takes its own turn: never hold one while waiting
+ *  for another. */
+export function limit(n: number): Limit {
+  if (!Number.isInteger(n) || n < 1) throw new RangeError("limit");
+  let out = 0;
+  const waiting: (() => void)[] = [];
+  return async (f) => {
+    if (out < n) out++;
+    else await new Promise<void>((go) => waiting.push(go));
+    try {
+      return await f();
+    } finally {
+      // A finished read hands its turn to the next one waiting.
+      const next = waiting.shift();
+      if (next) next();
+      else out--;
+    }
+  };
+}
 
 export type Deposit = { denom: string; available: bigint; total: bigint };
 /** `cumulativeFundingEntry`: the market's funding total when the position last settled. */
@@ -59,7 +88,21 @@ export function decFloor(s: unknown): bigint | null {
   return m[1] ? -BigInt(m[2]!) : BigInt(m[2]!);
 }
 
-const quiet = (e: unknown) => e instanceof ChainError;
+/** None, when the chain refused the read; anything else (the network) is thrown. */
+function orNone(e: unknown): never[] {
+  if (e instanceof ChainError) return [];
+  throw e;
+}
+
+/** One subaccount's deposits with anything in them. Errors are thrown, not read as "none". */
+export async function subaccountDeposits(lcd: Lcd, id: string): Promise<Deposit[]> {
+  if (!/^0x[0-9a-f]{64}$/.test(id)) throw new RangeError("subaccount");
+  const body = await lcd.get(`/injective/exchange/v2/exchange/subaccountDeposits?subaccount_id=${id}`);
+  const map = isObject(body) && isObject(body["deposits"]) ? body["deposits"] : {};
+  return Object.entries(map)
+    .map(([denom, d]) => ({ denom, available: decFloor(isObject(d) ? d["available_balance"] : null) ?? 0n, total: decFloor(isObject(d) ? d["total_balance"] : null) ?? 0n }))
+    .filter((d) => d.total > 0n || d.available > 0n);
+}
 
 /** One subaccount's derivative positions. Errors are thrown, not read as "none". */
 export async function subaccountPositions(lcd: Lcd, id: string): Promise<Position[]> {
@@ -73,56 +116,44 @@ export async function subaccountPositions(lcd: Lcd, id: string): Promise<Positio
   });
 }
 
-/** The account's trading subaccounts with anything in them. */
-export async function subaccounts(lcd: Lcd, owner0x: string, count = SUBACCOUNTS): Promise<Subaccount[]> {
-  const out: Subaccount[] = [];
-  for (let nonce = 0; nonce < count; nonce++) {
-    const id = subaccountId(owner0x, nonce);
-    let deposits: Deposit[] = [];
-    let positions: Position[] = [];
-    try {
-      const body = await lcd.get(`/injective/exchange/v2/exchange/subaccountDeposits?subaccount_id=${id}`);
-      const map = isObject(body) && isObject(body["deposits"]) ? body["deposits"] : {};
-      deposits = Object.entries(map)
-        .map(([denom, d]) => ({ denom, available: decFloor(isObject(d) ? d["available_balance"] : null) ?? 0n, total: decFloor(isObject(d) ? d["total_balance"] : null) ?? 0n }))
-        .filter((d) => d.total > 0n || d.available > 0n);
-    } catch (e) {
-      if (!quiet(e)) throw e;
-    }
-    try {
-      positions = await subaccountPositions(lcd, id);
-    } catch (e) {
-      if (!quiet(e)) throw e;
-    }
-    if (deposits.length || positions.length) out.push({ id, nonce, deposits, positions });
-  }
-  return out;
+/** The account's trading subaccounts with anything in them, by nonce. */
+export async function subaccounts(lcd: Lcd, owner0x: string, count = SUBACCOUNTS, at: Limit = limit(READS_AT_ONCE)): Promise<Subaccount[]> {
+  const read = await Promise.all(
+    Array.from({ length: count }, async (_, nonce) => {
+      const id = subaccountId(owner0x, nonce);
+      const [deposits, positions] = await Promise.all([at(() => subaccountDeposits(lcd, id)).catch(orNone), at(() => subaccountPositions(lcd, id)).catch(orNone)]);
+      return { id, nonce, deposits, positions };
+    }),
+  );
+  return read.filter((s) => s.deposits.length || s.positions.length);
 }
 
 /** The XYK shares among `held` (bank coins), each valued from its pair. */
-export async function xykPositions(lcd: Lcd, held: readonly { denom: string; amount: string }[]): Promise<XykPosition[]> {
-  const out: XykPosition[] = [];
-  for (const c of held) {
+export async function xykPositions(lcd: Lcd, held: readonly { denom: string; amount: string }[], at: Limit = limit(READS_AT_ONCE)): Promise<XykPosition[]> {
+  const shares = held.flatMap((c) => {
     const m = /^factory\/(inj1[02-9ac-hj-np-z]{38,58})\/lp$/.exec(c.denom);
-    const amount = BigInt(c.amount);
-    if (!m || amount <= 0n) continue;
-    const pool = m[1]!;
-    const pair = await lcd.smart(pool, { pair: {} });
-    // The pair must name this share, or it's someone's token that only looks like one.
-    if (!isObject(pair) || pair["liquidity_token"] !== c.denom) continue;
-    const p = await lcd.smart(pool, { pool: {} });
-    if (!isObject(p) || !Array.isArray(p["assets"]) || typeof p["total_share"] !== "string" || !/^[0-9]{1,78}$/.test(p["total_share"])) continue;
-    const totalShare = BigInt(p["total_share"]);
-    if (totalShare === 0n) continue;
-    const assets = (p["assets"] as unknown[]).flatMap((a) => {
-      if (!isObject(a) || typeof a["amount"] !== "string" || !/^[0-9]{1,78}$/.test(a["amount"]) || !isObject(a["info"])) return [];
-      const info = a["info"];
-      const denom = isObject(info["native_token"]) && typeof info["native_token"]["denom"] === "string" ? info["native_token"]["denom"] : isObject(info["token"]) && typeof info["token"]["contract_addr"] === "string" ? `cw20:${info["token"]["contract_addr"]}` : null;
-      return denom ? [{ denom, amount: (BigInt(a["amount"]) * amount) / totalShare }] : [];
-    });
-    out.push({ pool, share: c.denom, amount, totalShare, assets });
-  }
-  return out;
+    const amount = m ? BigInt(c.amount) : 0n;
+    return m && amount > 0n ? [{ pool: m[1]!, share: c.denom, amount }] : [];
+  });
+  const read = await Promise.all(
+    shares.map(async ({ pool, share, amount }): Promise<XykPosition | null> => {
+      const pair = await at(() => lcd.smart(pool, { pair: {} }));
+      // The pair must name this share, or it's someone's token that only looks like one.
+      if (!isObject(pair) || pair["liquidity_token"] !== share) return null;
+      const p = await at(() => lcd.smart(pool, { pool: {} }));
+      if (!isObject(p) || !Array.isArray(p["assets"]) || typeof p["total_share"] !== "string" || !/^[0-9]{1,78}$/.test(p["total_share"])) return null;
+      const totalShare = BigInt(p["total_share"]);
+      if (totalShare === 0n) return null;
+      const assets = (p["assets"] as unknown[]).flatMap((a) => {
+        if (!isObject(a) || typeof a["amount"] !== "string" || !/^[0-9]{1,78}$/.test(a["amount"]) || !isObject(a["info"])) return [];
+        const info = a["info"];
+        const denom = isObject(info["native_token"]) && typeof info["native_token"]["denom"] === "string" ? info["native_token"]["denom"] : isObject(info["token"]) && typeof info["token"]["contract_addr"] === "string" ? `cw20:${info["token"]["contract_addr"]}` : null;
+        return denom ? [{ denom, amount: (BigInt(a["amount"]) * amount) / totalShare }] : [];
+      });
+      return { pool, share, amount, totalShare, assets };
+    }),
+  );
+  return read.filter((x) => x !== null);
 }
 
 const tokenDenom = (t: unknown): string | null =>
@@ -146,38 +177,44 @@ export function clmmAmounts(liquidity: bigint, tickLower: number, tickUpper: num
 
 /** `owner`'s Choice CLMM positions: the NFTs Choice's position manager issued it (every
  *  page), each read with its fees owed, valued at its pool's price. */
-export async function clmmPositions(lcd: Lcd, manager: string, owner: string, max = 200): Promise<ClmmPosition[]> {
+export async function clmmPositions(lcd: Lcd, manager: string, owner: string, max = 200, at: Limit = limit(READS_AT_ONCE)): Promise<ClmmPosition[]> {
   const ids: string[] = [];
   let after: string | undefined;
   for (;;) {
-    const r = await lcd.smart(manager, { tokens: { owner, limit: 100, ...(after === undefined ? {} : { start_after: after }) } });
+    const r = await at(() => lcd.smart(manager, { tokens: { owner, limit: 100, ...(after === undefined ? {} : { start_after: after }) } }));
     const page = isObject(r) && Array.isArray(r["tokens"]) ? (r["tokens"] as unknown[]).filter((t): t is string => typeof t === "string" && /^[0-9]{1,20}$/.test(t)) : [];
     ids.push(...page.filter((t) => !ids.includes(t)));
     if (page.length < 100 || ids.length >= max || page.at(-1) === after) break;
     after = page.at(-1);
   }
-  const prices = new Map<string, bigint | null>();
-  const uint = (v: unknown) => (typeof v === "string" && /^[0-9]{1,78}$/.test(v) ? BigInt(v) : 0n);
-  const out: ClmmPosition[] = [];
-  for (const id of ids.slice(0, max)) {
-    const r = await lcd.smart(manager, { position_with_fees: { token_id: id } });
-    const p = isObject(r) && isObject(r["position"]) ? r["position"] : null;
-    if (!p || !isObject(r)) continue;
-    const pool = p["pool_address"];
-    const token0 = tokenDenom(p["token0"]);
-    const token1 = tokenDenom(p["token1"]);
-    if (typeof pool !== "string" || !CONTRACT.test(pool) || !token0 || !token1 || typeof p["tick_lower"] !== "number" || typeof p["tick_upper"] !== "number") continue;
-    if (!prices.has(pool)) {
-      const slot0 = await lcd.smart(pool, { get_slot0: {} });
-      prices.set(pool, isObject(slot0) && typeof slot0["sqrt_price"] === "string" && /^[0-9]{1,80}$/.test(slot0["sqrt_price"]) ? BigInt(slot0["sqrt_price"]) : null);
+  // Each pool's price is read once, however many positions are in it.
+  const prices = new Map<string, Promise<bigint | null>>();
+  const priceOf = (pool: string) => {
+    let p = prices.get(pool);
+    if (!p) {
+      p = at(() => lcd.smart(pool, { get_slot0: {} })).then((slot0) => (isObject(slot0) && typeof slot0["sqrt_price"] === "string" && /^[0-9]{1,80}$/.test(slot0["sqrt_price"]) ? BigInt(slot0["sqrt_price"]) : null));
+      prices.set(pool, p);
     }
-    const sqrt = prices.get(pool);
-    if (!sqrt) continue;
-    const liquidity = uint(r["liquidity"]);
-    const owed0 = uint(r["tokens_owed_0"]);
-    const owed1 = uint(r["tokens_owed_1"]);
-    if (liquidity === 0n && owed0 === 0n && owed1 === 0n) continue;
-    out.push({ id, pool, token0, token1, tickLower: p["tick_lower"], tickUpper: p["tick_upper"], liquidity, owed0, owed1, ...clmmAmounts(liquidity, p["tick_lower"], p["tick_upper"], sqrt) });
-  }
-  return out;
+    return p;
+  };
+  const uint = (v: unknown) => (typeof v === "string" && /^[0-9]{1,78}$/.test(v) ? BigInt(v) : 0n);
+  const read = await Promise.all(
+    ids.slice(0, max).map(async (id): Promise<ClmmPosition | null> => {
+      const r = await at(() => lcd.smart(manager, { position_with_fees: { token_id: id } }));
+      const p = isObject(r) && isObject(r["position"]) ? r["position"] : null;
+      if (!p || !isObject(r)) return null;
+      const pool = p["pool_address"];
+      const token0 = tokenDenom(p["token0"]);
+      const token1 = tokenDenom(p["token1"]);
+      if (typeof pool !== "string" || !CONTRACT.test(pool) || !token0 || !token1 || typeof p["tick_lower"] !== "number" || typeof p["tick_upper"] !== "number") return null;
+      const sqrt = await priceOf(pool);
+      if (!sqrt) return null;
+      const liquidity = uint(r["liquidity"]);
+      const owed0 = uint(r["tokens_owed_0"]);
+      const owed1 = uint(r["tokens_owed_1"]);
+      if (liquidity === 0n && owed0 === 0n && owed1 === 0n) return null;
+      return { id, pool, token0, token1, tickLower: p["tick_lower"], tickUpper: p["tick_upper"], liquidity, owed0, owed1, ...clmmAmounts(liquidity, p["tick_lower"], p["tick_upper"], sqrt) };
+    }),
+  );
+  return read.filter((x) => x !== null);
 }

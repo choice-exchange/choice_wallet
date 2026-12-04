@@ -3,7 +3,7 @@
 // A trading account's free coins move back to the balance through the usual prepare,
 // review and confirm (exchange `MsgWithdraw`, built and graded by the vault).
 
-import { clmmPositions, NETWORKS, subaccountId, subaccounts, xykPositions, type NetworkId } from "@choice-wallet/chain";
+import { ChainError, clmmPositions, limit, NETWORKS, READS_AT_ONCE, SUBACCOUNTS, subaccountDeposits, subaccountId, subaccounts, xykPositions, type NetworkId } from "@choice-wallet/chain";
 import type { AccountInfo, InventoryView, Result, SendReview } from "@choice-wallet/ui/protocol";
 
 import type { createSender } from "./send";
@@ -18,8 +18,14 @@ export function createInventory(d: { sender: Sender }) {
     const owner0x = account.addresses[net.evm] ?? "";
     try {
       const lcd = await d.sender.lcd(network);
-      const [subs, coins] = await Promise.all([subaccounts(lcd, owner0x), lcd.balances(me)]);
-      const [xyk, clmm] = await Promise.all([xykPositions(lcd, coins), clmmPositions(lcd, net.choice.clmmManager, me)]);
+      // All of it side by side, through one limit: the XYK shares wait only for the balance.
+      const at = limit(READS_AT_ONCE);
+      const coins = lcd.balances(me);
+      const [subs, xyk, clmm] = await Promise.all([
+        subaccounts(lcd, owner0x, SUBACCOUNTS, at),
+        coins.then((c) => xykPositions(lcd, c, at)),
+        clmmPositions(lcd, net.choice.clmmManager, me, undefined, at),
+      ]);
       const denoms = new Set<string>([net.feeDenom]);
       for (const s of subs) for (const x of s.deposits) denoms.add(x.denom);
       for (const x of xyk) for (const a of x.assets) denoms.add(a.denom);
@@ -47,8 +53,11 @@ export function createInventory(d: { sender: Sender }) {
     try {
       const lcd = await d.sender.lcd(network);
       const id = subaccountId(account.addresses[net.evm] ?? "", nonce);
-      const [sub] = await subaccounts(lcd, account.addresses[net.evm] ?? "", nonce + 1).then((all) => all.filter((s) => s.id === id));
-      const free = (sub?.deposits ?? []).filter((x) => x.available > 0n);
+      const deposits = await subaccountDeposits(lcd, id).catch((e: unknown) => {
+        if (e instanceof ChainError) return [];
+        throw e;
+      });
+      const free = deposits.filter((x) => x.available > 0n);
       if (free.length === 0) return fail("nothing", "Nothing in this trading account can move now. What's there backs open orders.");
       return d.sender.prepareCosmos(network, account, {
         denom: net.feeDenom,
