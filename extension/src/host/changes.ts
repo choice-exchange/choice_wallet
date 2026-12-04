@@ -1,12 +1,11 @@
 // How far each price moved over the past day, for the line under a total. From DefiLlama,
 // which has it for the main coins and dollars on every chain: one fixed list, the same for
 // every user (chains they added are left out), never about what one account holds. Tokens it
-// doesn't follow have none. Display only, like the prices.
+// doesn't follow have none, and nothing on the test networks has one (their tokens have no
+// price: they are worth nothing). Display only, like the prices.
 
-import { CHAINS, chainCoin, chainUsdc, fetchLlamaChanges, fetchLlamaChart, NETWORKS, SOLANA_USDT, WRAPPED_SOL, type ChartRange, type Fetch, type NetworkId, type PricePoint } from "@choice-wallet/chain";
+import { CHAINS, chainCoin, chainUsdc, fetchLlamaChanges, fetchLlamaChart, NETWORKS, SOLANA_USDT, usdValue, WRAPPED_SOL, type ChartRange, type Fetch, type NetworkId, type PricePoint } from "@choice-wallet/chain";
 import type { Balance } from "@choice-wallet/ui/protocol";
-
-import { injectivePrices, otherPrices } from "./testprices";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 const INJ_USDT = "0x88f7f2b685f9692caf8c478f5badf09ee9b1cc13";
@@ -39,25 +38,15 @@ function keys(): Map<string, string[]> {
   return out;
 }
 
-/** The same by test networks' denoms: each test token moves as its mainnet original. */
-function onTestnet<T>(main: ReadonlyMap<string, T>): Map<string, T> {
-  const byAddress = new Map<string, T>();
-  for (const [denom, address] of [["inj", ZERO], [`erc20:${NETWORKS.mainnet.cctp.usdc}`, NETWORKS.mainnet.cctp.usdc.toLowerCase()], [INJ_USDT_DENOM, INJ_USDT]] as const) {
-    const c = main.get(denom);
-    if (c !== undefined) byAddress.set(address, c);
-  }
-  return new Map([...injectivePrices(byAddress), ...otherPrices(main, main)]);
-}
-
 export function createChanges(d: { fetch: Fetch; prices(): Promise<boolean>; now?: () => number }) {
   const now = d.now ?? Date.now;
   let asked: { at: number; answer: Promise<void> } | null = null;
   let good = { at: 0, map: new Map<string, number>() };
 
-  /** Each denom's change over 24 hours, as a fraction. Empty with USD values off. Never an
-   *  error. */
+  /** Each denom's change over 24 hours, as a fraction. Empty with USD values off, and on the
+   *  test networks. Never an error. */
   async function changes(network: NetworkId): Promise<ReadonlyMap<string, number>> {
-    if (!(await d.prices())) return new Map();
+    if (network !== "mainnet" || !(await d.prices())) return new Map();
     const wait = now() - good.at < TTL_MS ? TTL_MS : RETRY_MS;
     if (!asked || now() - asked.at >= wait) {
       const want = keys();
@@ -77,10 +66,15 @@ export function createChanges(d: { fetch: Fetch; prices(): Promise<boolean>; now
     let timer: ReturnType<typeof setTimeout>;
     const late = new Promise<void>((r) => (timer = setTimeout(r, WAIT_MS)));
     await Promise.race([asked.answer, late]).finally(() => clearTimeout(timer));
-    const map = now() - good.at < STALE_MS ? good.map : new Map<string, number>();
-    return network === "testnet" ? onTestnet(map) : map;
+    return now() - good.at < STALE_MS ? good.map : new Map<string, number>();
   }
   return changes;
+}
+
+/** `b` with its price, when there is one and it has none of its own. */
+export function priced(b: Balance, prices: ReadonlyMap<string, string>): Balance {
+  const p = b.priceUsd === undefined ? prices.get(b.denom) : undefined;
+  return p ? { ...b, priceUsd: p, usd: usdValue(b.amount, b.decimals, p) } : b;
 }
 
 /** `b` with how far its price moved, when it has a price and that is known. */
@@ -96,9 +90,9 @@ export function createCharts(d: { fetch: Fetch; prices(): Promise<boolean>; now?
   const kept = new Map<ChartRange, { at: number; answer: Promise<Map<string, PricePoint[]> | null> }>();
 
   /** `denom`'s prices over `range`, oldest first; null when its price isn't followed, the
-   *  source didn't answer, or USD values are off. Never an error. */
+   *  source didn't answer, USD values are off, or on the test networks. Never an error. */
   async function chart(network: NetworkId, denom: string, range: ChartRange): Promise<PricePoint[] | null> {
-    if (!(await d.prices())) return null;
+    if (network !== "mainnet" || !(await d.prices())) return null;
     const last = kept.get(range);
     if (!last || now() - last.at >= TTL_MS) {
       const want = keys();
@@ -121,7 +115,7 @@ export function createCharts(d: { fetch: Fetch; prices(): Promise<boolean>; now?
     }
     const map = await kept.get(range)!.answer;
     if (!map) return null;
-    return (network === "testnet" ? onTestnet(map) : map).get(denom) ?? null;
+    return map.get(denom) ?? null;
   }
   return chart;
 }

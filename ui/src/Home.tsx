@@ -40,7 +40,6 @@ export function InjectiveHome({
   evmDown,
   onSend,
   onReceive,
-  onTestNetworks,
   onSwap,
   onBridge,
   onStake,
@@ -64,8 +63,6 @@ export function InjectiveHome({
   evmDown: boolean;
   onSend: () => void;
   onReceive: () => void;
-  /** Open the picker, whose switch turns test networks on (on mainnet). */
-  onTestNetworks?: () => void;
   onSwap: () => void;
   onBridge: () => void;
   onStake: () => void;
@@ -120,7 +117,7 @@ export function InjectiveHome({
           ) : (
             <>
             {nothing && (
-            <EmptyCard onReceive={onReceive} {...(onTestNetworks ? { onTestNetworks } : {})} />
+            <EmptyCard onReceive={onReceive} />
             )}
             <div className="token-list">
               {sorted.shown.map((b) => (
@@ -223,9 +220,9 @@ export function DayChange({ change }: { change: Change | null }) {
   );
 }
 
-/** A wallet with nothing in it yet. `onTestNetworks` (mainnet only): test tokens have the
- *  same address and show only with test networks on, so a faucet's look like they never came. */
-export function EmptyCard({ onReceive, onTestNetworks }: { onReceive: () => void; onTestNetworks?: () => void }) {
+/** A wallet with nothing in it yet. No pointer to the test networks: "turn them on to see
+ *  what I sent" is how a payment in test tokens passes for a real one. */
+export function EmptyCard({ onReceive }: { onReceive: () => void }) {
   return (
     <div className="empty-card">
       <span className="empty-icon">
@@ -236,14 +233,6 @@ export function EmptyCard({ onReceive, onTestNetworks }: { onReceive: () => void
       <button className="btn btn-gold" onClick={onReceive}>
         Show my address
       </button>
-      {onTestNetworks && (
-        <span className="empty-hint">
-          Expecting test tokens?{" "}
-          <button type="button" className="link" onClick={onTestNetworks}>
-            Turn on Test networks
-          </button>
-        </span>
-      )}
     </div>
   );
 }

@@ -917,7 +917,6 @@ export function createSender(d: SendDeps) {
     },
     endpointFrom: async (network: NetworkId, key: string): Promise<string | null> => (await d.endpointFrom?.(network, key)) ?? null,
     pairs: async (network: NetworkId) => pairsFor(network, await lcd(network)),
-    choicePrices: holdings.choicePrices,
     solanaPrices: holdings.solanaPrices,
     confirm,
     deviceSigned,

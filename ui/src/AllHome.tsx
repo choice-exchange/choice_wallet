@@ -22,7 +22,6 @@ export function AllHome({
   note,
   onSend,
   onReceive,
-  onTestNetworks,
   onSwap,
   onBridge,
   onHolding,
@@ -44,8 +43,6 @@ export function AllHome({
   note: string | null;
   onSend: () => void;
   onReceive: () => void;
-  /** Open the picker, whose switch turns test networks on (on mainnet). */
-  onTestNetworks?: () => void;
   onSwap: () => void;
   onBridge: () => void;
   onHolding: (h: Holding) => void;
@@ -88,7 +85,7 @@ export function AllHome({
         </p>
       )}
       {nothing && (
-        <EmptyCard onReceive={onReceive} {...(onTestNetworks ? { onTestNetworks } : {})} />
+        <EmptyCard onReceive={onReceive} />
       )}
       {holdings.length > 0 && (
         <div className="pane-head">

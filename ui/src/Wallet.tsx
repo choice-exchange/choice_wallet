@@ -175,8 +175,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const evmChain = picked?.kind === "evm" && chain === picked.key ? picked : undefined;
   const evmHeld = evmChain ? (chains?.find((h) => h.chain === evmChain.key) ?? null) : null;
   const [picking, setPicking] = useState(false);
-  /** An empty wallet's way to the test networks, while they are off. */
-  const testNetworks = status.network === "mainnet" ? { onTestNetworks: () => setPicking(true) } : {};
   /** What other screens read (NFTs, trading and liquidity, approvals, swap tokens), for this
    *  account and network while the popup is open. */
   const kept = useMemo(() => new Kept(), [address, status.network]);
@@ -987,7 +985,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 note={error && balances !== null && readAt !== null ? `Couldn't update. Showing balances from ${ago(readAt)}.` : null}
                 onSend={() => setView({ name: "send" })}
                 onReceive={() => setView({ name: "receive" })}
-                {...testNetworks}
                 onSwap={() => setTab("swap")}
                 onBridge={goBridge}
                 onHolding={(h) => setView(h.chain === "injective" ? { name: "token", denom: h.balance.denom } : { name: "send", denom: h.balance.denom })}
@@ -1042,7 +1039,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 evmDown={evmDown}
                 onSend={() => setView({ name: "send" })}
                 onReceive={() => setView({ name: "receive" })}
-                {...testNetworks}
                 onSwap={() => setTab("swap")}
                 onBridge={goBridge}
                 onStake={() => setTab("stake")}

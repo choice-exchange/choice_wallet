@@ -32,9 +32,8 @@ test("off with USD values, asked once in five minutes, kept while the source is 
   const changes = createChanges({ fetch, prices: async () => on, now: () => now });
   const main = await changes("mainnet");
   assert.deepEqual([...main], [["inj", 0]], "no change is a change of 0; junk is dropped");
-  const t = await changes("testnet");
-  assert.equal(t.get("inj"), 0);
-  assert.equal(t.get("sol"), undefined);
+  // Test tokens have no price, so no change either; the source isn't asked for them.
+  assert.equal((await changes("testnet")).size, 0);
   assert.equal(calls, 1);
   down = true;
   now += 6 * 60_000;
@@ -49,6 +48,20 @@ test("off with USD values, asked once in five minutes, kept while the source is 
   const before = calls;
   assert.equal((await changes("mainnet")).size, 0);
   assert.equal(calls, before);
+});
+
+test("on the test networks nothing has a price or a change, and no price source is asked", async () => {
+  const net = chain({ balances: { inj: 2n * INJ } });
+  const { service } = await wallet(net);
+  ok(await service.handle({ type: "pick_chain", chain: "injective", network: "testnet" }));
+  const asked = [net.state.priceCalls, net.state.priceAsks.length];
+  // Beside Injective (whose own prices are mainnet's only, holdings.ts `choiceFor`). The fake's
+  // endpoints are mainnet's, so each test chain is down and lists zeros.
+  type Others = { chains: { balances: { usd?: number; change24h?: number }[] }[]; solana?: { balances: { usd?: number }[] } };
+  const others = ok<Others>(await service.handle({ type: "other_balances" }));
+  assert.ok(others.chains.length > 0 && others.chains.every((c) => c.balances.every((b) => b.usd === undefined && b.change24h === undefined)));
+  assert.ok((others.solana?.balances ?? []).every((b) => b.usd === undefined));
+  assert.deepEqual([net.state.priceCalls, net.state.priceAsks.length], asked);
 });
 
 test("a token with no price gets no change", () => {
