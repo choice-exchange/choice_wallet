@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { CosmosDisplay } from "../src/protocol.ts";
-import { shown } from "../src/review.ts";
+import { attached, shown } from "../src/review.ts";
 
 // The BIP-39 test phrase's account and the EIP-155 example key's (both published).
 const ME = "inj1npvwllfr9dqr8erajqqr6s0vxnk2ak55re90dz";
@@ -311,4 +311,14 @@ test("a derivative market order from the signer's own trading account is a trade
   assert.deepEqual(v.others, []);
   // Signed by someone else (as `MsgExec` would run it): named, not carded as this account's.
   assert.deepEqual(shown(tx([order(THEM, "1")]), "mainnet").others, ["derivative_market_order"]);
+});
+
+test("a contract call's attached funds read in whole tokens", () => {
+  const inj = { denom: "inj", symbol: "INJ", name: "Injective", decimals: 18, known: true };
+  assert.equal(attached({ denom: "inj", amount: "100000000000000" }, inj), "0.0001 INJ");
+  // A symbol the wallet doesn't list is its creator's: the denom goes beside it.
+  const fake = { denom: "factory/inj1x/usdt", symbol: "USDT", name: "USDT", decimals: 6, known: false };
+  assert.match(attached({ denom: "factory/inj1x/usdt", amount: "2500000" }, fake), /^2\.5 USDT \(.+\)$/);
+  // Decimals unknown: base units, as sent.
+  assert.equal(attached({ denom: "inj", amount: "7" }, undefined), "7 inj");
 });

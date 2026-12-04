@@ -25,6 +25,7 @@ mod bridge;
 mod cosmos;
 mod evm;
 mod message;
+mod orders;
 mod solana;
 mod swap;
 mod text;
@@ -159,6 +160,10 @@ pub struct Context {
     /// (`0x…`): what weighs an order's worst price. A market not here can't be weighed.
     #[serde(default)]
     pub perp_markets: BTreeMap<String, PerpMarketFacts>,
+    /// INJ orderbook spot markets the host read from the user's endpoint, by market ID: what
+    /// weighs a spot order's price. A market not here can't be weighed.
+    #[serde(default)]
+    pub spot_markets: BTreeMap<String, SpotMarketFacts>,
     /// Contracts this account has used before.
     #[serde(default)]
     pub known_contracts: Vec<String>,
@@ -313,6 +318,43 @@ pub struct PerpMarketFacts {
     /// The quote token's decimals, for the margin in base units.
     #[serde(default)]
     pub quote_decimals: u32,
+    /// The taker fee rate, a plain decimal ("0.0005" is 0.05%).
+    #[serde(default)]
+    pub taker_fee: String,
+}
+
+/// A spot market as the host read it: plain decimals, as the chain's v2 queries give them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpotMarketFacts {
+    /// "INJ/USDT".
+    pub ticker: String,
+    /// The base token's symbol ("INJ"), for quantities.
+    #[serde(default)]
+    pub base: String,
+    /// The quote token's symbol ("USDT"), for prices.
+    #[serde(default)]
+    pub quote: String,
+    /// The base token's denom: a sell from the default trading account holds it from the
+    /// balance.
+    #[serde(default)]
+    pub base_denom: String,
+    /// The base token's decimals.
+    #[serde(default)]
+    pub base_decimals: u32,
+    /// The quote token's denom: a buy from the default trading account holds it, and its
+    /// fee, from the balance.
+    #[serde(default)]
+    pub quote_denom: String,
+    /// The quote token's decimals.
+    #[serde(default)]
+    pub quote_decimals: u32,
+    /// The best bid when read, a plain decimal; empty when no one bids.
+    #[serde(default)]
+    pub best_bid: String,
+    /// The best ask when read; empty when no one asks.
+    #[serde(default)]
+    pub best_ask: String,
     /// The taker fee rate, a plain decimal ("0.0005" is 0.05%).
     #[serde(default)]
     pub taker_fee: String,

@@ -209,13 +209,231 @@ pub(crate) struct ExchangeMsgCreateDerivativeMarketOrder {
 
 /// `/injective.exchange.v2.MsgCreateDerivativeMarketOrder`.
 pub const DERIVATIVE_MARKET_ORDER: &str = "/injective.exchange.v2.MsgCreateDerivativeMarketOrder";
+/// `/injective.exchange.v2.MsgCreateDerivativeLimitOrder`: the same wire format as the market
+/// order's.
+pub const DERIVATIVE_LIMIT_ORDER: &str = "/injective.exchange.v2.MsgCreateDerivativeLimitOrder";
 
-/// `OrderType`'s numbers: BUY, SELL, BUY_ATOMIC, SELL_ATOMIC. The rest (stop, take,
-/// post-only) are orders the wallet doesn't read yet.
+/// Injective's exchange `SpotOrder` (v2). Like a derivative order without margin; a spot
+/// order is never conditional, so its trigger is absent or "0".
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct ExchangeSpotOrder {
+    #[prost(string, tag = "1")]
+    pub(crate) market_id: String,
+    #[prost(message, optional, tag = "2")]
+    pub(crate) order_info: Option<ExchangeOrderInfo>,
+    #[prost(int32, tag = "3")]
+    pub(crate) order_type: i32,
+    #[prost(string, optional, tag = "4")]
+    pub(crate) trigger_price: Option<String>,
+    #[prost(int64, tag = "5")]
+    pub(crate) expiration_block: i64,
+}
+
+/// Injective's exchange `MsgCreateSpotLimitOrder` and `MsgCreateSpotMarketOrder` (v2): one
+/// wire format.
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct ExchangeMsgCreateSpotOrder {
+    #[prost(string, tag = "1")]
+    pub(crate) sender: String,
+    #[prost(message, optional, tag = "2")]
+    pub(crate) order: Option<ExchangeSpotOrder>,
+}
+
+/// `/injective.exchange.v2.MsgCreateSpotLimitOrder`.
+pub const SPOT_LIMIT_ORDER: &str = "/injective.exchange.v2.MsgCreateSpotLimitOrder";
+/// `/injective.exchange.v2.MsgCreateSpotMarketOrder`.
+pub const SPOT_MARKET_ORDER: &str = "/injective.exchange.v2.MsgCreateSpotMarketOrder";
+
+/// Injective's exchange `MsgCancelSpotOrder` (v2).
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct ExchangeMsgCancelSpotOrder {
+    #[prost(string, tag = "1")]
+    pub(crate) sender: String,
+    #[prost(string, tag = "2")]
+    pub(crate) market_id: String,
+    #[prost(string, tag = "3")]
+    pub(crate) subaccount_id: String,
+    #[prost(string, tag = "4")]
+    pub(crate) order_hash: String,
+    #[prost(string, tag = "5")]
+    pub(crate) cid: String,
+}
+
+/// Injective's exchange `MsgCancelDerivativeOrder` (v2): a spot cancel and which kinds of
+/// order the hash may name (`OrderMask`).
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct ExchangeMsgCancelDerivativeOrder {
+    #[prost(string, tag = "1")]
+    pub(crate) sender: String,
+    #[prost(string, tag = "2")]
+    pub(crate) market_id: String,
+    #[prost(string, tag = "3")]
+    pub(crate) subaccount_id: String,
+    #[prost(string, tag = "4")]
+    pub(crate) order_hash: String,
+    #[prost(int32, tag = "5")]
+    pub(crate) order_mask: i32,
+    #[prost(string, tag = "6")]
+    pub(crate) cid: String,
+}
+
+/// `/injective.exchange.v2.MsgCancelSpotOrder`.
+pub const CANCEL_SPOT_ORDER: &str = "/injective.exchange.v2.MsgCancelSpotOrder";
+/// `/injective.exchange.v2.MsgCancelDerivativeOrder`.
+pub const CANCEL_DERIVATIVE_ORDER: &str = "/injective.exchange.v2.MsgCancelDerivativeOrder";
+
+/// Injective's exchange `MsgBatchUpdateOrders` (v2). The wallet reads one shape: cancel every
+/// order on some spot and derivative markets, and nothing else. The other fields are lists of
+/// messages (orders and cancels by hash), kept as their bytes here so that a batch carrying
+/// them still decodes byte for byte, and is shown unread.
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct ExchangeMsgBatchUpdateOrders {
+    #[prost(string, tag = "1")]
+    pub(crate) sender: String,
+    #[prost(string, tag = "2")]
+    pub(crate) subaccount_id: String,
+    #[prost(string, repeated, tag = "3")]
+    pub(crate) spot_market_ids_to_cancel_all: Vec<String>,
+    #[prost(string, repeated, tag = "4")]
+    pub(crate) derivative_market_ids_to_cancel_all: Vec<String>,
+    #[prost(bytes = "vec", repeated, tag = "5")]
+    pub(crate) spot_orders_to_cancel: Vec<Vec<u8>>,
+    #[prost(bytes = "vec", repeated, tag = "6")]
+    pub(crate) derivative_orders_to_cancel: Vec<Vec<u8>>,
+    #[prost(bytes = "vec", repeated, tag = "7")]
+    pub(crate) spot_orders_to_create: Vec<Vec<u8>>,
+    #[prost(bytes = "vec", repeated, tag = "8")]
+    pub(crate) derivative_orders_to_create: Vec<Vec<u8>>,
+    #[prost(bytes = "vec", repeated, tag = "9")]
+    pub(crate) binary_options_orders_to_cancel: Vec<Vec<u8>>,
+    #[prost(string, repeated, tag = "10")]
+    pub(crate) binary_options_market_ids_to_cancel_all: Vec<String>,
+    #[prost(bytes = "vec", repeated, tag = "11")]
+    pub(crate) binary_options_orders_to_create: Vec<Vec<u8>>,
+    #[prost(bytes = "vec", repeated, tag = "12")]
+    pub(crate) spot_market_orders_to_create: Vec<Vec<u8>>,
+    #[prost(bytes = "vec", repeated, tag = "13")]
+    pub(crate) derivative_market_orders_to_create: Vec<Vec<u8>>,
+    #[prost(bytes = "vec", repeated, tag = "14")]
+    pub(crate) binary_options_market_orders_to_create: Vec<Vec<u8>>,
+}
+
+/// `/injective.exchange.v2.MsgBatchUpdateOrders`.
+pub const BATCH_UPDATE_ORDERS: &str = "/injective.exchange.v2.MsgBatchUpdateOrders";
+
+/// Injective's exchange `MsgIncreasePositionMargin` and `MsgDecreasePositionMargin` (v2): one
+/// wire format. `amount` is a `LegacyDec` in the quote token.
+#[derive(Clone, PartialEq, prost::Message)]
+pub(crate) struct ExchangeMsgPositionMargin {
+    #[prost(string, tag = "1")]
+    pub(crate) sender: String,
+    #[prost(string, tag = "2")]
+    pub(crate) source_subaccount_id: String,
+    #[prost(string, tag = "3")]
+    pub(crate) destination_subaccount_id: String,
+    #[prost(string, tag = "4")]
+    pub(crate) market_id: String,
+    #[prost(string, tag = "5")]
+    pub(crate) amount: String,
+}
+
+/// `/injective.exchange.v2.MsgIncreasePositionMargin`.
+pub const INCREASE_POSITION_MARGIN: &str = "/injective.exchange.v2.MsgIncreasePositionMargin";
+/// `/injective.exchange.v2.MsgDecreasePositionMargin`.
+pub const DECREASE_POSITION_MARGIN: &str = "/injective.exchange.v2.MsgDecreasePositionMargin";
+
+/// `OrderType`'s numbers (`proto/injective/exchange/v2/order.proto`).
 pub(crate) const ORDER_BUY: i32 = 1;
 pub(crate) const ORDER_SELL: i32 = 2;
+pub(crate) const ORDER_STOP_BUY: i32 = 3;
+pub(crate) const ORDER_STOP_SELL: i32 = 4;
+pub(crate) const ORDER_TAKE_BUY: i32 = 5;
+pub(crate) const ORDER_TAKE_SELL: i32 = 6;
+pub(crate) const ORDER_BUY_PO: i32 = 7;
+pub(crate) const ORDER_SELL_PO: i32 = 8;
 pub(crate) const ORDER_BUY_ATOMIC: i32 = 9;
 pub(crate) const ORDER_SELL_ATOMIC: i32 = 10;
+
+/// An order type as the wallet reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OrderType {
+    buy: bool,
+    post_only: bool,
+    atomic: bool,
+    /// A stop or take: `Some((kind, rising))`, where `rising` is whether it fires when the
+    /// mark price rises to its trigger (STOP_BUY, TAKE_SELL) rather than falls to it
+    /// (STOP_SELL, TAKE_BUY), as the chain checks it (`CheckValidConditionalPrice`).
+    conditional: Option<(&'static str, bool)>,
+}
+
+impl OrderType {
+    fn of(n: i32) -> Option<Self> {
+        let plain = |buy| Self {
+            buy,
+            post_only: false,
+            atomic: false,
+            conditional: None,
+        };
+        Some(match n {
+            ORDER_BUY => plain(true),
+            ORDER_SELL => plain(false),
+            ORDER_STOP_BUY => Self {
+                conditional: Some(("stop", true)),
+                ..plain(true)
+            },
+            ORDER_STOP_SELL => Self {
+                conditional: Some(("stop", false)),
+                ..plain(false)
+            },
+            ORDER_TAKE_BUY => Self {
+                conditional: Some(("take", false)),
+                ..plain(true)
+            },
+            ORDER_TAKE_SELL => Self {
+                conditional: Some(("take", true)),
+                ..plain(false)
+            },
+            ORDER_BUY_PO => Self {
+                post_only: true,
+                ..plain(true)
+            },
+            ORDER_SELL_PO => Self {
+                post_only: true,
+                ..plain(false)
+            },
+            ORDER_BUY_ATOMIC => Self {
+                atomic: true,
+                ..plain(true)
+            },
+            ORDER_SELL_ATOMIC => Self {
+                atomic: true,
+                ..plain(false)
+            },
+            _ => return None,
+        })
+    }
+}
+
+/// Which order book an exchange message is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Book {
+    /// Spot: tokens for tokens.
+    Spot,
+    /// Derivatives: perpetual (or expiry) futures.
+    Derivative,
+}
+
+/// What fires a conditional (stop or take) derivative order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Trigger {
+    /// `stop` or `take`.
+    pub kind: String,
+    /// The mark price it fires at, a plain decimal.
+    pub price: String,
+    /// It fires when the mark price rises to `price`; else when it falls to it.
+    pub rising: bool,
+}
 
 /// A market ID: `0x` and 32 bytes, lowercase hex.
 pub fn is_market_id(id: &str) -> bool {
@@ -531,6 +749,82 @@ pub enum Msg {
         /// The client's order ID.
         cid: String,
     },
+    /// Injective's exchange orders (v2) other than a plain derivative market order: spot
+    /// limit and market orders, derivative limit orders, and stop and take derivative orders.
+    /// Prices, quantities and margin are plain decimals in human-readable units.
+    ExchangeOrder {
+        /// The signer.
+        sender: String,
+        /// Spot or derivative.
+        book: Book,
+        /// A limit order (else a market order).
+        limit: bool,
+        /// The market (`0x` + 32 bytes).
+        market_id: String,
+        /// The subaccount it trades from (`0x` + address + nonce).
+        subaccount_id: String,
+        /// Who receives the fee's rebate share.
+        fee_recipient: String,
+        /// `buy` or `sell`.
+        side: String,
+        /// Post-only: it only rests on the book, never fills on arrival.
+        post_only: bool,
+        /// An atomic market order: filled at once at a higher fee.
+        atomic: bool,
+        /// A limit order's price, or a market order's worst price.
+        price: String,
+        /// How much of the base.
+        quantity: String,
+        /// A derivative order's margin; "0" only reduces a position. `None` on spot.
+        margin: Option<String>,
+        /// A stop or take: what fires it. Derivative orders only.
+        trigger: Option<Trigger>,
+        /// The client's order ID.
+        cid: String,
+    },
+    /// Injective's exchange `MsgCancelSpotOrder` or `MsgCancelDerivativeOrder` (v2).
+    CancelOrder {
+        /// The signer.
+        sender: String,
+        /// Spot or derivative.
+        book: Book,
+        /// The market.
+        market_id: String,
+        /// The subaccount the order is in.
+        subaccount_id: String,
+        /// The order's hash (`0x` + 32 bytes), or empty when it is named by `cid`.
+        order_hash: String,
+        /// The client's order ID, or empty.
+        cid: String,
+    },
+    /// Injective's exchange `MsgBatchUpdateOrders` (v2) that only cancels every order a
+    /// subaccount has on some markets.
+    CancelAllOrders {
+        /// The signer.
+        sender: String,
+        /// The subaccount whose orders go.
+        subaccount_id: String,
+        /// Spot markets.
+        spot_market_ids: Vec<String>,
+        /// Derivative markets.
+        derivative_market_ids: Vec<String>,
+    },
+    /// Injective's exchange `MsgIncreasePositionMargin` or `MsgDecreasePositionMargin` (v2):
+    /// margin into a derivative position, or out of it.
+    PositionMargin {
+        /// The signer.
+        sender: String,
+        /// Into the position (else out of it).
+        add: bool,
+        /// The market.
+        market_id: String,
+        /// Where the margin comes from: a trading account, or the position's (removing).
+        source_subaccount_id: String,
+        /// Where it goes: the position's trading account, or one it is returned to.
+        destination_subaccount_id: String,
+        /// How much of the quote token, a plain decimal.
+        amount: String,
+    },
     /// The tokenfactory module's `MsgChangeAdmin`: give away a denom's admin rights.
     TokenfactoryChangeAdmin {
         /// Its type URL, e.g. `/injective.tokenfactory.v1beta1.MsgChangeAdmin`.
@@ -755,16 +1049,13 @@ impl Msg {
                 subaccount_id: m.subaccount_id,
                 amount: one_coin(m.amount, "MsgWithdraw.amount")?,
             }
-        } else if t == DERIVATIVE_MARKET_ORDER {
-            let m: ExchangeMsgCreateDerivativeMarketOrder = decode_exact(v, "MsgCreateDerivativeMarketOrder")?;
-            match derivative_market_order(m) {
-                Some(msg) => msg,
-                // A shape the wallet doesn't read (a stop or take, an expiry): unread, red.
-                None => Self::Unknown {
-                    type_url: any.type_url.clone(),
-                    value: any.value.clone(),
-                },
-            }
+        } else if let Some(read) = exchange(t, v)? {
+            // A shape the wallet doesn't read (an expiry, a batch that creates orders, …):
+            // unread, red.
+            read.unwrap_or_else(|| Self::Unknown {
+                type_url: any.type_url.clone(),
+                value: any.value.clone(),
+            })
         } else if chain
             .tokenfactory
             .is_some_and(|pkg| t.strip_prefix('/').and_then(|r| r.strip_prefix(pkg)) == Some(".MsgChangeAdmin"))
@@ -820,6 +1111,19 @@ impl Msg {
             Self::WasmClearAdmin { .. } => "/cosmwasm.wasm.v1.MsgClearAdmin",
             Self::ExchangeWithdraw { .. } => EXCHANGE_WITHDRAW,
             Self::DerivativeMarketOrder { .. } => DERIVATIVE_MARKET_ORDER,
+            Self::ExchangeOrder { book, limit, .. } => match (book, limit) {
+                (Book::Spot, false) => SPOT_MARKET_ORDER,
+                (Book::Spot, true) => SPOT_LIMIT_ORDER,
+                (Book::Derivative, false) => DERIVATIVE_MARKET_ORDER,
+                (Book::Derivative, true) => DERIVATIVE_LIMIT_ORDER,
+            },
+            Self::CancelOrder { book: Book::Spot, .. } => CANCEL_SPOT_ORDER,
+            Self::CancelOrder {
+                book: Book::Derivative, ..
+            } => CANCEL_DERIVATIVE_ORDER,
+            Self::CancelAllOrders { .. } => BATCH_UPDATE_ORDERS,
+            Self::PositionMargin { add: true, .. } => INCREASE_POSITION_MARGIN,
+            Self::PositionMargin { add: false, .. } => DECREASE_POSITION_MARGIN,
             Self::Vote { v1: true, .. } => "/cosmos.gov.v1.MsgVote",
             Self::Vote { v1: false, .. } => "/cosmos.gov.v1beta1.MsgVote",
             Self::TokenfactoryChangeAdmin { type_url, .. }
@@ -836,6 +1140,10 @@ impl Msg {
             Self::ExecuteContract { sender, .. }
             | Self::ExchangeWithdraw { sender, .. }
             | Self::DerivativeMarketOrder { sender, .. }
+            | Self::ExchangeOrder { sender, .. }
+            | Self::CancelOrder { sender, .. }
+            | Self::CancelAllOrders { sender, .. }
+            | Self::PositionMargin { sender, .. }
             | Self::TokenfactoryChangeAdmin { sender, .. }
             | Self::WasmUpdateAdmin { sender, .. }
             | Self::WasmClearAdmin { sender, .. } => Some(sender),
@@ -857,37 +1165,232 @@ impl Msg {
     }
 }
 
-/// A derivative market order the wallet reads: buy or sell (atomic or not), no trigger (absent or zero), no
-/// expiry, a valid market and subaccount, a price and quantity above zero. `None` otherwise.
-fn derivative_market_order(m: ExchangeMsgCreateDerivativeMarketOrder) -> Option<Msg> {
-    let o = m.order?;
-    let info = o.order_info?;
-    let (side, atomic) = match o.order_type {
-        ORDER_BUY => ("buy", false),
-        ORDER_SELL => ("sell", false),
-        ORDER_BUY_ATOMIC => ("buy", true),
-        ORDER_SELL_ATOMIC => ("sell", true),
-        _ => return None,
-    };
-    // Injective's front end sends a zero trigger on a plain order; any other is a stop or take.
-    let triggered = o.trigger_price.as_deref().is_some_and(|t| t != "0");
-    if triggered || o.expiration_block != 0 || !is_market_id(&o.market_id) || !is_subaccount_id(&info.subaccount_id) {
+/// One of Injective's exchange messages the wallet reads, from its wire bytes: `None` when
+/// `t` isn't one; `Some(None)` when it is but in a shape the wallet doesn't read.
+fn exchange(t: &str, v: &[u8]) -> Result<Option<Option<Msg>>, Error> {
+    Ok(Some(match t {
+        DERIVATIVE_MARKET_ORDER | DERIVATIVE_LIMIT_ORDER => {
+            let m: ExchangeMsgCreateDerivativeMarketOrder = decode_exact(v, "MsgCreateDerivativeOrder")?;
+            derivative_order(m, t == DERIVATIVE_LIMIT_ORDER)
+        }
+        SPOT_MARKET_ORDER | SPOT_LIMIT_ORDER => {
+            let m: ExchangeMsgCreateSpotOrder = decode_exact(v, "MsgCreateSpotOrder")?;
+            spot_order(m, t == SPOT_LIMIT_ORDER)
+        }
+        CANCEL_SPOT_ORDER => {
+            let m: ExchangeMsgCancelSpotOrder = decode_exact(v, "MsgCancelSpotOrder")?;
+            cancel(m.sender, Book::Spot, m.market_id, m.subaccount_id, m.order_hash, m.cid)
+        }
+        CANCEL_DERIVATIVE_ORDER => {
+            // The mask only narrows which of the subaccount's orders the hash may name.
+            let m: ExchangeMsgCancelDerivativeOrder = decode_exact(v, "MsgCancelDerivativeOrder")?;
+            cancel(
+                m.sender,
+                Book::Derivative,
+                m.market_id,
+                m.subaccount_id,
+                m.order_hash,
+                m.cid,
+            )
+        }
+        BATCH_UPDATE_ORDERS => {
+            let m: ExchangeMsgBatchUpdateOrders = decode_exact(v, "MsgBatchUpdateOrders")?;
+            cancel_all(m)
+        }
+        INCREASE_POSITION_MARGIN | DECREASE_POSITION_MARGIN => {
+            let m: ExchangeMsgPositionMargin = decode_exact(v, "MsgPositionMargin")?;
+            let ids = [&m.source_subaccount_id, &m.destination_subaccount_id];
+            let amount = dec_from_wire(&m.amount).filter(|a| a != "0");
+            match amount {
+                Some(amount) if is_market_id(&m.market_id) && ids.iter().all(|s| is_subaccount_id(s)) => {
+                    Some(Msg::PositionMargin {
+                        sender: m.sender,
+                        add: t == INCREASE_POSITION_MARGIN,
+                        market_id: m.market_id,
+                        source_subaccount_id: m.source_subaccount_id,
+                        destination_subaccount_id: m.destination_subaccount_id,
+                        amount,
+                    })
+                }
+                _ => None,
+            }
+        }
+        _ => return Ok(None),
+    }))
+}
+
+/// An order's price and quantity, above zero, when its market and subaccount are valid and it
+/// has no expiry; and its trigger, which must fit its type: a positive price for a stop or
+/// take, else none (absent, or "0" as Injective's front end sends a plain order).
+fn order_parts(
+    market_id: &str,
+    info: &ExchangeOrderInfo,
+    kind: OrderType,
+    trigger_price: Option<&str>,
+    expiration_block: i64,
+) -> Option<(String, String, Option<Trigger>)> {
+    if expiration_block != 0 || !is_market_id(market_id) || !is_subaccount_id(&info.subaccount_id) {
         return None;
     }
+    let trigger = match kind.conditional {
+        Some((name, rising)) => Some(Trigger {
+            kind: name.into(),
+            price: trigger_price.and_then(dec_from_wire).filter(|p| p != "0")?,
+            rising,
+        }),
+        None if trigger_price.is_none_or(|p| p == "0") => None,
+        None => return None,
+    };
     let price = dec_from_wire(&info.price).filter(|p| p != "0")?;
     let quantity = dec_from_wire(&info.quantity).filter(|q| q != "0")?;
+    Some((price, quantity, trigger))
+}
+
+/// A derivative order the wallet reads. A plain market order (buy or sell, atomic or not) is
+/// [`Msg::DerivativeMarketOrder`], as the wallet's own trade screen builds it; a limit order
+/// (plain or post-only) or a stop or take of either kind is [`Msg::ExchangeOrder`]. `None` for
+/// any other shape.
+fn derivative_order(m: ExchangeMsgCreateDerivativeMarketOrder, limit: bool) -> Option<Msg> {
+    let o = m.order?;
+    let info = o.order_info?;
+    let kind = OrderType::of(o.order_type)?;
+    // Post-only is a limit order's; atomic, a market order's.
+    if (kind.post_only && !limit) || (kind.atomic && limit) {
+        return None;
+    }
+    let (price, quantity, trigger) = order_parts(
+        &o.market_id,
+        &info,
+        kind,
+        o.trigger_price.as_deref(),
+        o.expiration_block,
+    )?;
     let margin = dec_from_wire(&o.margin)?;
-    Some(Msg::DerivativeMarketOrder {
+    let side = if kind.buy { "buy" } else { "sell" };
+    if !limit && trigger.is_none() {
+        return Some(Msg::DerivativeMarketOrder {
+            sender: m.sender,
+            market_id: o.market_id,
+            subaccount_id: info.subaccount_id,
+            fee_recipient: info.fee_recipient,
+            side: side.into(),
+            atomic: kind.atomic,
+            price,
+            quantity,
+            margin,
+            cid: info.cid,
+        });
+    }
+    Some(Msg::ExchangeOrder {
         sender: m.sender,
+        book: Book::Derivative,
+        limit,
         market_id: o.market_id,
         subaccount_id: info.subaccount_id,
         fee_recipient: info.fee_recipient,
         side: side.into(),
-        atomic,
+        post_only: kind.post_only,
+        atomic: kind.atomic,
         price,
         quantity,
-        margin,
+        margin: Some(margin),
+        trigger,
         cid: info.cid,
+    })
+}
+
+/// A spot order the wallet reads: a limit order (plain or post-only) or a market order (plain
+/// or atomic), never conditional. `None` for any other shape.
+fn spot_order(m: ExchangeMsgCreateSpotOrder, limit: bool) -> Option<Msg> {
+    let o = m.order?;
+    let info = o.order_info?;
+    let kind = OrderType::of(o.order_type)?;
+    if kind.conditional.is_some() || (kind.post_only && !limit) || (kind.atomic && limit) {
+        return None;
+    }
+    let (price, quantity, _) = order_parts(
+        &o.market_id,
+        &info,
+        kind,
+        o.trigger_price.as_deref(),
+        o.expiration_block,
+    )?;
+    Some(Msg::ExchangeOrder {
+        sender: m.sender,
+        book: Book::Spot,
+        limit,
+        market_id: o.market_id,
+        subaccount_id: info.subaccount_id,
+        fee_recipient: info.fee_recipient,
+        side: if kind.buy { "buy" } else { "sell" }.into(),
+        post_only: kind.post_only,
+        atomic: kind.atomic,
+        price,
+        quantity,
+        margin: None,
+        trigger: None,
+        cid: info.cid,
+    })
+}
+
+/// An order hash: `0x` and 32 bytes of hex, in either case (the chain reads it either way;
+/// a cancel only takes an order off the book).
+fn is_order_hash(h: &str) -> bool {
+    h.len() == 66 && h.starts_with("0x") && h[2..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A cancel the wallet reads: a valid market and subaccount, and the order named by its hash
+/// or, with no hash, by its client ID.
+fn cancel(
+    sender: String,
+    book: Book,
+    market_id: String,
+    subaccount_id: String,
+    order_hash: String,
+    cid: String,
+) -> Option<Msg> {
+    let named = if order_hash.is_empty() {
+        !cid.is_empty()
+    } else {
+        is_order_hash(&order_hash)
+    };
+    (named && is_market_id(&market_id) && is_subaccount_id(&subaccount_id)).then_some(Msg::CancelOrder {
+        sender,
+        book,
+        market_id,
+        subaccount_id,
+        order_hash,
+        cid,
+    })
+}
+
+/// A batch the wallet reads: it cancels every order of one subaccount on some spot and
+/// derivative markets, and does nothing else.
+fn cancel_all(m: ExchangeMsgBatchUpdateOrders) -> Option<Msg> {
+    let others_empty = m.spot_orders_to_cancel.is_empty()
+        && m.derivative_orders_to_cancel.is_empty()
+        && m.spot_orders_to_create.is_empty()
+        && m.derivative_orders_to_create.is_empty()
+        && m.binary_options_orders_to_cancel.is_empty()
+        && m.binary_options_market_ids_to_cancel_all.is_empty()
+        && m.binary_options_orders_to_create.is_empty()
+        && m.spot_market_orders_to_create.is_empty()
+        && m.derivative_market_orders_to_create.is_empty()
+        && m.binary_options_market_orders_to_create.is_empty();
+    let markets = || {
+        m.spot_market_ids_to_cancel_all
+            .iter()
+            .chain(&m.derivative_market_ids_to_cancel_all)
+    };
+    let read = others_empty
+        && is_subaccount_id(&m.subaccount_id)
+        && markets().next().is_some()
+        && markets().all(|id| is_market_id(id));
+    read.then_some(Msg::CancelAllOrders {
+        sender: m.sender,
+        subaccount_id: m.subaccount_id,
+        spot_market_ids: m.spot_market_ids_to_cancel_all,
+        derivative_market_ids: m.derivative_market_ids_to_cancel_all,
     })
 }
 
@@ -1174,18 +1677,28 @@ mod derivative_order_tests {
     }
 
     /// Every shape the wallet doesn't read stays unread (red `unknown_message`), never a plain
-    /// buy or sell: a stop or take, post-only, an expiry, a bad ID, a zero price or size.
+    /// buy or sell: a stop or take without its trigger, post-only on a market order, a
+    /// trigger on a plain order, an expiry, a bad ID, a zero price or size.
     #[test]
     fn shapes_it_does_not_read_stay_unknown() {
         type Edit = fn(&mut ExchangeDerivativeOrder);
         let edits: Vec<(&str, Edit)> = vec![
             ("unspecified type", |o| o.order_type = 0),
-            ("STOP_BUY", |o| o.order_type = 3),
-            ("STOP_SELL", |o| o.order_type = 4),
-            ("TAKE_BUY", |o| o.order_type = 5),
-            ("TAKE_SELL", |o| o.order_type = 6),
-            ("BUY_PO", |o| o.order_type = 7),
-            ("SELL_PO", |o| o.order_type = 8),
+            ("STOP_BUY without a trigger", |o| o.order_type = 3),
+            ("STOP_SELL with a zero trigger", |o| {
+                o.order_type = 4;
+                o.trigger_price = Some("0".into());
+            }),
+            ("TAKE_BUY with an empty trigger", |o| {
+                o.order_type = 5;
+                o.trigger_price = Some(String::new());
+            }),
+            ("TAKE_SELL with a bad trigger", |o| {
+                o.order_type = 6;
+                o.trigger_price = Some("07".into());
+            }),
+            ("BUY_PO on a market order", |o| o.order_type = 7),
+            ("SELL_PO on a market order", |o| o.order_type = 8),
             ("type 11", |o| o.order_type = 11),
             ("a trigger price", |o| {
                 o.trigger_price = Some("5000000000000000000".into())
@@ -1215,6 +1728,342 @@ mod derivative_order_tests {
         let mut m = plain();
         m.order = None;
         assert!(matches!(decoded(&m), Msg::Unknown { .. }), "no order");
+    }
+}
+
+#[cfg(test)]
+mod exchange_tests {
+    use super::*;
+    use prost::Message as _;
+
+    const INJ: Chain = Chain {
+        chain_id: "injective-1",
+        bech32_prefix: "inj",
+        key: crate::chain::KeyKind::EthSecp256k1 {
+            pub_key_type_url: "/test.PubKey",
+        },
+        tokenfactory: None,
+        amino_names: &[],
+    };
+    const MARKET: &str = "0x9b9980167ecc3645ff1a5517886652d94a0825e54a77d2057cbbe3ebee015963";
+    const SPOT: &str = "0x0611780ba69656949525013d947713300f56c37b6175e02f26bffa495c3208fe";
+    const SUB: &str = "0x9858effd232b4033e47d90003d41ec34ecaeda94000000000000000000000000";
+    const HASH: &str = "0xfd97b392c19da66a9f1c93b404dc41a4b6ff6be8ecb3c509499103d016071824";
+
+    fn read(type_url: &str, value: Vec<u8>) -> Msg {
+        Msg::decode(
+            &Any {
+                type_url: type_url.into(),
+                value,
+            },
+            &INJ,
+        )
+        .expect("decodes")
+    }
+
+    fn info() -> ExchangeOrderInfo {
+        ExchangeOrderInfo {
+            subaccount_id: SUB.into(),
+            fee_recipient: "inj1fees".into(),
+            price: "6000000000000000000".into(),
+            quantity: "10000000000000000000".into(),
+            cid: "c1".into(),
+        }
+    }
+
+    fn perp(order_type: i32, trigger: Option<&str>, margin: &str) -> Vec<u8> {
+        ExchangeMsgCreateDerivativeMarketOrder {
+            sender: "inj1me".into(),
+            order: Some(ExchangeDerivativeOrder {
+                market_id: MARKET.into(),
+                order_info: Some(info()),
+                order_type,
+                margin: margin.into(),
+                trigger_price: trigger.map(Into::into),
+                expiration_block: 0,
+            }),
+        }
+        .encode_to_vec()
+    }
+
+    fn spot(order_type: i32, trigger: Option<&str>) -> Vec<u8> {
+        ExchangeMsgCreateSpotOrder {
+            sender: "inj1me".into(),
+            order: Some(ExchangeSpotOrder {
+                market_id: SPOT.into(),
+                order_info: Some(info()),
+                order_type,
+                trigger_price: trigger.map(Into::into),
+                expiration_block: 0,
+            }),
+        }
+        .encode_to_vec()
+    }
+
+    #[test]
+    fn perp_limit_orders_and_stops_are_read() {
+        // A post-only limit order: read as built, with its margin.
+        let m = read(
+            DERIVATIVE_LIMIT_ORDER,
+            perp(ORDER_BUY_PO, Some("0"), "12000000000000000000"),
+        );
+        assert_eq!(
+            m,
+            Msg::ExchangeOrder {
+                sender: "inj1me".into(),
+                book: Book::Derivative,
+                limit: true,
+                market_id: MARKET.into(),
+                subaccount_id: SUB.into(),
+                fee_recipient: "inj1fees".into(),
+                side: "buy".into(),
+                post_only: true,
+                atomic: false,
+                price: "6".into(),
+                quantity: "10".into(),
+                margin: Some("12".into()),
+                trigger: None,
+                cid: "c1".into(),
+            }
+        );
+        assert_eq!(m.type_url(), DERIVATIVE_LIMIT_ORDER);
+        // Each stop and take fires the way the chain checks it: a stop buy and a take sell
+        // when the mark rises to the trigger, a stop sell and a take buy when it falls.
+        for (n, kind, rising, buy) in [
+            (ORDER_STOP_BUY, "stop", true, true),
+            (ORDER_STOP_SELL, "stop", false, false),
+            (ORDER_TAKE_BUY, "take", false, true),
+            (ORDER_TAKE_SELL, "take", true, false),
+        ] {
+            for t in [DERIVATIVE_MARKET_ORDER, DERIVATIVE_LIMIT_ORDER] {
+                let Msg::ExchangeOrder {
+                    trigger, side, limit, ..
+                } = read(t, perp(n, Some("7500000000000000000"), "0"))
+                else {
+                    panic!("{n} {t}");
+                };
+                assert_eq!(
+                    trigger,
+                    Some(Trigger {
+                        kind: kind.into(),
+                        price: "7.5".into(),
+                        rising
+                    }),
+                    "{n}"
+                );
+                assert_eq!(side, if buy { "buy" } else { "sell" });
+                assert_eq!(limit, t == DERIVATIVE_LIMIT_ORDER);
+            }
+        }
+        // Atomic is a market order's only; post-only a limit order's only.
+        assert!(matches!(
+            read(DERIVATIVE_LIMIT_ORDER, perp(ORDER_BUY_ATOMIC, None, "1")),
+            Msg::Unknown { .. }
+        ));
+        assert!(matches!(
+            read(DERIVATIVE_MARKET_ORDER, perp(ORDER_SELL_PO, None, "1")),
+            Msg::Unknown { .. }
+        ));
+    }
+
+    #[test]
+    fn spot_orders_are_read_and_never_conditional() {
+        for (t, n, limit, post_only, atomic) in [
+            (SPOT_LIMIT_ORDER, ORDER_SELL, true, false, false),
+            (SPOT_LIMIT_ORDER, ORDER_SELL_PO, true, true, false),
+            (SPOT_MARKET_ORDER, ORDER_BUY, false, false, false),
+            (SPOT_MARKET_ORDER, ORDER_BUY_ATOMIC, false, false, true),
+        ] {
+            let m = read(t, spot(n, Some("0")));
+            let Msg::ExchangeOrder {
+                book,
+                limit: l,
+                post_only: p,
+                atomic: a,
+                margin,
+                trigger,
+                price,
+                quantity,
+                ..
+            } = &m
+            else {
+                panic!("{t} {n}: {m:?}");
+            };
+            assert_eq!(
+                (*book, *l, *p, *a, margin, trigger),
+                (Book::Spot, limit, post_only, atomic, &None, &None),
+                "{t} {n}"
+            );
+            assert_eq!((price.as_str(), quantity.as_str()), ("6", "10"));
+            assert_eq!(m.type_url(), t);
+        }
+        for (what, t, bytes) in [
+            (
+                "a stop",
+                SPOT_MARKET_ORDER,
+                spot(ORDER_STOP_SELL, Some("5000000000000000000")),
+            ),
+            (
+                "a trigger on a plain order",
+                SPOT_LIMIT_ORDER,
+                spot(ORDER_SELL, Some("5000000000000000000")),
+            ),
+            (
+                "post-only on a market order",
+                SPOT_MARKET_ORDER,
+                spot(ORDER_BUY_PO, None),
+            ),
+            (
+                "atomic on a limit order",
+                SPOT_LIMIT_ORDER,
+                spot(ORDER_SELL_ATOMIC, None),
+            ),
+            ("type 11", SPOT_LIMIT_ORDER, spot(11, None)),
+        ] {
+            assert!(matches!(read(t, bytes), Msg::Unknown { .. }), "{what}");
+        }
+        let mut m = ExchangeMsgCreateSpotOrder::decode(spot(ORDER_SELL, None).as_slice()).unwrap();
+        m.order.as_mut().unwrap().expiration_block = 5;
+        assert!(
+            matches!(read(SPOT_LIMIT_ORDER, m.encode_to_vec()), Msg::Unknown { .. }),
+            "an expiry"
+        );
+    }
+
+    #[test]
+    fn cancels_name_one_order() {
+        let spot_cancel = |hash: &str, cid: &str| {
+            ExchangeMsgCancelSpotOrder {
+                sender: "inj1me".into(),
+                market_id: SPOT.into(),
+                subaccount_id: SUB.into(),
+                order_hash: hash.into(),
+                cid: cid.into(),
+            }
+            .encode_to_vec()
+        };
+        assert_eq!(
+            read(CANCEL_SPOT_ORDER, spot_cancel(HASH, "")),
+            Msg::CancelOrder {
+                sender: "inj1me".into(),
+                book: Book::Spot,
+                market_id: SPOT.into(),
+                subaccount_id: SUB.into(),
+                order_hash: HASH.into(),
+                cid: String::new(),
+            }
+        );
+        // By client ID when there's no hash.
+        assert!(matches!(
+            read(CANCEL_SPOT_ORDER, spot_cancel("", "c1")),
+            Msg::CancelOrder { .. }
+        ));
+        // Either case reads, as the chain reads it.
+        let upper = HASH.to_uppercase().replacen("0X", "0x", 1);
+        assert!(matches!(
+            read(CANCEL_SPOT_ORDER, spot_cancel(&upper, "")),
+            Msg::CancelOrder { .. }
+        ));
+        for (hash, cid) in [("", ""), ("0x12", ""), ("0xzz", "c1"), (&HASH[..64], "c1")] {
+            assert!(
+                matches!(read(CANCEL_SPOT_ORDER, spot_cancel(hash, cid)), Msg::Unknown { .. }),
+                "{hash:?} {cid:?}"
+            );
+        }
+        let perp_cancel = ExchangeMsgCancelDerivativeOrder {
+            sender: "inj1me".into(),
+            market_id: MARKET.into(),
+            subaccount_id: SUB.into(),
+            order_hash: HASH.into(),
+            order_mask: 1,
+            cid: String::new(),
+        };
+        let m = read(CANCEL_DERIVATIVE_ORDER, perp_cancel.encode_to_vec());
+        assert!(matches!(
+            m,
+            Msg::CancelOrder {
+                book: Book::Derivative,
+                ..
+            }
+        ));
+        assert_eq!(m.type_url(), CANCEL_DERIVATIVE_ORDER);
+    }
+
+    #[test]
+    fn a_batch_is_read_only_when_it_just_cancels_whole_markets() {
+        let batch = || ExchangeMsgBatchUpdateOrders {
+            sender: "inj1me".into(),
+            subaccount_id: SUB.into(),
+            spot_market_ids_to_cancel_all: vec![SPOT.into()],
+            derivative_market_ids_to_cancel_all: vec![MARKET.into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            read(BATCH_UPDATE_ORDERS, batch().encode_to_vec()),
+            Msg::CancelAllOrders {
+                sender: "inj1me".into(),
+                subaccount_id: SUB.into(),
+                spot_market_ids: vec![SPOT.into()],
+                derivative_market_ids: vec![MARKET.into()],
+            }
+        );
+        type Edit = fn(&mut ExchangeMsgBatchUpdateOrders);
+        let edits: Vec<(&str, Edit)> = vec![
+            ("no markets", |b| {
+                b.spot_market_ids_to_cancel_all.clear();
+                b.derivative_market_ids_to_cancel_all.clear();
+            }),
+            ("a bad market", |b| b.spot_market_ids_to_cancel_all.push("0x12".into())),
+            ("a bad subaccount", |b| b.subaccount_id = "0x01".into()),
+            ("an order to create", |b| b.spot_orders_to_create.push(vec![10, 0])),
+            ("a market order to create", |b| {
+                b.derivative_market_orders_to_create.push(vec![10, 0])
+            }),
+            ("a cancel by hash", |b| b.derivative_orders_to_cancel.push(vec![10, 0])),
+            ("binary options", |b| {
+                b.binary_options_market_ids_to_cancel_all.push(MARKET.into())
+            }),
+        ];
+        for (what, edit) in edits {
+            let mut b = batch();
+            edit(&mut b);
+            assert!(
+                matches!(read(BATCH_UPDATE_ORDERS, b.encode_to_vec()), Msg::Unknown { .. }),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn margin_moves_are_read() {
+        let margin = |amount: &str| {
+            ExchangeMsgPositionMargin {
+                sender: "inj1me".into(),
+                source_subaccount_id: SUB.into(),
+                destination_subaccount_id: SUB.into(),
+                market_id: MARKET.into(),
+                amount: amount.into(),
+            }
+            .encode_to_vec()
+        };
+        for (t, add) in [(INCREASE_POSITION_MARGIN, true), (DECREASE_POSITION_MARGIN, false)] {
+            let m = read(t, margin("2500000000000000000"));
+            assert_eq!(
+                m,
+                Msg::PositionMargin {
+                    sender: "inj1me".into(),
+                    add,
+                    market_id: MARKET.into(),
+                    source_subaccount_id: SUB.into(),
+                    destination_subaccount_id: SUB.into(),
+                    amount: "2.5".into(),
+                }
+            );
+            assert_eq!(m.type_url(), t);
+            for bad in ["0", "", "-1", "025"] {
+                assert!(matches!(read(t, margin(bad)), Msg::Unknown { .. }), "{bad:?}");
+            }
+        }
     }
 }
 

@@ -74,7 +74,9 @@ export interface DappHost {
   };
 }
 
-export type Prepared = { request: unknown; digest: string; confirm: string | null; blocked: boolean };
+/** What was reviewed; `expiresAt` (Unix ms) when it was weighed against prices that move: a
+ *  site's order, against the market as read then. */
+export type Prepared = { request: unknown; digest: string; confirm: string | null; blocked: boolean; expiresAt?: number };
 
 export interface Waiting {
   req: DappRequest;

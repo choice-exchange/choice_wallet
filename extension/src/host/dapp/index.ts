@@ -23,6 +23,7 @@ import { createCosmosSite } from "./cosmos";
 import { createEvmSite } from "./evm";
 import { INTERNAL, INVALID_PARAMS, no, PENDING, UNAUTHORIZED, UNSUPPORTED, USER_REJECTED, type DappHost, type DappReply, type Grants, type Named, type Waiting } from "./shared";
 import { createSolanaSite } from "./solana";
+import { marketFacts, marketsOf } from "./markets";
 import { recipientsOf } from "./recipients";
 
 export type { DappHost, DappReply } from "./shared";
@@ -32,6 +33,9 @@ const MAX_WAITING = 10;
 const MAX_PER_SITE = 3;
 /** Tokens a site's review describes, at most: any more are shown by denom and base units. */
 const MAX_REVIEW_TOKENS = 64;
+/** A review that weighed an order against the market lapses after this: the market moves,
+ *  and the window reads it again (the wallet's own trade screen allows less). */
+const ORDER_REVIEW_TTL_MS = 60_000;
 
 export function createDapps(h: DappHost) {
   const waiting = new Map<string, Waiting>();
@@ -272,6 +276,21 @@ export function createDapps(h: DappHost) {
       const sale = await orderbookSale(network, d.result.display);
       const swap = sale ?? siteSwap(d.result.display);
       if (swap) more["site_swap"] = { lost_bps: swap.to ? await lostBps(network, { ...swap, to: swap.to }) : null };
+      // A site's orders are weighed as the wallet's own are: against each market they name as
+      // the user's endpoint gives it now, never as the site says. A review that weighed an
+      // order lapses (ORDER_REVIEW_TTL_MS).
+      const named = marketsOf(d.result.display);
+      let priced = false;
+      if (named.perps.length + named.spots.length > 0) {
+        try {
+          const facts = await marketFacts(await h.sender.lcd(network), network, named, Date.now() / 1000);
+          const symbols = isObject(context["symbols"]) ? context["symbols"] : {};
+          Object.assign(more, { perp_markets: facts.perp_markets, spot_markets: facts.spot_markets, symbols: { ...symbols, ...facts.symbols } });
+        } catch (e) {
+          if (!(e instanceof Unreachable || e instanceof ChainError)) throw e;
+        }
+        priced = named.orders;
+      }
       if (reread || Object.keys(more).length > 0) {
         d = await h.vault<Decoded>("decode", { request: built.request, context: { ...context, ...more } });
         if (!d.ok) return d;
@@ -292,7 +311,7 @@ export function createDapps(h: DappHost) {
               : "A Ledger account can't sign typed data in Choice Wallet yet.",
         );
       }
-      w.prepared = { request: built.request, digest, confirm: risk.confirm ?? null, blocked: risk.level === "blocked" };
+      w.prepared = { request: built.request, digest, confirm: risk.confirm ?? null, blocked: risk.level === "blocked", ...(priced ? { expiresAt: Date.now() + ORDER_REVIEW_TTL_MS } : {}) };
       // A device request was for what was reviewed before; a new review needs a new approval.
       delete w.device;
       const tokens = built.tokens ?? (await h.sender.tokensFor(network, reviewDenoms(network, display, built.simulation?.ok ? built.simulation.changes : []).slice(0, MAX_REVIEW_TOKENS)));
@@ -442,6 +461,8 @@ export function createDapps(h: DappHost) {
     const p = w.prepared;
     if (!p || p.digest !== digest) return fail("not_approved", "This request changed. Review it again.");
     if (p.blocked) return fail("blocked", "The wallet won't sign this.");
+    // Weighed against a market that has moved on since: the window reads it again.
+    if (p.expiresAt !== undefined && Date.now() > p.expiresAt) return fail("expired", "Prices moved since this was checked. Check it again.");
     if (p.confirm && (typeof confirm === "string" ? confirm.trim() : "") !== p.confirm) return fail("confirm", `Type ${p.confirm} to continue.`);
     // A switch after the review: the request stays open for the account it names.
     if (w.named && w.named.of(u.account) !== w.named.address) return fail("wrong_account", "The account in use isn't the one this site asked to sign with. Switch back, or ask the site again.");

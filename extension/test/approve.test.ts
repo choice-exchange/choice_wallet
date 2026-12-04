@@ -92,7 +92,9 @@ test("a decoy send card hides no other message", async () => {
     assert.equal(text.match(/Contract call/g)?.length, 2, text);
     assert.match(text, /999999999/);
     assert.ok(text.includes(THEM), text);
-    assert.match(text, /Attaches 40000000000000000000 /);
+    // In whole tokens: 40 INJ, and the 1 base unit the first call attaches.
+    assert.match(text, /Attaches 40 INJ /);
+    assert.match(text, /Attaches 0\.000000000000000001 INJ /);
     // The redeem-shaped call at a contract the wallet doesn't know is a new contract.
     assert.ok(r.risk.findings.some((f) => f.rule === "new_contract" && (f.params as { contract?: string }).contract === THEM), JSON.stringify(r.risk));
   }

@@ -19,7 +19,7 @@ import { ArrowDownIcon, CheckIcon, GlobeIcon, LockIcon } from "./icons";
 import { Callout, Phrase, Screen, shortAddress, tokenSub } from "./kit";
 import { DeviceStep } from "./Ledger";
 import type { Coin, CosmosDisplay, DappRequest, DappReview, DeviceRequest, DeviceSignature, ListedChain, NetworkId, NewChain, Status, TokenInfo } from "./protocol";
-import { shown, visible } from "./review";
+import { attached, shown, visible } from "./review";
 import { Figure, formName, networkName, realName, SwapCards } from "./Send";
 
 /** How often the window asks for the request and the lock state (it also keeps the
@@ -106,6 +106,9 @@ export function ApproveView({ id }: { id: string }) {
   const [done, setDone] = useState<"approved" | "rejected" | null>(null);
   /** A Ledger account's request, handed to the device after approving. */
   const [device, setDevice] = useState<DeviceRequest | null>(null);
+  /** Bumped to read the review again: an order's review lapses as the market moves. */
+  const [again, setAgain] = useState(0);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (done) return;
@@ -135,13 +138,21 @@ export function ApproveView({ id }: { id: string }) {
   useEffect(() => {
     if (req?.kind !== "sign" || !unlocked || review || problem) return;
     void backend.send({ type: "dapp_review", id }).then((r) => (r.ok ? setReview(r.result) : setProblem(r.error.message)));
-  }, [req?.kind, unlocked]);
+  }, [req?.kind, unlocked, again]);
 
   async function answer(approve: boolean) {
     setBusy(true);
     const r = await backend.send({ type: "dapp_answer", id, approve, ...(review ? { digest: review.digest } : {}), ...(review?.risk.confirm ? { confirm: typed } : {}) });
     setBusy(false);
     if (!r.ok) {
+      // Weighed against a market that has moved on: read again, for the user to look over.
+      if (r.error.code === "expired") {
+        setReview(null);
+        setTyped("");
+        setNotice(r.error.message);
+        setAgain((n) => n + 1);
+        return;
+      }
       setProblem(r.error.message);
       return;
     }
@@ -203,6 +214,7 @@ export function ApproveView({ id }: { id: string }) {
         ) : (
         <>
           {problem && <Callout level="red">{problem}</Callout>}
+          {notice && !problem && <Callout level="amber">{notice}</Callout>}
           {ready && !problem && (
             <button
               className={risk && (risk.level === "red" || blocked) ? "btn btn-danger" : "btn btn-gold"}
@@ -438,7 +450,7 @@ export function SignBody({ review, network, typed, onTyped, account }: { review:
       {/* Every message no card above stands for, in full. */}
       {isTx &&
         d["kind"] !== "evm_transaction" &&
-        messages.map((m, i) => (view?.carded?.has(i) ? null : <MessageCard key={`m${i}`} m={m as Record<string, unknown>} />))}
+        messages.map((m, i) => (view?.carded?.has(i) ? null : <MessageCard key={`m${i}`} m={m as Record<string, unknown>} tokens={tokens} />))}
 
       {(d["kind"] === "evm_personal_sign" || d["kind"] === "cosmos_arbitrary" || d["kind"] === "solana_message") && (
         <div className="surface-hero">
@@ -593,7 +605,7 @@ const STAKING_CARD: Record<string, { title: string }> = {
   transfer_delegation: { title: "Give away stake" },
 };
 
-function MessageCard({ m }: { m: Record<string, unknown> }) {
+function MessageCard({ m, tokens }: { m: Record<string, unknown>; tokens: Record<string, TokenInfo> }) {
   const type = String(m["type"] ?? "message");
   if (type === "execute_contract") {
     let json = String(m["json"] ?? "");
@@ -609,7 +621,7 @@ function MessageCard({ m }: { m: Record<string, unknown> }) {
         <code className="mono" style={{ display: "block", marginTop: 6, wordBreak: "break-all" }}>
           {String(m["contract"])}
         </code>
-        {funds.length > 0 && <div className="meta" style={{ marginTop: 6 }}>Attaches {funds.map((c) => `${c.amount} ${shortDenom(c.denom)}`).join(", ")}</div>}
+        {funds.length > 0 && <div className="meta" style={{ marginTop: 6 }}>Attaches {funds.map((c) => attached(c, tokens[c.denom])).join(", ")}</div>}
         <pre className="message-box">{visible(json)}</pre>
       </div>
     );
