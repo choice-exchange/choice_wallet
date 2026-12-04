@@ -16,7 +16,9 @@ use serde_json::{Map, Value};
 use crate::Error;
 use crate::chain::Chain;
 use crate::cosmwasm;
-use crate::msg::{Allowance, Authorization, Coin, JsonCoin, Msg, coins_from_json};
+use crate::msg::{
+    Allowance, Authorization, Coin, EXECUTE_CONTRACT_COMPAT, JsonCoin, Msg, coins_from_json, compat_funds,
+};
 
 /// Which JSON form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +212,16 @@ struct ExecuteF {
     contract: String,
     msg: Value,
     funds: Vec<JsonCoin>,
+}
+
+/// Injective's `MsgExecuteContractCompat`: every field a string in both JSON forms.
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct ExecuteCompatF {
+    sender: String,
+    contract: String,
+    msg: String,
+    funds: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -424,10 +436,26 @@ pub(crate) fn message(v: &Value, form: Form, chain: &Chain, depth: usize) -> Res
                     contract: m.contract,
                     funds: coins_from_json(m.funds)?,
                     json,
+                    compat: false,
                 }
             }
             None => return unknown(),
         },
+        // The contract message is the string itself, as the chain passes it on; funds
+        // written any other way than `compat_funds` reads stay raw.
+        EXECUTE_CONTRACT_COMPAT => {
+            match fields::<ExecuteCompatF>(&f).and_then(|m| Some((compat_funds(&m.funds)?, m))) {
+                Some((funds, m)) => Msg::ExecuteContract {
+                    call: cosmwasm::parse(m.msg.as_bytes())?,
+                    sender: m.sender,
+                    contract: m.contract,
+                    funds,
+                    json: m.msg,
+                    compat: true,
+                },
+                None => return unknown(),
+            }
+        }
         GRANT => match fields::<GrantF>(&f) {
             Some(m) => Msg::AuthzGrant {
                 granter: m.granter,
@@ -830,6 +858,68 @@ mod tests {
             .unwrap_err(),
             Error::Amount(String::new())
         );
+    }
+
+    /// Injective's `MsgExecuteContractCompat` in both JSON forms: every field a string, the
+    /// contract message the string itself. The amino name is the chain's own (Injective's
+    /// `amino_names`), so another chain shows it raw.
+    #[test]
+    fn compat_calls_in_both_json_forms() {
+        const INJ_COMPAT: Chain = Chain {
+            amino_names: &[("wasmx/MsgExecuteContractCompat", EXECUTE_CONTRACT_COMPAT)],
+            ..INJ
+        };
+        let call = r#"{"transfer":{"recipient":"inj1them","amount":"5"}}"#;
+        let want = |funds: Vec<Coin>| Msg::ExecuteContract {
+            sender: "inj1me".into(),
+            contract: "inj1cw20".into(),
+            funds,
+            json: call.into(),
+            call: cosmwasm::parse(call.as_bytes()).unwrap(),
+            compat: true,
+        };
+        let proto = |funds: Value| {
+            let mut v = serde_json::json!({ "@type": EXECUTE_CONTRACT_COMPAT, "sender": "inj1me", "contract": "inj1cw20", "msg": call });
+            if !funds.is_null() {
+                v["funds"] = funds;
+            }
+            Msg::from_proto_json(&v.to_string(), &INJ)
+        };
+        assert_eq!(proto(serde_json::json!("0")).unwrap(), want(vec![]));
+        // Proto JSON may leave an empty string out; the chain reads it as no funds too.
+        assert_eq!(proto(Value::Null).unwrap(), want(vec![]));
+        assert_eq!(
+            proto(serde_json::json!("5inj")).unwrap(),
+            want(vec![Coin::new("inj", "5").unwrap()])
+        );
+        for raw in [
+            serde_json::json!("1.5inj"),
+            serde_json::json!("5 inj"),
+            serde_json::json!([]),
+        ] {
+            assert!(matches!(proto(raw.clone()).unwrap(), Msg::UnknownJson { .. }), "{raw}");
+        }
+        let amino = |chain: &Chain, value: Value| {
+            message(
+                &serde_json::json!({ "type": "wasmx/MsgExecuteContractCompat", "value": value }),
+                Form::Amino,
+                chain,
+                0,
+            )
+        };
+        let value = serde_json::json!({ "contract": "inj1cw20", "funds": "0", "msg": call, "sender": "inj1me" });
+        assert_eq!(amino(&INJ_COMPAT, value.clone()).unwrap(), want(vec![]));
+        assert!(matches!(
+            amino(&INJ, value.clone()).unwrap(),
+            Msg::UnknownJson { type_url, .. } if type_url == "wasmx/MsgExecuteContractCompat"
+        ));
+        // A field the message doesn't have, or a message that is JSON rather than a string.
+        let mut extra = value.clone();
+        extra["memo"] = serde_json::json!("x");
+        assert!(matches!(amino(&INJ_COMPAT, extra).unwrap(), Msg::UnknownJson { .. }));
+        let mut object = value;
+        object["msg"] = serde_json::json!({ "transfer": {} });
+        assert!(matches!(amino(&INJ_COMPAT, object).unwrap(), Msg::UnknownJson { .. }));
     }
 
     #[test]

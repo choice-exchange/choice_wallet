@@ -1010,6 +1010,7 @@ mod tests {
             sender: ME.into(),
             contract: contract.into(),
             funds: vec![],
+            compat: false,
             json: String::new(),
             call,
         }
@@ -1490,6 +1491,7 @@ mod tests {
             sender: ME.into(),
             contract: OTHER.into(),
             funds: vec![],
+            compat: false,
             json: String::new(),
             call: ContractCall::Cw20Send {
                 contract: ADAPTER.into(),
@@ -1514,6 +1516,7 @@ mod tests {
             sender: ME.into(),
             contract: OTHER.into(),
             funds: vec![],
+            compat: false,
             json: String::new(),
             call: ContractCall::Cw20IncreaseAllowance {
                 spender: ME.into(),
@@ -1542,6 +1545,7 @@ mod tests {
             sender: ME.into(),
             contract: OTHER.into(),
             funds: vec![],
+            compat: false,
             json: json.into(),
             call: choice_wallet_cosmos::cosmwasm::parse(json.as_bytes()).unwrap(),
         };

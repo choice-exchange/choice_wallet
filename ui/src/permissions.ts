@@ -7,6 +7,7 @@ const NAMES: Record<string, string> = {
   "/cosmos.authz.v1beta1.MsgGrant": "Give permissions for you",
   "/cosmos.feegrant.v1beta1.MsgGrantAllowance": "Let others spend your fees",
   "/cosmwasm.wasm.v1.MsgExecuteContract": "Call contracts as you",
+  "/injective.wasmx.v1.MsgExecuteContractCompat": "Call contracts as you",
   "/cosmwasm.wasm.v1.MsgMigrateContract": "Change your contracts' code",
   "/cosmos.staking.v1beta1.MsgDelegate": "Stake for you",
   "/cosmos.staking.v1beta1.MsgUndelegate": "Unstake for you",
