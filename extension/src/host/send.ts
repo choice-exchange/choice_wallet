@@ -274,6 +274,8 @@ export function createSender(d: SendDeps) {
       allowZero?: boolean;
       /** A governance vote: kept once broadcast. */
       vote?: { proposal: string; option: string };
+      /** More for the risk rules, read by the caller (a derivative order's market). */
+      context?: Record<string, unknown>;
     },
   ): Promise<Result<SendReview>> {
     const net = NETWORKS[network];
@@ -361,7 +363,7 @@ export function createSender(d: SendDeps) {
       if (spec.returned) delete balances[cw20 ?? spec.denom];
       const decoded = await d.vault<Pick<SendReview, "digest" | "risk"> & { display: CosmosDisplay }>("decode", {
         request: built.result.request,
-        context: { balances, symbols, known_contracts: spec.knownContracts ?? [], ...(await facts) },
+        context: { balances, symbols, known_contracts: spec.knownContracts ?? [], ...(await facts), ...spec.context },
       });
       if (!decoded.ok) return decoded;
       const { digest, display, risk } = decoded.result;

@@ -604,6 +604,9 @@ function Unlock({ busy, error, phrase, onForgot, onSubmit }: { busy: boolean; er
   /** Typing again puts the last error away; the next try shows its own. */
   const [typed, setTyped] = useState(false);
   const wrong = error !== null && !typed;
+  /** A wrong password says so in the button itself; anything else (the wallet unreachable)
+   *  goes under the field, where a longer sentence fits. */
+  const inButton = wrong && error === "Wrong password.";
   return (
     <form
       style={{ height: "100%" }}
@@ -628,21 +631,21 @@ function Unlock({ busy, error, phrase, onForgot, onSubmit }: { busy: boolean; er
               placeholder="Password"
               aria-label="Password"
               aria-invalid={wrong}
-              {...(wrong ? { "aria-describedby": "unlock-error" } : {})}
+              {...(wrong && !inButton ? { "aria-describedby": "unlock-error" } : {})}
               value={p}
               onChange={(e) => {
                 setP(e.target.value);
                 setTyped(true);
               }}
             />
-            {wrong && (
+            {wrong && !inButton && (
               <p className="field-error" id="unlock-error" role="alert">
                 <WarningIcon size={14} />
                 {error}
               </p>
             )}
-            <button className="btn btn-gold" type="submit" disabled={!p || busy}>
-              {busy ? "Unlocking…" : "Unlock"}
+            <button className={inButton ? "btn btn-danger" : "btn btn-gold"} type="submit" disabled={!p || busy}>
+              {busy ? "Unlocking…" : inButton ? <span role="alert">Wrong password</span> : "Unlock"}
             </button>
             <button className="btn btn-quiet" type="button" disabled={busy} onClick={onForgot}>
               Forgot password?

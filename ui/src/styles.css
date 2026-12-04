@@ -925,3 +925,13 @@ button.setting:focus-visible { outline-offset: -3px; border-radius: var(--radius
 .price-label .up { color: var(--positive); }
 .price-label .down { color: var(--negative); }
 .price-label .num { font-family: var(--mono); letter-spacing: -0.02em; }
+
+/* Perps trading: the market screen's Long and Short, the ticket's leverage, Close under a position. */
+.trade-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn-long { color: var(--positive); background: rgba(52, 211, 153, 0.1); border-color: rgba(52, 211, 153, 0.35); }
+.btn-short { color: var(--negative); background: rgba(251, 113, 133, 0.1); border-color: rgba(251, 113, 133, 0.35); }
+.btn-long:disabled, .btn-short:disabled { opacity: 0.5; }
+.leverage-head { display: flex; justify-content: space-between; align-items: baseline; }
+.leverage-value { font-size: 15px; font-weight: 600; }
+input.leverage { width: 100%; accent-color: var(--gold); }
+.position-with-close { display: flex; flex-direction: column; gap: 8px; }

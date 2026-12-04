@@ -51,6 +51,27 @@ export const BLOCKED_SITE = "https://app.drainer.example";
 export const BLOCKED_COSMOS_SITE = "https://injective-claim.example";
 const BLOCKLIST_FILLER = Array.from({ length: 1000 }, (_, i) => `filler-${i}.example`);
 export const INJ_USDT_MARKET = "0xa508cb32923323679f29a032c70342c147c17d0145625922b0ef22e955c844c0";
+/** INJ/USDC PERP, as mainnet's (2026-12-03), at a mark of 6 with 5.99 bid and 6.01 ask. */
+export const INJ_PERP = "0x790aee464fbbd02cf4476444554c71d1225f7edfe15e6dc7f874c455fd883d31";
+export const INJ_PERP_JSON = {
+  market: {
+    ticker: "INJ/USDC PERP",
+    quote_denom: "erc20:0xa00C59fF5a080D2b954d0c75e46E22a0c371235a",
+    market_id: INJ_PERP,
+    initial_margin_ratio: "0.033333000000000000",
+    maintenance_margin_ratio: "0.015000000000000000",
+    maker_fee_rate: "-0.000050000000000000",
+    taker_fee_rate: "0.000500000000000000",
+    isPerpetual: true,
+    status: "Active",
+    min_price_tick_size: "0.000100000000000000",
+    min_quantity_tick_size: "0.010000000000000000",
+    min_notional: "1.000000000000000000",
+    quote_decimals: 6,
+  },
+  mark_price: "6.000000000000000000",
+  mid_price_and_tob: { mid_price: "6.000000000000000000", best_buy_price: "5.990000000000000000", best_sell_price: "6.010000000000000000" },
+};
 export const SCAM = "factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqe2hm49/usdt";
 
 export function memory(): Store & { data: Map<string, unknown> } {
@@ -300,6 +321,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     /** Times the token pairs and denom metadata were asked. */
     pairCalls: 0,
     metadataCalls: 0,
+    /** ME's derivative positions, by subaccount nonce (chain decimals). */
+    perpPositions: {} as Record<number, { market_id: string; isLong: boolean; quantity: string; entry_price: string; margin: string }[]>,
     /** Other accounts (inj1…) that exist and hold 5 INJ. */
     funded: new Set<string>(),
     /** ME's stakes, unbonding entries and rewards (chain decimals) by validator. */
@@ -620,6 +643,14 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       if (state.blocklists.down) return new Response("down", { status: 503 });
       if (p === "/MetaMask/eth-phishing-detect/main/src/config.json") return json(200, { version: 2, tolerance: 1, fuzzylist: [], whitelist: state.blocklists.allow, blacklist: state.blocklists.metamask });
       if (p === "/chainapsis/phishing-block-list/main/block-list.txt") return new Response(state.blocklists.keplr.join("\n"));
+    }
+    // Derivative markets, and ME's trading accounts (deposits empty; `perpPositions`).
+    if (p === "/injective/exchange/v2/derivative/markets") return json(200, { markets: [INJ_PERP_JSON] });
+    if (p === "/injective/exchange/v2/exchange/subaccountDeposits") return json(200, { deposits: {} });
+    const subPositions = /^\/injective\/exchange\/v2\/subaccount_positions\/(0x[0-9a-f]{64})$/.exec(p)?.[1];
+    if (subPositions) {
+      const nonce = subPositions.slice(2, 42) === ME_EVM.slice(2).toLowerCase() ? parseInt(subPositions.slice(42), 16) : -1;
+      return json(200, { state: (state.perpPositions[nonce] ?? []).map(({ market_id, ...position }) => ({ market_id, subaccount_id: subPositions, position })) });
     }
     // A spot market: INJ/USDT (run-6, the swap precompile's sales).
     if (p === `/injective/exchange/v2/spot/markets/${INJ_USDT_MARKET}`) return json(200, { market: { ticker: "INJ/USDT", base_denom: "inj", quote_denom: USDT, market_id: INJ_USDT_MARKET } });

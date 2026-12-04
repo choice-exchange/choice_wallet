@@ -817,6 +817,8 @@ export function createService(d: Deps) {
       case "prepare_revoke_evm":
       case "inventory":
       case "prepare_subaccount_withdraw":
+      case "prepare_perp_order":
+      case "prepare_perp_close":
       case "rescue":
       case "set_rescue":
       case "prepare_rescue_grant":
@@ -829,7 +831,7 @@ export function createService(d: Deps) {
       case "tx_status": {
         const a = await active((r as { poll?: unknown }).poll === true);
         if ("ok" in a) return a;
-        if ((r.type === "prepare_send" || r.type === "prepare_convert" || r.type === "prepare_stake" || r.type === "prepare_vote" || r.type === "prepare_revoke" || r.type === "prepare_revoke_erc20" || r.type === "prepare_revoke_evm" || r.type === "prepare_swap" || r.type === "prepare_bridge" || r.type === "prepare_bridge_receive" || r.type === "prepare_bridge_reclaim" || r.type === "prepare_nft_send" || r.type === "prepare_rescue" || r.type === "prepare_rescue_grant" || r.type === "prepare_subaccount_withdraw") && isWatch(a.account)) {
+        if ((r.type === "prepare_send" || r.type === "prepare_convert" || r.type === "prepare_stake" || r.type === "prepare_vote" || r.type === "prepare_revoke" || r.type === "prepare_revoke_erc20" || r.type === "prepare_revoke_evm" || r.type === "prepare_swap" || r.type === "prepare_bridge" || r.type === "prepare_bridge_receive" || r.type === "prepare_bridge_reclaim" || r.type === "prepare_nft_send" || r.type === "prepare_rescue" || r.type === "prepare_rescue_grant" || r.type === "prepare_subaccount_withdraw" || r.type === "prepare_perp_order" || r.type === "prepare_perp_close") && isWatch(a.account)) {
           return err("watch_only", "This account is watch-only. Switch to one that can sign.");
         }
         if (r.type === "snapshot") return { ok: true, result: await snapshot(a.net, a.account) };
@@ -894,6 +896,8 @@ export function createService(d: Deps) {
         if (r.type === "prepare_revoke_evm") return approvals.prepareEvmRevoke(a.net, a.account, r);
         if (r.type === "inventory") return inventory.summary(a.net, a.account);
         if (r.type === "prepare_subaccount_withdraw") return inventory.prepareWithdraw(a.net, a.account, r.nonce);
+        if (r.type === "prepare_perp_order") return perps.prepareOrder(a.net, a.account, r);
+        if (r.type === "prepare_perp_close") return perps.prepareClose(a.net, a.account, r);
         if (r.type === "rescue") return rescue.summary(a.net, a.account);
         if (r.type === "set_rescue") return rescue.set(a.account, r.address);
         if (r.type === "prepare_rescue_grant") return rescue.prepareGrant(a.net, a.account);

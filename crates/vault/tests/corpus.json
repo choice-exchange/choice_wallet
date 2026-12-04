@@ -2968,7 +2968,7 @@
    "expect": {
     "level": "red",
     "rules": [
-     "unknown_message"
+     "order_unweighed"
     ]
    }
   },

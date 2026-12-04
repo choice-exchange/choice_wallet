@@ -717,6 +717,28 @@ fn message(
                 )
             });
         }
+        Msg::DerivativeMarketOrder {
+            sender,
+            market_id,
+            subaccount_id,
+            side,
+            atomic,
+            price,
+            quantity,
+            margin,
+            ..
+        } => derivative_order(
+            ctx,
+            sender,
+            market_id,
+            subaccount_id,
+            side == "buy",
+            *atomic,
+            price,
+            quantity,
+            margin,
+            out,
+        ),
         Msg::WasmClearAdmin { contract, .. } => out.push(finding(
             "contract_admin",
             Level::Red,
@@ -732,6 +754,123 @@ fn message(
             ),
             json!({ "type_url": type_url }),
         )),
+    }
+}
+
+/// A worst price this far past the mark price, against the trader, is amber; this far, red.
+const ORDER_FAR_AMBER: f64 = 0.05;
+const ORDER_FAR_RED: f64 = 0.20;
+/// Leverage from here is amber: a move of a few percent starts liquidation.
+const ORDER_LEVERAGE_AMBER: f64 = 20.0;
+
+/// A derivative market order: what it opens or closes, weighed against the market's mark price
+/// when the host read it. Margin "0" only reduces a position (the chain's reduce-only order).
+#[allow(clippy::too_many_arguments)]
+fn derivative_order(
+    ctx: &Context,
+    sender: &str,
+    market_id: &str,
+    subaccount_id: &str,
+    buy: bool,
+    atomic: bool,
+    price: &str,
+    quantity: &str,
+    margin: &str,
+    out: &mut Vec<Finding>,
+) {
+    let facts = ctx.perp_markets.get(market_id);
+    let name = facts.map_or_else(|| format!("market {}", short(market_id)), |f| f.ticker.clone());
+    let params = json!({
+        "market_id": market_id,
+        "subaccount_id": subaccount_id,
+        "side": if buy { "buy" } else { "sell" },
+        "price": price,
+        "quantity": quantity,
+        "margin": margin,
+        "atomic": atomic,
+    });
+    let owner = format!("0x{}", subaccount_id.get(2..42).unwrap_or(""));
+    if !same(sender, &owner) {
+        out.push(finding(
+            "exchange_order_other",
+            Level::Amber,
+            format!("Trades from another account's trading account {}.", short(&owner)),
+            params.clone(),
+        ));
+    }
+    let num = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
+    let (p, q, m) = (
+        num(price).unwrap_or(0.0),
+        num(quantity).unwrap_or(0.0),
+        num(margin).unwrap_or(0.0),
+    );
+    let reduce = margin == "0";
+    // "at up to 6.06", "for at least 5.9".
+    let bound = if buy { "at up to" } else { "for at least" };
+    let fee = if atomic { ", filled at once at a higher fee" } else { "" };
+    let Some(mark) = facts.and_then(|f| num(&f.mark)).filter(|v| *v > 0.0) else {
+        out.push(finding(
+            "order_unweighed",
+            Level::Red,
+            format!(
+                "{} {quantity} on {name} {bound} {price}{fee}, a price the wallet can't check against the market.",
+                if buy { "Buys" } else { "Sells" }
+            ),
+            params,
+        ));
+        return;
+    };
+    let quote = facts
+        .map(|f| f.quote.as_str())
+        .filter(|q| !q.is_empty())
+        .unwrap_or("of the quote token");
+    let what = if reduce {
+        format!(
+            "Reduces a {} on {name}: {} up to {quantity} {bound} {price}{fee}. It can't open a new position.",
+            if buy { "short" } else { "long" },
+            if buy { "buys" } else { "sells" },
+        )
+    } else {
+        let lev = if m > 0.0 {
+            format!(" ({:.1}×)", p * q / m)
+        } else {
+            String::new()
+        };
+        format!(
+            "Opens a {} of {quantity} on {name} {bound} {price}{fee}, putting up {margin} {quote} of margin{lev}.",
+            if buy { "long" } else { "short" },
+        )
+    };
+    out.push(finding("derivative_order", Level::Info, what, params.clone()));
+    let worse = if buy { (p - mark) / mark } else { (mark - p) / mark };
+    if worse >= ORDER_FAR_AMBER {
+        out.push(finding(
+            "order_price_far",
+            if worse >= ORDER_FAR_RED {
+                Level::Red
+            } else {
+                Level::Amber
+            },
+            format!(
+                "Its worst price is {:.1}% {} the mark price, {mark}: in a thin book it can fill that far off.",
+                worse * 100.0,
+                if buy { "above" } else { "below" }
+            ),
+            params.clone(),
+        ));
+    }
+    if !reduce && m > 0.0 {
+        let lev = p * q / m;
+        if lev >= ORDER_LEVERAGE_AMBER {
+            let mmr = facts.and_then(|f| num(&f.maintenance_margin_ratio)).unwrap_or(0.0);
+            let room = ((1.0 / lev - mmr) * 100.0).max(0.0);
+            out.push(finding(
+                "order_leverage_high",
+                Level::Amber,
+                format!("At {lev:.0}× leverage, a move of about {room:.1}% against it starts liquidation."),
+                params,
+            ));
+        }
     }
 }
 

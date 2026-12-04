@@ -1,15 +1,21 @@
 // Perps: the INJ orderbook's perpetual markets, read from the chain. A list to search (the most
 // traded first, each with its day's move), and a market's screen with its mark price, the past
 // day, funding, fees, book and the account's position there.
-// Read only for now: trading from the wallet comes with the vault's derivative orders.
+//
+// Trading: a market order (long or short, a size and leverage) from the default trading
+// account, which trades from the balance, and closing a position. The ticket previews the
+// order as `planOpen` works it out; the host works it out again from the chain before the
+// vault builds and grades it.
 
-import { positionAt, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { formatUnits, maxLeverageOf, perpQuote, planOpen, positionAt, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
 import { BackIcon } from "./icons";
 import { useKept } from "./kept";
-import { Callout, formatUsd, Screen } from "./kit";
+import { BackBar, Callout, formatUsd, Screen, Segmented } from "./kit";
+import type { Balance, SendReview } from "./protocol";
+import { useRequest } from "./request";
 import { usdPrice } from "./PriceChart";
 import { marketLogo } from "./marketLogos";
 import { TokenMark } from "./TokenMark";
@@ -50,9 +56,11 @@ function dayDir(f: number): "up" | "down" | "" {
 const VOLUME = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 });
 
 function maxLeverage(m: PerpMarket): string {
-  // 1 / 0.019231 is 51.9997: the chain rounds its ratios, so near a whole number counts as it.
-  return `${Math.floor(1 / m.initialMarginRatio + 0.01)}×`;
+  return `${maxLeverageOf(m)}×`;
 }
+
+/** How far past the book an order's worst price goes (the host's default too). */
+const SLIPPAGE = 0.01;
 
 /** The markets, kept fresh while the screen is open. */
 function useMarkets() {
@@ -120,8 +128,9 @@ function countdown(sec: number | null, now: number): string {
 }
 
 /** One market: its mark price, funding, fees, book, and the account's position there. */
-export function PerpMarketView({ id, onBack }: { id: string; onBack: () => void }) {
+export function PerpMarketView({ id, canSign, onBack, onOrder, onReview }: { id: string; canSign: boolean; onBack: () => void; onOrder: (long: boolean) => void; onReview: (r: SendReview) => void }) {
   const backend = useBackend();
+  const { run, error: closing, busy } = useRequest();
   const { value: markets, error } = useMarkets();
   const { value: inv } = useKept({ type: "inventory" });
   const [book, setBook] = useState<PerpBook | null>(null);
@@ -147,8 +156,24 @@ export function PerpMarketView({ id, onBack }: { id: string; onBack: () => void 
   const mine = inv?.subaccounts.flatMap((s) => s.positions.filter((p) => p.marketId === id).map((p) => ({ ...p, nonce: s.nonce }))) ?? [];
   const spread = market?.bid && market.ask ? market.ask - market.bid : null;
   const px = market ? tickPrice(market.minPriceTick) : usdPrice;
+  async function close(nonce: number) {
+    const r = await run({ type: "prepare_perp_close", market: id, nonce });
+    if (r) onReview(r);
+  }
   return (
     <Screen
+      foot={
+        canSign && market ? (
+          <div className="trade-buttons">
+            <button type="button" className="btn btn-long" onClick={() => onOrder(true)}>
+              Long
+            </button>
+            <button type="button" className="btn btn-short" onClick={() => onOrder(false)}>
+              Short
+            </button>
+          </div>
+        ) : undefined
+      }
       top={
         <>
           <button type="button" className="icon-btn" aria-label="Back" onClick={onBack} style={{ marginLeft: -8 }}>
@@ -226,15 +251,23 @@ export function PerpMarketView({ id, onBack }: { id: string; onBack: () => void 
           {mine.length > 0 && (
             <>
               <h2 className="token-section">Your position</h2>
+              {closing && <Callout level="red">{closing}</Callout>}
               {mine.map((p) => (
-                <PositionCard key={`${p.nonce}`} position={p} market={market} />
+                <div key={`${p.nonce}`} className="position-with-close">
+                  <PositionCard position={p} market={market} />
+                  {canSign && (
+                    <button type="button" className="btn" disabled={busy} onClick={() => void close(p.nonce)}>
+                      {busy ? "Checking…" : `Close ${p.long ? "long" : "short"}${p.nonce === 0 ? "" : ` (trading account ${p.nonce})`}`}
+                    </button>
+                  )}
+                </div>
               ))}
             </>
           )}
 
           <h2 className="token-section">Order book</h2>
           <OrderBook book={book} spread={spread} px={px} />
-          <p className="footnote">Trading from the wallet comes next. Positions opened elsewhere show here and under Positions.</p>
+          <p className="footnote">Orders fill at once against the book. Positions opened elsewhere show here and under Positions.</p>
         </>
       )}
     </Screen>
@@ -338,5 +371,124 @@ export function PositionCard({ position, market }: { position: { long: boolean; 
         </span>
       </div>
     </div>
+  );
+}
+
+const LEVERAGE_PRESETS = [1, 2, 5, 10, 20, 50];
+
+/** The order ticket: long or short, a size in the market's base, and leverage. A market
+ *  order from the default trading account, which spends the balance's quote token. */
+export function PerpOrderView({ id, long: startLong, balances, onBack, onReview }: { id: string; long: boolean; balances: Balance[] | null; onBack: () => void; onReview: (r: SendReview) => void }) {
+  const { value: markets, error: down } = useMarkets();
+  const { run, error, busy } = useRequest();
+  const [long, setLong] = useState(startLong);
+  const [size, setSize] = useState("");
+  const [leverage, setLeverage] = useState(2);
+  const market = markets?.find((m) => m.id === id) ?? null;
+  const most = market ? maxLeverageOf(market) : 1;
+  const lev = Math.min(leverage, most);
+  const plan = market && size.trim() ? planOpen(market, { long, quantity: size.trim(), leverage: lev, slippage: SLIPPAGE }) : null;
+  const problem = plan && "problem" in plan ? plan.problem : null;
+  const ready = plan && !("problem" in plan) ? plan : null;
+  const quote = market ? perpQuote(market.ticker) : "";
+  // Balances not read yet: the host checks; read, a token not held is none of it.
+  const balance = market && balances ? (balances.find((b) => b.denom === market.quoteDenom) ?? null) : null;
+  const short = balances !== null && ready !== null && BigInt(balance?.amount ?? "0") < ready.spend;
+  const px = market ? tickPrice(market.minPriceTick) : usdPrice;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!ready) return;
+    const r = await run({ type: "prepare_perp_order", market: id, long, quantity: size.trim(), leverage: lev, slippage: SLIPPAGE });
+    if (r) onReview(r);
+  }
+
+  return (
+    <form style={{ height: "100%" }} onSubmit={(e) => void submit(e)}>
+      <Screen
+        top={<BackBar title={market ? `${long ? "Long" : "Short"} ${market.base}` : "Order"} onBack={onBack} />}
+        foot={
+          <>
+            {error && <Callout level="amber">{error}</Callout>}
+            <button className={long ? "btn btn-long" : "btn btn-short"} type="submit" disabled={busy || !ready || short}>
+              {busy ? "Checking…" : !size.trim() ? "Enter a size" : short ? `Not enough ${quote}` : ready ? `Review ${long ? "long" : "short"}` : "Check the order"}
+            </button>
+          </>
+        }
+      >
+        {down && <Callout level="amber">{down}</Callout>}
+        {!market && !down && <div className="skeleton" style={{ height: 160 }} />}
+        {market && (
+          <>
+            <Segmented
+              label="Side"
+              options={[
+                ["long", "Long"],
+                ["short", "Short"],
+              ]}
+              value={long ? "long" : "short"}
+              onChange={(v) => setLong(v === "long")}
+            />
+            <section className="send-amount" aria-label="Size">
+              <span className="token-chip plain">
+                <MarketMark market={market} small />
+                {market.base}
+              </span>
+              <input
+                className={size.length > 12 ? "amount-input long" : "amount-input"}
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="0"
+                aria-label={`Size in ${market.base}`}
+                value={size}
+                onChange={(e) => setSize(e.target.value.replace(",", "."))}
+              />
+              <div className="meta num send-usd">{Number(size) > 0 ? `≈ ${formatUsd(Number(size) * market.markPrice)}` : ""}</div>
+              <div className="send-balance">
+                <span className="meta num">
+                  {balances === null ? "" : `Balance ${balance ? formatUnits(balance.amount, balance.decimals) : "0"} ${quote}`}
+                </span>
+              </div>
+            </section>
+            {problem && <p className="error">{problem}</p>}
+            <div className="field">
+              <div className="leverage-head">
+                <span className="eyebrow">Leverage</span>
+                <span className="num leverage-value">{lev}×</span>
+              </div>
+              <input className="leverage" type="range" min={1} max={most} step={1} value={lev} aria-label="Leverage" onChange={(e) => setLeverage(Number(e.target.value))} />
+              <div className="pill-tabs" role="group" aria-label="Leverage presets">
+                {LEVERAGE_PRESETS.filter((x) => x <= most).map((x) => (
+                  <button key={x} type="button" className={x === lev ? "pill pill-gold" : "pill"} onClick={() => setLeverage(x)}>
+                    {x}×
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="well rows">
+              <div className="row">
+                <span>{long ? "Pays at most" : "Sells for at least"}</span>
+                <span className="num">{ready ? px(Number(ready.price)) : "—"}</span>
+              </div>
+              <div className="row">
+                <span>Margin</span>
+                <span className="num">{ready ? `${ready.margin} ${quote}` : "—"}</span>
+              </div>
+              <div className="row">
+                <span>Fee, at most</span>
+                <span className="num">{ready ? formatUsd(ready.fee) : "—"}</span>
+              </div>
+              <div className="row">
+                <span>Liquidation near</span>
+                <span className="num">{ready?.liquidation ? px(ready.liquidation) : "—"}</span>
+              </div>
+            </div>
+            <p className="meta token-note">
+              A market order: it fills at once against the book, at no worse than 1% past the best {long ? "ask" : "bid"}. Margin comes from your {quote} balance.
+            </p>
+          </>
+        )}
+      </Screen>
+    </form>
   );
 }

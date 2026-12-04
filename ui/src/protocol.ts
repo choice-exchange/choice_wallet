@@ -205,6 +205,8 @@ export type UiRequest =
   /** Trading accounts and liquidity; a trading account's free coins back to the balance. */
   | { type: "inventory" }
   | { type: "prepare_subaccount_withdraw"; nonce: number }
+  | { type: "prepare_perp_order"; market: string; long: boolean; quantity: string; leverage: number; slippage?: number }
+  | { type: "prepare_perp_close"; market: string; nonce: number; slippage?: number }
   /** NFTs the account holds; a collection added by its contract; one NFT sent. */
   | { type: "nfts" }
   /** `tokenIds`: for an EVM collection that can't list what is held, the IDs held (whole
@@ -1099,6 +1101,8 @@ export type Replies = {
   prepare_revoke_evm: SendReview;
   inventory: InventoryView;
   prepare_subaccount_withdraw: SendReview;
+  prepare_perp_order: SendReview;
+  prepare_perp_close: SendReview;
   rescue: RescueSummary;
   set_rescue: RescueSummary;
   prepare_rescue_grant: SendReview;

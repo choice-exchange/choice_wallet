@@ -22,7 +22,7 @@ import { ChartIcon, TrendIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, Clo
 import { BackBar, formatUsd, PillTabs, Screen } from "./kit";
 import { due, Latest, WAITING_MS } from "./latest";
 import { NftsPane, NftsView, NftView } from "./Nfts";
-import { PerpMarketView, PerpsView } from "./Perps";
+import { PerpMarketView, PerpOrderView, PerpsView } from "./Perps";
 import { LiquidityPane, TradingPane } from "./Inventory";
 import { RescueView } from "./Rescue";
 import { ALL_CHAINS } from "./protocol";
@@ -57,7 +57,7 @@ type View =
   | { name: "send"; denom?: string; draft?: SendDraft }
   | { name: "convert"; denom: string }
   | { name: "review"; review: SendReview; entered: string; back: View; validators?: Record<string, string>; rewards?: Record<string, string>; proposals?: Record<string, string>; quote?: string; bridgeQuote?: string; done?: string }
-  | { name: "sent"; sent: Sent; converting: boolean; summary?: { amount: string; to: string }; done?: string; save?: Draft; next?: string; nextBridge?: string; bridge?: { from: string; to: string; waitMs: number } }
+  | { name: "sent"; sent: Sent; converting: boolean; summary?: { amount: string; to: string }; done?: string; save?: Draft; next?: string; nextBridge?: string; bridge?: { from: string; to: string; waitMs: number }; then?: View }
   | { name: "settings" }
   | { name: "approvals" }
   | { name: "rescue" }
@@ -65,6 +65,7 @@ type View =
   | { name: "nfts" }
   /** A perpetual market, from the Perps tab or a position. */
   | { name: "perp"; market: string }
+  | { name: "perp_order"; market: string; long: boolean }
   /** `fromList`: opened from the NFTs screen (every-chain Home), which Back returns to; else
    *  from Home's NFTs pane. */
   | { name: "nft"; collection: NftCollection; nft: Nft; fromList?: true }
@@ -655,6 +656,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 name: "sent",
                 sent,
                 converting: back.name === "convert",
+                // A trade goes back to its market, where the position shows.
+                ...(back.name === "perp" ? { then: back } : {}),
                 ...(view.done ? { done: view.done } : {}),
                 ...(step ? { done: step.step === "swap" ? "Swapped" : "Approved" } : {}),
                 ...(step && step.left > 0 && view.quote ? { next: view.quote } : {}),
@@ -674,7 +677,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
         return (
           <SentView
             sent={view.sent}
-            onDone={home}
+            onDone={view.then ? () => setView(view.then!) : home}
             onSave={view.save ? () => setView({ name: "contacts", prefill: view.save! }) : undefined}
             onNext={view.next ? () => void nextSwapStep(view.next!) : view.nextBridge ? () => void nextBridgeStep(view.nextBridge!) : undefined}
             converting={view.converting}
@@ -702,8 +705,22 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             onBack={home}
           />
         );
-      case "perp":
-        return <PerpMarketView id={view.market} onBack={home} />;
+      case "perp": {
+        const market = view.market;
+        return (
+          <PerpMarketView
+            id={market}
+            canSign={!watch}
+            onBack={home}
+            onOrder={(long) => setView({ name: "perp_order", market, long })}
+            onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "perp", market }, done: "Closed" })}
+          />
+        );
+      }
+      case "perp_order": {
+        const market = view.market;
+        return <PerpOrderView id={market} long={view.long} balances={balances} onBack={() => setView({ name: "perp", market })} onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "perp", market }, done: "Order placed" })} />;
+      }
       case "nfts":
         return <NftsView canSign={!watch} onOpen={(collection, nft) => setView({ name: "nft", collection, nft, fromList: true })} onBack={home} />;
       case "nft":

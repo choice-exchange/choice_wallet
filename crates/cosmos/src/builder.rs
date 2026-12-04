@@ -327,6 +327,70 @@ pub fn exchange_withdraw(chain: &Chain, from: &str, subaccount_id: &str, amount:
     })
 }
 
+/// Whether `subaccount_id` is one of `from`'s own trading subaccounts.
+fn own_subaccount(chain: &Chain, from: &str, subaccount_id: &str) -> bool {
+    crate::msg::is_subaccount_id(subaccount_id)
+        && choice_wallet_core::address::decode_bech32(from, chain.bech32_prefix)
+            .ok()
+            .is_some_and(|b| {
+                b.len() == 20 && subaccount_id.get(2..42) == Some(choice_wallet_core::hexutil::encode(&b).as_str())
+            })
+}
+
+/// Injective: a derivative market order (`MsgCreateDerivativeMarketOrder`, v2) from the
+/// signer's own subaccount `subaccount_id`: `buy` or sell `quantity` of market `market_id`'s
+/// base at no worse than `price`, putting up `margin` (plain decimals in human-readable
+/// units; margin "0" only reduces a position). The fee's rebate share goes to the signer.
+#[allow(clippy::too_many_arguments)]
+pub fn derivative_market_order(
+    chain: &Chain,
+    from: &str,
+    market_id: &str,
+    subaccount_id: &str,
+    buy: bool,
+    price: &str,
+    quantity: &str,
+    margin: &str,
+) -> Result<Any, Error> {
+    use crate::msg::{dec_to_wire, is_market_id};
+    chain.check_address(from)?;
+    if !is_market_id(market_id) {
+        return Err(Error::Decode("market_id"));
+    }
+    if !own_subaccount(chain, from, subaccount_id) {
+        return Err(Error::Decode("subaccount_id"));
+    }
+    let positive = |d: &str, what: &'static str| dec_to_wire(d).filter(|w| w != "0").ok_or(Error::Decode(what));
+    let price = positive(price, "price")?;
+    let quantity = positive(quantity, "quantity")?;
+    let margin = dec_to_wire(margin).ok_or(Error::Decode("margin"))?;
+    Ok(Any {
+        type_url: crate::msg::DERIVATIVE_MARKET_ORDER.into(),
+        value: crate::msg::ExchangeMsgCreateDerivativeMarketOrder {
+            sender: from.into(),
+            order: Some(crate::msg::ExchangeDerivativeOrder {
+                market_id: market_id.into(),
+                order_info: Some(crate::msg::ExchangeOrderInfo {
+                    subaccount_id: subaccount_id.into(),
+                    fee_recipient: from.into(),
+                    price,
+                    quantity,
+                    cid: String::new(),
+                }),
+                order_type: if buy {
+                    crate::msg::ORDER_BUY
+                } else {
+                    crate::msg::ORDER_SELL
+                },
+                margin,
+                trigger_price: None,
+                expiration_block: 0,
+            }),
+        }
+        .encode_to_vec(),
+    })
+}
+
 /// CW20 `decrease_allowance` of `spender` by `amount` on the token at `cw20`.
 pub fn cw20_decrease_allowance(
     chain: &Chain,

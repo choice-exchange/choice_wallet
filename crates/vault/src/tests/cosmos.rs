@@ -692,3 +692,117 @@ fn trading_account_withdrawals_build_decode_and_sign_both_ways() {
         assert!(r.is_err(), "{bad}");
     }
 }
+
+#[test]
+fn derivative_market_orders_build_decode_weigh_and_sign() {
+    let accounts = vectors("direct")["accounts"].clone();
+    let me = accounts[0]["eth"].as_str().unwrap().trim_start_matches("0x").to_owned();
+    let other = accounts[1]["eth"].as_str().unwrap().trim_start_matches("0x").to_owned();
+    let sub = |owner: &str, nonce: u32| format!("0x{owner}{nonce:024x}");
+    let market = "0x9b9980167ecc3645ff1a5517886652d94a0825e54a77d2057cbbe3ebee015963";
+    let order = |side: &str, price: &str, quantity: &str, margin: &str| {
+        json!([{ "type": "derivative_market_order", "market_id": market, "subaccount_id": sub(&me, 0),
+                 "side": side, "price": price, "quantity": quantity, "margin": margin }])
+    };
+    let facts = |mark: &str| json!({ "perp_markets": { market: { "ticker": "INJ/USDT PERP", "mark": mark, "quote": "USDT", "maintenance_margin_ratio": "0.025" } } });
+    let decode = |msgs: Value, ctx: Value| {
+        let request = build_staking(msgs, "direct").unwrap()["request"].clone();
+        (ok("decode", json!({ "request": request, "context": ctx })), request)
+    };
+    // Most severe first; compared as a set.
+    let rules = |d: &Value| -> Vec<String> {
+        let mut r: Vec<String> = d["risk"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["rule"].as_str().unwrap().to_owned())
+            .collect();
+        r.sort();
+        r
+    };
+    let said = |d: &Value, rule: &str| -> String {
+        d["risk"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["rule"] == rule)
+            .unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    // A long at 5×, its worst price 1% above the mark: Info, read back as built, signed.
+    let (d, request) = decode(order("buy", "6.06", "10", "12.12"), facts("6"));
+    let m = &d["display"]["messages"][0];
+    assert_eq!(m["type"], "derivative_market_order");
+    assert_eq!(
+        (
+            m["side"].as_str(),
+            m["price"].as_str(),
+            m["quantity"].as_str(),
+            m["margin"].as_str()
+        ),
+        (Some("buy"), Some("6.06"), Some("10"), Some("12.12"))
+    );
+    assert_eq!(m["fee_recipient"], accounts[0]["inj"]);
+    assert_eq!(rules(&d), ["derivative_order"]);
+    assert_eq!(d["risk"]["level"], "info");
+    let text = said(&d, "derivative_order");
+    assert!(
+        text.contains("Opens a long of 10 on INJ/USDT PERP at up to 6.06, putting up 12.12 USDT of margin (5.0×)"),
+        "{text}"
+    );
+    assert!(approve_and_sign(&request, account(0))["tx_raw"].is_string());
+
+    // Closing a long: a sell with no margin, which only reduces.
+    let (d, _) = decode(order("sell", "5.9", "10", "0"), facts("6"));
+    assert_eq!(rules(&d), ["derivative_order"]);
+    assert!(
+        said(&d, "derivative_order").starts_with("Reduces a long on INJ/USDT PERP: sells up to 10 for at least 5.9.")
+    );
+
+    // A worst price 10% past the mark is amber, 25% red; 25× leverage is amber.
+    let (d, _) = decode(order("buy", "6.6", "1", "6.6"), facts("6"));
+    assert_eq!(
+        (rules(&d), d["risk"]["level"].as_str()),
+        (vec!["derivative_order".into(), "order_price_far".into()], Some("amber"))
+    );
+    let (d, _) = decode(order("sell", "4.5", "1", "4.5"), facts("6"));
+    assert_eq!(d["risk"]["level"], "red");
+    let (d, _) = decode(order("buy", "6", "25", "6"), facts("6"));
+    assert_eq!(rules(&d), ["derivative_order", "order_leverage_high"]);
+    assert!(said(&d, "order_leverage_high").contains("about 1.5% against it"));
+
+    // Without the market's mark, the price can't be weighed: red.
+    let (d, _) = decode(order("buy", "6.06", "10", "12.12"), json!({}));
+    assert_eq!(
+        (rules(&d), d["risk"]["level"].as_str()),
+        (vec!["order_unweighed".into()], Some("red"))
+    );
+
+    // Not built: another account's subaccount, a bad side, price or market.
+    let mut bad = vec![
+        json!([{ "type": "derivative_market_order", "market_id": market, "subaccount_id": sub(&other, 0), "side": "buy", "price": "6", "quantity": "1", "margin": "1" }]),
+        json!([{ "type": "derivative_market_order", "market_id": market, "subaccount_id": sub(&me, 0), "side": "long", "price": "6", "quantity": "1", "margin": "1" }]),
+        json!([{ "type": "derivative_market_order", "market_id": "0x12", "subaccount_id": sub(&me, 0), "side": "buy", "price": "6", "quantity": "1", "margin": "1" }]),
+    ];
+    for (p, q, mg) in [
+        ("0", "1", "1"),
+        ("6.10", "1", "1"),
+        ("-6", "1", "1"),
+        ("6", "0", "1"),
+        ("6", "1", "1e3"),
+        ("06", "1", "1"),
+        ("6", "1", "0.0000000000000000001"),
+    ] {
+        bad.push(order("buy", p, q, mg));
+    }
+    for b in bad {
+        assert!(build_staking(b.clone(), "direct").is_err(), "{b}");
+    }
+    // Amino JSON (Ledger's Cosmos app): its encoding for this message isn't written yet, so
+    // the request is refused at review rather than signed as something else.
+    let request = build_staking(order("buy", "6", "1", "1"), "amino_json").unwrap()["request"].clone();
+    assert!(call("decode", json!({ "request": request })).is_err());
+}

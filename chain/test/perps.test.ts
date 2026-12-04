@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Lcd } from "../src/lcd.ts";
-import { fetchPerpStats, fundingEstimate, parseMarket, PERP_STATS, perpBase, perpBook, positionAt } from "../src/perps.ts";
+import { fetchPerpStats, fromE18, fundingEstimate, parseMarket, PERP_STATS, perpBase, perpBook, perpQuote, planClose, planOpen, positionAt, toE18 } from "../src/perps.ts";
 
 // INJ/USDC PERP on mainnet as the chain gave it (2026-12-03), trimmed to what is read.
 const INJ = {
@@ -104,4 +104,55 @@ test("the past day from the market-data service: change as a fraction, junk and 
   assert.ok(Math.abs(btc.change + 0.11524649868722472) < 1e-15);
   assert.equal(btc.volume, 1629342.24);
   assert.equal(btc.low, 50783.96);
+});
+
+test("decimals in 10^18 units, written as the vault reads them", () => {
+  assert.equal(toE18("1.5"), 1_500_000_000_000_000_000n);
+  assert.equal(toE18(0.001), 1_000_000_000_000_000n);
+  assert.equal(toE18("-1"), null);
+  assert.equal(toE18("1e3"), null);
+  assert.equal(fromE18(1_500_000_000_000_000_000n), "1.5");
+  assert.equal(fromE18(0n), "0");
+  assert.equal(fromE18(1n), "0.000000000000000001");
+  assert.equal(perpQuote("INJ/USDC PERP"), "USDC");
+});
+
+test("a long: worst price on the tick past the ask, margin for the leverage, the fee on top", () => {
+  const m = parseMarket(INJ, 1796270032)!;
+  const plan = planOpen(m, { long: true, quantity: "10.006", leverage: 5, slippage: 0.01 });
+  assert.ok(!("problem" in plan));
+  assert.equal(plan.side, "buy");
+  assert.equal(plan.quantity, "10"); // down to the 0.01 tick
+  assert.equal(plan.price, "6.221"); // 6.1594 × 1.01 = 6.220994, up to the 0.0001 tick
+  assert.equal(plan.margin, "12.442"); // 62.21 / 5
+  assert.equal(plan.spend, 12_442_000n + 31_105n); // and 0.05% of 62.21
+  assert.ok(Math.abs(plan.leverage - 4.95) < 0.01, `${plan.leverage}`);
+  assert.ok(plan.liquidation! > 4.9 && plan.liquidation! < 5.0, `${plan.liquidation}`);
+});
+
+test("at the most leverage, margin covers what filling past the mark loses (the chain's rule)", () => {
+  const m = parseMarket(INJ, 1796270032)!;
+  const plan = planOpen(m, { long: true, quantity: "100", leverage: 30, slippage: 0.01 });
+  assert.ok(!("problem" in plan));
+  // 100 × (0.033333 × 6.151325… + (6.2210 − 6.151325…)) = 27.47…, above 622.1 / 30 = 20.74
+  assert.ok(Number(plan.margin) > 27.4 && Number(plan.margin) < 27.6, plan.margin);
+});
+
+test("a short's worst price is below the bid; sizes and leverage out of range are named", () => {
+  const m = parseMarket(INJ, 1796270032)!;
+  const plan = planOpen(m, { long: false, quantity: "1", leverage: 2, slippage: 0.01 });
+  assert.ok(!("problem" in plan));
+  assert.equal(plan.side, "sell");
+  assert.equal(plan.price, "6.0901"); // 6.1517 × 0.99 = 6.090183, down to the tick
+  assert.deepEqual(planOpen(m, { long: true, quantity: "0.004", leverage: 2, slippage: 0.01 }), { problem: "The smallest size is 0.01 INJ." });
+  assert.deepEqual(planOpen(m, { long: true, quantity: "0.1", leverage: 2, slippage: 0.01 }), { problem: "The smallest order is worth 1 USDC." });
+  assert.deepEqual(planOpen(m, { long: true, quantity: "1", leverage: 31, slippage: 0.01 }), { problem: "Leverage goes from 1× to 30×." });
+  assert.deepEqual(planOpen(m, { long: true, quantity: "", leverage: 2, slippage: 0.01 }), { problem: "Enter a size." });
+});
+
+test("closing a long sells all of it with no margin", () => {
+  const m = parseMarket(INJ, 1796270032)!;
+  const plan = planClose(m, { long: true, quantity: "12.34" }, 0.01);
+  assert.ok(!("problem" in plan));
+  assert.deepEqual([plan.side, plan.quantity, plan.margin, plan.price], ["sell", "12.34", "0", "6.0901"]);
 });

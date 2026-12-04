@@ -1,6 +1,6 @@
 // Send: the form (with its token picker), the review, and the sent screen.
 
-import { chainByCaip2, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
+import { chainByCaip2, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, perpQuote, shortDenom, usdValue } from "@choice-wallet/chain";
 import { feeInMax, inputText, parseEntered, sendMax } from "./amount";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
@@ -11,9 +11,10 @@ import { BackBar, Callout, formatUsd, Screen, shortAddress, tokenSub } from "./k
 import { DeviceStep } from "./Ledger";
 import { BridgeCard, MintCard } from "./Bridge";
 import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState } from "./protocol";
+import { useKept } from "./kept";
 import { useRequest } from "./request";
 import { permissionName } from "./permissions";
-import { shown, spenderName, visible, type Shown, type StakeLine, type VoteLine } from "./review";
+import { shown, spenderName, visible, type Shown, type StakeLine, type TradeLine, type VoteLine } from "./review";
 import { TokenMark } from "./TokenMark";
 import { ValueLost } from "./valueLost";
 
@@ -399,6 +400,8 @@ export function Review({
   const staking = view.stakes.length > 0 && view.sends.length === 0 && view.converts.length === 0;
   const revoking = view.revokes.length > 0 && view.sends.length === 0 && view.converts.length === 0 && view.stakes.length === 0;
   const voting = view.votes.length > 0 && view.sends.length === 0 && view.converts.length === 0 && view.stakes.length === 0;
+  const trades = view.trades ?? [];
+  const trading = trades.length > 0;
   const gasGrant = review.display.kind !== "evm_transaction" && ((review.display as { messages?: { type?: string }[] }).messages ?? []).some((m) => m.type === "fee_grant");
   const symbol = (key: string) => tokens[key]?.symbol ?? shortDenom(key);
   const named = (v: string) => validators[v] || shortAddress(v);
@@ -441,7 +444,7 @@ export function Review({
     <Screen
       top={
         <BackBar
-          title={review.rescue ? "Review rescue" : gasGrant ? "Review gas" : view.moves.length > 0 ? "Review move" : bridging ? "Review bridge" : swapping ? "Review swap" : approving ? "Review approval" : revoking ? "Review revoke" : voting ? "Review vote" : staking ? "Review staking" : converting ? "Review conversion" : "Review send"}
+          title={review.rescue ? "Review rescue" : trading ? "Review order" : gasGrant ? "Review gas" : view.moves.length > 0 ? "Review move" : bridging ? "Review bridge" : swapping ? "Review swap" : approving ? "Review approval" : revoking ? "Review revoke" : voting ? "Review vote" : staking ? "Review staking" : converting ? "Review conversion" : "Review send"}
           onBack={onCancel}
         />
       }
@@ -456,7 +459,13 @@ export function Review({
             disabled={busy || blocked || needsWord}
             onClick={() => void confirm()}
           >
-            {bridging
+            {trading
+              ? busy
+                ? "Placing…"
+                : trades.every((t) => t.reduce)
+                  ? "Confirm close"
+                  : "Confirm order"
+              : bridging
               ? busy
                 ? "Sending…"
                 : minting
@@ -540,6 +549,9 @@ export function Review({
             </div>
           )}
         </div>
+      ))}
+      {trades.map((t, i) => (
+        <TradeCard key={`t${i}`} trade={t} />
       ))}
       {view.moves.length > 0 && (
         <div className="surface-hero">
@@ -1042,4 +1054,45 @@ export function networkName(d: Record<string, unknown>, network: NetworkId): str
     return `${net.name}${kind === "evm_transaction" ? " (EVM)" : ""}`;
   }
   return net.name;
+}
+
+/** A derivative market order: what it opens or closes, its worst price and the margin. */
+function TradeCard({ trade }: { trade: TradeLine }) {
+  const { value: markets } = useKept({ type: "perp_markets" });
+  const m = markets?.find((x) => x.id === trade.marketId);
+  const base = m?.base ?? "";
+  const quote = m ? perpQuote(m.ticker) : "";
+  const long = trade.side === "buy" ? !trade.reduce : trade.reduce;
+  return (
+    <div className="surface-hero">
+      <div className="eyebrow">{trade.reduce ? `You close a ${long ? "long" : "short"}` : `You open a ${long ? "long" : "short"}`}</div>
+      <div className="hero num" style={{ fontSize: 28 }}>
+        {trade.quantity} {base}
+      </div>
+      <div className="meta" title={trade.marketId}>
+        {m ? m.ticker : shortAddress(trade.marketId)}
+      </div>
+      <hr className="divider" style={{ margin: "14px 0 12px" }} />
+      <div className="rows">
+        <div className="row">
+          <span>{trade.side === "buy" ? "Pays at most" : "Sells for at least"}</span>
+          <span className="num">
+            {trade.price} {quote}
+          </span>
+        </div>
+        {!trade.reduce && (
+          <div className="row">
+            <span>Margin from your balance</span>
+            <span className="num">
+              {trade.margin} {quote}
+            </span>
+          </div>
+        )}
+        <div className="row">
+          <span>Trading account</span>
+          <span>{trade.nonce === 0 ? "Default" : `${trade.nonce}`}</span>
+        </div>
+      </div>
+    </div>
+  );
 }

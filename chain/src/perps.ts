@@ -64,6 +64,11 @@ function num(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** "INJ/USDC PERP" → "USDC"; "" when the ticker doesn't say. */
+export function perpQuote(ticker: string): string {
+  return /^[^/]+\/([A-Za-z0-9.]+)/.exec(ticker)?.[1] ?? "";
+}
+
 /** "INJ/USDC PERP" → "INJ"; "LIV-PERP" → "LIV". */
 export function perpBase(ticker: string): string {
   return ticker.split(/[/ -]/)[0]?.trim() || ticker;
@@ -195,4 +200,145 @@ export async function fetchPerpStats(fetch: Fetch, url: string): Promise<Map<str
     out.set(x["marketId"], { change: change / 100, volume, high, low });
   }
   return out;
+}
+
+// Orders. A market order names its worst price, a quantity and the margin put up, all plain
+// decimals the vault writes as the chain's `LegacyDec`s (`dec_to_wire`: at most 18 places, no
+// trailing zero). They are worked out here in 10^18 units so each lands on the market's ticks
+// exactly; floats only for what is shown.
+
+const E18 = 10n ** 18n;
+
+/** A decimal (a float or "1.5") in 10^18 units, truncated past 18 places; null when it isn't
+ *  one or is negative. */
+export function toE18(v: number | string): bigint | null {
+  const s = typeof v === "number" ? (Number.isFinite(v) && v >= 0 && v < 1e21 ? v.toFixed(18) : "") : v.trim();
+  const m = /^([0-9]+)(?:\.([0-9]*))?$/.exec(s);
+  if (!m) return null;
+  return BigInt(m[1]!) * E18 + BigInt((m[2] ?? "").slice(0, 18).padEnd(18, "0"));
+}
+
+/** 10^18 units as the vault's plain decimal: "1.5", "0", no trailing zero. */
+export function fromE18(v: bigint): string {
+  const int = v / E18;
+  const frac = (v % E18).toString().padStart(18, "0").replace(/0+$/, "");
+  return frac ? `${int}.${frac}` : `${int}`;
+}
+
+const down = (v: bigint, tick: bigint) => (tick > 0n ? (v / tick) * tick : v);
+const up = (v: bigint, tick: bigint) => (tick > 0n ? ((v + tick - 1n) / tick) * tick : v);
+
+/** What a market order sends, and what the screen shows of it. */
+export type OrderPlan = {
+  side: "buy" | "sell";
+  /** The worst price it fills at, on the market's tick. */
+  price: string;
+  /** On the market's quantity tick. */
+  quantity: string;
+  /** "0" for a close (it only reduces). */
+  margin: string;
+  /** Margin plus the most the taker fee could be, in the quote token's base units: what the
+   *  balance must hold. */
+  spend: bigint;
+  /** At the worst price. */
+  notional: number;
+  /** The most the taker fee could be. */
+  fee: number;
+  /** Notional over margin, at the price expected (the book's best). */
+  leverage: number;
+  /** Where liquidation starts, at the price expected. */
+  liquidation: number | null;
+};
+
+export type OrderProblem = { problem: string };
+
+/** The largest leverage the market allows, a whole number: 1 / 0.019231 is 51.9997, and the
+ *  chain rounds its ratios, so near a whole number counts as it. */
+export function maxLeverageOf(m: Pick<PerpMarket, "initialMarginRatio">): number {
+  return Math.max(1, Math.floor(1 / m.initialMarginRatio + 0.01));
+}
+
+/** The price a buy (or sell) expects to fill at first: the best ask (bid), else the mark. */
+function expected(m: PerpMarket, buy: boolean): number {
+  return (buy ? m.ask : m.bid) ?? m.markPrice;
+}
+
+/** The worst price for `slippage` (0.01 is 1%) past the expected one, on the tick: up for a
+ *  buy, down for a sell. */
+function worstPrice(m: PerpMarket, buy: boolean, slippage: number): bigint | null {
+  const tick = toE18(m.minPriceTick) ?? 0n;
+  const from = toE18(expected(m, buy));
+  // In parts per million, in integers: 6.01 × 1.01 as floats is a hair over 6.0701, which
+  // would round up a whole tick.
+  const ppm = BigInt(Math.round(slippage * 1e6));
+  if (from === null || ppm < 0n || ppm >= 1_000_000n) return null;
+  const at = (from * (buy ? 1_000_000n + ppm : 1_000_000n - ppm)) / 1_000_000n;
+  const p = buy ? up(at, tick) : down(at, tick);
+  return p > 0n ? p : null;
+}
+
+/** A new position (or more of one): `quantity` of the base at `leverage`, its worst price
+ *  `slippage` past the book. Margin is what the leverage asks of the worst price's value, or
+ *  more where the chain asks more: its rule that an order's margin covers the initial ratio
+ *  at the mark price plus what filling past the mark would already lose. */
+export function planOpen(m: PerpMarket, o: { long: boolean; quantity: string; leverage: number; slippage: number }): OrderPlan | OrderProblem {
+  const qTick = toE18(m.minQuantityTick) ?? 0n;
+  const wanted = toE18(o.quantity);
+  if (wanted === null || wanted === 0n) return { problem: "Enter a size." };
+  const q = down(wanted, qTick);
+  if (q === 0n) return { problem: `The smallest size is ${m.minQuantityTick} ${m.base}.` };
+  const most = maxLeverageOf(m);
+  if (!(o.leverage >= 1 && o.leverage <= most)) return { problem: `Leverage goes from 1× to ${most}×.` };
+  const p = worstPrice(m, o.long, o.slippage);
+  if (p === null) return { problem: "The market has no price." };
+  const notionalE18 = (p * q) / E18;
+  if (Number(fromE18(notionalE18)) < m.minNotional) return { problem: `The smallest order is worth ${m.minNotional} ${perpQuote(m.ticker)}.` };
+  const mark = toE18(m.markPrice) ?? 0n;
+  const imr = toE18(m.initialMarginRatio) ?? 0n;
+  const byLeverage = (notionalE18 * 1000n) / BigInt(Math.round(o.leverage * 1000));
+  const past = o.long ? p - mark : mark - p;
+  const byChain = (q * ((imr * mark) / E18 + past)) / E18;
+  // To the quote token's smallest unit, up.
+  const unit = 10n ** BigInt(Math.max(0, 18 - m.quoteDecimals));
+  const marginE18 = up(byLeverage > byChain ? byLeverage : byChain, unit);
+  const feeE18 = up((notionalE18 * (toE18(Math.max(0, m.takerFee)) ?? 0n)) / E18, unit);
+  const margin = Number(fromE18(marginE18));
+  const quantity = Number(fromE18(q));
+  const entry = expected(m, o.long);
+  const notional = Number(fromE18(notionalE18));
+  return {
+    side: o.long ? "buy" : "sell",
+    price: fromE18(p),
+    quantity: fromE18(q),
+    margin: fromE18(marginE18),
+    spend: (marginE18 + feeE18) / unit,
+    notional,
+    fee: Number(fromE18(feeE18)),
+    leverage: (entry * quantity) / margin,
+    liquidation: positionAt({ long: o.long, quantity, entryPrice: entry, margin }, m.markPrice, m.maintenanceMarginRatio).liquidation,
+  };
+}
+
+/** Closing all of a position: the other side, its whole quantity, no margin (which the chain
+ *  takes as reduce-only), the worst price `slippage` past the book. */
+export function planClose(m: PerpMarket, position: { long: boolean; quantity: string }, slippage: number): OrderPlan | OrderProblem {
+  const q = toE18(position.quantity);
+  if (q === null || q === 0n) return { problem: "There's no position to close." };
+  const buy = !position.long;
+  const p = worstPrice(m, buy, slippage);
+  if (p === null) return { problem: "The market has no price." };
+  const notionalE18 = (p * q) / E18;
+  const unit = 10n ** BigInt(Math.max(0, 18 - m.quoteDecimals));
+  const feeE18 = up((notionalE18 * (toE18(Math.max(0, m.takerFee)) ?? 0n)) / E18, unit);
+  return {
+    side: buy ? "buy" : "sell",
+    price: fromE18(p),
+    quantity: fromE18(q),
+    margin: "0",
+    spend: 0n,
+    notional: Number(fromE18(notionalE18)),
+    fee: Number(fromE18(feeE18)),
+    leverage: 0,
+    liquidation: null,
+  };
 }

@@ -244,6 +244,21 @@ const lcd = createServer((req, res) => {
       return reply(200, { proposal: prop });
     }
     if (p === "/cosmos/staking/v1beta1/pool") return reply(200, { pool: { bonded_tokens: "2000000000000000000000", not_bonded_tokens: "0" } });
+    // One perpetual market, INJ/USDT PERP (the long's), at a mark of 25 with a book either side.
+    if (p === "/injective/exchange/v2/derivative/markets") {
+      return reply(200, {
+        markets: [
+          {
+            market: { ticker: "INJ/USDT PERP", quote_denom: USDT, market_id: `0x${"ab".repeat(32)}`, initial_margin_ratio: "0.05", maintenance_margin_ratio: "0.02", maker_fee_rate: "-0.0001", taker_fee_rate: "0.001", isPerpetual: true, status: "Active", min_price_tick_size: "0.001", min_quantity_tick_size: "0.001", min_notional: "1", quote_decimals: 6 },
+            mark_price: "25.000000000000000000",
+            mid_price_and_tob: { mid_price: "25", best_buy_price: "24.99", best_sell_price: "25.01" },
+          },
+        ],
+      });
+    }
+    if (p === `/injective/exchange/v2/derivative/orderbook/0x${"ab".repeat(32)}`) {
+      return reply(200, { buys_price_level: [{ p: "24.99", q: "40" }, { p: "24.9", q: "120" }], sells_price_level: [{ p: "25.01", q: "35" }, { p: "25.1", q: "90" }] });
+    }
     // The account's default trading account (nonce 0): 10 USDT, 4 of it free, and a long.
     if (p === "/injective/exchange/v2/exchange/subaccountDeposits") {
       const mine = (url.searchParams.get("subaccount_id") ?? "").endsWith("0".repeat(24));
@@ -670,7 +685,7 @@ try {
   await p.shot("06e-unlock-words");
   await p.fill("input[type=password]", 0, "wrong password!");
   await p.click("Unlock");
-  await p.waitText("Wrong password.");
+  await p.waitText("Wrong password");
   await p.shot("07-wrong-password");
   await p.fill("input[type=password]", 0, "correct horse battery staple");
   await p.click("Unlock");
@@ -1160,8 +1175,46 @@ try {
   await p.click("Trading");
   await p.waitText("Default trading account", 15000);
   await p.waitText("4 USDT free");
-  await p.waitText("Long 2.5");
+  // The long, now that its market is known: its name, side and size in INJ.
+  await p.waitText("2.5 INJ");
   await p.shot("16g2-trading");
+  // Trading from the wallet: the long's market from its card; closing it (a sell with no
+  // margin) reviewed as a close; then a new long of 0.2 INJ at 5×, reviewed as one.
+  await p.eval(`document.querySelector(".position-open").click()`);
+  await p.waitText("Your position", 15000);
+  await p.shot("16g2a-perp-market");
+  await p.click("Close long");
+  await p.waitText("Review order", 15000);
+  await p.waitText("You close a long");
+  await p.waitText("Reduces a long on INJ/USDT PERP");
+  await p.shot("16g2b-review-close");
+  {
+    const before = broadcasts.length;
+    await p.click("Confirm close");
+    await p.waitText("Closed", 15000);
+    if (broadcasts.length !== before + 1 || !Buffer.from(broadcasts[before], "base64").includes(Buffer.from("/injective.exchange.v2.MsgCreateDerivativeMarketOrder"))) throw new Error("the close wasn't broadcast");
+  }
+  await p.click("Done");
+  await p.waitText("Your position", 15000);
+  await p.click("Long");
+  await p.waitText("Leverage", 15000);
+  await p.fill(".amount-input", 0, "0.2");
+  await p.click("5×");
+  await p.waitText("Review long");
+  await p.shot("16g2c-order-ticket");
+  await p.click("Review long");
+  await p.waitText("You open a long", 15000);
+  await p.waitText("Opens a long of 0.2 on INJ/USDT PERP");
+  await p.shot("16g2d-review-order");
+  {
+    const before = broadcasts.length;
+    await p.click("Confirm order");
+    await p.waitText("Order placed", 15000);
+    if (broadcasts.length !== before + 1) throw new Error("the order wasn't broadcast");
+  }
+  await p.click("Done");
+  await toWallet(p);
+  await p.click("Positions");
   await p.click("Liquidity");
   await p.waitText("No liquidity in Choice pools.");
   await toWallet(p);
@@ -1174,7 +1227,7 @@ try {
   await p.shot("16g3-nfts-partial");
   await p.click("Tokens");
   await p.waitText("Manage");
-  console.log("panes: Trading (a trading account, what's free, its long), Liquidity (none), back to Tokens");
+  console.log("panes: Trading (a trading account, what's free, its long), its market: the long closed and a new one opened, each reviewed and broadcast; Liquidity (none), back to Tokens");
 
   // 7c. Approvals and grants, from Settings: rewards redirected (red), a grant that can send
   // everything (red), a fee allowance and a SHROOM allowance; "Revoke all" takes all four back
@@ -2020,7 +2073,7 @@ try {
   await p.waitText("Unlock");
   await p.fill("input[type=password]", 0, "correct horse battery staple");
   await p.click("Unlock");
-  await p.waitText("Wrong password.");
+  await p.waitText("Wrong password");
   await p.fill("input[type=password]", 0, "a brand new passphrase");
   await p.click("Unlock");
   await p.waitText("Manage", 15000);
@@ -2108,7 +2161,7 @@ try {
     await p.waitText("Forgot password?");
     await p.fill("input[type=password]", 0, "a password to forget");
     await p.click("Unlock");
-    await p.waitText("Wrong password.");
+    await p.waitText("Wrong password");
     await p.fill("input[type=password]", 0, "a brand new password");
     await p.click("Unlock");
     await p.waitText("Account 1", 15000);

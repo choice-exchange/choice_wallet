@@ -67,6 +67,10 @@ export type MintLine = { coin: Coin; fee: Coin; chain: string | null; recipient:
 /** Coins the signer moves from one of its trading accounts back to its balance. */
 export type MoveLine = { nonce: number; coin: Coin };
 
+/** A derivative market order from one of the signer's trading accounts: `buy` opens or adds
+ *  to a long (closes a short when `reduce`); prices, quantities and margin as plain decimals. */
+export type TradeLine = { marketId: string; side: "buy" | "sell"; price: string; quantity: string; margin: string; reduce: boolean; nonce: number };
+
 /** The signer's vote on a governance proposal. */
 export type VoteLine = { proposal: string; option: "yes" | "no" | "abstain" | "no_with_veto" };
 
@@ -86,6 +90,8 @@ export type Shown = {
   stakes: StakeLine[];
   revokes: RevokeLine[];
   votes: VoteLine[];
+  /** Derivative market orders (the wallet's own screens; a site's shows in full). */
+  trades?: TradeLine[];
   /** One line each for anything else. */
   others: string[];
   /** For EVM: gas limit × max fee per gas, which is what Injective charges (no refund of
@@ -253,6 +259,12 @@ export function shown(display: SendReview["display"], network: NetworkId, swap?:
     const [moved] = coins([m["amount"]]);
     if (m["type"] === "exchange_withdraw" && m["sender"] === c.signer && sub && /^0x[0-9a-f]{64}$/.test(sub) && moved) {
       out.moves.push({ nonce: parseInt(sub.slice(42), 16), coin: moved });
+      continue;
+    }
+    const side = m["side"];
+    const dec = (v: unknown) => (typeof v === "string" && /^[0-9]+(\.[0-9]+)?$/.test(v) ? v : null);
+    if (m["type"] === "derivative_market_order" && m["sender"] === c.signer && sub && /^0x[0-9a-f]{64}$/.test(sub) && text(m["market_id"]) && (side === "buy" || side === "sell") && dec(m["price"]) && dec(m["quantity"]) && dec(m["margin"])) {
+      (out.trades ??= []).push({ marketId: text(m["market_id"])!, side, price: dec(m["price"])!, quantity: dec(m["quantity"])!, margin: dec(m["margin"])!, reduce: m["margin"] === "0", nonce: parseInt(sub.slice(42), 16) });
       continue;
     }
     if (m["type"] === "fee_grant" && m["granter"] === c.signer && text(m["grantee"])) {
