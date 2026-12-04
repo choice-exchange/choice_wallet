@@ -780,6 +780,24 @@ fn derivative_market_orders_build_decode_weigh_and_sign() {
         (rules(&d), d["risk"]["level"].as_str()),
         (vec!["order_unweighed".into()], Some("red"))
     );
+    // A site's order stays red even with the market beside it: only the wallet's own screen
+    // passes a mark the rules trust.
+    let mut site = facts("6");
+    site["origin"] = json!("https://site.example");
+    site["origin_known"] = json!(true);
+    let (d, _) = decode(order("buy", "6.06", "10", "12.12"), site);
+    assert_eq!(
+        (rules(&d), d["risk"]["level"].as_str()),
+        (vec!["order_unweighed".into()], Some("red"))
+    );
+
+    // Exactly 5% past the mark is amber (6.3 against 6 is 0.04999999999999997 in floats).
+    let (d, _) = decode(order("buy", "6.3", "1", "6.3"), facts("6"));
+    assert_eq!(rules(&d), ["derivative_order", "order_price_far"]);
+    // A sell's leverage is weighed at the mark when that is above its worst price: 10 at a
+    // mark of 6 on 2.95 of margin is 20.3×, though 10 × 5.75 / 2.95 is 19.5×.
+    let (d, _) = decode(order("sell", "5.75", "10", "2.95"), facts("6"));
+    assert_eq!(rules(&d), ["derivative_order", "order_leverage_high"]);
 
     // Not built: another account's subaccount, a bad side, price or market.
     let mut bad = vec![

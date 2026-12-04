@@ -26,6 +26,7 @@
 import type { Lcd } from "./lcd.ts";
 import type { NetworkId } from "./networks.ts";
 import { isObject, type Fetch } from "./pool.ts";
+import { cleanText } from "./tokens.ts";
 
 export type PerpMarket = {
   id: string;
@@ -97,11 +98,13 @@ export function parseMarket(m: unknown, nowSec: number): PerpMarket | null {
   if (!isObject(m) || !isObject(m["market"])) return null;
   const k = m["market"];
   const id = k["market_id"];
-  const ticker = k["ticker"];
+  // The market's creator wrote it (the chain caps it at 40 characters, nothing more), so it is
+  // cleaned like a token's name before anything shows it or the risk rules name it.
+  const ticker = typeof k["ticker"] === "string" ? cleanText(k["ticker"], 40) : null;
   const mark = num(m["mark_price"]);
   const imr = num(k["initial_margin_ratio"]);
   const mmr = num(k["maintenance_margin_ratio"]);
-  if (typeof id !== "string" || !/^0x[0-9a-f]{64}$/.test(id) || typeof ticker !== "string" || k["isPerpetual"] !== true || mark === null || mark <= 0 || !imr || imr <= 0 || mmr === null) return null;
+  if (typeof id !== "string" || !/^0x[0-9a-f]{64}$/.test(id) || !ticker || k["isPerpetual"] !== true || mark === null || mark <= 0 || !imr || imr <= 0 || mmr === null) return null;
   const tob = isObject(m["mid_price_and_tob"]) ? m["mid_price_and_tob"] : {};
   const perpetual = isObject(m["perpetual_info"]) ? m["perpetual_info"] : null;
   const next = perpetual && isObject(perpetual["market_info"]) ? num(perpetual["market_info"]["next_funding_timestamp"]) : null;
@@ -209,10 +212,25 @@ export async function fetchPerpStats(fetch: Fetch, url: string): Promise<Map<str
 
 const E18 = 10n ** 18n;
 
+/** A float as the shortest decimal that reads back as it, the exponent written out: 0.1 is
+ *  "0.1", where `toFixed(18)` gives "0.100000000000000006" (0.1's binary error), which lands
+ *  an order off a 0.1 tick. A chain decimal with up to 15 significant digits, as every tick
+ *  size and margin ratio is, comes back exactly. */
+function plainDecimal(v: number): string {
+  const s = String(v);
+  const m = /^([0-9]+)(?:\.([0-9]+))?e([+-][0-9]+)$/.exec(s);
+  if (!m) return s;
+  const digits = m[1]! + (m[2] ?? "");
+  const point = m[1]!.length + Number(m[3]);
+  if (point <= 0) return `0.${"0".repeat(-point)}${digits}`;
+  if (point >= digits.length) return digits + "0".repeat(point - digits.length);
+  return `${digits.slice(0, point)}.${digits.slice(point)}`;
+}
+
 /** A decimal (a float or "1.5") in 10^18 units, truncated past 18 places; null when it isn't
  *  one or is negative. */
 export function toE18(v: number | string): bigint | null {
-  const s = typeof v === "number" ? (Number.isFinite(v) && v >= 0 && v < 1e21 ? v.toFixed(18) : "") : v.trim();
+  const s = typeof v === "number" ? (Number.isFinite(v) && v >= 0 ? plainDecimal(v) : "") : v.trim();
   const m = /^([0-9]+)(?:\.([0-9]*))?$/.exec(s);
   if (!m) return null;
   return BigInt(m[1]!) * E18 + BigInt((m[2] ?? "").slice(0, 18).padEnd(18, "0"));
@@ -279,8 +297,13 @@ function worstPrice(m: PerpMarket, buy: boolean, slippage: number): bigint | nul
 
 /** A new position (or more of one): `quantity` of the base at `leverage`, its worst price
  *  `slippage` past the book. Margin is what the leverage asks of the worst price's value, or
- *  more where the chain asks more: its rule that an order's margin covers the initial ratio
- *  at the mark price plus what filling past the mark would already lose. */
+ *  more where the chain asks more. The chain asks two things (injective-core
+ *  `CheckMarginAndGetMarginHold`): margin of at least the initial ratio of the worst price's
+ *  value, and margin that covers the initial ratio at the mark price plus what filling past
+ *  the mark would already lose. It checks the second again at the mark when the transaction
+ *  lands, so that one is worked out with the mark already moved half of `slippage` against
+ *  the order: a mark that moves that far while the review is open (30 seconds at most, see
+ *  host/perps.ts) doesn't fail an order the user has signed. */
 export function planOpen(m: PerpMarket, o: { long: boolean; quantity: string; leverage: number; slippage: number }): OrderPlan | OrderProblem {
   const qTick = toE18(m.minQuantityTick) ?? 0n;
   const wanted = toE18(o.quantity);
@@ -293,14 +316,20 @@ export function planOpen(m: PerpMarket, o: { long: boolean; quantity: string; le
   if (p === null) return { problem: "The market has no price." };
   const notionalE18 = (p * q) / E18;
   if (Number(fromE18(notionalE18)) < m.minNotional) return { problem: `The smallest order is worth ${m.minNotional} ${perpQuote(m.ticker)}.` };
-  const mark = toE18(m.markPrice) ?? 0n;
   const imr = toE18(m.initialMarginRatio) ?? 0n;
+  // Half the slippage: the host keeps an order's review signable for 30 seconds only.
+  const ppm = BigInt(Math.round((o.slippage * 1e6) / 2));
+  const markNow = toE18(m.markPrice) ?? 0n;
+  // A long fails the mark check when the mark falls, a short when it rises.
+  const mark = o.long ? (markNow * (1_000_000n - ppm)) / 1_000_000n : (markNow * (1_000_000n + ppm) + 999_999n) / 1_000_000n;
   const byLeverage = (notionalE18 * 1000n) / BigInt(Math.round(o.leverage * 1000));
+  const byRatio = (imr * notionalE18 + E18 - 1n) / E18;
   const past = o.long ? p - mark : mark - p;
-  const byChain = (q * ((imr * mark) / E18 + past)) / E18;
+  const byMark = (q * ((imr * mark) / E18 + past) + E18 - 1n) / E18;
+  const need = [byLeverage, byRatio, byMark].reduce((a, b) => (b > a ? b : a));
   // To the quote token's smallest unit, up.
   const unit = 10n ** BigInt(Math.max(0, 18 - m.quoteDecimals));
-  const marginE18 = up(byLeverage > byChain ? byLeverage : byChain, unit);
+  const marginE18 = up(need, unit);
   const feeE18 = up((notionalE18 * (toE18(Math.max(0, m.takerFee)) ?? 0n)) / E18, unit);
   const margin = Number(fromE18(marginE18));
   const quantity = Number(fromE18(q));
@@ -324,10 +353,16 @@ export function planOpen(m: PerpMarket, o: { long: boolean; quantity: string; le
 export function planClose(m: PerpMarket, position: { long: boolean; quantity: string }, slippage: number): OrderPlan | OrderProblem {
   const q = toE18(position.quantity);
   if (q === null || q === 0n) return { problem: "There's no position to close." };
+  // The chain holds a closing order to the market's rules like any other, so a position off
+  // today's quantity tick (the tick changed since it opened) or worth less than the smallest
+  // order can't be closed with one. Say so rather than send what it refuses.
+  const qTick = toE18(m.minQuantityTick) ?? 0n;
+  if (qTick > 0n && q % qTick !== 0n) return { problem: `This position isn't a multiple of the market's size step (${m.minQuantityTick} ${m.base}), so an order can't close it.` };
   const buy = !position.long;
   const p = worstPrice(m, buy, slippage);
   if (p === null) return { problem: "The market has no price." };
   const notionalE18 = (p * q) / E18;
+  if (Number(fromE18(notionalE18)) < m.minNotional) return { problem: `This position is worth less than the market's smallest order (${m.minNotional} ${perpQuote(m.ticker)}), so an order can't close it.` };
   const unit = 10n ** BigInt(Math.max(0, 18 - m.quoteDecimals));
   const feeE18 = up((notionalE18 * (toE18(Math.max(0, m.takerFee)) ?? 0n)) / E18, unit);
   return {

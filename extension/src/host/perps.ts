@@ -9,7 +9,7 @@
 // built and graded by the vault with that market's mark price beside it, and reviewed like a
 // send.
 
-import { NETWORKS, fetchPerpStats, PERP_STATS, perpBook, perpMarkets, perpQuote, planClose, planOpen, subaccountId, subaccounts, type Fetch, type NetworkId, type OrderPlan, type PerpBook, type PerpDay, type PerpMarket } from "@choice-wallet/chain";
+import { NETWORKS, fetchPerpStats, PERP_STATS, perpBook, perpMarkets, perpQuote, planClose, planOpen, subaccountId, subaccountPositions, type Fetch, type NetworkId, type OrderPlan, type PerpBook, type PerpDay, type PerpMarket } from "@choice-wallet/chain";
 import type { AccountInfo, Result, SendReview } from "@choice-wallet/ui/protocol";
 
 import type { createSender } from "./send";
@@ -28,6 +28,9 @@ const STATS_WAIT_MS = 1_500;
 /** How far past the book an order's worst price may go: 1% unless the user picks, 5% at most. */
 const SLIPPAGE = 0.01;
 const SLIPPAGE_MAX = 0.05;
+/** An order's review is signable this long: it was planned and graded against the mark price
+ *  of that moment, and the chain checks its margin against the mark when it lands. */
+const ORDER_TTL_MS = 30_000;
 
 export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise<boolean>; now?: () => number }) {
   const now = d.now ?? Date.now;
@@ -89,8 +92,8 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
       perp_markets: { [m.id]: { ticker: m.ticker, mark: String(m.markPrice), quote: perpQuote(m.ticker), maintenance_margin_ratio: String(m.maintenanceMarginRatio) } },
     };
     return plan.spend > 0n
-      ? d.sender.prepareCosmos(network, account, { denom: m.quoteDenom, amount: plan.spend.toString(), messages: () => [order], context })
-      : d.sender.prepareCosmos(network, account, { denom: NETWORKS[network].feeDenom, amount: "0", noAmount: true, messages: () => [order], context });
+      ? d.sender.prepareCosmos(network, account, { denom: m.quoteDenom, amount: plan.spend.toString(), messages: () => [order], context, expiresMs: ORDER_TTL_MS })
+      : d.sender.prepareCosmos(network, account, { denom: NETWORKS[network].feeDenom, amount: "0", noAmount: true, messages: () => [order], context, expiresMs: ORDER_TTL_MS });
   }
 
   function checks(account: AccountInfo, slippage: unknown): Result<number> {
@@ -109,6 +112,11 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
     try {
       const m = await fresh(network, r.market);
       if (!m.ok) return m;
+      // An order against a position held here closes that first (the chain nets them), so its
+      // margin and leverage wouldn't be what the review says. Closing is its own action.
+      const owner = account.addresses[NETWORKS[network].evm] ?? "";
+      const held = (await subaccountPositions(await d.sender.lcd(network), subaccountId(owner, 0))).find((p) => p.marketId === m.result.id);
+      if (held && held.long !== r.long) return fail("opposite", `You hold a ${held.long ? "long" : "short"} here. Close it first.`);
       const plan = planOpen(m.result, { long: r.long, quantity: r.quantity, leverage: r.leverage, slippage: s.result });
       if ("problem" in plan) return fail("invalid_amount", plan.problem);
       return await prepare(network, account, m.result, plan, 0);
@@ -127,9 +135,7 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
       const m = await fresh(network, r.market);
       if (!m.ok) return m;
       const owner = account.addresses[NETWORKS[network].evm] ?? "";
-      const id = subaccountId(owner, nonce);
-      const subs = await subaccounts(await d.sender.lcd(network), owner, nonce + 1);
-      const position = subs.find((x) => x.id === id)?.positions.find((p) => p.marketId === m.result.id);
+      const position = (await subaccountPositions(await d.sender.lcd(network), subaccountId(owner, nonce))).find((p) => p.marketId === m.result.id);
       if (!position) return fail("nothing", "There's no position here to close.");
       const plan = planClose(m.result, position, s.result);
       if ("problem" in plan) return fail("invalid_amount", plan.problem);

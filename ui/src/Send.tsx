@@ -715,15 +715,12 @@ export function Review({
         )}
       </div>
       {(view.sends.length > 0 || view.nfts.length > 0) && !review.rescue && <p className="meta">Check the amount and the whole address. A send can&apos;t be undone.</p>}
-      <details className="advanced">
-        <summary>More details</summary>
-        <div className="advanced-body rows">
-          <div className="row">
-            <span>{view.evm ? "Estimated on" : "Simulated on"}</span>
-            <span>{review.checkedBy}</span>
-          </div>
+      <div className="well rows">
+        <div className="row">
+          <span>{view.evm ? "Estimated on" : "Simulated on"}</span>
+          <span>{review.checkedBy}</span>
         </div>
-      </details>
+      </div>
       {risk.confirm && (
         <label className="field">
           <span className="eyebrow">Type {risk.confirm} to continue</span>
@@ -1063,6 +1060,9 @@ function TradeCard({ trade }: { trade: TradeLine }) {
   const base = m?.base ?? "";
   const quote = m ? perpQuote(m.ticker) : "";
   const long = trade.side === "buy" ? !trade.reduce : trade.reduce;
+  // The chain takes the taker fee with the margin; the order doesn't carry it, so it is worked
+  // out here from the market's rate: at most, since it is on the worst price.
+  const feeMost = m ? Number(trade.price) * Number(trade.quantity) * Math.max(0, m.takerFee) : null;
   return (
     <div className="surface-hero">
       <div className="eyebrow">{trade.reduce ? `You close a ${long ? "long" : "short"}` : `You open a ${long ? "long" : "short"}`}</div>
@@ -1075,9 +1075,10 @@ function TradeCard({ trade }: { trade: TradeLine }) {
       <hr className="divider" style={{ margin: "14px 0 12px" }} />
       <div className="rows">
         <div className="row">
-          <span>{trade.side === "buy" ? "Pays at most" : "Sells for at least"}</span>
+          <span>{trade.side === "buy" ? "Price, at most" : "Price, at least"}</span>
           <span className="num">
             {trade.price} {quote}
+            {base ? ` per ${base}` : ""}
           </span>
         </div>
         {!trade.reduce && (
@@ -1085,6 +1086,14 @@ function TradeCard({ trade }: { trade: TradeLine }) {
             <span>Margin from your balance</span>
             <span className="num">
               {trade.margin} {quote}
+            </span>
+          </div>
+        )}
+        {feeMost !== null && (
+          <div className="row">
+            <span>Trading fee, at most</span>
+            <span className="num">
+              {String(Number(feeMost.toFixed(Math.min(m!.quoteDecimals, 6))))} {quote}
             </span>
           </div>
         )}

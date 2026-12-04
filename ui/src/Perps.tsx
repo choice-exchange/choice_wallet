@@ -441,7 +441,7 @@ export function PerpOrderView({ id, long: startLong, balances, onBack, onReview 
                 placeholder="0"
                 aria-label={`Size in ${market.base}`}
                 value={size}
-                onChange={(e) => setSize(e.target.value.replace(",", "."))}
+                onChange={(e) => setSize(e.target.value)}
               />
               <div className="meta num send-usd">{Number(size) > 0 ? `≈ ${formatUsd(Number(size) * market.markPrice)}` : ""}</div>
               <div className="send-balance">
@@ -467,13 +467,19 @@ export function PerpOrderView({ id, long: startLong, balances, onBack, onReview 
             </div>
             <div className="well rows">
               <div className="row">
-                <span>{long ? "Pays at most" : "Sells for at least"}</span>
-                <span className="num">{ready ? px(Number(ready.price)) : "—"}</span>
+                <span>{long ? "Price, at most" : "Price, at least"}</span>
+                <span className="num">{ready ? `${px(Number(ready.price))} per ${market.base}` : "—"}</span>
               </div>
               <div className="row">
                 <span>Margin</span>
                 <span className="num">{ready ? `${ready.margin} ${quote}` : "—"}</span>
               </div>
+              {ready && ready.leverage < lev * 0.95 && (
+                <div className="row">
+                  <span>Leverage you get</span>
+                  <span className="num">{`${ready.leverage.toFixed(1)}×`}</span>
+                </div>
+              )}
               <div className="row">
                 <span>Fee, at most</span>
                 <span className="num">{ready ? formatUsd(ready.fee) : "—"}</span>

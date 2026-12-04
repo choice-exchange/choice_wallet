@@ -52,3 +52,30 @@ test("closing a short buys all of it back with no margin, from the account that 
   // Nothing to close in another trading account.
   assert.equal(code(await service.handle({ type: "prepare_perp_close", market: INJ_PERP, nonce: 0 })), "nothing");
 });
+
+test("an order against a position held in the default account is refused: closing is its own action", async () => {
+  const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
+  net.state.perpPositions = { 0: [{ market_id: INJ_PERP, isLong: false, quantity: "3.5", entry_price: "6.5", margin: "10" }] };
+  const { service } = await wallet(net);
+  const r = await service.handle({ type: "prepare_perp_order", market: INJ_PERP, long: true, quantity: "10", leverage: 5 });
+  assert.equal(code(r), "opposite");
+  // More of the same side is an order like any other.
+  ok<Review>(await service.handle({ type: "prepare_perp_order", market: INJ_PERP, long: false, quantity: "1", leverage: 2 }));
+  assert.equal(net.state.broadcasts.length, 0);
+});
+
+test("an order's review stops being signable after 30 seconds: it was weighed against that moment's mark", async () => {
+  const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
+  const { service } = await wallet(net);
+  const review = ok<Review>(await service.handle({ type: "prepare_perp_order", market: INJ_PERP, long: true, quantity: "10", leverage: 5 }));
+  const realNow = Date.now;
+  Date.now = () => realNow() + 31_000;
+  try {
+    assert.equal(code(await service.handle({ type: "confirm_send", digest: review.digest })), "not_approved");
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(net.state.broadcasts.length, 0);
+  // And it is gone: reviewing again is the way on.
+  assert.equal(code(await service.handle({ type: "confirm_send", digest: review.digest })), "not_approved");
+});

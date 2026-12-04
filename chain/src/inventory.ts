@@ -60,6 +60,18 @@ export function decFloor(s: unknown): bigint | null {
 
 const quiet = (e: unknown) => e instanceof ChainError;
 
+/** One subaccount's derivative positions. Errors are thrown, not read as "none". */
+export async function subaccountPositions(lcd: Lcd, id: string): Promise<Position[]> {
+  if (!/^0x[0-9a-f]{64}$/.test(id)) throw new RangeError("subaccount");
+  const body = await lcd.get(`/injective/exchange/v2/subaccount_positions/${id}`);
+  const list = isObject(body) && Array.isArray(body["state"]) ? body["state"] : [];
+  return list.flatMap((p: unknown) => {
+    if (!isObject(p) || !isObject(p["position"]) || typeof p["market_id"] !== "string") return [];
+    const q = p["position"];
+    return [{ marketId: p["market_id"], long: q["isLong"] === true, quantity: String(q["quantity"] ?? "0"), entryPrice: String(q["entry_price"] ?? "0"), margin: String(q["margin"] ?? "0") }];
+  });
+}
+
 /** The account's trading subaccounts with anything in them. */
 export async function subaccounts(lcd: Lcd, owner0x: string, count = SUBACCOUNTS): Promise<Subaccount[]> {
   const out: Subaccount[] = [];
@@ -77,13 +89,7 @@ export async function subaccounts(lcd: Lcd, owner0x: string, count = SUBACCOUNTS
       if (!quiet(e)) throw e;
     }
     try {
-      const body = await lcd.get(`/injective/exchange/v2/subaccount_positions/${id}`);
-      const list = isObject(body) && Array.isArray(body["state"]) ? body["state"] : [];
-      positions = list.flatMap((p: unknown) => {
-        if (!isObject(p) || !isObject(p["position"]) || typeof p["market_id"] !== "string") return [];
-        const q = p["position"];
-        return [{ marketId: p["market_id"], long: q["isLong"] === true, quantity: String(q["quantity"] ?? "0"), entryPrice: String(q["entry_price"] ?? "0"), margin: String(q["margin"] ?? "0") }];
-      });
+      positions = await subaccountPositions(lcd, id);
     } catch (e) {
       if (!quiet(e)) throw e;
     }

@@ -153,6 +153,9 @@ interface Pending {
   deposit?: Omit<DepositSent, "chain" | "hash">;
   /** A governance vote, kept once broadcast. */
   vote?: { proposal: string; option: string };
+  /** Unix ms after which it isn't signed: it was graded against prices that move (a market
+   *  order, weighed against the mark price when it was prepared). */
+  expiresAt?: number;
   /** A Solana transaction, signed with the account's Solana key (./solana.ts). */
   solana?: SolanaPending;
 }
@@ -276,6 +279,8 @@ export function createSender(d: SendDeps) {
       vote?: { proposal: string; option: string };
       /** More for the risk rules, read by the caller (a derivative order's market). */
       context?: Record<string, unknown>;
+      /** How long the review stays signable, when it was graded against moving prices. */
+      expiresMs?: number;
     },
   ): Promise<Result<SendReview>> {
     const net = NETWORKS[network];
@@ -376,6 +381,7 @@ export function createSender(d: SendDeps) {
         confirm: risk.confirm ?? null,
         blocked: risk.level === "blocked",
         ...(spec.vote ? { vote: spec.vote } : {}),
+        ...(spec.expiresMs ? { expiresAt: Date.now() + spec.expiresMs } : {}),
       };
       await d.session.set({ pending_send: pending });
       const tokens = await tokensFor(network, displayDenoms(network, display));
@@ -760,6 +766,10 @@ export function createSender(d: SendDeps) {
     const p = pending_send as Pending | undefined;
     if (!p || p.digest !== req.digest) return fail("not_approved", "This send expired. Review it again.");
     if (p.blocked) return fail("blocked", "The wallet won't sign this.");
+    if (p.expiresAt !== undefined && Date.now() > p.expiresAt) {
+      await d.session.remove(["pending_send"]);
+      return fail("not_approved", "Prices have moved since this was reviewed. Review it again.");
+    }
     if (p.confirm && (req.confirm ?? "").trim() !== p.confirm) return fail("confirm", `Type ${p.confirm} to continue.`);
     await d.session.remove(["pending_send"]);
     const signer = await signerOf(p.wallet);

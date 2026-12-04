@@ -29,6 +29,16 @@ const INJ = {
   mid_price_and_tob: { mid_price: "6.155550000000000000", best_buy_price: "6.151700000000000000", best_sell_price: "6.159400000000000000" },
 };
 
+/** A market with 0.1 ticks, like ETH/USDC PERP's price tick and many markets' size tick. */
+function market(over: Record<string, unknown>, mark: string, bid: string, ask: string) {
+  return {
+    market: { ...INJ.market, ticker: "ETH/USDC PERP", market_id: `0x${"ab".repeat(32)}`, min_price_tick_size: "0.100000000000000000", min_quantity_tick_size: "0.100000000000000000", ...over },
+    perpetual_info: INJ.perpetual_info,
+    mark_price: mark,
+    mid_price_and_tob: { best_buy_price: bid, best_sell_price: ask },
+  };
+}
+
 test("a perpetual market from the chain: prices as decimals, the funding estimate, what it tracks", () => {
   const m = parseMarket(INJ, 1796270032);
   assert.ok(m);
@@ -130,12 +140,49 @@ test("a long: worst price on the tick past the ask, margin for the leverage, the
   assert.ok(plan.liquidation! > 4.9 && plan.liquidation! < 5.0, `${plan.liquidation}`);
 });
 
-test("at the most leverage, margin covers what filling past the mark loses (the chain's rule)", () => {
+test("at the most leverage, margin covers what filling past the mark loses (the chain's rule), with the mark already moved half the slippage", () => {
   const m = parseMarket(INJ, 1796270032)!;
   const plan = planOpen(m, { long: true, quantity: "100", leverage: 30, slippage: 0.01 });
   assert.ok(!("problem" in plan));
-  // 100 × (0.033333 × 6.151325… + (6.2210 − 6.151325…)) = 27.47…, above 622.1 / 30 = 20.74
-  assert.ok(Number(plan.margin) > 27.4 && Number(plan.margin) < 27.6, plan.margin);
+  // The mark 0.5% lower: 6.151325… × 0.995 = 6.120568…; 100 × (0.033333 × 6.120568… +
+  // (6.2210 − 6.120568…)) = 30.444799 (up to the 6th place), above 622.1 / 30 = 20.74.
+  assert.equal(plan.margin, "30.444799");
+  // The leverage the user gets is what that margin makes it.
+  assert.ok(Math.abs(plan.leverage - 20.23) < 0.01, `${plan.leverage}`);
+});
+
+test("margin never under the initial ratio of the worst price's value, where 1 / ratio isn't whole", () => {
+  // A book under the mark, so filling past the mark loses nothing and only the ratio binds:
+  // 52× of 979.7 is 18.84038…, under 0.019231 × 979.7 = 18.8406107, which the chain refuses.
+  const m = parseMarket(market({ initial_margin_ratio: "0.019231000000000000", min_price_tick_size: "0.010000000000000000" }, "100", "96.9", "97"), 0)!;
+  const plan = planOpen(m, { long: true, quantity: "10", leverage: 52, slippage: 0.01 });
+  assert.ok(!("problem" in plan));
+  assert.equal(plan.price, "97.97");
+  assert.equal(plan.margin, "18.840611");
+});
+
+test("ticks floats can't hold (0.1) are met exactly: orders land on them", () => {
+  // ETH/USDC PERP's ticks on mainnet (2026-12-04): price 0.1, quantity 0.0001; and markets
+  // with a 0.1 quantity tick. 0.1's float is 0.1000000000000000055…
+  const m = parseMarket(market({}, "3000.15", "3000.1", "3000.3"), 0)!;
+  const long = planOpen(m, { long: true, quantity: "5", leverage: 5, slippage: 0.01 });
+  assert.ok(!("problem" in long));
+  assert.deepEqual([long.quantity, long.price], ["5", "3030.4"]); // 3000.3 × 1.01 = 3030.303, up to the 0.1 tick
+  const short = planOpen(m, { long: false, quantity: "0.36", leverage: 2, slippage: 0.01 });
+  assert.ok(!("problem" in short));
+  assert.deepEqual([short.quantity, short.price], ["0.3", "2970"]); // down to the 0.1 tick; 3000.1 × 0.99 = 2970.099
+  for (const [v, want] of [[0.1, 10n ** 17n], [0.05, 5n * 10n ** 16n], [0.025, 25n * 10n ** 15n], [1e-7, 10n ** 11n], [2e21, 2000n * 10n ** 36n]] as const) assert.equal(toE18(v), want, `${v}`);
+});
+
+test("a position an order can't close is named, not sent", () => {
+  const m = parseMarket(market({ min_notional: "500.000000000000000000" }, "3000.15", "3000.1", "3000.3"), 0)!;
+  assert.deepEqual(planClose(m, { long: true, quantity: "1.25" }, 0.01), { problem: "This position isn't a multiple of the market's size step (0.1 ETH), so an order can't close it." });
+  assert.deepEqual(planClose(m, { long: true, quantity: "0.1" }, 0.01), { problem: "This position is worth less than the market's smallest order (500 USDC), so an order can't close it." });
+});
+
+test("a market's ticker is cleaned before anything shows it", () => {
+  const m = parseMarket(market({ ticker: "ETH/USDC\u202e PERP\u200b" }, "3000.15", "3000.1", "3000.3"), 0)!;
+  assert.equal(m.ticker, "ETH/USDC PERP");
 });
 
 test("a short's worst price is below the bid; sizes and leverage out of range are named", () => {

@@ -1048,3 +1048,102 @@ mod dec_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod derivative_order_tests {
+    use super::*;
+    use prost::Message as _;
+
+    const INJ: Chain = Chain {
+        chain_id: "injective-1",
+        bech32_prefix: "inj",
+        key: crate::chain::KeyKind::EthSecp256k1 {
+            pub_key_type_url: "/test.PubKey",
+        },
+        tokenfactory: None,
+        amino_names: &[],
+    };
+    const MARKET: &str = "0x9b9980167ecc3645ff1a5517886652d94a0825e54a77d2057cbbe3ebee015963";
+    const SUB: &str = "0x9858effd232b4033e47d90003d41ec34ecaeda94000000000000000000000000";
+
+    fn plain() -> ExchangeMsgCreateDerivativeMarketOrder {
+        ExchangeMsgCreateDerivativeMarketOrder {
+            sender: "inj1sender".into(),
+            order: Some(ExchangeDerivativeOrder {
+                market_id: MARKET.into(),
+                order_info: Some(ExchangeOrderInfo {
+                    subaccount_id: SUB.into(),
+                    fee_recipient: String::new(),
+                    price: "6000000000000000000".into(),
+                    quantity: "10000000000000000000".into(),
+                    cid: String::new(),
+                }),
+                order_type: ORDER_BUY,
+                margin: "12000000000000000000".into(),
+                trigger_price: None,
+                expiration_block: 0,
+            }),
+        }
+    }
+
+    fn decoded(m: &ExchangeMsgCreateDerivativeMarketOrder) -> Msg {
+        let any = Any {
+            type_url: DERIVATIVE_MARKET_ORDER.into(),
+            value: m.encode_to_vec(),
+        };
+        Msg::decode(&any, &INJ).expect("decodes")
+    }
+
+    #[test]
+    fn a_plain_order_is_read() {
+        assert!(matches!(decoded(&plain()), Msg::DerivativeMarketOrder { .. }));
+        // A zero trigger is what Injective's front end sends on a plain order.
+        let mut m = plain();
+        m.order.as_mut().unwrap().trigger_price = Some("0".into());
+        assert!(matches!(decoded(&m), Msg::DerivativeMarketOrder { .. }));
+    }
+
+    /// Every shape the wallet doesn't read stays unread (red `unknown_message`), never a plain
+    /// buy or sell: a stop or take, post-only, an expiry, a bad ID, a zero price or size.
+    #[test]
+    fn shapes_it_does_not_read_stay_unknown() {
+        type Edit = fn(&mut ExchangeDerivativeOrder);
+        let edits: Vec<(&str, Edit)> = vec![
+            ("unspecified type", |o| o.order_type = 0),
+            ("STOP_BUY", |o| o.order_type = 3),
+            ("STOP_SELL", |o| o.order_type = 4),
+            ("TAKE_BUY", |o| o.order_type = 5),
+            ("TAKE_SELL", |o| o.order_type = 6),
+            ("BUY_PO", |o| o.order_type = 7),
+            ("SELL_PO", |o| o.order_type = 8),
+            ("type 11", |o| o.order_type = 11),
+            ("a trigger price", |o| {
+                o.trigger_price = Some("5000000000000000000".into())
+            }),
+            ("an empty trigger", |o| o.trigger_price = Some(String::new())),
+            ("an expiry", |o| o.expiration_block = 100),
+            ("a short market ID", |o| o.market_id = "0x12".into()),
+            ("an uppercase market ID", |o| {
+                o.market_id = MARKET.to_uppercase().replacen("0X", "0x", 1)
+            }),
+            ("no market ID", |o| o.market_id = String::new()),
+            ("a bad subaccount", |o| {
+                o.order_info.as_mut().unwrap().subaccount_id = "0x01".into()
+            }),
+            ("a zero price", |o| o.order_info.as_mut().unwrap().price = "0".into()),
+            ("a zero size", |o| o.order_info.as_mut().unwrap().quantity = "0".into()),
+            ("an empty margin", |o| o.margin = String::new()),
+            ("a signed margin", |o| o.margin = "-1".into()),
+            ("a margin with a leading zero", |o| o.margin = "012".into()),
+            ("no order info", |o| o.order_info = None),
+        ];
+        for (what, edit) in edits {
+            let mut m = plain();
+            edit(m.order.as_mut().unwrap());
+            assert!(matches!(decoded(&m), Msg::Unknown { .. }), "{what}");
+        }
+        let mut m = plain();
+        m.order = None;
+        assert!(matches!(decoded(&m), Msg::Unknown { .. }), "no order");
+    }
+}

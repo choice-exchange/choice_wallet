@@ -762,6 +762,9 @@ const ORDER_FAR_AMBER: f64 = 0.05;
 const ORDER_FAR_RED: f64 = 0.20;
 /// Leverage from here is amber: a move of a few percent starts liquidation.
 const ORDER_LEVERAGE_AMBER: f64 = 20.0;
+/// The thresholds above are reached when within this of them: in floats, 6.3 against a mark
+/// of 6 is 0.04999999999999997 past it, which is 5%.
+const ORDER_EPSILON: f64 = 1e-9;
 
 /// A derivative market order: what it opens or closes, weighed against the market's mark price
 /// when the host read it. Margin "0" only reduces a position (the chain's reduce-only order).
@@ -808,7 +811,14 @@ fn derivative_order(
     // "at up to 6.06", "for at least 5.9".
     let bound = if buy { "at up to" } else { "for at least" };
     let fee = if atomic { ", filled at once at a higher fee" } else { "" };
-    let Some(mark) = facts.and_then(|f| num(&f.mark)).filter(|v| *v > 0.0) else {
+    // A site's order is never weighed, whatever the context carries: only the wallet's own
+    // trade screen passes the market it read, and the rules here trust that read (DESIGN.md,
+    // Perps trading). Keyed on the site, so a host that someday adds a mark to site reviews
+    // doesn't lower a site's order from red without a change here.
+    let mark = facts
+        .and_then(|f| num(&f.mark))
+        .filter(|v| *v > 0.0 && ctx.origin.is_none());
+    let Some(mark) = mark else {
         out.push(finding(
             "order_unweighed",
             Level::Red,
@@ -824,6 +834,9 @@ fn derivative_order(
         .map(|f| f.quote.as_str())
         .filter(|q| !q.is_empty())
         .unwrap_or("of the quote token");
+    // What the position is worth: at the worst price or the mark, whichever is more, so
+    // leverage is never read low (a sell's worst price is under the mark).
+    let exposure = p.max(mark) * q;
     let what = if reduce {
         format!(
             "Reduces a {} on {name}: {} up to {quantity} {bound} {price}{fee}. It can't open a new position.",
@@ -832,7 +845,7 @@ fn derivative_order(
         )
     } else {
         let lev = if m > 0.0 {
-            format!(" ({:.1}×)", p * q / m)
+            format!(" ({:.1}×)", exposure / m)
         } else {
             String::new()
         };
@@ -843,10 +856,10 @@ fn derivative_order(
     };
     out.push(finding("derivative_order", Level::Info, what, params.clone()));
     let worse = if buy { (p - mark) / mark } else { (mark - p) / mark };
-    if worse >= ORDER_FAR_AMBER {
+    if worse + ORDER_EPSILON >= ORDER_FAR_AMBER {
         out.push(finding(
             "order_price_far",
-            if worse >= ORDER_FAR_RED {
+            if worse + ORDER_EPSILON >= ORDER_FAR_RED {
                 Level::Red
             } else {
                 Level::Amber
@@ -860,8 +873,8 @@ fn derivative_order(
         ));
     }
     if !reduce && m > 0.0 {
-        let lev = p * q / m;
-        if lev >= ORDER_LEVERAGE_AMBER {
+        let lev = exposure / m;
+        if lev + ORDER_EPSILON >= ORDER_LEVERAGE_AMBER {
             let mmr = facts.and_then(|f| num(&f.maintenance_margin_ratio)).unwrap_or(0.0);
             let room = ((1.0 / lev - mmr) * 100.0).max(0.0);
             out.push(finding(
