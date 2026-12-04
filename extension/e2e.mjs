@@ -945,7 +945,10 @@ try {
   await p.waitText("Account 1");
   await p.click("Activity");
   await p.waitText("1 from hidden tokens", 15000);
-  const rows = () => p.eval(`[...document.querySelectorAll(".activity")].map((r) => r.innerText.replace(/\\s+/g, " "))`);
+  // The tab first draws the copy saved on disk (the token screens read activity before the
+  // send), then reads the chain again: the send shows once that read lands.
+  await p.waitText("-1.5 INJ", 15000);
+  const rows =() => p.eval(`[...document.querySelectorAll(".activity")].map((r) => r.innerText.replace(/\\s+/g, " "))`);
   const shownRows = await rows();
   console.log("activity", shownRows);
   const [sent, luma, approved, usdt] = shownRows;
@@ -1160,7 +1163,9 @@ try {
   await p.click("Trading");
   await p.waitText("Default trading account", 15000);
   await p.waitText("4 USDT free");
-  await p.waitText("Long 2.5");
+  // The position's card: its side in the head, its size in the grid.
+  const card = await p.eval(`(() => { const c = document.querySelector(".position"); return c ? [c.querySelector(".side")?.textContent, c.querySelector(".position-grid .num")?.textContent.trim()].join(" ") : ""; })()`);
+  if (card !== "Long 2.5") throw new Error(`trading account's position: "${card}"`);
   await p.shot("16g2-trading");
   await p.click("Liquidity");
   await p.waitText("No liquidity in Choice pools.");
