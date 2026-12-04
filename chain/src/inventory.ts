@@ -24,7 +24,8 @@ export const SUBACCOUNTS = 10;
 const CONTRACT = /^inj1[02-9ac-hj-np-z]{38,58}$/;
 
 export type Deposit = { denom: string; available: bigint; total: bigint };
-export type Position = { marketId: string; long: boolean; quantity: string; entryPrice: string; margin: string };
+/** `cumulativeFundingEntry`: the market's funding total when the position last settled. */
+export type Position = { marketId: string; long: boolean; quantity: string; entryPrice: string; margin: string; cumulativeFundingEntry: string };
 export type Subaccount = { id: string; nonce: number; deposits: Deposit[]; positions: Position[] };
 export type XykPosition = { pool: string; share: Deposit["denom"]; amount: bigint; totalShare: bigint; assets: { denom: string; amount: bigint }[] };
 export type ClmmPosition = {
@@ -68,7 +69,7 @@ export async function subaccountPositions(lcd: Lcd, id: string): Promise<Positio
   return list.flatMap((p: unknown) => {
     if (!isObject(p) || !isObject(p["position"]) || typeof p["market_id"] !== "string") return [];
     const q = p["position"];
-    return [{ marketId: p["market_id"], long: q["isLong"] === true, quantity: String(q["quantity"] ?? "0"), entryPrice: String(q["entry_price"] ?? "0"), margin: String(q["margin"] ?? "0") }];
+    return [{ marketId: p["market_id"], long: q["isLong"] === true, quantity: String(q["quantity"] ?? "0"), entryPrice: String(q["entry_price"] ?? "0"), margin: String(q["margin"] ?? "0"), cumulativeFundingEntry: String(q["cumulative_funding_entry"] ?? "0") }];
   });
 }
 

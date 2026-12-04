@@ -1,6 +1,6 @@
 // Send: the form (with its token picker), the review, and the sent screen.
 
-import { chainByCaip2, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, perpQuote, shortDenom, usdValue } from "@choice-wallet/chain";
+import { chainByCaip2, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
 import { feeInMax, inputText, parseEntered, sendMax } from "./amount";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
@@ -10,8 +10,7 @@ import { ArrowDownIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, Extern
 import { BackBar, Callout, formatUsd, Screen, shortAddress, tokenSub } from "./kit";
 import { DeviceStep } from "./Ledger";
 import { BridgeCard, MintCard } from "./Bridge";
-import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState } from "./protocol";
-import { useKept } from "./kept";
+import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, PerpReviewMarket, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState } from "./protocol";
 import { useRequest } from "./request";
 import { permissionName } from "./permissions";
 import { shown, spenderName, visible, type Shown, type StakeLine, type TradeLine, type VoteLine } from "./review";
@@ -551,7 +550,7 @@ export function Review({
         </div>
       ))}
       {trades.map((t, i) => (
-        <TradeCard key={`t${i}`} trade={t} />
+        <TradeCard key={`t${i}`} trade={t} market={review.perp?.id === t.marketId ? review.perp : null} />
       ))}
       {view.moves.length > 0 && (
         <div className="surface-hero">
@@ -1053,16 +1052,16 @@ export function networkName(d: Record<string, unknown>, network: NetworkId): str
   return net.name;
 }
 
-/** A derivative market order: what it opens or closes, its worst price and the margin. */
-function TradeCard({ trade }: { trade: TradeLine }) {
-  const { value: markets } = useKept({ type: "perp_markets" });
-  const m = markets?.find((x) => x.id === trade.marketId);
+/** A derivative market order: what it opens or closes, its worst price and the margin. The
+ *  market's name and units are the host's read it was graded against (`market`); without
+ *  one, its ID and no units. */
+function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewMarket | null }) {
   const base = m?.base ?? "";
-  const quote = m ? perpQuote(m.ticker) : "";
+  const quote = m?.quote ?? "";
   const long = trade.side === "buy" ? !trade.reduce : trade.reduce;
   // The chain takes the taker fee with the margin; the order doesn't carry it, so it is worked
   // out here from the market's rate: at most, since it is on the worst price.
-  const feeMost = m ? Number(trade.price) * Number(trade.quantity) * Math.max(0, m.takerFee) : null;
+  const feeMost = m ? Number(trade.price) * Number(trade.quantity) * m.takerFee : null;
   return (
     <div className="surface-hero">
       <div className="eyebrow">{trade.reduce ? `You close a ${long ? "long" : "short"}` : `You open a ${long ? "long" : "short"}`}</div>

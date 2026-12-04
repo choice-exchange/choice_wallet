@@ -799,6 +799,47 @@ fn derivative_market_orders_build_decode_weigh_and_sign() {
     let (d, _) = decode(order("sell", "5.75", "10", "2.95"), facts("6"));
     assert_eq!(rules(&d), ["derivative_order", "order_leverage_high"]);
 
+    // From the default trading account, margin and the most the fee can be are weighed
+    // against the balance of the quote token, like a send: 12.12 of margin plus 0.0303 of fee
+    // (6.06 × 10 at 0.05%) out of 24.30 is more than half; out of 24.31 it isn't.
+    let usdt = "peggy0xdAC17F958D2ee523a2206206994597C13D831ec7";
+    let weighed = |held: &str| {
+        let mut c = facts("6");
+        let m = &mut c["perp_markets"][market];
+        m["quote_denom"] = json!(usdt);
+        m["quote_decimals"] = json!(6);
+        m["taker_fee"] = json!("0.0005");
+        c["balances"] = json!({ usdt: held });
+        c["symbols"] = json!({ usdt: "USDT" });
+        c
+    };
+    let (d, _) = decode(order("buy", "6.06", "10", "12.12"), weighed("24300000"));
+    assert_eq!(rules(&d), ["derivative_order", "most_of_balance"]);
+    assert_eq!(
+        said(&d, "most_of_balance"),
+        "Puts more than half of this account's USDT into margin and fees."
+    );
+    assert_eq!(
+        d["risk"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["rule"] == "most_of_balance")
+            .unwrap()["params"]["amount"],
+        "12150300"
+    );
+    let (d, _) = decode(order("buy", "6.06", "10", "12.12"), weighed("24310000"));
+    assert_eq!(rules(&d), ["derivative_order"]);
+    let (d, _) = decode(order("buy", "6.06", "10", "12.12"), weighed("12000000"));
+    assert!(said(&d, "more_than_balance").starts_with("Needs more USDT than this account holds"));
+    // A close takes nothing from the balance; nor does an order from another trading account.
+    let (d, _) = decode(order("sell", "5.9", "10", "0"), weighed("1"));
+    assert_eq!(rules(&d), ["derivative_order"]);
+    let other_account = json!([{ "type": "derivative_market_order", "market_id": market, "subaccount_id": sub(&me, 1),
+                                 "side": "buy", "price": "6.06", "quantity": "10", "margin": "12.12" }]);
+    let (d, _) = decode(other_account, weighed("1"));
+    assert_eq!(rules(&d), ["derivative_order"]);
+
     // Not built: another account's subaccount, a bad side, price or market.
     let mut bad = vec![
         json!([{ "type": "derivative_market_order", "market_id": market, "subaccount_id": sub(&other, 0), "side": "buy", "price": "6", "quantity": "1", "margin": "1" }]),

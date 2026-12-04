@@ -306,6 +306,16 @@ pub struct PerpMarketFacts {
     /// Where liquidation starts, as a share of the position's value.
     #[serde(default)]
     pub maintenance_margin_ratio: String,
+    /// The quote token's denom: an order from the default trading account takes its margin
+    /// and fee from the balance of it.
+    #[serde(default)]
+    pub quote_denom: String,
+    /// The quote token's decimals, for the margin in base units.
+    #[serde(default)]
+    pub quote_decimals: u32,
+    /// The taker fee rate, a plain decimal ("0.0005" is 0.05%).
+    #[serde(default)]
+    pub taker_fee: String,
 }
 
 /// A Solana token account as the host's RPC describes it.

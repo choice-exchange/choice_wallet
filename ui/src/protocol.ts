@@ -539,7 +539,13 @@ export type SendReview = {
   /** On an OP Stack chain: the most its Ethereum data fee can be (wei of its coin), which it
    *  charges besides gas. */
   dataFee?: string;
+  /** A derivative order from the wallet's own screens: its market as the host read it to
+   *  build and grade the order. */
+  perp?: PerpReviewMarket;
 };
+
+/** What the review names of an order's market. `takerFee`: a fraction, 0.0005 is 0.05%. */
+export type PerpReviewMarket = { id: string; ticker: string; base: string; quote: string; quoteDecimals: number; takerFee: number };
 
 /** One step of a bridge transfer, as its quote said: on the chain the USDC is on (the
  *  approval, the burn), or on the destination when nobody minted it (`receive`). */
@@ -650,7 +656,7 @@ export type InventoryView = {
     id: string;
     nonce: number;
     deposits: { denom: string; available: string; total: string }[];
-    positions: { marketId: string; long: boolean; quantity: string; entryPrice: string; margin: string }[];
+    positions: { marketId: string; long: boolean; quantity: string; entryPrice: string; margin: string; cumulativeFundingEntry: string }[];
   }[];
   xyk: { pool: string; share: string; amount: string; totalShare: string; assets: Coin[] }[];
   clmm: {

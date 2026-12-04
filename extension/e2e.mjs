@@ -1194,9 +1194,17 @@ try {
   await p.eval(`document.querySelector(".position-open").click()`);
   await p.waitText("Your position", 15000);
   await p.shot("16g2a-perp-market");
+  // Price protection for the close, picked: 5% under the 24.99 bid is 23.7405, down to the
+  // 0.001 tick. The review names the market from the host's read (units per INJ, the fee).
+  await p.eval(`document.querySelector("details.advanced").open = true`);
+  await p.click("5%");
+  await p.waitText("Price protection: 5%");
+  await p.shot("16g2a2-close-protection");
   await p.click("Close long");
   await p.waitText("Review order", 15000);
   await p.waitText("You close a long");
+  await p.waitText("23.74 USDT per INJ");
+  await p.waitText("Trading fee, at most");
   await p.waitText("Reduces a long on INJ/USDT PERP");
   await p.shot("16g2b-review-close");
   {

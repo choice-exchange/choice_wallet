@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 import { chain, code, INJ, INJ_PERP, ME, ME_EVM, ok, USDC, wallet } from "./fake";
 
-type Review = { digest: string; display: { messages: Record<string, unknown>[] }; risk: { level: string; findings: { rule: string; message: string }[] } };
+type Review = { digest: string; display: { messages: Record<string, unknown>[] }; risk: { level: string; findings: { rule: string; message: string }[] }; perp?: Record<string, unknown> };
 const DEFAULT = `${ME_EVM.toLowerCase()}${"0".repeat(24)}`;
 
 test("a long at 5×: priced past the ask, margin from the balance, graded against the mark, signed", async () => {
@@ -78,4 +78,32 @@ test("an order's review stops being signable after 30 seconds: it was weighed ag
   assert.equal(net.state.broadcasts.length, 0);
   // And it is gone: reviewing again is the way on.
   assert.equal(code(await service.handle({ type: "confirm_send", digest: review.digest })), "not_approved");
+});
+
+test("the review names the market it was graded against, and margin is weighed against the balance", async () => {
+  const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
+  const { service } = await wallet(net);
+  const review = ok<Review>(await service.handle({ type: "prepare_perp_order", market: INJ_PERP, long: true, quantity: "10", leverage: 5 }));
+  assert.deepEqual(review.perp, { id: INJ_PERP, ticker: "INJ/USDC PERP", base: "INJ", quote: "USDC", quoteDecimals: 6, takerFee: 0.0005 });
+  // At 1×, 60.701 of margin and up to 0.03035 of fee: more than half of the 100 USDC.
+  const all = ok<Review>(await service.handle({ type: "prepare_perp_order", market: INJ_PERP, long: true, quantity: "10", leverage: 1 }));
+  assert.deepEqual(all.risk.findings.map((f) => f.rule), ["most_of_balance", "derivative_order"]);
+  assert.equal(all.risk.level, "amber");
+  assert.equal(all.risk.findings.find((f) => f.rule === "most_of_balance")!.message, "Puts more than half of this account's USDC into margin and fees.");
+});
+
+test("a close takes the slippage picked, but never past where the chain lets a losing position close", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  const { service } = await wallet(net);
+  const price = async (entry: string, margin: string, slippage: number) => {
+    net.state.perpPositions = { 0: [{ market_id: INJ_PERP, isLong: false, quantity: "3.5", entry_price: entry, margin }] };
+    const r = await service.handle({ type: "prepare_perp_close", market: INJ_PERP, nonce: 0, slippage });
+    return "ok" in r && r.ok ? (r.result as Review).display.messages[0]!["price"] : code(r);
+  };
+  assert.equal(await price("6.5", "10", 0.05), "6.3105"); // 6.01 × 1.05
+  // Bankrupt at 6 + 0.2 / 3.5 = 6.0571; over 1.0005 for the fee, down to the tick: 6.0541.
+  assert.equal(await price("6", "0.2", 0.05), "6.0541");
+  // Already past it at the 6.01 ask: no close is sent.
+  assert.equal(await price("5.9", "0.1", 0.01), "invalid_amount");
+  assert.equal(net.state.broadcasts.length, 0);
 });

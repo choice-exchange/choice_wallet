@@ -84,16 +84,23 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
     return m ? { ok: true, result: m } : fail("no_market", "That market isn't trading now.");
   }
 
-  /** The order through the vault: built, simulated, graded with the market's mark price. */
-  function prepare(network: NetworkId, account: AccountInfo, m: PerpMarket, plan: OrderPlan, nonce: number): Promise<Result<SendReview>> {
+  /** The order through the vault: built, simulated, graded with the market's mark price and
+   *  its margin and fee weighed against the balance. The review names the market as read
+   *  here, the read the order was graded against, not the screen's list. */
+  async function prepare(network: NetworkId, account: AccountInfo, m: PerpMarket, plan: OrderPlan, nonce: number): Promise<Result<SendReview>> {
     const sub = subaccountId(account.addresses[NETWORKS[network].evm] ?? "", nonce);
     const order = { type: "derivative_market_order", market_id: m.id, subaccount_id: sub, side: plan.side, price: plan.price, quantity: plan.quantity, margin: plan.margin };
+    const quote = perpQuote(m.ticker);
     const context = {
-      perp_markets: { [m.id]: { ticker: m.ticker, mark: String(m.markPrice), quote: perpQuote(m.ticker), maintenance_margin_ratio: String(m.maintenanceMarginRatio) } },
+      perp_markets: {
+        [m.id]: { ticker: m.ticker, mark: String(m.markPrice), quote, maintenance_margin_ratio: String(m.maintenanceMarginRatio), quote_denom: m.quoteDenom, quote_decimals: m.quoteDecimals, taker_fee: String(Math.max(0, m.takerFee)) },
+      },
     };
-    return plan.spend > 0n
-      ? d.sender.prepareCosmos(network, account, { denom: m.quoteDenom, amount: plan.spend.toString(), messages: () => [order], context, expiresMs: ORDER_TTL_MS })
-      : d.sender.prepareCosmos(network, account, { denom: NETWORKS[network].feeDenom, amount: "0", noAmount: true, messages: () => [order], context, expiresMs: ORDER_TTL_MS });
+    const r =
+      plan.spend > 0n
+        ? await d.sender.prepareCosmos(network, account, { denom: m.quoteDenom, amount: plan.spend.toString(), messages: () => [order], context, expiresMs: ORDER_TTL_MS })
+        : await d.sender.prepareCosmos(network, account, { denom: NETWORKS[network].feeDenom, amount: "0", noAmount: true, messages: () => [order], context, expiresMs: ORDER_TTL_MS });
+    return r.ok ? { ok: true, result: { ...r.result, perp: { id: m.id, ticker: m.ticker, base: m.base, quote, quoteDecimals: m.quoteDecimals, takerFee: Math.max(0, m.takerFee) } } } : r;
   }
 
   function checks(account: AccountInfo, slippage: unknown): Result<number> {

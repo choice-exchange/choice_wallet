@@ -176,8 +176,9 @@ test("ticks floats can't hold (0.1) are met exactly: orders land on them", () =>
 
 test("a position an order can't close is named, not sent", () => {
   const m = parseMarket(market({ min_notional: "500.000000000000000000" }, "3000.15", "3000.1", "3000.3"), 0)!;
-  assert.deepEqual(planClose(m, { long: true, quantity: "1.25" }, 0.01), { problem: "This position isn't a multiple of the market's size step (0.1 ETH), so an order can't close it." });
-  assert.deepEqual(planClose(m, { long: true, quantity: "0.1" }, 0.01), { problem: "This position is worth less than the market's smallest order (500 USDC), so an order can't close it." });
+  const held = (quantity: string) => ({ long: true, quantity, entryPrice: "3000", margin: "3000", cumulativeFundingEntry: "0" });
+  assert.deepEqual(planClose(m, held("1.25"), 0.01), { problem: "This position isn't a multiple of the market's size step (0.1 ETH), so an order can't close it." });
+  assert.deepEqual(planClose(m, held("0.1"), 0.01), { problem: "This position is worth less than the market's smallest order (500 USDC), so an order can't close it." });
 });
 
 test("a market's ticker is cleaned before anything shows it", () => {
@@ -199,7 +200,43 @@ test("a short's worst price is below the bid; sizes and leverage out of range ar
 
 test("closing a long sells all of it with no margin", () => {
   const m = parseMarket(INJ, 1796270032)!;
-  const plan = planClose(m, { long: true, quantity: "12.34" }, 0.01);
+  // At 1×, the margin covers the entry price: nothing bounds the close.
+  const plan = planClose(m, { long: true, quantity: "12.34", entryPrice: "6", margin: "74.04", cumulativeFundingEntry: "0" }, 0.01);
   assert.ok(!("problem" in plan));
   assert.deepEqual([plan.side, plan.quantity, plan.margin, plan.price], ["sell", "12.34", "0", "6.0901"]);
+});
+
+test("a close never names a price past the position's bankruptcy price", () => {
+  // The chain's running funding total is 0.5; these positions last settled at 0.45, so a long
+  // owes 0.05 a unit and a short is owed it. One more funding at the 0.0625% cap is counted
+  // as owed too: 0.000625 × 6.1513 × 10 = 0.0384 of margin.
+  const withFunding = { ...INJ, perpetual_info: { ...INJ.perpetual_info, funding_info: { ...INJ.perpetual_info.funding_info, cumulative_funding: "0.500000000000000000" } } };
+  const m = parseMarket(withFunding, 1796270032)!;
+  assert.equal(m.cumulativeFunding, "0.500000000000000000");
+  assert.equal(m.fundingCap, 0.000625);
+  const at = (long: boolean, entryPrice: string, margin: string) => ({ long, quantity: "10", entryPrice, margin, cumulativeFundingEntry: "0.45" });
+  // A long at 6.5 on 6.5 of margin: 6.5 − (6.5 − 0.5 − 0.0384) / 10 = 5.9038 is bankrupt, over
+  // (1 − 0.05% fee) 5.906798, up to the tick: its sell can't go below 5.9068, though 5% under
+  // the bid would be 5.8441.
+  const long = planClose(m, at(true, "6.5", "6.5"), 0.05);
+  assert.ok(!("problem" in long));
+  assert.equal(long.price, "5.9068");
+  // A short at 5.9 on 3: (5.9 + (3 + 0.5 − 0.0384) / 10) / 1.0005 = 6.243034, down to the
+  // tick: its buy goes no higher than 6.243, not 6.4674.
+  const short = planClose(m, at(false, "5.9", "3"), 0.05);
+  assert.ok(!("problem" in short));
+  assert.equal(short.price, "6.243");
+  // Past it already at the book's best: no close can fill, so none is sent.
+  const lost = { problem: "At today's prices this position has lost more than its margin, so an order can't close it. Liquidation will." };
+  assert.deepEqual(planClose(m, at(true, "7", "0.5"), 0.01), lost); // 7.0074 > the 6.1517 bid
+  assert.deepEqual(planClose(m, at(false, "5.9", "1"), 0.01), lost); // 6.0431 < the 6.1594 ask
+  // Funding counts: owing nothing, the same long's bound is 0.05 lower.
+  const settled = planClose(m, { ...at(true, "6.5", "6.5"), cumulativeFundingEntry: "0.5" }, 0.05);
+  assert.ok(!("problem" in settled));
+  assert.equal(settled.price, "5.8568");
+  // Within the bound, the slippage picked stands: 1% under the bid.
+  const near = planClose(m, at(true, "6.5", "6.5"), 0.01);
+  assert.ok(!("problem" in near));
+  assert.equal(near.price, "6.0901");
+  assert.deepEqual(planClose(m, { ...at(true, "6.5", "x"), cumulativeFundingEntry: "0.5" }, 0.01), { problem: "The chain's answer for this position can't be read." });
 });

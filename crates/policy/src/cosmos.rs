@@ -6,7 +6,7 @@ use choice_wallet_evm::U256;
 use serde_json::json;
 
 use crate::addresses::{known_contract, own_name, recipient, same};
-use crate::amounts::{Outflows, UNLIMITED, balance};
+use crate::amounts::{Outflows, UNLIMITED, balance, decimal_units, product_units};
 use crate::text::{clip, date, msg_name, short};
 use crate::{Assessment, Context, Finding, Level, finding, site};
 
@@ -737,6 +737,7 @@ fn message(
             price,
             quantity,
             margin,
+            outflows,
             out,
         ),
         Msg::WasmClearAdmin { contract, .. } => out.push(finding(
@@ -779,6 +780,7 @@ fn derivative_order(
     price: &str,
     quantity: &str,
     margin: &str,
+    outflows: Option<&mut Outflows>,
     out: &mut Vec<Finding>,
 ) {
     let facts = ctx.perp_markets.get(market_id);
@@ -855,6 +857,29 @@ fn derivative_order(
         )
     };
     out.push(finding("derivative_order", Level::Info, what, params.clone()));
+    // From the default trading account (nonce 0), a new position's margin and fee come out of
+    // the balance, so they're weighed against it like a send (amounts.rs). The fee is at the
+    // worst price, the most it can be.
+    let default_account =
+        subaccount_id.len() == 66 && subaccount_id.get(42..).is_some_and(|n| n.bytes().all(|b| b == b'0'));
+    if let (Some(o), Some(f)) = (outflows, facts)
+        && !reduce
+        && default_account
+        && same(sender, &owner)
+        && !f.quote_denom.is_empty()
+        && let Some(units) = decimal_units(margin, f.quote_decimals)
+    {
+        // Exact from the decimals; in floats only if one isn't plain (a host's "1e-7").
+        let fee = product_units(&[price, quantity, &f.taker_fee], f.quote_decimals).unwrap_or_else(|| {
+            let rate = num(&f.taker_fee).unwrap_or(0.0).max(0.0);
+            let fee = (p * q * rate * 10f64.powi(f.quote_decimals.min(38) as i32)).ceil();
+            if fee.is_finite() && fee > 0.0 { fee as u128 } else { 0 }
+        });
+        o.add_margin(
+            &f.quote_denom,
+            units.checked_add(&U256::from_u128(fee)).unwrap_or(U256::MAX),
+        );
+    }
     let worse = if buy { (p - mark) / mark } else { (mark - p) / mark };
     if worse + ORDER_EPSILON >= ORDER_FAR_AMBER {
         out.push(finding(

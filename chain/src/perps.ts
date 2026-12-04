@@ -53,7 +53,16 @@ export type PerpMarket = {
   funding: number | null;
   /** Unix seconds. */
   nextFunding: number | null;
+  /** The chain's running total of funding per unit (`cumulative_funding`), as it gave it: a
+   *  position owes its quantity times this less its own entry's. Null when the chain didn't
+   *  say. */
+  cumulativeFunding: string | null;
+  /** The most one funding can charge, as a fraction of the mark price; null when unknown. */
+  fundingCap: number | null;
 };
+
+/** A signed chain decimal, as the funding totals are. */
+const SIGNED_DEC = /^-?[0-9]{1,40}(\.[0-9]{1,18})?$/;
 
 export type BookLevel = { price: number; quantity: number };
 export type PerpBook = { bids: BookLevel[]; asks: BookLevel[] };
@@ -107,7 +116,10 @@ export function parseMarket(m: unknown, nowSec: number): PerpMarket | null {
   if (typeof id !== "string" || !/^0x[0-9a-f]{64}$/.test(id) || !ticker || k["isPerpetual"] !== true || mark === null || mark <= 0 || !imr || imr <= 0 || mmr === null) return null;
   const tob = isObject(m["mid_price_and_tob"]) ? m["mid_price_and_tob"] : {};
   const perpetual = isObject(m["perpetual_info"]) ? m["perpetual_info"] : null;
-  const next = perpetual && isObject(perpetual["market_info"]) ? num(perpetual["market_info"]["next_funding_timestamp"]) : null;
+  const info = perpetual && isObject(perpetual["market_info"]) ? perpetual["market_info"] : null;
+  const next = info ? num(info["next_funding_timestamp"]) : null;
+  const total = perpetual && isObject(perpetual["funding_info"]) ? perpetual["funding_info"]["cumulative_funding"] : null;
+  const cap = info ? num(info["hourly_funding_rate_cap"]) : null;
   return {
     id,
     ticker,
@@ -126,6 +138,8 @@ export function parseMarket(m: unknown, nowSec: number): PerpMarket | null {
     minNotional: num(k["min_notional"]) ?? 0,
     funding: fundingEstimate(perpetual, nowSec),
     nextFunding: next,
+    cumulativeFunding: typeof total === "string" && SIGNED_DEC.test(total) ? total : null,
+    fundingCap: cap !== null && cap >= 0 ? cap : null,
   };
 }
 
@@ -234,6 +248,13 @@ export function toE18(v: number | string): bigint | null {
   const m = /^([0-9]+)(?:\.([0-9]*))?$/.exec(s);
   if (!m) return null;
   return BigInt(m[1]!) * E18 + BigInt((m[2] ?? "").slice(0, 18).padEnd(18, "0"));
+}
+
+/** A signed chain decimal ("-0.47") in 10^18 units; null when it isn't one. */
+function signedE18(s: string): bigint | null {
+  if (!SIGNED_DEC.test(s)) return null;
+  const v = toE18(s.replace(/^-/, ""));
+  return v === null ? null : s.startsWith("-") ? -v : v;
 }
 
 /** 10^18 units as the vault's plain decimal: "1.5", "0", no trailing zero. */
@@ -348,9 +369,44 @@ export function planOpen(m: PerpMarket, o: { long: boolean; quantity: string; le
   };
 }
 
+/** The furthest price an order closing `position` may name (injective-core
+ *  `checkValidClosingPrice`): past it, closing would lose more than the position's margin
+ *  holds. A long's sell must be at least its bankruptcy price over (1 − the taker fee), a
+ *  short's buy at most its bankruptcy price over (1 + the taker fee). The bankruptcy price
+ *  is the entry price less (for a short, plus) the margin per unit, after the funding the
+ *  position owes; one more funding at the cap counts as owed too, in case one falls due
+ *  while the review is open. In 10^18 units; null when nothing bounds it (a long whose
+ *  margin covers its entry price). */
+function closingBound(m: PerpMarket, position: ClosingPosition, q: bigint): { bound: bigint | null } | OrderProblem {
+  const entry = toE18(position.entryPrice);
+  const margin = signedE18(position.margin);
+  if (entry === null || margin === null) return { problem: "The chain's answer for this position can't be read." };
+  const total = m.cumulativeFunding === null ? null : signedE18(m.cumulativeFunding);
+  const since = signedE18(position.cumulativeFundingEntry);
+  // Per unit since it last settled: a long pays the rise, a short is paid it.
+  const owed = total !== null && since !== null ? (q * (total - since)) / E18 : 0n;
+  const next = ((((toE18(m.fundingCap ?? 0) ?? 0n) * (toE18(m.markPrice) ?? 0n)) / E18) * q + E18 - 1n) / E18;
+  const left = (position.long ? margin - owed : margin + owed) - next;
+  const unit = (left * E18) / q;
+  const fee = toE18(Math.max(0, m.takerFee)) ?? 0n;
+  if (fee >= E18) return { problem: "The market's fee can't be read." };
+  if (position.long) {
+    const bankrupt = entry - unit;
+    return { bound: bankrupt > 0n ? (bankrupt * E18 + (E18 - fee) - 1n) / (E18 - fee) : null };
+  }
+  const bankrupt = entry + unit;
+  return bankrupt > 0n ? { bound: (bankrupt * E18) / (E18 + fee) } : { problem: LOST };
+}
+
+const LOST = "At today's prices this position has lost more than its margin, so an order can't close it. Liquidation will.";
+
+/** What closing needs of a position, as the chain lists it (inventory.ts). */
+export type ClosingPosition = { long: boolean; quantity: string; entryPrice: string; margin: string; cumulativeFundingEntry: string };
+
 /** Closing all of a position: the other side, its whole quantity, no margin (which the chain
- *  takes as reduce-only), the worst price `slippage` past the book. */
-export function planClose(m: PerpMarket, position: { long: boolean; quantity: string }, slippage: number): OrderPlan | OrderProblem {
+ *  takes as reduce-only), the worst price `slippage` past the book but never past what the
+ *  chain lets a close name (`closingBound`). */
+export function planClose(m: PerpMarket, position: ClosingPosition, slippage: number): OrderPlan | OrderProblem {
   const q = toE18(position.quantity);
   if (q === null || q === 0n) return { problem: "There's no position to close." };
   // The chain holds a closing order to the market's rules like any other, so a position off
@@ -359,8 +415,19 @@ export function planClose(m: PerpMarket, position: { long: boolean; quantity: st
   const qTick = toE18(m.minQuantityTick) ?? 0n;
   if (qTick > 0n && q % qTick !== 0n) return { problem: `This position isn't a multiple of the market's size step (${m.minQuantityTick} ${m.base}), so an order can't close it.` };
   const buy = !position.long;
-  const p = worstPrice(m, buy, slippage);
+  let p = worstPrice(m, buy, slippage);
   if (p === null) return { problem: "The market has no price." };
+  const limit = closingBound(m, position, q);
+  if ("problem" in limit) return limit;
+  if (limit.bound !== null) {
+    const tick = toE18(m.minPriceTick) ?? 0n;
+    const best = toE18(expected(m, buy)) ?? 0n;
+    // A long sells no lower than its bound, a short buys no higher; when the book's best is
+    // already past it, no fill is allowed at all.
+    const edge = buy ? down(limit.bound, tick) : up(limit.bound, tick);
+    if (buy ? edge < best || edge <= 0n : edge > best) return { problem: LOST };
+    if (buy ? p > edge : p < edge) p = edge;
+  }
   const notionalE18 = (p * q) / E18;
   if (Number(fromE18(notionalE18)) < m.minNotional) return { problem: `This position is worth less than the market's smallest order (${m.minNotional} ${perpQuote(m.ticker)}), so an order can't close it.` };
   const unit = 10n ** BigInt(Math.max(0, 18 - m.quoteDecimals));

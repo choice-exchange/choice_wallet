@@ -59,8 +59,28 @@ function maxLeverage(m: PerpMarket): string {
   return `${maxLeverageOf(m)}×`;
 }
 
-/** How far past the book an order's worst price goes (the host's default too). */
-const SLIPPAGE = 0.01;
+/** How far past the book an order's worst price may go: 1% unless the user picks more (the
+ *  host takes up to 5%). Basis points, as the picker keeps them. */
+type Slippage = "100" | "200" | "500";
+const SLIPPAGES: readonly (readonly [Slippage, string])[] = [
+  ["100", "1%"],
+  ["200", "2%"],
+  ["500", "5%"],
+];
+
+/** The slippage picker, as the swap screen has it. */
+function PriceProtection({ value, onChange, note }: { value: Slippage; onChange: (v: Slippage) => void; note: string }) {
+  return (
+    <details className="advanced">
+      <summary>Price protection: {Number(value) / 100}%</summary>
+      <div className="advanced-body">
+        <span className="eyebrow">Price protection (slippage)</span>
+        <Segmented label="Slippage" options={SLIPPAGES} value={value} onChange={onChange} />
+        <span className="meta">{note}</span>
+      </div>
+    </details>
+  );
+}
 
 /** The markets, kept fresh while the screen is open. */
 function useMarkets() {
@@ -135,6 +155,7 @@ export function PerpMarketView({ id, canSign, onBack, onOrder, onReview }: { id:
   const { value: inv } = useKept({ type: "inventory" });
   const [book, setBook] = useState<PerpBook | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [slippage, setSlippage] = useState<Slippage>("100");
   const market = markets?.find((m) => m.id === id) ?? null;
 
   useEffect(() => {
@@ -157,7 +178,7 @@ export function PerpMarketView({ id, canSign, onBack, onOrder, onReview }: { id:
   const spread = market?.bid && market.ask ? market.ask - market.bid : null;
   const px = market ? tickPrice(market.minPriceTick) : usdPrice;
   async function close(nonce: number) {
-    const r = await run({ type: "prepare_perp_close", market: id, nonce });
+    const r = await run({ type: "prepare_perp_close", market: id, nonce, slippage: Number(slippage) / 10_000 });
     if (r) onReview(r);
   }
   return (
@@ -262,6 +283,13 @@ export function PerpMarketView({ id, canSign, onBack, onOrder, onReview }: { id:
                   )}
                 </div>
               ))}
+              {canSign && (
+                <PriceProtection
+                  value={slippage}
+                  onChange={setSlippage}
+                  note="A close fills against the book at no worse than this past the best price, and never past where the chain lets a losing position close. In a thin or fast market, more lets it fill."
+                />
+              )}
             </>
           )}
 
@@ -384,10 +412,12 @@ export function PerpOrderView({ id, long: startLong, balances, onBack, onReview 
   const [long, setLong] = useState(startLong);
   const [size, setSize] = useState("");
   const [leverage, setLeverage] = useState(2);
+  const [protection, setProtection] = useState<Slippage>("100");
+  const slippage = Number(protection) / 10_000;
   const market = markets?.find((m) => m.id === id) ?? null;
   const most = market ? maxLeverageOf(market) : 1;
   const lev = Math.min(leverage, most);
-  const plan = market && size.trim() ? planOpen(market, { long, quantity: size.trim(), leverage: lev, slippage: SLIPPAGE }) : null;
+  const plan = market && size.trim() ? planOpen(market, { long, quantity: size.trim(), leverage: lev, slippage }) : null;
   const problem = plan && "problem" in plan ? plan.problem : null;
   const ready = plan && !("problem" in plan) ? plan : null;
   const quote = market ? perpQuote(market.ticker) : "";
@@ -399,7 +429,7 @@ export function PerpOrderView({ id, long: startLong, balances, onBack, onReview 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!ready) return;
-    const r = await run({ type: "prepare_perp_order", market: id, long, quantity: size.trim(), leverage: lev, slippage: SLIPPAGE });
+    const r = await run({ type: "prepare_perp_order", market: id, long, quantity: size.trim(), leverage: lev, slippage });
     if (r) onReview(r);
   }
 
@@ -490,8 +520,9 @@ export function PerpOrderView({ id, long: startLong, balances, onBack, onReview 
               </div>
             </div>
             <p className="meta token-note">
-              A market order: it fills at once against the book, at no worse than 1% past the best {long ? "ask" : "bid"}. Margin comes from your {quote} balance.
+              A market order: it fills at once against the book, at no worse than {Number(protection) / 100}% past the best {long ? "ask" : "bid"}. Margin comes from your {quote} balance.
             </p>
+            <PriceProtection value={protection} onChange={setProtection} note="If the book moves past this before it fills, the order fills less or not at all and only the network fee is spent. More lets it fill at a worse price." />
           </>
         )}
       </Screen>

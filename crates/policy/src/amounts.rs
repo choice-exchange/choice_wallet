@@ -33,6 +33,47 @@ pub(crate) fn parse(v: &Value) -> Option<U256> {
     }
 }
 
+/// A plain decimal ("12.5") in base units of a token with `decimals` places, rounded up;
+/// `None` when it isn't one.
+pub(crate) fn decimal_units(s: &str, decimals: u32) -> Option<U256> {
+    let (int, frac) = plain(s)?;
+    let places = decimals as usize;
+    let (kept, rest) = frac.split_at(frac.len().min(places));
+    // The amount parser takes canonical decimals only: no leading zero.
+    let joined = format!("{int}{kept:0<places$}");
+    let trimmed = joined.trim_start_matches('0');
+    let units = U256::from_dec_str(if trimmed.is_empty() { "0" } else { trimmed }).ok()?;
+    if rest.bytes().any(|b| b != b'0') {
+        units.checked_add(&U256::from_u128(1))
+    } else {
+        Some(units)
+    }
+}
+
+/// "12.5" as ("12", "5"); `None` unless it is digits with at most one point inside.
+fn plain(s: &str) -> Option<(&str, &str)> {
+    let (int, frac) = s.split_once('.').unwrap_or((s, ""));
+    let digits = |d: &str| d.bytes().all(|b| b.is_ascii_digit());
+    (!int.is_empty() && digits(int) && digits(frac) && !(s.contains('.') && frac.is_empty())).then_some((int, frac))
+}
+
+/// The product of plain decimals (price × quantity × fee rate) in base units of a token with
+/// `decimals` places, rounded up; `None` when one isn't a plain decimal or it doesn't fit.
+pub(crate) fn product_units(factors: &[&str], decimals: u32) -> Option<u128> {
+    let mut mantissa: u128 = 1;
+    let mut scale: u32 = 0;
+    for f in factors {
+        let (int, frac) = plain(f)?;
+        mantissa = mantissa.checked_mul(format!("{int}{frac}").parse().ok()?)?;
+        scale = scale.checked_add(u32::try_from(frac.len()).ok()?)?;
+    }
+    if decimals >= scale {
+        mantissa.checked_mul(10u128.checked_pow(decimals - scale)?)
+    } else {
+        Some(mantissa.div_ceil(10u128.checked_pow(scale - decimals)?))
+    }
+}
+
 fn key(token: &str) -> String {
     match parse_injective(token) {
         Ok(a) => a.to_checksum_hex().to_lowercase(),
@@ -48,17 +89,26 @@ pub(crate) fn balance(ctx: &Context, token: &str) -> Option<U256> {
         .and_then(|(_, a)| U256::from_dec_str(a).ok())
 }
 
-/// Totals per token.
+/// Totals per token, and whether a token's total includes an order's margin (which the
+/// warnings name as such: it backs a position rather than going to anyone).
 #[derive(Default)]
-pub(crate) struct Outflows(BTreeMap<String, (String, U256)>);
+pub(crate) struct Outflows(BTreeMap<String, (String, U256, bool)>);
 
 impl Outflows {
     pub(crate) fn add(&mut self, token: &str, amount: U256) {
         let entry = self
             .0
             .entry(key(token))
-            .or_insert_with(|| (token.to_owned(), U256::ZERO));
+            .or_insert_with(|| (token.to_owned(), U256::ZERO, false));
         entry.1 = entry.1.checked_add(&amount).unwrap_or(U256::MAX);
+    }
+
+    /// An order's margin and the most its fee can be, taken from the balance.
+    pub(crate) fn add_margin(&mut self, token: &str, amount: U256) {
+        self.add(token, amount);
+        if let Some(entry) = self.0.get_mut(&key(token)) {
+            entry.2 = true;
+        }
     }
 
     pub(crate) fn add_str(&mut self, token: &str, amount: &str) {
@@ -69,7 +119,7 @@ impl Outflows {
 
     /// Amber when a token's total is more than half its balance.
     pub(crate) fn check(&self, ctx: &Context, out: &mut Vec<Finding>) {
-        for (token, total) in self.0.values() {
+        for (token, total, margin) in self.0.values() {
             let Some(bal) = balance(ctx, token) else {
                 continue;
             };
@@ -79,14 +129,24 @@ impl Outflows {
                 out.push(finding(
                     "more_than_balance",
                     Level::Amber,
-                    format!("Spends more {name} than this account holds, so it will likely fail."),
+                    if *margin {
+                        format!(
+                            "Needs more {name} than this account holds for its margin and fees, so it will likely fail."
+                        )
+                    } else {
+                        format!("Spends more {name} than this account holds, so it will likely fail.")
+                    },
                     params,
                 ));
             } else if total.checked_add(total).is_none_or(|double| double > bal) {
                 out.push(finding(
                     "most_of_balance",
                     Level::Amber,
-                    format!("Sends more than half of this account's {name}."),
+                    if *margin {
+                        format!("Puts more than half of this account's {name} into margin and fees.")
+                    } else {
+                        format!("Sends more than half of this account's {name}.")
+                    },
                     params,
                 ));
             }
@@ -126,5 +186,23 @@ mod tests {
         assert_eq!(check(&["50"]), None);
         assert_eq!(check(&["30", "21"]), Some("most_of_balance"));
         assert_eq!(check(&["101"]), Some("more_than_balance"));
+    }
+
+    #[test]
+    fn decimals_in_base_units() {
+        let u = |s: &str, d: u32| decimal_units(s, d).map(|v| v.to_string());
+        assert_eq!(u("30.444799", 6).as_deref(), Some("30444799"));
+        assert_eq!(u("12", 6).as_deref(), Some("12000000"));
+        assert_eq!(u("0.0000001", 6).as_deref(), Some("1"));
+        assert_eq!(u("1.50000000", 2).as_deref(), Some("150"));
+        assert_eq!(u("7", 0).as_deref(), Some("7"));
+        for bad in ["", ".5", "5.", "-1", "1e3", "1.2.3"] {
+            assert_eq!(u(bad, 6), None, "{bad}");
+        }
+        // 6.06 × 10 × 0.0005 is 0.0303 exactly (floats make it 0.030299999999999997).
+        assert_eq!(product_units(&["6.06", "10", "0.0005"], 6), Some(30300));
+        assert_eq!(product_units(&["6.06", "10", "0.000511"], 6), Some(30967)); // 0.0309666, up
+        assert_eq!(product_units(&["2", "3"], 0), Some(6));
+        assert_eq!(product_units(&["1e-7", "1"], 6), None);
     }
 }
