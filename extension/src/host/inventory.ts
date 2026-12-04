@@ -36,7 +36,7 @@ export function createInventory(d: { sender: Sender }) {
         result: {
           subaccounts: subs.map((s) => ({ ...s, deposits: s.deposits.map((x) => ({ denom: x.denom, available: x.available.toString(), total: x.total.toString() })) })),
           xyk: xyk.map((x) => ({ pool: x.pool, share: x.share, amount: x.amount.toString(), totalShare: x.totalShare.toString(), assets: x.assets.map((a) => ({ denom: a.denom, amount: a.amount.toString() })) })),
-          clmm: clmm.map((c) => ({ ...c, liquidity: c.liquidity.toString(), amount0: c.amount0.toString(), amount1: c.amount1.toString(), owed0: c.owed0.toString(), owed1: c.owed1.toString() })),
+          clmm: clmm.map((c) => ({ ...c, liquidity: c.liquidity.toString(), amount0: c.amount0.toString(), amount1: c.amount1.toString(), owed0: c.owed0.toString(), owed1: c.owed1.toString(), sqrtPrice: c.sqrtPrice.toString() })),
           tokens,
         },
       };

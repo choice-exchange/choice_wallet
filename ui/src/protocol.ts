@@ -672,6 +672,8 @@ export type InventoryView = {
     amount1: string;
     owed0: string;
     owed1: string;
+    /** The pool's price now, a Q96 square root (token1 per token0, base units). */
+    sqrtPrice: string;
   }[];
   tokens: Record<string, TokenInfo>;
 };

@@ -1,22 +1,98 @@
 // Trading and Liquidity, two of the Wallet tab's panes: what the account holds beyond its
 // balance. INJ orderbook trading accounts with their positions (their free coins move back to
 // the balance from here), and Choice XYK shares and CLMM positions, each read from the chain.
-// Liquidity is shown, not managed: adding and removing it happens on Choice.
+// Liquidity is shown, not managed: adding and removing it happens on Choice. What each card
+// shows is worked out in positions.ts.
 
-import { formatShort, shortDenom } from "@choice-wallet/chain";
+import { shortDenom } from "@choice-wallet/chain";
+import type { ReactNode } from "react";
 
-import { Callout, shortAddress } from "./kit";
+import { Callout, formatUsd, shortAddress } from "./kit";
 import { PositionCard } from "./Perps";
 import { useKept } from "./kept";
-import type { SendReview, TokenInfo } from "./protocol";
+import { accountValue, clmmRange, poolShare, price, readable, readableOf, total, usdOf, type ClmmRange } from "./positions";
+import type { InventoryView, SendReview, TokenInfo } from "./protocol";
 import { useRequest } from "./request";
+import { TokenMark } from "./TokenMark";
 
-function amount(tokens: Record<string, TokenInfo>, denom: string, base: string): string {
+type Tokens = Record<string, TokenInfo>;
+
+const skeleton = [0, 1].map((i) => <div key={i} className="skeleton" style={{ height: 96 }} />);
+const symbolOf = (t: Tokens, denom: string) => t[denom]?.symbol ?? shortDenom(denom);
+
+/** One token in a card: its mark, its symbol and a note, and the amount (USD first where
+ *  Choice prices it, as on Home). */
+function TokenLine({ tokens, denom, amount, note }: { tokens: Tokens; denom: string; amount: string; note?: string }) {
   const t = tokens[denom];
-  return t ? `${formatShort(base, t.decimals, 6)} ${t.symbol}` : `${base} ${shortDenom(denom)}`;
+  const symbol = symbolOf(tokens, denom);
+  // Nothing of it (a CLMM position out of range): the amount says so; a "$0.00" adds nothing.
+  const usd = BigInt(amount) > 0n ? usdOf(tokens, denom, amount) : null;
+  const shown = t ? readable(amount, t.decimals) : amount;
+  return (
+    <div className="token" title={denom}>
+      <TokenMark denom={denom} symbol={symbol} known={t?.known ?? false} small />
+      <span className="name">
+        <span className="symbol">{symbol}</span>
+        {note && <span className="sub">{note}</span>}
+      </span>
+      <span className="value">
+        <span className="amount">{usd === null ? shown : formatUsd(usd)}</span>
+        {usd !== null && (
+          <span className="usd">
+            {shown} {symbol}
+          </span>
+        )}
+      </span>
+    </div>
+  );
 }
 
-const skeleton = [0, 1].map((i) => <div key={i} className="skeleton" style={{ height: 64 }} />);
+/** Two tokens' marks, overlapped. */
+function PairMarks({ tokens, a, b }: { tokens: Tokens; a: string; b: string | undefined }) {
+  return (
+    <span className="pair-marks" aria-hidden="true">
+      <TokenMark denom={a} symbol={symbolOf(tokens, a)} known={tokens[a]?.known ?? false} small />
+      {b && <TokenMark denom={b} symbol={symbolOf(tokens, b)} known={tokens[b]?.known ?? false} small />}
+    </span>
+  );
+}
+
+/** A card's head: a title with a line under it, and its value on the right. */
+function CardHead({ marks, title, sub, subTitle, value, tag }: { marks?: ReactNode; title: string; sub: string; subTitle?: string; value: number | null; tag?: ReactNode }) {
+  return (
+    <div className="inv-head">
+      <span className="inv-name">
+        {marks}
+        <span className="inv-title">
+          <span>{title}</span>
+          <span className="meta mono" title={subTitle}>
+            {sub}
+          </span>
+        </span>
+      </span>
+      <span className="inv-end">
+        {value !== null && <span className="inv-value">{formatUsd(value)}</span>}
+        {tag}
+      </span>
+    </div>
+  );
+}
+
+/** Above two or more cards: what they're worth together (and fees owed, for liquidity). */
+function Summary({ items }: { items: [string, number | null][] }) {
+  const shown = items.filter((i): i is [string, number] => i[1] !== null);
+  if (shown.length === 0) return null;
+  return (
+    <div className="inv-summary">
+      {shown.map(([label, v]) => (
+        <span key={label}>
+          <span>{label}</span>
+          <span className="num">{formatUsd(v)}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
 
 /** The account's INJ orderbook trading accounts: what each holds, what backs open orders, and
  *  its positions. */
@@ -25,6 +101,7 @@ export function TradingPane({ canSign, onReview, onMarket }: { canSign: boolean;
   const { value: inv, error: problem } = useKept({ type: "inventory" });
   // Names, mark prices and margin ratios for the positions.
   const { value: markets } = useKept({ type: "perp_markets" });
+  const marketOf = (id: string) => markets?.find((m) => m.id === id);
 
   async function withdraw(nonce: number) {
     const r = await run({ type: "prepare_subaccount_withdraw", nonce });
@@ -32,28 +109,33 @@ export function TradingPane({ canSign, onReview, onMarket }: { canSign: boolean;
   }
 
   const t = inv?.tokens ?? {};
+  const values = new Map(inv?.subaccounts.map((s) => [s.id, accountValue(s, t, marketOf)]));
   return (
     <>
       {problem && <Callout level="amber">{problem}</Callout>}
       {error && <Callout level="red">{error}</Callout>}
+      {inv && inv.subaccounts.length > 1 && <Summary items={[["Total", total([...values.values()])]]} />}
       {!inv && !problem && skeleton}
-      {inv && inv.subaccounts.length === 0 && <p className="empty">Nothing in INJ orderbook trading accounts.</p>}
+      {inv && inv.subaccounts.length === 0 && (
+        <div className="empty-card">
+          <strong>No trading accounts in use</strong>
+          <span>Deposits and perp positions on the INJ orderbook show here.</span>
+        </div>
+      )}
       {inv?.subaccounts.map((s) => {
         const free = s.deposits.some((d) => BigInt(d.available) > 0n);
         return (
-          <div key={s.id} className="well rows">
-            <div className="row">
-              <span className="symbol">{s.nonce === 0 ? "Default trading account" : `Trading account ${s.nonce}`}</span>
-              <span className="meta mono" title={s.id}>
-                {shortAddress(s.id)}
-              </span>
-            </div>
-            {s.deposits.map((d) => (
-              <div className="row" key={d.denom}>
-                <span>{amount(t, d.denom, d.total)}</span>
-                <span className="meta">{d.available === d.total ? "free" : `${amount(t, d.denom, d.available)} free`}</span>
+          <section key={s.id} className="inv-card">
+            <CardHead title={s.nonce === 0 ? "Default trading account" : `Trading account ${s.nonce}`} sub={shortAddress(s.id)} subTitle={s.id} value={values.get(s.id) ?? null} />
+            {s.deposits.length > 0 && (
+              <div className="inv-tokens">
+                {s.deposits.map((d) => {
+                  const held = BigInt(d.total) - BigInt(d.available);
+                  const note = held <= 0n ? "Free" : BigInt(d.available) <= 0n ? "All in open orders" : `${readableOf(t, d.denom, held.toString(), shortDenom(d.denom))} in open orders`;
+                  return <TokenLine key={d.denom} tokens={t} denom={d.denom} amount={d.total} note={note} />;
+                })}
               </div>
-            ))}
+            )}
             {canSign && free && (
               <button type="button" className="btn" disabled={busy} onClick={() => void withdraw(s.nonce)}>
                 Move to wallet
@@ -61,13 +143,43 @@ export function TradingPane({ canSign, onReview, onMarket }: { canSign: boolean;
             )}
             {s.positions.map((p) => (
               <button key={p.marketId} type="button" className="position-open" onClick={() => onMarket?.(p.marketId)} disabled={!onMarket} title={p.marketId}>
-                <PositionCard position={p} market={markets?.find((m) => m.id === p.marketId)} />
+                <PositionCard position={p} market={marketOf(p.marketId)} />
               </button>
             ))}
-          </div>
+          </section>
         );
       })}
     </>
+  );
+}
+
+/** A CLMM range on a bar (the range in the middle, the pool's price as a dot), then its ends
+ *  and the price now. */
+function RangeBar({ range, inRange }: { range: ClmmRange; inRange: boolean }) {
+  return (
+    <div className="range">
+      <div className="range-track" aria-hidden="true">
+        <span className="range-band" />
+        {range.marker !== null && <span className={inRange ? "range-now" : "range-now out"} style={{ left: `${range.marker}%` }} />}
+      </div>
+      <div className="position-grid">
+        <span>
+          <span>Min</span>
+          <span className="num">{price(range.low)}</span>
+        </span>
+        <span>
+          <span>Now</span>
+          <span className="num">{range.now === null ? "?" : price(range.now)}</span>
+        </span>
+        <span>
+          <span>Max</span>
+          <span className="num">{price(range.high)}</span>
+        </span>
+      </div>
+      <span className="meta">
+        {range.quote} per {range.base}
+      </span>
+    </div>
   );
 }
 
@@ -75,52 +187,83 @@ export function TradingPane({ canSign, onReview, onMarket }: { canSign: boolean;
 export function LiquidityPane() {
   const { value: inv, error: problem } = useKept({ type: "inventory" });
   const t = inv?.tokens ?? {};
+  const xykValue = (x: InventoryView["xyk"][number]) => total(x.assets.map((a) => usdOf(t, a.denom, a.amount)));
+  const clmmValue = (c: InventoryView["clmm"][number]) => total([usdOf(t, c.token0, c.amount0), usdOf(t, c.token1, c.amount1)]);
+  const clmmFees = (c: InventoryView["clmm"][number]) => total([usdOf(t, c.token0, c.owed0), usdOf(t, c.token1, c.owed1)]);
+  const cards = (inv?.xyk.length ?? 0) + (inv?.clmm.length ?? 0);
   return (
     <>
       {problem && <Callout level="amber">{problem}</Callout>}
       {!inv && !problem && skeleton}
-      {inv && inv.xyk.length === 0 && inv.clmm.length === 0 && <p className="empty">No liquidity in Choice pools.</p>}
+      {inv && cards > 1 && (
+        <Summary
+          items={[
+            ["Total", total([...inv.xyk.map(xykValue), ...inv.clmm.map(clmmValue)])],
+            ["Fees to collect", inv.clmm.some((c) => BigInt(c.owed0) > 0n || BigInt(c.owed1) > 0n) ? total(inv.clmm.map(clmmFees)) : null],
+          ]}
+        />
+      )}
+      {inv && inv.xyk.length === 0 && inv.clmm.length === 0 && (
+        <div className="empty-card">
+          <strong>No liquidity on Choice</strong>
+          <span>Your Choice pool positions show here.</span>
+        </div>
+      )}
       {inv?.xyk.map((x) => (
-        <div key={x.pool} className="well rows">
-          <div className="row">
-            <span className="symbol">{x.assets.map((a) => t[a.denom]?.symbol ?? shortDenom(a.denom)).join(" / ")}</span>
-            <span className="meta mono" title={x.pool}>
-              XYK · {shortAddress(x.pool)}
-            </span>
+        <section key={x.pool} className="inv-card">
+          <CardHead
+            marks={<PairMarks tokens={t} a={x.assets[0]?.denom ?? x.share} b={x.assets[1]?.denom} />}
+            title={x.assets.map((a) => symbolOf(t, a.denom)).join(" / ")}
+            sub={`XYK · ${poolShare(x.amount, x.totalShare)} of pool`}
+            subTitle={x.pool}
+            value={xykValue(x)}
+          />
+          <div className="inv-tokens">
+            {x.assets.map((a) => (
+              <TokenLine key={a.denom} tokens={t} denom={a.denom} amount={a.amount} />
+            ))}
           </div>
-          {x.assets.map((a) => (
-            <div className="row" key={a.denom}>
-              <span>{amount(t, a.denom, a.amount)}</span>
-            </div>
-          ))}
-          <span className="meta">Your share: {((Number(x.amount) / Number(x.totalShare)) * 100).toPrecision(3)}% of the pool</span>
-        </div>
+        </section>
       ))}
-      {inv?.clmm.map((c) => (
-        <div key={c.id} className="well rows">
-          <div className="row">
-            <span className="symbol">
-              {t[c.token0]?.symbol ?? shortDenom(c.token0)} / {t[c.token1]?.symbol ?? shortDenom(c.token1)}
-            </span>
-            <span className={c.inRange ? "meta" : "meta warn"}>{c.inRange ? "In range" : "Out of range"}</span>
-          </div>
-          <div className="row">
-            <span>{amount(t, c.token0, c.amount0)}</span>
-            <span>{amount(t, c.token1, c.amount1)}</span>
-          </div>
-          {(BigInt(c.owed0) > 0n || BigInt(c.owed1) > 0n) && (
-            <div className="row">
-              <span className="meta">Fees to collect</span>
-              <span className="meta">
-                {amount(t, c.token0, c.owed0)} · {amount(t, c.token1, c.owed1)}
+      {inv?.clmm.map((c) => {
+        const range = clmmRange(c, t);
+        const owed = BigInt(c.owed0) > 0n || BigInt(c.owed1) > 0n;
+        const feesUsd = clmmFees(c);
+        return (
+          <section key={c.id} className="inv-card">
+            <CardHead
+              marks={<PairMarks tokens={t} a={c.token0} b={c.token1} />}
+              title={`${symbolOf(t, c.token0)} / ${symbolOf(t, c.token1)}`}
+              sub={`CLMM #${c.id}`}
+              subTitle={c.pool}
+              value={clmmValue(c)}
+              tag={<span className={c.inRange ? "side long" : "side out"}>{c.inRange ? "In range" : "Out of range"}</span>}
+            />
+            {range ? (
+              <RangeBar range={range} inRange={c.inRange} />
+            ) : (
+              <span className="meta mono">
+                Ticks {c.tickLower} to {c.tickUpper}
               </span>
+            )}
+            <div className="inv-tokens">
+              <TokenLine tokens={t} denom={c.token0} amount={c.amount0} />
+              <TokenLine tokens={t} denom={c.token1} amount={c.amount1} />
             </div>
-          )}
-          <span className="meta mono" title={c.pool}>
-            CLMM #{c.id} · ticks {c.tickLower} to {c.tickUpper} · {shortAddress(c.pool)}
-          </span>
-        </div>
-      ))}
+            {owed && (
+              <div className="inv-fees">
+                <span className="inv-fees-head">
+                  <span>Fees to collect</span>
+                  {feesUsd !== null && <span className="num">{formatUsd(feesUsd)}</span>}
+                </span>
+                <span className="meta num">
+                  {readableOf(t, c.token0, c.owed0, shortDenom(c.token0))} + {readableOf(t, c.token1, c.owed1, shortDenom(c.token1))}
+                </span>
+              </div>
+            )}
+          </section>
+        );
+      })}
     </>
   );
 }

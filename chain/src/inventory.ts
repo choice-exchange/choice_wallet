@@ -72,6 +72,8 @@ export type ClmmPosition = {
   amount1: bigint;
   owed0: bigint;
   owed1: bigint;
+  /** The pool's price now, a Q96 square root (token1 per token0, base units). */
+  sqrtPrice: bigint;
 };
 
 /** The ID of `owner0x`'s subaccount `nonce`. */
@@ -213,7 +215,7 @@ export async function clmmPositions(lcd: Lcd, manager: string, owner: string, ma
       const owed0 = uint(r["tokens_owed_0"]);
       const owed1 = uint(r["tokens_owed_1"]);
       if (liquidity === 0n && owed0 === 0n && owed1 === 0n) return null;
-      return { id, pool, token0, token1, tickLower: p["tick_lower"], tickUpper: p["tick_upper"], liquidity, owed0, owed1, ...clmmAmounts(liquidity, p["tick_lower"], p["tick_upper"], sqrt) };
+      return { id, pool, token0, token1, tickLower: p["tick_lower"], tickUpper: p["tick_upper"], liquidity, owed0, owed1, sqrtPrice: sqrt, ...clmmAmounts(liquidity, p["tick_lower"], p["tick_upper"], sqrt) };
     }),
   );
   return read.filter((x) => x !== null);
