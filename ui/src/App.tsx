@@ -297,9 +297,29 @@ function below(n: number): number {
   return (rnd[0] ?? 0) % n;
 }
 
+/** Three of the words, each beside two others from the phrase, for `Confirm` to ask. */
+function drawQuestions(words: string[]): { i: number; options: string[] }[] {
+  const idx = new Set<number>();
+  while (idx.size < 3) idx.add(below(words.length));
+  return [...idx]
+    .sort((a, b) => a - b)
+    .map((i) => {
+      const others = [...new Set(words)].filter((w) => w !== words[i]);
+      const options = [words[i]!];
+      while (options.length < 3 && others.length > 0) options.push(...others.splice(below(others.length), 1));
+      // Shuffled, so the right one isn't always first.
+      for (let k = options.length - 1; k > 0; k--) {
+        const j = below(k + 1);
+        [options[k], options[j]] = [options[j]!, options[k]!];
+      }
+      return { i, options };
+    });
+}
+
 /** Three of the words to pick out, each beside two others from the phrase, so a phrase that
- *  wasn't written down is noticed before the wallet is used. A slip stays on screen until
- *  it's put right. */
+ *  wasn't written down is noticed before the wallet is used. Nothing says which pick is right
+ *  until Continue, and a slip draws three new questions: tapping until something turns green
+ *  doesn't get through. */
 export function Confirm({
   phrase,
   title = "New wallet",
@@ -318,33 +338,23 @@ export function Confirm({
   onBack: () => void;
 }) {
   const words = phrase.split(" ");
-  const [asked] = useState(() => {
-    const idx = new Set<number>();
-    while (idx.size < 3) idx.add(below(words.length));
-    return [...idx]
-      .sort((a, b) => a - b)
-      .map((i) => {
-        const others = [...new Set(words)].filter((w) => w !== words[i]);
-        const options = [words[i]!];
-        while (options.length < 3 && others.length > 0) options.push(...others.splice(below(others.length), 1));
-        // Shuffled, so the right one isn't always first.
-        for (let k = options.length - 1; k > 0; k--) {
-          const j = below(k + 1);
-          [options[k], options[j]] = [options[j]!, options[k]!];
-        }
-        return { i, options };
-      });
-  });
+  const [asked, setAsked] = useState(() => drawQuestions(words));
   const [answers, setAnswers] = useState<Record<number, string>>({});
-  const ok = asked.every(({ i }) => answers[i] === words[i]);
-  const slip = asked.some(({ i }) => answers[i] !== undefined && answers[i] !== words[i]);
+  const [missed, setMissed] = useState(false);
+  const answered = asked.every(({ i }) => answers[i] !== undefined);
+  const check = () => {
+    if (asked.every(({ i }) => answers[i] === words[i])) return onDone();
+    setAsked(drawQuestions(words));
+    setAnswers({});
+    setMissed(true);
+  };
   return (
     <Screen
       top={<BackBar title={title} onBack={onBack} />}
       foot={
         <>
           {error && <p className="error">{error}</p>}
-          <button className="btn btn-gold" disabled={!ok || busy} onClick={onDone}>
+          <button className="btn btn-gold" disabled={!answered || busy} onClick={check}>
             {busy ? "Adding…" : "Continue"}
           </button>
           <button className="btn btn-quiet" onClick={onBack}>
@@ -363,7 +373,7 @@ export function Confirm({
             {options.map((w) => {
               const picked = answers[i] === w;
               return (
-                <button key={w} type="button" className={picked ? (w === words[i] ? "right" : "wrong") : ""} aria-pressed={picked} onClick={() => setAnswers({ ...answers, [i]: w })}>
+                <button key={w} type="button" className={picked ? "picked" : ""} aria-pressed={picked} onClick={() => setAnswers({ ...answers, [i]: w })}>
                   {w}
                 </button>
               );
@@ -372,7 +382,7 @@ export function Confirm({
         </div>
       ))}
       <p className="error" role="status">
-        {slip ? "Not quite. Check your paper and try again." : ""}
+        {missed ? "That didn't match your words. Check your paper: these are new ones to find." : ""}
       </p>
     </Screen>
   );
@@ -590,6 +600,7 @@ function Forgot({ busy, error, onBack, onErase }: { busy: boolean; error: string
         <h1 className="page-title">Forgot your password?</h1>
         <p className="lead">It can&apos;t be recovered. You can erase this wallet, then restore it with your recovery phrase and set a new password.</p>
         <Callout level="red">This removes every wallet from Choice Wallet. Without its recovery phrase or private key, a wallet and its funds are lost for good. Ledger keys stay on the Ledger.</Callout>
+        <p className="meta">Chrome may keep copies of what is erased until the extension is removed. To clear them, remove the extension and add it again.</p>
         <label className="field">
           <span className="eyebrow">Type {ERASE} to confirm</span>
           <input className="input" autoComplete="off" autoCapitalize="characters" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />

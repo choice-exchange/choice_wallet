@@ -588,8 +588,13 @@ try {
   };
   if (!(await continueOff())) throw new Error("the backup check passes with nothing picked");
   await tapWords(true);
-  await p.waitText("Not quite.");
-  if (!(await continueOff())) throw new Error("the backup check passes with a wrong word");
+  // Nothing says which pick is wrong (tapping until one turns green would pass it).
+  if (await p.eval(`document.querySelectorAll(".word-choices .right, .word-choices .wrong").length`)) throw new Error("the backup check shows which word is right");
+  if (await continueOff()) throw new Error("Continue stays off with every question answered");
+  await p.click("Continue");
+  await p.waitText("That didn't match your words");
+  if (!(await p.eval(`document.body.innerText.includes("Quick check")`))) throw new Error("a wrong word got past the backup check");
+  if (!(await continueOff())) throw new Error("a slip leaves the old answers picked");
   await p.shot("02b-confirm-slip");
   await tapWords(false);
   await p.shot("03-confirm");
@@ -787,7 +792,8 @@ try {
   await p.waitText("SHROOM");
   await p.eval(`document.querySelector('.token[title="cw20:${CW20}"]').click()`);
   await p.waitText("Convert");
-  await p.waitText(`${CW20.slice(0, 8)}…${CW20.slice(-6)}`);
+  // Whole: a look-alike copies an address's ends.
+  await p.waitText(CW20);
   await p.shot("09e-token-cw20");
   await p.click("Convert to bank token");
   await p.waitText("You get the same amount of SHROOM");
@@ -909,9 +915,8 @@ try {
   await p.waitText("Review send");
   await p.waitText("1.5 INJ");
   await p.waitText(`You entered ${THEM_EVM}`);
-  await p.eval(`document.querySelector("details.advanced").open = true`);
+  // The endpoint that simulated it shows without opening anything (SECURITY.md).
   await p.waitText(`127.0.0.1:${lcd.address().port}`);
-  await p.eval(`document.querySelector("details.advanced").open = false`);
   // The address is drawn in fours, but selecting it copies the address alone.
   const copies = await p.eval(`(() => { const r = document.querySelector(".recipient"); getSelection().selectAllChildren(r); const s = getSelection().toString(); getSelection().removeAllRanges(); return s === r.textContent; })()`);
   if (!copies) throw new Error("selecting the recipient copies more than the address");

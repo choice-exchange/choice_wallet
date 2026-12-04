@@ -109,7 +109,8 @@ export type UiRequest =
    *  that find its history (an empty list turns that off). */
   | {
       type: "save_settings";
-      network: NetworkId;
+      /** Left out: the network in use (a switch saved on its own). */
+      network?: NetworkId;
       lcd?: string[] | null;
       evm?: string[] | null;
       evmIndex?: string[] | null;

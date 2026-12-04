@@ -741,6 +741,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               key={`${address} ${status.network}`}
               network={status.network}
               canSign={!watch}
+              prices={prices}
               draft={bridgeDraft}
               onDraft={setBridgeDraft}
               note={bridgeNote}

@@ -99,7 +99,8 @@ export function SettingsView({
     if (!settings) return;
     setSettings({ ...settings, ...patch });
     saving.current = saving.current.then(async () => {
-      if (await run({ type: "save_settings", network: settings.network, ...patch })) {
+      // No network: the host saves on the one in use now (this page may be older than it).
+      if (await run({ type: "save_settings", ...patch })) {
         if (patch.safetyWords !== undefined) onRefresh();
         return;
       }

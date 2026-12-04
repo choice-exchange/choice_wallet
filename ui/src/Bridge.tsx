@@ -40,6 +40,8 @@ export const newBridgeDraft = (): BridgeDraft => ({ from: "", to: "", amount: ""
 type BridgeProps = {
   network: NetworkId;
   canSign: boolean;
+  /** USD values are on (Settings): a dollar figure shows beside the amount only then. */
+  prices: boolean;
   draft: BridgeDraft;
   onDraft: (d: BridgeDraft) => void;
   onReview: (review: SendReview, quote: string) => void;
@@ -58,7 +60,7 @@ const USDC_DECIMALS = 6;
  *  account is offered to. */
 const RELAY_GRACE_MS = 3 * 60_000;
 
-export function BridgeView({ network, canSign, draft, onDraft, onReview, tabs, note, onFinish }: BridgeProps) {
+export function BridgeView({ network, canSign, prices, draft, onDraft, onReview, tabs, note, onFinish }: BridgeProps) {
   const backend = useBackend();
   const { run, error, busy } = useRequest();
   const routes = useKept({ type: "bridge_routes" });
@@ -161,7 +163,7 @@ export function BridgeView({ network, canSign, draft, onDraft, onReview, tabs, n
 
   const q = quote?.q;
   const entry = draft.max ? (from?.usdc ? inputText(bridgeMax(from.usdc, chainByKey(network, from.key)?.gasIsUsdc === true), USDC_DECIMALS) : "") : draft.amount;
-  const entryUsd = Number(entry) > 0 ? `≈ ${formatUsd(Number(entry))}` : "";
+  const entryUsd = prices && Number(entry) > 0 ? `≈ ${formatUsd(Number(entry))}` : "";
   const usdc = (v: string) => `${formatShort(v, USDC_DECIMALS, 6)} USDC`;
   const coin = (v: string) => (q ? `${formatShort(v, q.gasDecimals, 6)} ${q.gasSymbol}` : v);
   const short = q !== undefined && BigInt(q.gasHeld) < BigInt(q.gasNeed);

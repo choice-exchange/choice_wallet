@@ -53,6 +53,13 @@ function onAddedChains(addresses: Record<string, string>): Record<string, string
 
 export const isWatch = (a: AccountInfo) => a.account.derivation === "watch";
 export const isLedger = (a: AccountInfo) => a.account.derivation === "ledger";
+
+/** Whether the safety words show: turned on in Settings, or an install that had them before
+ *  the setting existed (its words made, the setting never written). */
+export function safetyWordsOn(local: Record<string, unknown>): boolean {
+  if (local["safety_words"] !== undefined) return local["safety_words"] === true;
+  return typeof local["anti_phishing"] === "string" && local["anti_phishing"] !== "";
+}
 /** The paths a Ledger account may use: Injective's coin type, either layout. */
 const LEDGER_PATH = /^m\/44'\/60'\/\d{1,9}'\/0\/\d{1,9}$/;
 /** A Ledger account's key in its Solana app: Ledger Live's layout, `m/44'/501'/n'`. */
@@ -170,10 +177,23 @@ export function createWallets(h: WalletsHost) {
     return making;
   }
 
-  /** The safety words, when they're turned on. */
+  /** The words, for Settings to show before they're turned on. A new install's words are
+   *  made here, so its choice (off) is written first: words with no choice written are an
+   *  install from before the setting (see `phrase`). */
+  async function wordsForSettings(): Promise<string> {
+    const stored = await h.local.get(["safety_words", "anti_phishing"]);
+    if (!safetyWordsOn(stored) && stored["safety_words"] === undefined) await h.local.set({ safety_words: false });
+    return words();
+  }
+
+  /** The safety words, when they're turned on. An install from before the setting showed
+   *  them always, and its user was told a missing phrase means a look-alike: they stay on
+   *  there, written down as a choice, until the user turns them off. */
   async function phrase(): Promise<string> {
-    const { safety_words } = await h.local.get(["safety_words"]);
-    return safety_words === true ? words() : "";
+    const stored = await h.local.get(["safety_words", "anti_phishing"]);
+    if (!safetyWordsOn(stored)) return "";
+    if (stored["safety_words"] === undefined) await h.local.set({ safety_words: true });
+    return words();
   }
 
   async function status(): Promise<Status> {
@@ -648,6 +668,7 @@ export function createWallets(h: WalletsHost) {
     unlockKey,
     noteLock,
     words,
+    wordsForSettings,
     create: serial(create),
     unlock: serial(unlock),
     addWallet: serial(addWallet),

@@ -36,7 +36,7 @@ import { createSolana } from "./solana";
 import { createPermit2 } from "./permit2";
 import { createSeaport } from "./seaport";
 import { createSwaps } from "./swap";
-import { createWallets, isWatch } from "./wallets";
+import { createWallets, isWatch, safetyWordsOn } from "./wallets";
 import { settled as cachesSettled } from "./cache";
 import { createSnapshots, type Part } from "./snapshots";
 import { createWatcher, DEFAULT_MODE, type Notice } from "./watch";
@@ -503,8 +503,8 @@ export function createService(d: Deps) {
         prices: await showPrices(),
         autoLock: await lockAfter(),
         notify: await notifyMode(),
-        safetyWords: ((await d.local.get(["safety_words"])) as { safety_words?: unknown }).safety_words === true,
-        words: await wallets.words(),
+        words: await wallets.wordsForSettings(),
+        safetyWords: safetyWordsOn(await d.local.get(["safety_words", "anti_phishing"])),
       },
     };
   }
@@ -552,6 +552,9 @@ export function createService(d: Deps) {
 
   async function saveSettings(net: unknown, lcd: unknown, evm: unknown, evmIndex: unknown, prices: unknown, autoLock: unknown, notify?: unknown, solana?: unknown, chain?: unknown, safetyWords?: unknown): Promise<UiResponse<Settings>> {
     if (safetyWords !== undefined && typeof safetyWords !== "boolean") return err("bad_request", "safetyWords must be true or false.");
+    // A switch tapped in Settings names no network: it saves on the one in use now, so a
+    // Settings page opened before the network changed elsewhere doesn't switch it back.
+    if (net === undefined) net = await network();
     if (!isNetworkId(net)) return err("bad_request", "Unknown network.");
     if (notify !== undefined && !NOTIFY_MODES.includes(notify as NotifyMode)) return err("bad_request", `notify must be one of ${NOTIFY_MODES.join(", ")}.`);
     if (prices !== undefined && typeof prices !== "boolean") return err("bad_request", "prices must be true or false.");

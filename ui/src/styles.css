@@ -452,8 +452,7 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .word-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .word-choices button { height: 44px; padding: 0 4px; border: 1px solid transparent; border-radius: var(--radius-control); background: var(--control); font-size: 14px; font-weight: 600; }
 .word-choices button:hover { background: #343338; }
-.word-choices button.right { color: var(--positive); background: rgba(52, 211, 153, 0.12); border-color: rgba(52, 211, 153, 0.45); }
-.word-choices button.wrong { color: var(--negative); background: rgba(251, 113, 133, 0.12); border-color: rgba(251, 113, 133, 0.45); }
+.word-choices button.picked { color: var(--gold); background: rgba(253, 199, 12, 0.1); border-color: rgba(253, 199, 12, 0.45); }
 .entry-row { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin-top: -6px; }
 .meta.good { color: var(--positive); }
 .phrase-entry.masked:not(:placeholder-shown) { -webkit-text-security: disc; }
@@ -935,3 +934,5 @@ button.setting:focus-visible { outline-offset: -3px; border-radius: var(--radius
 .leverage-value { font-size: 15px; font-weight: 600; }
 input.leverage { width: 100%; accent-color: var(--gold); }
 .position-with-close { display: flex; flex-direction: column; gap: 8px; }
+/* A token's contract or denom in full: a look-alike copies an address's ends. */
+.mono.token-id { word-break: break-all; text-align: right; }

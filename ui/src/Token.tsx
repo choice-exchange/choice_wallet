@@ -246,7 +246,7 @@ export function TokenView({
           >
             <span>{isContract ? "Contract" : "Denom"}</span>
             <span>
-              <span className="mono">{copied ? "Copied" : shortId(id)}</span>
+              <span className="mono token-id">{copied ? "Copied" : id}</span>
               {copied ? <CheckIcon size={15} /> : <CopyIcon size={15} />}
             </span>
           </button>
@@ -302,14 +302,6 @@ function move(usd: number, pct: number, money: (v: number) => string): { text: s
 }
 
 const COLUMNS: Record<number, string> = { 1: "one", 2: "two", 3: "three", 5: "five" };
-
-/** `0x0C382e…E84C5d`: both ends, to check by eye, without an `erc20:` kind of prefix; the
- *  copy is whole. */
-function shortId(id: string): string {
-  const bare = id.replace(/^[a-z0-9]+:(?=0x)/, "");
-  return bare.length > 18 ? `${bare.slice(0, 8)}…${bare.slice(-6)}` : bare;
-}
-
 
 export function ConvertForm({ token, onReview, onBack }: { token: Balance; onReview: (review: SendReview) => void; onBack: () => void }) {
   const [amount, setAmount] = useState("");

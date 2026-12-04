@@ -290,6 +290,25 @@ test("each install has its safety words, shown only once turned on, kept across 
   assert.notEqual(ok<Set>(await other.service.handle({ type: "settings" })).words, words);
 });
 
+// An install from before the setting showed its words on every unlock and approval, and its
+// user was told a missing phrase means a look-alike: the update keeps them on. A new install's
+// words, made for Settings to show, don't turn them on.
+test("safety words stay on for an install that had them before the setting", async () => {
+  const before = await wallet();
+  await before.local.set({ anti_phishing: "abandon ability able" });
+  assert.equal(ok<Status>(await before.service.handle({ type: "status" })).phrase, "abandon ability able");
+  assert.equal(before.local.data.get("safety_words"), true);
+  assert.equal(ok<{ safetyWords: boolean }>(await before.service.handle({ type: "settings" })).safetyWords, true);
+  ok(await before.service.handle({ type: "save_settings", network: "mainnet", safetyWords: false }));
+  assert.equal(ok<Status>(await before.service.handle({ type: "status" })).phrase, "");
+
+  const fresh = await wallet();
+  const { words, safetyWords } = ok<{ safetyWords: boolean; words: string }>(await fresh.service.handle({ type: "settings" }));
+  assert.match(words, /^[a-z]+ [a-z]+ [a-z]+$/);
+  assert.equal(safetyWords, false);
+  assert.equal(ok<Status>(await fresh.service.handle({ type: "status" })).phrase, "");
+});
+
 // Run-3: a lock that lands while a password change runs stays a lock: the change doesn't
 // write its new unlock key after it.
 test("a lock during a password change isn't undone", async () => {
@@ -355,4 +374,14 @@ test("an unlock that lands before a forgotten-password erase stops it", async ()
   ok(unlocked);
   assert.equal(code(erased), "unlocked");
   assert.equal(local.data.has("vault"), true);
+});
+
+// A switch tapped on a Settings page opened before the network changed elsewhere (the side
+// panel and the popup at once) saves on the network in use, never switching it back.
+test("a setting saved without a network keeps the network in use", async () => {
+  const { service } = await wallet();
+  ok(await service.handle({ type: "save_settings", network: "testnet" }));
+  ok(await service.handle({ type: "save_settings", prices: false }));
+  assert.equal(ok<Status>(await service.handle({ type: "status" })).network, "testnet");
+  assert.equal(code(await service.handle({ type: "save_settings", network: "devnet" })), "bad_request");
 });
