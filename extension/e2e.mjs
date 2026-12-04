@@ -960,7 +960,10 @@ try {
   await p.waitText("Account 1");
   await p.click("Activity");
   await p.waitText("1 from hidden tokens", 15000);
-  const rows = () => p.eval(`[...document.querySelectorAll(".activity")].map((r) => r.innerText.replace(/\\s+/g, " "))`);
+  // The tab first draws the copy saved on disk (the token screens read activity before the
+  // send), then reads the chain again: the send shows once that read lands.
+  await p.waitText("-1.5 INJ", 15000);
+  const rows =() => p.eval(`[...document.querySelectorAll(".activity")].map((r) => r.innerText.replace(/\\s+/g, " "))`);
   const shownRows = await rows();
   console.log("activity", shownRows);
   const [sent, luma, approved, usdt] = shownRows;
@@ -1175,8 +1178,10 @@ try {
   await p.click("Trading");
   await p.waitText("Default trading account", 15000);
   await p.waitText("4 USDT free");
-  // The long, now that its market is known: its name, side and size in INJ.
-  await p.waitText("2.5 INJ");
+  // The position's card, now that its market is known: its side in the head, its size (in
+  // INJ) in the grid.
+  const card = await p.eval(`(() => { const c = document.querySelector(".position"); return c ? [c.querySelector(".side")?.textContent, c.querySelector(".position-grid .num")?.textContent.trim()].join(" ") : ""; })()`);
+  if (card !== "Long 2.5 INJ") throw new Error(`trading account's position: "${card}"`);
   await p.shot("16g2-trading");
   // Trading from the wallet: the long's market from its card; closing it (a sell with no
   // margin) reviewed as a close; then a new long of 0.2 INJ at 5×, reviewed as one.
