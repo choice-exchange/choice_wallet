@@ -916,3 +916,12 @@ button.setting:focus-visible { outline-offset: -3px; border-radius: var(--radius
 .well .position { background: var(--raised); }
 .position-open:hover:not(:disabled) .position { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
 .price-label { margin-top: 2px; font-size: 13px; }
+/* A field's own error: under it, left-aligned, the field's edge red. */
+.input.invalid, .input.invalid:focus { border-color: rgba(251, 113, 133, 0.6); }
+.field-error { display: flex; align-items: center; gap: 6px; margin: -4px 4px 2px; color: var(--negative); font-size: 12.5px; line-height: 16px; text-align: left; }
+.field-error svg { flex-shrink: 0; }
+.market-sub { display: flex; align-items: center; gap: 6px; }
+.market-sub .side { font-size: 10.5px; line-height: 13px; padding: 1px 5px; }
+.price-label .up { color: var(--positive); }
+.price-label .down { color: var(--negative); }
+.price-label .num { font-family: var(--mono); letter-spacing: -0.02em; }

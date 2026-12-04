@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import mark from "./assets/choice-mark.svg";
 import { useBackend } from "./backend";
-import { CheckIcon, EyeIcon, EyeOffIcon, GlobeIcon, LockIcon, SwapIcon } from "./icons";
+import { CheckIcon, EyeIcon, EyeOffIcon, GlobeIcon, LockIcon, SwapIcon, WarningIcon } from "./icons";
 import { BackBar, Callout, Phrase, Screen, Segmented } from "./kit";
 import type { NewSecret, Reply, Result, Status, UiRequest } from "./protocol";
 import { Wallet } from "./Wallet";
@@ -601,11 +601,15 @@ function Forgot({ busy, error, onBack, onErase }: { busy: boolean; error: string
 
 function Unlock({ busy, error, phrase, onForgot, onSubmit }: { busy: boolean; error: string | null; phrase: string; onForgot: () => void; onSubmit: (password: string) => void }) {
   const [p, setP] = useState("");
+  /** Typing again puts the last error away; the next try shows its own. */
+  const [typed, setTyped] = useState(false);
+  const wrong = error !== null && !typed;
   return (
     <form
       style={{ height: "100%" }}
       onSubmit={(e) => {
         e.preventDefault();
+        setTyped(false);
         onSubmit(p.normalize("NFC"));
       }}
     >
@@ -618,15 +622,25 @@ function Unlock({ busy, error, phrase, onForgot, onSubmit }: { busy: boolean; er
           <Phrase phrase={phrase} />
           <div className="unlock-form">
             <input
-              className="input"
+              className={wrong ? "input invalid" : "input"}
               type="password"
               autoFocus
               placeholder="Password"
               aria-label="Password"
+              aria-invalid={wrong}
+              {...(wrong ? { "aria-describedby": "unlock-error" } : {})}
               value={p}
-              onChange={(e) => setP(e.target.value)}
+              onChange={(e) => {
+                setP(e.target.value);
+                setTyped(true);
+              }}
             />
-            {error && <p className="error">{error}</p>}
+            {wrong && (
+              <p className="field-error" id="unlock-error" role="alert">
+                <WarningIcon size={14} />
+                {error}
+              </p>
+            )}
             <button className="btn btn-gold" type="submit" disabled={!p || busy}>
               {busy ? "Unlocking…" : "Unlock"}
             </button>

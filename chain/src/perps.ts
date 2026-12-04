@@ -16,14 +16,21 @@
 //   the hourly cap. The estimate
 //   here is that sum so far: the figure the next funding would charge if nothing moved.
 // - **Orderbook.** `derivative/orderbook/{id}`: price levels, best first.
+// - **The past day.** The chain keeps no history, so each market's 24 hours (open, high, low,
+//   change, turnover) come from Injective's public market-data service: the whole list in one
+//   ask, the same for every user, so it learns nothing about which markets anyone looks at.
+//   Display only, like the USD prices, and off with them.
 // - **A position.** Isolated margin: its profit or loss at the mark price, and the price at
 //   which its margin falls to the maintenance requirement (where liquidation starts).
 
 import type { Lcd } from "./lcd.ts";
-import { isObject } from "./pool.ts";
+import type { NetworkId } from "./networks.ts";
+import { isObject, type Fetch } from "./pool.ts";
 
 export type PerpMarket = {
   id: string;
+  /** Its past 24 hours, when the market-data service answered (and USD values are on). */
+  day?: PerpDay;
   /** "INJ/USDC PERP". */
   ticker: string;
   /** What it tracks: "INJ". */
@@ -157,4 +164,35 @@ export function positionAt(p: { long: boolean; quantity: number; entryPrice: num
     leverage: margin + pnl > 0 ? notional / (margin + pnl) : null,
     liquidation: Number.isFinite(liquidation) && liquidation > 0 ? liquidation : null,
   };
+}
+
+/** Injective's public market-data service, per network: each market's past 24 hours. */
+export const PERP_STATS: Record<NetworkId, string> = {
+  mainnet: "https://sentry.exchange.grpc-web.injective.network/api/chronos/v1/derivative/market_summary_all?resolution=24h",
+  testnet: "https://testnet.sentry.exchange.grpc-web.injective.network/api/chronos/v1/derivative/market_summary_all?resolution=24h",
+};
+
+/** A market's past 24 hours. `change` is a fraction (0.05 is up 5%); `volume` is the dollar
+ *  turnover. */
+export type PerpDay = { change: number; volume: number; high: number; low: number };
+
+/** Every market's past 24 hours, by market ID. A market the service doesn't answer for, or
+ *  answers for oddly, is absent. */
+export async function fetchPerpStats(fetch: Fetch, url: string): Promise<Map<string, PerpDay>> {
+  const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!r.ok) throw new Error(`market data: HTTP ${r.status}`);
+  const body: unknown = await r.json();
+  if (!Array.isArray(body)) throw new Error("market data: unexpected response");
+  const out = new Map<string, PerpDay>();
+  for (const x of body) {
+    if (!isObject(x) || typeof x["marketId"] !== "string" || !/^0x[0-9a-f]{64}$/.test(x["marketId"])) continue;
+    const change = num(x["change"]);
+    const volume = num(x["volume"]);
+    const high = num(x["high"]);
+    const low = num(x["low"]);
+    // A percent; past tenfold in a day, the source is wrong more often than right.
+    if (change === null || change <= -100 || change > 900 || volume === null || volume < 0 || high === null || low === null) continue;
+    out.set(x["marketId"], { change: change / 100, volume, high, low });
+  }
+  return out;
 }

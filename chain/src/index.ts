@@ -73,7 +73,7 @@ export { Budget, Busy, ChainError, Down, isObject, Pool, readAtMost, siteBudget,
 export { fetchKeplrList, fetchMetaMaskList, KEPLR_LIST, listedHost, METAMASK_LIST, parseKeplr, parseMetaMask, siteBlocked, type Blocklists, type HostList, type MetaMaskList } from "./blocklist.ts";
 export { CHART_RANGES, CHOICE_PRICES, CLIENT, fetchJupiterPrices, fetchLlamaChanges, fetchLlamaChart, LLAMA_CHART, fetchLlamaPrices, fetchPrices, JUPITER_PRICES, LLAMA_PRICES, priceAddress, SOLANA_USDT, usdValue, valueLost, WRAPPED_SOL, type ChartRange, type PriceList, type PricePoint } from "./prices.ts";
 export { clmmAmounts, clmmPositions, decFloor, subaccountId, subaccounts, SUBACCOUNTS, xykPositions, type ClmmPosition, type Deposit, type Position, type Subaccount, type XykPosition } from "./inventory.ts";
-export { fundingEstimate, parseMarket, perpBase, perpBook, perpMarkets, positionAt, type BookLevel, type PerpBook, type PerpMarket } from "./perps.ts";
+export { fetchPerpStats, fundingEstimate, parseMarket, PERP_STATS, perpBase, perpBook, perpMarkets, positionAt, type BookLevel, type PerpBook, type PerpDay, type PerpMarket } from "./perps.ts";
 export {
   cw721Candidates,
   cw721CandidatesRead,

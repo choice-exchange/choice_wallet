@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Lcd } from "../src/lcd.ts";
-import { fundingEstimate, parseMarket, perpBase, perpBook, positionAt } from "../src/perps.ts";
+import { fetchPerpStats, fundingEstimate, parseMarket, PERP_STATS, perpBase, perpBook, positionAt } from "../src/perps.ts";
 
 // INJ/USDC PERP on mainnet as the chain gave it (2026-12-03), trimmed to what is read.
 const INJ = {
@@ -81,4 +81,27 @@ test("a position at the mark price: profit or loss, leverage, where liquidation 
   assert.ok(Math.abs(short.liquidation! - 72 / 10.5) < 1e-9);
   // Margin past the whole position: a long can't be liquidated.
   assert.equal(positionAt({ long: true, quantity: 1, entryPrice: 6, margin: 10 }, 6, 0.05).liquidation, null);
+});
+
+test("the past day from the market-data service: change as a fraction, junk and wild changes left out", async () => {
+  let asked = "";
+  const BTC = "0x0ee7ca44147bab6ec81ac293b5fe7915488e612af59964b2d663d6008d861dee";
+  const fetch = (async (url: string) => {
+    asked = url;
+    return new Response(
+      JSON.stringify([
+        { marketId: BTC, open: 59465.64, high: 59578.55, low: 50783.96, volume: 1629342.24, price: 52612.43, change: -11.524649868722472 },
+        { marketId: INJ.market.market_id, open: 6.13, high: 6.46, low: 5.71, volume: 220112.85, price: 6.24, change: 1000 },
+        { marketId: "not a market", change: 1, volume: 1, high: 1, low: 1 },
+        { marketId: "0x790aee464fbbd02cf4476444554c71d1225f7edfe15e6dc7f874c455fd883d32", change: "x", volume: 1, high: 1, low: 1 },
+      ]),
+    );
+  }) as unknown as typeof globalThis.fetch;
+  const got = await fetchPerpStats(fetch, PERP_STATS.mainnet);
+  assert.equal(asked, PERP_STATS.mainnet);
+  assert.deepEqual([...got.keys()], [BTC]);
+  const btc = got.get(BTC)!;
+  assert.ok(Math.abs(btc.change + 0.11524649868722472) < 1e-15);
+  assert.equal(btc.volume, 1629342.24);
+  assert.equal(btc.low, 50783.96);
 });

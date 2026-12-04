@@ -1,5 +1,6 @@
-// Perps: the INJ orderbook's perpetual markets, read from the chain. A list to search, and a
-// market's screen with its mark price, funding, fees, book and the account's position there.
+// Perps: the INJ orderbook's perpetual markets, read from the chain. A list to search (the most
+// traded first, each with its day's move), and a market's screen with its mark price, the past
+// day, funding, fees, book and the account's position there.
 // Read only for now: trading from the wallet comes with the vault's derivative orders.
 
 import { positionAt, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
@@ -10,16 +11,25 @@ import { BackIcon } from "./icons";
 import { useKept } from "./kept";
 import { Callout, formatUsd, Screen } from "./kit";
 import { usdPrice } from "./PriceChart";
+import { marketLogo } from "./marketLogos";
 import { TokenMark } from "./TokenMark";
 
-/** Shown first, in this order: what most people trade. */
+/** Without the past day's turnover (USD values off, the service down): these first. */
 const FIRST = ["BTC", "ETH", "SOL", "INJ", "XRP", "BNB", "DOGE", "SUI", "LINK", "AVAX", "TIA", "ATOM"];
 /** Mark prices are read again this often while a perps screen is open. */
 const REFRESH_MS = 15_000;
 
-/** The market's mark: INJ's own logo, a monogram for the rest. */
+/** The market's mark: what it tracks, when the wallet ships its logo; its letters otherwise. */
 export function MarketMark({ market, small }: { market: Pick<PerpMarket, "base" | "id">; small?: boolean }) {
-  return market.base === "INJ" ? <TokenMark denom="inj" symbol="INJ" known small={small ?? false} /> : <TokenMark denom={`perp:${market.base}`} symbol={market.base} known={false} small={small ?? false} />;
+  const logo = marketLogo(market.base);
+  if (logo) {
+    return (
+      <span className={small ? "mark sm" : "mark"} style={{ borderColor: "transparent" }} aria-hidden="true">
+        <img src={logo} alt="" />
+      </span>
+    );
+  }
+  return <TokenMark denom={`perp:${market.base}`} symbol={market.base} known={false} small={small ?? false} />;
 }
 
 const PCT4 = new Intl.NumberFormat("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
@@ -27,6 +37,17 @@ const PCT4 = new Intl.NumberFormat("en-US", { minimumFractionDigits: 4, maximumF
 export function fundingText(f: number): string {
   return `${f > 0 ? "+" : f < 0 ? "−" : ""}${PCT4.format(Math.abs(f) * 100)}%`;
 }
+
+const PCT_DAY = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** "+1.68%", "−11.52%", "0.00%". */
+function dayText(f: number): string {
+  const n = PCT_DAY.format(Math.abs(f) * 100);
+  return n === "0.00" ? "0.00%" : `${f > 0 ? "+" : "−"}${n}%`;
+}
+function dayDir(f: number): "up" | "down" | "" {
+  return PCT_DAY.format(Math.abs(f) * 100) === "0.00" ? "" : f > 0 ? "up" : "down";
+}
+const VOLUME = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 });
 
 function maxLeverage(m: PerpMarket): string {
   // 1 / 0.019231 is 51.9997: the chain rounds its ratios, so near a whole number counts as it.
@@ -53,7 +74,9 @@ export function PerpsView({ tabs, onMarket }: { tabs: ReactNode; onMarket: (id: 
       const i = FIRST.indexOf(m.base);
       return i < 0 ? FIRST.length : i;
     };
-    return (markets ?? []).filter((m) => !q || m.ticker.toUpperCase().includes(q)).sort((a, b) => rank(a) - rank(b) || a.ticker.localeCompare(b.ticker));
+    // The most traded first, by the past day's turnover; those without one after, in FIRST's order.
+    const traded = (m: PerpMarket) => m.day?.volume ?? -1;
+    return (markets ?? []).filter((m) => !q || m.ticker.toUpperCase().includes(q)).sort((a, b) => traded(b) - traded(a) || rank(a) - rank(b) || a.ticker.localeCompare(b.ticker));
   }, [markets, find]);
   return (
     <Screen tabs={tabs} top={<span className="title">Perps</span>}>
@@ -63,7 +86,7 @@ export function PerpsView({ tabs, onMarket }: { tabs: ReactNode; onMarket: (id: 
       {markets && (
         <div className="section-head">
           <span className="eyebrow">{find.trim() ? `${shown.length} of ${markets.length} markets` : `${markets.length} markets`}</span>
-          <span className="eyebrow">Price · 1h funding</span>
+          <span className="eyebrow">Price · 24h</span>
         </div>
       )}
       <div className="token-list">
@@ -72,19 +95,19 @@ export function PerpsView({ tabs, onMarket }: { tabs: ReactNode; onMarket: (id: 
             <MarketMark market={m} />
             <span className="name">
               <span className="symbol">{m.base}</span>
-              <span className="sub">
-                {m.ticker.replace(/ PERP$/, "")} · up to {maxLeverage(m)}
+              <span className="sub market-sub">
+                {m.ticker.replace(/ PERP$/, "")}
+                <span className="side lev">{maxLeverage(m)}</span>
               </span>
             </span>
             <span className="value">
               <span className="amount">{usdPrice(m.markPrice)}</span>
-              {m.funding !== null && <span className={`usd ${m.funding > 0 ? "up" : m.funding < 0 ? "down" : ""}`}>{fundingText(m.funding)}</span>}
+              {m.day && <span className={`usd ${dayDir(m.day.change)}`}>{dayText(m.day.change)}</span>}
             </span>
           </button>
         ))}
       </div>
       {markets && shown.length === 0 && <p className="empty">No market matches “{find.trim()}”.</p>}
-      {markets && <p className="footnote">Mark prices and funding from the chain, on your own endpoints.</p>}
     </Screen>
   );
 }
@@ -145,9 +168,31 @@ export function PerpMarketView({ id, onBack }: { id: string; onBack: () => void 
         <>
           <div className="price-head">
             <div className="price-figure num">{px(market.markPrice)}</div>
-            <div className="meta price-label">Mark price</div>
+            <div className="price-label meta">
+              Mark price
+              {market.day && (
+                <>
+                  {" · "}
+                  <span className={`num ${dayDir(market.day.change)}`}>{dayText(market.day.change)}</span> 24h
+                </>
+              )}
+            </div>
           </div>
           <div className="facts">
+            {market.day && (
+              <>
+                <div className="fact">
+                  <span>24h high · low</span>
+                  <span className="num">
+                    {px(market.day.high)} · {px(market.day.low)}
+                  </span>
+                </div>
+                <div className="fact">
+                  <span>24h volume</span>
+                  <span className="num">{VOLUME.format(market.day.volume)}</span>
+                </div>
+              </>
+            )}
             <div className="fact">
               <span>Bid · Ask</span>
               <span className="num">
