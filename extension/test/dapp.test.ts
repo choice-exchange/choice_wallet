@@ -11,7 +11,7 @@ import type { DappReview } from "../../ui/src/protocol";
 import { shown } from "../../ui/src/review";
 
 import { cw721Moves } from "../src/host/dapp/cosmos";
-import { BASE_USDC, base58Decode, BLOCKED_COSMOS_SITE, BLOCKED_SITE, bs58, callVault, chain, CHOICE_ROUTES, code, ERC20, exchangeDeposits, handle, INJ, INJ_USDT_MARKET, ME, ME_EVM, ME_SOL, ME_SOL_USDC, ok, PASSWORD, PHRASE, SOL_USDC, solTransfer, THEM, THEM_EVM, THEM_SOL, USDT, USDT_ERC20, wallet } from "./fake";
+import { BASE_USDC, base58Decode, BLOCKED_COSMOS_SITE, BLOCKED_SITE, bs58, callVault, chain, CHOICE_ROUTES, code, ERC20, exchangeDeposits, handle, INJ, INJ_PERP, INJ_USDT_MARKET, ME, ME_EVM, ME_SOL, ME_SOL_USDC, ok, PASSWORD, PHRASE, SOL_USDC, solTransfer, THEM, THEM_EVM, THEM_SOL, USDT, USDT_ERC20, wallet } from "./fake";
 
 const SITE = "https://app.example";
 const OTHER = "https://other.example";
@@ -582,6 +582,52 @@ test("a site's chain pick goes with its grant", async () => {
   await Promise.all([site("wallet_switchEthereumChain", [{ chainId: "0x2105" }]), service.handle({ type: "disconnect", origin: SITE })]);
   assert.ok(!Object.hasOwn(picks(), SITE), JSON.stringify(picks()));
   assert.deepEqual(await site("eth_chainId"), { result: "0x6f0" });
+});
+
+test("a site's order is weighed against the market the wallet reads, and its review lapses", async () => {
+  const { page, window, service, net } = await setup();
+  const site = page(SITE);
+  const enabled = site("choice_enable", { chainIds: ["injective-1"] });
+  ok(await service.handle({ type: "dapp_answer", id: (await window()).id, approve: true }));
+  await enabled;
+  const key = (await site("choice_getKey", { chainId: "injective-1" })).result as Record<string, unknown>;
+  const sub = `0x${ME_EVM.slice(2).toLowerCase()}${"0".repeat(24)}`;
+  const built = callVault<{ request: { cosmos_direct: { body_bytes: string; auth_info_bytes: string } } }>(handle, "build_cosmos", {
+    chain: "cosmos:injective-1",
+    signer: key["pubKey"],
+    messages: [{ type: "derivative_market_order", market_id: INJ_PERP, subaccount_id: sub, side: "buy", price: "6.06", quantity: "10", margin: "12.12" }],
+    account_number: "1680321",
+    sequence: "2",
+    fee: { amount: [{ denom: "inj", amount: "48000000000000" }], gas_limit: "300000" },
+  });
+  assert.ok(built.ok);
+  const doc = built.result.request.cosmos_direct;
+  const asked = site("choice_signDirect", { chainId: "injective-1", signer: ME, signDoc: { bodyBytes: doc.body_bytes, authInfoBytes: doc.auth_info_bytes, chainId: "injective-1", accountNumber: "1680321" } });
+  const w = await window();
+  const review = ok<DappReview>(await service.handle({ type: "dapp_review", id: w.id }));
+  // Weighed against the mark the wallet read (6), one market read, by its ID.
+  assert.deepEqual(
+    review.risk.findings.map((f) => f.rule),
+    ["site_new", "derivative_order"],
+  );
+  assert.match(review.risk.findings[1]!.message, /^Opens a long of 10 on INJ\/USDC PERP at up to 6\.06, putting up 12\.12 USDC of margin \(5\.0×\)/);
+  assert.deepEqual(net.state.marketReads, [`/injective/exchange/v2/derivative/markets/${INJ_PERP}`]);
+  // A minute on, the market has moved: the answer is refused, and the review read again
+  // weighs the new mark (6.06 is now 26% over 4.8: red). The signed bytes are the same.
+  const realNow = Date.now;
+  Date.now = () => realNow() + 61_000;
+  try {
+    assert.equal(code(await service.handle({ type: "dapp_answer", id: w.id, approve: true, digest: review.digest })), "expired");
+  } finally {
+    Date.now = realNow;
+  }
+  net.state.perpMark = "4.800000000000000000";
+  const again = ok<DappReview>(await service.handle({ type: "dapp_review", id: w.id }));
+  assert.equal(again.digest, review.digest);
+  assert.equal(again.risk.level, "red");
+  assert.ok(again.risk.findings.some((f) => f.rule === "order_price_far"));
+  ok(await service.handle({ type: "dapp_answer", id: w.id, approve: true, digest: again.digest }));
+  assert.equal(typeof ((await asked).result as { signature?: unknown }).signature, "string");
 });
 
 test("window.choice: enable, getKey, signDirect (simulated first), sendTx", async () => {

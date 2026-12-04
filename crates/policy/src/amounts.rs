@@ -89,26 +89,44 @@ pub(crate) fn balance(ctx: &Context, token: &str) -> Option<U256> {
         .and_then(|(_, a)| U256::from_dec_str(a).ok())
 }
 
-/// Totals per token, and whether a token's total includes an order's margin (which the
-/// warnings name as such: it backs a position rather than going to anyone).
+/// What a token's total is for, as the warnings name it: sent, or held by the orderbook
+/// (a position's margin, or what a spot order trades), which backs a trade rather than
+/// going to anyone. Ordered: a total with an order's hold in it is named for the orders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Use {
+    Send,
+    Margin,
+    Order,
+}
+
+/// Totals per token, and what each is for.
 #[derive(Default)]
-pub(crate) struct Outflows(BTreeMap<String, (String, U256, bool)>);
+pub(crate) struct Outflows(BTreeMap<String, (String, U256, Use)>);
 
 impl Outflows {
     pub(crate) fn add(&mut self, token: &str, amount: U256) {
+        self.add_as(token, amount, Use::Send);
+    }
+
+    fn add_as(&mut self, token: &str, amount: U256, used: Use) {
         let entry = self
             .0
             .entry(key(token))
-            .or_insert_with(|| (token.to_owned(), U256::ZERO, false));
+            .or_insert_with(|| (token.to_owned(), U256::ZERO, Use::Send));
         entry.1 = entry.1.checked_add(&amount).unwrap_or(U256::MAX);
+        entry.2 = entry.2.max(used);
     }
 
-    /// An order's margin and the most its fee can be, taken from the balance.
+    /// A derivative order's margin and the most its fee can be, or margin added to a
+    /// position, taken from the balance.
     pub(crate) fn add_margin(&mut self, token: &str, amount: U256) {
-        self.add(token, amount);
-        if let Some(entry) = self.0.get_mut(&key(token)) {
-            entry.2 = true;
-        }
+        self.add_as(token, amount, Use::Margin);
+    }
+
+    /// What a spot order holds from the balance: a buy's quote and the most its fee can be,
+    /// a sell's base.
+    pub(crate) fn add_order(&mut self, token: &str, amount: U256) {
+        self.add_as(token, amount, Use::Order);
     }
 
     pub(crate) fn add_str(&mut self, token: &str, amount: &str) {
@@ -119,22 +137,26 @@ impl Outflows {
 
     /// Amber when a token's total is more than half its balance.
     pub(crate) fn check(&self, ctx: &Context, out: &mut Vec<Finding>) {
-        for (token, total, margin) in self.0.values() {
+        for (token, total, used) in self.0.values() {
             let Some(bal) = balance(ctx, token) else {
                 continue;
             };
             let params = json!({ "token": token, "amount": total.to_string(), "balance": bal.to_string() });
             let name = ctx.token_name(token);
+            let held = match used {
+                Use::Send => None,
+                Use::Margin => Some("margin and fees"),
+                Use::Order => Some("orders"),
+            };
             if *total > bal {
                 out.push(finding(
                     "more_than_balance",
                     Level::Amber,
-                    if *margin {
-                        format!(
-                            "Needs more {name} than this account holds for its margin and fees, so it will likely fail."
-                        )
-                    } else {
-                        format!("Spends more {name} than this account holds, so it will likely fail.")
+                    match held {
+                        Some(what) => {
+                            format!("Needs more {name} than this account holds for its {what}, so it will likely fail.")
+                        }
+                        None => format!("Spends more {name} than this account holds, so it will likely fail."),
                     },
                     params,
                 ));
@@ -142,10 +164,9 @@ impl Outflows {
                 out.push(finding(
                     "most_of_balance",
                     Level::Amber,
-                    if *margin {
-                        format!("Puts more than half of this account's {name} into margin and fees.")
-                    } else {
-                        format!("Sends more than half of this account's {name}.")
+                    match held {
+                        Some(what) => format!("Puts more than half of this account's {name} into {what}."),
+                        None => format!("Sends more than half of this account's {name}."),
                     },
                     params,
                 ));

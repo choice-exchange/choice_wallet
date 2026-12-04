@@ -780,15 +780,15 @@ fn derivative_market_orders_build_decode_weigh_and_sign() {
         (rules(&d), d["risk"]["level"].as_str()),
         (vec!["order_unweighed".into()], Some("red"))
     );
-    // A site's order stays red even with the market beside it: only the wallet's own screen
-    // passes a mark the rules trust.
+    // A site's order is weighed like the wallet's own: the host reads the market from the
+    // user's endpoint for the review (a site can't pass context).
     let mut site = facts("6");
     site["origin"] = json!("https://site.example");
     site["origin_known"] = json!(true);
     let (d, _) = decode(order("buy", "6.06", "10", "12.12"), site);
     assert_eq!(
         (rules(&d), d["risk"]["level"].as_str()),
-        (vec!["order_unweighed".into()], Some("red"))
+        (vec!["derivative_order".into()], Some("info"))
     );
 
     // Exactly 5% past the mark is amber (6.3 against 6 is 0.04999999999999997 in floats).
