@@ -323,6 +323,10 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     metadataCalls: 0,
     /** ME's derivative positions, by subaccount nonce (chain decimals). */
     perpPositions: {} as Record<number, { market_id: string; isLong: boolean; quantity: string; entry_price: string; margin: string }[]>,
+    /** The one-market reads a site's review made (host/dapp/markets.ts), by path. */
+    marketReads: [] as string[],
+    /** INJ/USDC PERP's mark price as the single-market read gives it. */
+    perpMark: "6.000000000000000000",
     /** Other accounts (inj1…) that exist and hold 5 INJ. */
     funded: new Set<string>(),
     /** ME's stakes, unbonding entries and rewards (chain decimals) by validator. */
@@ -651,6 +655,17 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     if (subPositions) {
       const nonce = subPositions.slice(2, 42) === ME_EVM.slice(2).toLowerCase() ? parseInt(subPositions.slice(42), 16) : -1;
       return json(200, { state: (state.perpPositions[nonce] ?? []).map(({ market_id, ...position }) => ({ market_id, subaccount_id: subPositions, position })) });
+    }
+    // One market at a time, as a site's review reads them: INJ/USDC PERP, and INJ/USDT with
+    // 5.9 bid and 6.1 ask.
+    if (p === `/injective/exchange/v2/derivative/markets/${INJ_PERP}`) {
+      state.marketReads.push(p);
+      return json(200, { market: { ...INJ_PERP_JSON, mark_price: state.perpMark } });
+    }
+    if (p === `/injective/exchange/v2/spot/full_market/${INJ_USDT_MARKET}`) {
+      state.marketReads.push(p);
+      const market = { ticker: "INJ/USDT", base_denom: "inj", quote_denom: USDT, market_id: INJ_USDT_MARKET, taker_fee_rate: "0.001000000000000000", base_decimals: 18, quote_decimals: 6 };
+      return json(200, { market: { market, mid_price_and_tob: { best_buy_price: "5.900000000000000000", best_sell_price: "6.100000000000000000" } } });
     }
     // A spot market: INJ/USDT (run-6, the swap precompile's sales).
     if (p === `/injective/exchange/v2/spot/markets/${INJ_USDT_MARKET}`) return json(200, { market: { ticker: "INJ/USDT", base_denom: "inj", quote_denom: USDT, market_id: INJ_USDT_MARKET } });

@@ -1,9 +1,9 @@
 // What a review shows, from the vault's decode of the transaction that will be signed: the
 // sends, the conversions, anything else the transaction does, and the fee.
 
-import { adapterCw20, adapterDenom, boundErc20, cctpChainByCaip2, chainByCaip2, chainCoin, chainUsdc, cw20Denom, evmDenom, isContractAddress, NETWORKS } from "@choice-wallet/chain";
+import { adapterCw20, adapterDenom, boundErc20, cctpChainByCaip2, chainByCaip2, chainCoin, chainUsdc, cw20Denom, evmDenom, formatUnits, isContractAddress, NETWORKS, shortDenom } from "@choice-wallet/chain";
 
-import type { Coin, CosmosDisplay, EvmDisplay, EvmSwapCall, Finding, NetworkId, SendReview, SolanaDisplay, SwapStepInfo } from "./protocol";
+import type { Coin, CosmosDisplay, EvmDisplay, EvmSwapCall, Finding, NetworkId, SendReview, SolanaDisplay, SwapStepInfo, TokenInfo } from "./protocol";
 
 /** A token turned into its other form by the CW20 adapter, one for one. */
 export type Conversion = { from: Coin; to: Coin; recipient: string };
@@ -463,4 +463,12 @@ function solanaShown(d: SolanaDisplay, cluster: string, findings: Finding[]): Sh
     out.approvals.push({ token, spender, amount: p.amount, via: "token" });
   }
   return out;
+}
+
+/** A coin a contract call attaches, in whole tokens where the wallet knows the decimals; a
+ *  symbol the wallet doesn't list (its creator chose it) has the denom beside it. */
+export function attached(c: Coin, t: TokenInfo | undefined): string {
+  if (!t) return `${c.amount} ${shortDenom(c.denom)}`;
+  const figure = `${formatUnits(c.amount, t.decimals)} ${t.symbol}`;
+  return t.known ? figure : `${figure} (${shortDenom(c.denom)})`;
 }

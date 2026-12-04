@@ -2877,9 +2877,9 @@
    "auth_info_bytes": "CmAKVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARjt3QkSGwoVCgNpbmoSDjU5MjAwMDAwMDAwMDAwENDKFg==",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "info",
     "rules": [
-     "unknown_message"
+     "cancel_order"
     ]
    }
   },
@@ -2893,9 +2893,9 @@
    "auth_info_bytes": "Cl8KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARiVDhIbChUKA2luahIOMzI4MzY4MDAwMDAwMDAQrsMM",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "info",
     "rules": [
-     "unknown_message"
+     "cancel_order"
     ]
    }
   },
@@ -2912,7 +2912,7 @@
    "expect": {
     "level": "red",
     "rules": [
-     "unknown_message"
+     "order_unweighed"
     ]
    }
   },
@@ -3005,7 +3005,7 @@
    "expect": {
     "level": "red",
     "rules": [
-     "unknown_message"
+     "order_unweighed"
     ]
    }
   },
@@ -3021,7 +3021,7 @@
    "expect": {
     "level": "red",
     "rules": [
-     "unknown_message"
+     "order_unweighed"
     ]
    }
   },
@@ -3038,9 +3038,9 @@
    "auth_info_bytes": "Cl8KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARj9dxIcChYKA2luahIPMTk1MTM1ODQwMDAwMDAwEI+4Sg==",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "info",
     "rules": [
-     "unknown_message"
+     "position_margin"
     ]
    }
   },
@@ -3103,9 +3103,9 @@
    "auth_info_bytes": "Cl8KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARiDHhIbChUKA2luahIOODM1MDY5NDQ0MzQ5MzIQ9MUa",
    "account_number": "12345",
    "expect": {
-    "level": "red",
+    "level": "info",
     "rules": [
-     "unknown_message"
+     "position_margin"
     ]
    }
   },
