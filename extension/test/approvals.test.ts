@@ -49,7 +49,7 @@ function granted() {
 const ONE_OFF_RED = new Set([
   "bridge_fee_all", "bridge_gas_drop_wrong", "bridge_receive_elsewhere", "bridge_recipient_unusable", "bridge_token", "bridge_unknown_chain", "bridge_unreadable",
   "chain_system_contract", "contract_admin", "contract_owner", "denom_admin", "token_minter", "transfer_stake",
-  "exchange_deposit_other", "exchange_subaccount_other", "order_unweighed", "precompile_value",
+  "exchange_deposit_other", "exchange_subaccount_other", "order_unweighed", "precompile_value", "subaccount_transfer_other",
   "memo_missing", "memo_unsupported", "sign_in_wrong_account", "sign_in_wrong_site",
   "simulated_loss", "simulation_partial", "simulation_unread", "solana_close_elsewhere",
   "swap_adapter", "swap_fee_elsewhere", "swap_no_minimum", "swap_recipient", "swap_unreadable", "swap_value", "swap_value_lost",

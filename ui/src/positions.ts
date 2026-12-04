@@ -73,6 +73,12 @@ export function accountValue(s: InventoryView["subaccounts"][number], tokens: To
   return total([...deposits, ...positions]);
 }
 
+/** An account a move or an order uses: null is the balance, 0 the default trading account
+ *  (which trades from the balance), else trading account `n`. */
+export function tradingName(n: number | null): string {
+  return n === null ? "Your balance" : n === 0 ? "Default trading account" : `Trading account ${n}`;
+}
+
 /** Tokens a pair is priced in, best first: a dollar token, then INJ. Only tokens on the
  *  wallet's own list count (a token's own symbol is whatever its creator chose). */
 const QUOTES = ["USDT", "USDC", "AUSD", "USDE", "INJ"];

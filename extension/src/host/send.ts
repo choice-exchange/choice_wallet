@@ -938,7 +938,8 @@ export function createSender(d: SendDeps) {
  *  sent or attached, a CW20 by its `cw20:` key, and what an adapter conversion returns. */
 export function displayDenoms(network: NetworkId, display: CosmosDisplay): Set<string> {
   const out = new Set<string>(display.fee.amount.map((c) => c.denom));
-  const coins = (v: unknown) => (Array.isArray(v) ? (v as Coin[]).filter((c) => typeof c?.denom === "string") : []);
+  // A list of coins, or one (an exchange deposit's, withdrawal's or transfer's).
+  const coins = (v: unknown) => (Array.isArray(v) ? v : isObject(v) ? [v] : []).filter((c): c is Coin => isObject(c) && typeof c["denom"] === "string");
   for (const msg of display.messages) {
     const m = msg as Record<string, unknown>;
     for (const c of [...coins(m["amount"]), ...coins(m["funds"])]) out.add(c.denom);

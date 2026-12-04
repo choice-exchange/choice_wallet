@@ -15,6 +15,7 @@
 
 import { EVM_MSG, erc20Event, evmCall, transferRecipient, type Erc20Event } from "./evmtx.ts";
 import type { Coin, IndexedTx, TxEvent } from "./lcd.ts";
+import { ownNonce } from "./inventory.ts";
 import { isObject } from "./pool.ts";
 import { NETWORKS } from "./networks.ts";
 import { evmDenom } from "./tokens.ts";
@@ -207,20 +208,6 @@ const SIGNER_FIELD: Record<string, string> = {
   "/ibc.applications.transfer.v1.MsgTransfer": "sender",
 };
 
-/** A contract call's message: an object in wasmd's `MsgExecuteContract`, a JSON string in
- *  Injective's `MsgExecuteContractCompat` (which the chain runs as the same call). */
-const BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-
-/** The 20 bytes an `inj1…` address spells, as lowercase hex (its checksum unchecked: the
- *  address is the chain's own record). */
-function hexOf(address: string): string | null {
-  const m = /^inj1([02-9ac-hj-np-z]{32})[02-9ac-hj-np-z]{6}$/.exec(address);
-  if (!m) return null;
-  let bits = 0n;
-  for (const ch of m[1]!) bits = (bits << 5n) | BigInt(BECH32.indexOf(ch));
-  return bits.toString(16).padStart(40, "0");
-}
-
 const EXCHANGE_MSG = /^\/injective\.exchange\.v[0-9a-z]+\.(Msg[A-Za-z]+)$/;
 const ORDER_LABELS: Record<string, string> = {
   MsgCreateDerivativeMarketOrder: "Perp order",
@@ -238,11 +225,10 @@ const ORDER_LABELS: Record<string, string> = {
  *  balance and a trading account, or between two of them (with what moved), or an order. A
  *  trading account is named by its number only when it is this account's own. */
 function orderbook(messages: readonly Record<string, unknown>[], address: string): { label?: string; moved?: Coin[] } {
-  const me = hexOf(address);
   const names = messages.map((m) => EXCHANGE_MSG.exec(String(m["@type"] ?? ""))?.[1] ?? "");
   const kind = names.every((n) => n === names[0]) ? names[0] : undefined;
   /** A subaccount's number when it is this account's, else null. */
-  const nonceOf = (id: unknown) => (typeof id === "string" && /^0x[0-9a-fA-F]{64}$/.test(id) && me !== null && id.slice(2, 42).toLowerCase() === me ? parseInt(id.slice(42), 16) : null);
+  const nonceOf = (id: unknown) => ownNonce(address, id);
   /** The one value every message gives, else undefined. */
   const one = (xs: (number | null)[]) => (xs.length > 0 && xs.every((x) => x === xs[0]) ? xs[0] : undefined);
   const name = (n: number) => (n === 0 ? "the default trading account" : `trading account ${n}`);
@@ -273,6 +259,8 @@ function orderbook(messages: readonly Record<string, unknown>[], address: string
   return label ? { label } : {};
 }
 
+/** A contract call's message: an object in wasmd's `MsgExecuteContract`, a JSON string in
+ *  Injective's `MsgExecuteContractCompat` (which the chain runs as the same call). */
 function contractMsg(msg: unknown): unknown {
   if (typeof msg !== "string") return msg;
   try {

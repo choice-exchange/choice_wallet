@@ -1,15 +1,36 @@
 // What the account holds beyond its balance (`@choice-wallet/chain`'s inventory.ts): INJ
 // orderbook trading accounts, Choice XYK shares and CLMM positions, all read from the chain.
-// A trading account's free coins move back to the balance through the usual prepare,
-// review and confirm (exchange `MsgWithdraw`, built and graded by the vault).
+// Coins move between the balance and the trading accounts, or between two of them, through
+// the usual prepare, review and confirm, built and graded by the vault: exchange `MsgDeposit`
+// (balance to trading account), `MsgWithdraw` (back) and `MsgSubaccountTransfer` (between
+// two). The balance is trading account 0, the default one: the chain trades it from the
+// balance itself, so nothing is deposited into it.
 
 import { ChainError, clmmPositions, limit, NETWORKS, READS_AT_ONCE, SUBACCOUNTS, subaccountDeposits, subaccountId, subaccounts, xykPositions, type NetworkId } from "@choice-wallet/chain";
+import { INJ_RESERVE } from "@choice-wallet/ui/amount";
 import type { AccountInfo, InventoryView, Result, SendReview } from "@choice-wallet/ui/protocol";
 
 import type { createSender } from "./send";
 import { fail } from "./util";
+import { isLedger } from "./wallets";
 
 type Sender = ReturnType<typeof createSender>;
+
+/** A trading account a move or an order may use: the balance's own (0) and those the
+ *  inventory reads (to `SUBACCOUNTS` - 1), so whatever is moved shows on Positions. */
+export const isTradingNonce = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < SUBACCOUNTS;
+
+/** A bank denom: the exchange module holds only those (not a CW20 or an EVM-only token). */
+const BANK_DENOM = /^(?!cw20:|evm:|spl:|native:|usdc:|sol$)[a-zA-Z][a-zA-Z0-9/:._-]{1,127}$/;
+
+/** What trading account `nonce` has free of `denom` now (0 when the chain refuses the read). */
+export async function freeIn(lcd: Awaited<ReturnType<Sender["lcd"]>>, owner0x: string, nonce: number, denom: string): Promise<bigint> {
+  const held = await subaccountDeposits(lcd, subaccountId(owner0x, nonce)).catch((e: unknown) => {
+    if (e instanceof ChainError) return [];
+    throw e;
+  });
+  return held.find((x) => x.denom === denom)?.available ?? 0n;
+}
 
 export function createInventory(d: { sender: Sender }) {
   async function summary(network: NetworkId, account: AccountInfo): Promise<Result<InventoryView>> {
@@ -70,5 +91,42 @@ export function createInventory(d: { sender: Sender }) {
     }
   }
 
-  return { summary, prepareWithdraw };
+  /** `amount` (base units, or "max") of `denom` from `from` to `to`: trading accounts by
+   *  nonce, 0 for the balance. */
+  async function prepareMove(network: NetworkId, account: AccountInfo, r: { from?: unknown; to?: unknown; denom?: unknown; amount?: unknown }): Promise<Result<SendReview>> {
+    const { from, to, denom, amount } = r;
+    if (!isTradingNonce(from) || !isTradingNonce(to) || from === to) return fail("bad_request", "Pick two different accounts.");
+    if (typeof denom !== "string" || !BANK_DENOM.test(denom)) return fail("bad_request", "That token can't go into a trading account.");
+    if (typeof amount !== "string") return fail("invalid_amount", "Enter an amount above zero.");
+    // Ledger's Cosmos app signs amino JSON, which the vault doesn't write for a deposit or a
+    // transfer yet (a withdrawal it does).
+    if (to !== 0 && isLedger(account)) return fail("ledger", "Moving into a trading account from a Ledger account isn't supported yet.");
+    const owner = account.addresses[NETWORKS[network].evm] ?? "";
+    const coin = (a: bigint) => ({ denom, amount: a.toString() });
+    try {
+      if (from === 0) {
+        return await d.sender.prepareCosmos(network, account, {
+          denom,
+          amount,
+          reserve: INJ_RESERVE,
+          messages: (a) => [{ type: "exchange_deposit", subaccount_id: subaccountId(owner, to), amount: coin(a) }],
+        });
+      }
+      const lcd = await d.sender.lcd(network);
+      const source = { available: await freeIn(lcd, owner, from, denom), short: `trading account ${from} has free` };
+      return await d.sender.prepareCosmos(network, account, {
+        denom,
+        amount,
+        source,
+        messages: (a) =>
+          to === 0
+            ? [{ type: "exchange_withdraw", subaccount_id: subaccountId(owner, from), amount: coin(a) }]
+            : [{ type: "subaccount_transfer", source_subaccount_id: subaccountId(owner, from), destination_subaccount_id: subaccountId(owner, to), amount: coin(a) }],
+      });
+    } catch (e) {
+      return d.sender.chainFailure(e);
+    }
+  }
+
+  return { summary, prepareWithdraw, prepareMove };
 }

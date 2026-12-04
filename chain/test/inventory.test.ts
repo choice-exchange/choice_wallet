@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { clmmAmounts, clmmPositions, decFloor, limit, subaccountId, subaccounts, xykPositions } from "../src/inventory.ts";
+import { clmmAmounts, clmmPositions, decFloor, injHex, limit, ownNonce, subaccountId, subaccounts, xykPositions } from "../src/inventory.ts";
 import { Lcd } from "../src/lcd.ts";
 import { NETWORKS } from "../src/networks.ts";
 import type { Fetch } from "../src/pool.ts";
@@ -148,4 +148,17 @@ test("CLMM: positions read side by side, each pool's price once", async () => {
   );
   assert.deepEqual(asked.filter((a) => a === "get_slot0"), ["get_slot0"]);
   assert.ok(peak > 1, `peak ${peak}`);
+});
+
+test("a subaccount is the address's own only when its 20 bytes are the address's", () => {
+  // The BIP-39 test phrase's account and its EVM form (both published).
+  const me = "inj1npvwllfr9dqr8erajqqr6s0vxnk2ak55re90dz";
+  const hex = "9858effd232b4033e47d90003d41ec34ecaeda94";
+  assert.equal(injHex(me), hex);
+  assert.equal(injHex("cosmos1npvwllfr9dqr8erajqqr6s0vxnk2ak55re90dz"), null);
+  assert.equal(ownNonce(me, subaccountId(`0x${hex}`, 7)), 7);
+  assert.equal(ownNonce(me, `0x${hex.toUpperCase()}${"0".repeat(23)}a`), 10);
+  assert.equal(ownNonce(me, `0x${"ab".repeat(20)}${"0".repeat(24)}`), null);
+  assert.equal(ownNonce(me, `0x${hex}`), null);
+  assert.equal(ownNonce(me, undefined), null);
 });

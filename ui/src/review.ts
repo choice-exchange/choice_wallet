@@ -1,7 +1,7 @@
 // What a review shows, from the vault's decode of the transaction that will be signed: the
 // sends, the conversions, anything else the transaction does, and the fee.
 
-import { adapterCw20, adapterDenom, boundErc20, cctpChainByCaip2, chainByCaip2, chainCoin, chainUsdc, cw20Denom, evmDenom, formatUnits, isContractAddress, NETWORKS, shortDenom } from "@choice-wallet/chain";
+import { adapterCw20, adapterDenom, boundErc20, cctpChainByCaip2, chainByCaip2, chainCoin, chainUsdc, cw20Denom, evmDenom, formatUnits, isContractAddress, NETWORKS, ownNonce, shortDenom } from "@choice-wallet/chain";
 
 import type { Coin, CosmosDisplay, EvmDisplay, EvmSwapCall, Finding, NetworkId, SendReview, SolanaDisplay, SwapStepInfo, TokenInfo } from "./protocol";
 
@@ -64,8 +64,21 @@ export type BridgeLine = {
 /** A transfer Circle attested, minted on the chain it is signed on (`receiveMessage`). */
 export type MintLine = { coin: Coin; fee: Coin; chain: string | null; recipient: string | null };
 
-/** Coins the signer moves from one of its trading accounts back to its balance. */
-export type MoveLine = { nonce: number; coin: Coin };
+/** Coins the signer moves between its balance and one of its trading accounts, or between two
+ *  of them: trading accounts by nonce, null for the balance. */
+export type MoveLine = { from: number | null; to: number | null; coin: Coin };
+
+/** Moves with the same ends together, in the order they first appear. */
+export function movesByRoute(moves: readonly MoveLine[]): { from: number | null; to: number | null; coins: Coin[] }[] {
+  const routes = new Map<string, { from: number | null; to: number | null; coins: Coin[] }>();
+  for (const m of moves) {
+    const key = `${m.from}>${m.to}`;
+    const r = routes.get(key) ?? { from: m.from, to: m.to, coins: [] };
+    r.coins.push(m.coin);
+    routes.set(key, r);
+  }
+  return [...routes.values()];
+}
 
 /** A derivative market order from one of the signer's trading accounts: `buy` opens or adds
  *  to a long (closes a short when `reduce`); prices, quantities and margin as plain decimals. */
@@ -257,9 +270,27 @@ export function shown(display: SendReview["display"], network: NetworkId, swap?:
     }
     const sub = text(m["subaccount_id"]);
     const [moved] = coins([m["amount"]]);
-    if (m["type"] === "exchange_withdraw" && m["sender"] === c.signer && sub && /^0x[0-9a-f]{64}$/.test(sub) && moved) {
-      out.moves.push({ nonce: parseInt(sub.slice(42), 16), coin: moved });
-      continue;
+    if (m["sender"] === c.signer && moved) {
+      const own = ownNonce(c.signer, sub);
+      if (m["type"] === "exchange_withdraw" && own !== null) {
+        out.moves.push({ from: own, to: null, coin: moved });
+        continue;
+      }
+      if (m["type"] === "exchange_deposit" && own !== null) {
+        out.moves.push({ from: null, to: own, coin: moved });
+        continue;
+      }
+      // Into another account's trading account: it leaves this one, like a send.
+      if (m["type"] === "exchange_deposit" && sub && /^0x[0-9a-fA-F]{64}$/.test(sub)) {
+        out.sends.push({ coins: [moved], to: sub });
+        continue;
+      }
+      const from = ownNonce(c.signer, m["source_subaccount_id"]);
+      const to = ownNonce(c.signer, m["destination_subaccount_id"]);
+      if (m["type"] === "subaccount_transfer" && from !== null && to !== null) {
+        out.moves.push({ from, to, coin: moved });
+        continue;
+      }
     }
     const side = m["side"];
     const dec = (v: unknown) => (typeof v === "string" && /^[0-9]+(\.[0-9]+)?$/.test(v) ? v : null);

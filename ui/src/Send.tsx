@@ -6,14 +6,15 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { useBackend } from "./backend";
 import { RecipientPicker } from "./Contacts";
-import { ArrowDownIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon } from "./icons";
+import { ArrowDownIcon, ArrowRightIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon } from "./icons";
 import { BackBar, Callout, formatUsd, Screen, shortAddress, tokenSub } from "./kit";
 import { DeviceStep } from "./Ledger";
 import { BridgeCard, MintCard } from "./Bridge";
 import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, PerpReviewMarket, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState } from "./protocol";
 import { useRequest } from "./request";
 import { permissionName } from "./permissions";
-import { shown, spenderName, visible, type Shown, type StakeLine, type TradeLine, type VoteLine } from "./review";
+import { tradingName } from "./positions";
+import { movesByRoute, shown, spenderName, visible, type Shown, type StakeLine, type TradeLine, type VoteLine } from "./review";
 import { TokenMark } from "./TokenMark";
 import { ValueLost } from "./valueLost";
 
@@ -552,17 +553,26 @@ export function Review({
       {trades.map((t, i) => (
         <TradeCard key={`t${i}`} trade={t} market={review.perp?.id === t.marketId ? review.perp : null} />
       ))}
-      {view.moves.length > 0 && (
-        <div className="surface-hero">
-          <div className="eyebrow">You move to your balance</div>
-          {view.moves.map((mv, i) => (
-            <Figure key={i} coin={mv.coin} t={tokens[mv.coin.denom]} />
+      {movesByRoute(view.moves).map((r) => (
+        <div className="surface-hero" key={`${r.from}-${r.to}`}>
+          <div className="eyebrow">You move</div>
+          {r.coins.map((coin, i) => (
+            <Figure key={i} coin={coin} t={tokens[coin.denom]} />
           ))}
           <hr className="divider" style={{ margin: "14px 0 12px" }} />
-          <div className="eyebrow">From</div>
-          <div style={{ marginTop: 6 }}>{[...new Set(view.moves.map((mv) => (mv.nonce === 0 ? "Your default trading account" : `Trading account ${mv.nonce}`)))].join(", ")}</div>
+          <div className="move-route">
+            <span>
+              <span className="eyebrow">From</span>
+              <span>{tradingName(r.from)}</span>
+            </span>
+            <ArrowRightIcon size={16} aria-hidden="true" />
+            <span>
+              <span className="eyebrow">To</span>
+              <span>{tradingName(r.to)}</span>
+            </span>
+          </div>
         </div>
-      )}
+      ))}
       {view.nfts.map((n, i) => (
         <div className="surface-hero" key={`n${i}`}>
           <div className="eyebrow">You send an NFT</div>
@@ -1082,7 +1092,7 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
         </div>
         {!trade.reduce && (
           <div className="row">
-            <span>Margin from your balance</span>
+            <span>{trade.nonce === 0 ? "Margin from your balance" : `Margin from trading account ${trade.nonce}`}</span>
             <span className="num">
               {trade.margin} {quote}
             </span>
