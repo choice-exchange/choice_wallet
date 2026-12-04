@@ -239,7 +239,7 @@ export function ActivityRow({ a, tokens, validators, dim, onOpen }: { a: Activit
   const Icon = a.ok ? ICON[a.kind] : WarningIcon;
   const incoming = a.ok && a.changes.length > 0 && a.changes.every((c) => !c.amount.startsWith("-"));
   const revoked = a.approval?.amount === "0";
-  const title = a.kind === "other" ? (a.label ?? TITLE.other) : revoked ? "Approval removed" : a.kind === "bridge" && a.bridge?.chain ? `Bridged ${a.bridge.incoming ? "from" : "to"} ${a.bridge.chain}` : TITLE[a.kind];
+  const title = a.kind === "other" || a.kind === "orderbook" ? (a.label ?? TITLE[a.kind]) : revoked ? "Approval removed" : a.kind === "bridge" && a.bridge?.chain ? `Bridged ${a.bridge.incoming ? "from" : "to"} ${a.bridge.chain}` : TITLE[a.kind];
   const preposition = a.kind === "receive" ? "from" : a.kind === "approve" ? "for" : a.kind === "stake" || a.kind === "unstake" ? "with" : "to";
   // A validator by its name when the active set has it (the name is the validator's own).
   const party = a.counterparty === undefined ? "" : (validators[a.counterparty] ?? shortAddress(a.counterparty));
@@ -267,8 +267,15 @@ export function ActivityRow({ a, tokens, validators, dim, onOpen }: { a: Activit
           </span>
         ))}
         {a.changes.length > 2 && <span className="amount dim">+{a.changes.length - 2} more</span>}
+        {/* Between two of its trading accounts: still the account's, so no sign. */}
+        {lines.length === 0 &&
+          (a.moved ?? []).slice(0, 2).map((c) => (
+            <span key={c.denom} className="amount">
+              {amountLabel(c, tokens).replace(/^[-+]/, "")}
+            </span>
+          ))}
         {a.approval && !revoked && <span className="amount dim">{allowanceLabel(a.approval, tokens)}</span>}
-        {lines.length === 0 && (!a.approval || revoked) && a.fee.length > 0 && <span className="amount dim">Fee {amountLabel(a.fee[0]!, tokens).replace(/^[-+]/, "")}</span>}
+        {lines.length === 0 && !a.moved?.length && (!a.approval || revoked) && a.fee.length > 0 && <span className="amount dim">Fee {amountLabel(a.fee[0]!, tokens).replace(/^[-+]/, "")}</span>}
       </span>
     </button>
   );

@@ -43,8 +43,12 @@ export interface Activity {
   time: string;
   ok: boolean;
   kind: ActivityKind;
-  /** The message's own name, for kind "other" ("Vote" for MsgVote). */
+  /** The message's own name, for kind "other" ("Vote" for MsgVote); for kind "orderbook",
+   *  what it did ("Moved to trading account 1", "Perp order"). */
   label?: string;
+  /** For kind "orderbook": coins moved between two of this account's trading accounts. The
+   *  balance doesn't change, so `changes` doesn't show them. */
+  moved?: Coin[];
   /** Who the tokens went to or came from, when that is one address. */
   counterparty?: string;
   /** This account paid the fee: it signed the transaction (or its fee). */
@@ -205,6 +209,70 @@ const SIGNER_FIELD: Record<string, string> = {
 
 /** A contract call's message: an object in wasmd's `MsgExecuteContract`, a JSON string in
  *  Injective's `MsgExecuteContractCompat` (which the chain runs as the same call). */
+const BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+
+/** The 20 bytes an `inj1…` address spells, as lowercase hex (its checksum unchecked: the
+ *  address is the chain's own record). */
+function hexOf(address: string): string | null {
+  const m = /^inj1([02-9ac-hj-np-z]{32})[02-9ac-hj-np-z]{6}$/.exec(address);
+  if (!m) return null;
+  let bits = 0n;
+  for (const ch of m[1]!) bits = (bits << 5n) | BigInt(BECH32.indexOf(ch));
+  return bits.toString(16).padStart(40, "0");
+}
+
+const EXCHANGE_MSG = /^\/injective\.exchange\.v[0-9a-z]+\.(Msg[A-Za-z]+)$/;
+const ORDER_LABELS: Record<string, string> = {
+  MsgCreateDerivativeMarketOrder: "Perp order",
+  MsgCreateDerivativeLimitOrder: "Perp order",
+  MsgCreateSpotMarketOrder: "Spot order",
+  MsgCreateSpotLimitOrder: "Spot order",
+  MsgCancelDerivativeOrder: "Order cancelled",
+  MsgCancelSpotOrder: "Order cancelled",
+  MsgBatchUpdateOrders: "Orders updated",
+  MsgIncreasePositionMargin: "Margin added",
+  MsgDecreasePositionMargin: "Margin removed",
+};
+
+/** What an orderbook transaction did, when all its messages do one thing: a move between the
+ *  balance and a trading account, or between two of them (with what moved), or an order. A
+ *  trading account is named by its number only when it is this account's own. */
+function orderbook(messages: readonly Record<string, unknown>[], address: string): { label?: string; moved?: Coin[] } {
+  const me = hexOf(address);
+  const names = messages.map((m) => EXCHANGE_MSG.exec(String(m["@type"] ?? ""))?.[1] ?? "");
+  const kind = names.every((n) => n === names[0]) ? names[0] : undefined;
+  /** A subaccount's number when it is this account's, else null. */
+  const nonceOf = (id: unknown) => (typeof id === "string" && /^0x[0-9a-fA-F]{64}$/.test(id) && me !== null && id.slice(2, 42).toLowerCase() === me ? parseInt(id.slice(42), 16) : null);
+  /** The one value every message gives, else undefined. */
+  const one = (xs: (number | null)[]) => (xs.length > 0 && xs.every((x) => x === xs[0]) ? xs[0] : undefined);
+  const name = (n: number) => (n === 0 ? "the default trading account" : `trading account ${n}`);
+  if (kind === "MsgWithdraw") {
+    const n = one(messages.map((m) => nonceOf(m["subaccount_id"])));
+    return { label: typeof n === "number" ? `Moved from ${name(n)}` : "Moved from trading accounts" };
+  }
+  if (kind === "MsgDeposit") {
+    const n = one(messages.map((m) => nonceOf(m["subaccount_id"])));
+    if (n === null) return { label: "Sent to a trading account" };
+    return { label: typeof n === "number" ? `Moved to ${name(n)}` : "Moved to trading accounts" };
+  }
+  if (kind === "MsgSubaccountTransfer") {
+    const from = one(messages.map((m) => nonceOf(m["source_subaccount_id"])));
+    const to = one(messages.map((m) => nonceOf(m["destination_subaccount_id"])));
+    const total = new Map<string, bigint>();
+    for (const m of messages) {
+      const c = m["amount"];
+      if (isObject(c) && typeof c["denom"] === "string" && typeof c["amount"] === "string" && /^[0-9]{1,78}$/.test(c["amount"])) {
+        total.set(c["denom"], (total.get(c["denom"]) ?? 0n) + BigInt(c["amount"]));
+      }
+    }
+    const moved = [...total].map(([denom, amount]) => ({ denom, amount: amount.toString() }));
+    const label = typeof from === "number" && typeof to === "number" ? `Trading account ${from} to ${to}` : "Moved between trading accounts";
+    return { label, ...(moved.length ? { moved } : {}) };
+  }
+  const label = kind ? ORDER_LABELS[kind] : undefined;
+  return label ? { label } : {};
+}
+
 function contractMsg(msg: unknown): unknown {
   if (typeof msg !== "string") return msg;
   try {
@@ -343,7 +411,7 @@ export function summarize(tx: IndexedTx, address: string, evm?: EvmView): Activi
   if (t === "/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation") return kindOf("stake", str("validator_address"));
   if (t === "/cosmos.staking.v1beta1.MsgBeginRedelegate") return kindOf("redelegate", str("validator_dst_address"));
   if (t === "/cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward") return kindOf("rewards");
-  if (t.startsWith("/injective.exchange.")) return kindOf("orderbook");
+  if (t.startsWith("/injective.exchange.")) return { ...kindOf("orderbook"), ...orderbook(tx.messages, address) };
   if (ups === 1 && downs === 1) {
     // The same token in its other form, one for one: a CW20 adapter conversion.
     const [a, b] = changes.map((c) => c.denom);

@@ -185,7 +185,8 @@ test("staking, rewards, IBC, the orderbook, and anything else by its name", () =
   assert.deepEqual(kind({ "@type": "/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation", validator_address: val }), ["stake", undefined, val]);
   assert.deepEqual(kind({ "@type": "/cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward" }), ["rewards", undefined, undefined]);
   assert.deepEqual(kind({ "@type": "/ibc.applications.transfer.v1.MsgTransfer", receiver: "cosmos1abc" }), ["ibc", undefined, "cosmos1abc"]);
-  assert.deepEqual(kind({ "@type": "/injective.exchange.v2.MsgCreateSpotLimitOrder" }), ["orderbook", undefined, undefined]);
+  assert.deepEqual(kind({ "@type": "/injective.exchange.v2.MsgCreateSpotLimitOrder" }), ["orderbook", "Spot order", undefined]);
+  assert.deepEqual(kind({ "@type": "/injective.exchange.v2.MsgPrivilegedExecuteContract" }), ["orderbook", undefined, undefined]);
   assert.deepEqual(kind({ "@type": "/cosmos.gov.v1beta1.MsgVote", proposal_id: "714", voter: ME, option: "VOTE_OPTION_NO_WITH_VETO" }), ["other", "Voted No with veto on proposal 714", undefined]);
   assert.deepEqual(kind({ "@type": "/cosmos.gov.v1.MsgVote" }), ["other", "Voted", undefined]);
   assert.deepEqual(kind({ "@type": "/cosmos.gov.v1.MsgDeposit" }), ["other", "Deposit", undefined]);
@@ -195,6 +196,27 @@ test("staking, rewards, IBC, the orderbook, and anything else by its name", () =
     ME,
   );
   assert.equal(relayed.kind, "receive");
+});
+
+test("moves between the balance and trading accounts say which account, and what moved", () => {
+  // ME's 20 bytes, as a subaccount's owner.
+  const hex = "9858effd232b4033e47d90003d41ec34ecaeda94";
+  const sub = (owner: string, n: number) => `0x${owner}${n.toString(16).padStart(24, "0")}`;
+  const usdt = { denom: USDT, amount: "2372700" };
+  const row = (messages: Record<string, unknown>[], events: TxEvent[] = feePaidBy(ME)) => summarize(tx(30, messages, events), ME);
+  const withdraw = row([{ "@type": "/injective.exchange.v2.MsgWithdraw", sender: ME, subaccount_id: sub(hex, 1), amount: usdt }], [...feePaidBy(ME), ...move(POOL, ME, `2372700${USDT}`)]);
+  assert.deepEqual([withdraw.kind, withdraw.label, withdraw.changes], ["orderbook", "Moved from trading account 1", [{ denom: USDT, amount: "2372700" }]]);
+  const deposit = row([{ "@type": "/injective.exchange.v2.MsgDeposit", sender: ME, subaccount_id: sub(hex, 2), amount: usdt }]);
+  assert.equal(deposit.label, "Moved to trading account 2");
+  // Into someone else's trading account: not one of this account's.
+  assert.equal(row([{ "@type": "/injective.exchange.v2.MsgDeposit", sender: ME, subaccount_id: sub("11".repeat(20), 1), amount: usdt }]).label, "Sent to a trading account");
+  // Between two trading accounts the balance doesn't change: what moved is kept apart.
+  const transfer = row([
+    { "@type": "/injective.exchange.v2.MsgSubaccountTransfer", sender: ME, source_subaccount_id: sub(hex, 1), destination_subaccount_id: sub(hex, 3), amount: usdt },
+    { "@type": "/injective.exchange.v2.MsgSubaccountTransfer", sender: ME, source_subaccount_id: sub(hex, 1), destination_subaccount_id: sub(hex, 3), amount: usdt },
+  ]);
+  assert.deepEqual([transfer.label, transfer.changes, transfer.moved], ["Trading account 1 to 3", [], [{ denom: USDT, amount: "4745400" }]]);
+  assert.equal(row([{ "@type": "/injective.exchange.v2.MsgCreateDerivativeMarketOrder" }]).label, "Perp order");
 });
 
 test("two queries' pages merge: each tx once, newest first", () => {

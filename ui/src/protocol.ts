@@ -881,8 +881,12 @@ export type ActivityItem = {
   time: string;
   ok: boolean;
   kind: ActivityKind;
-  /** The message's own name, for kind "other". */
+  /** The message's own name, for kind "other"; for kind "orderbook", what it did ("Moved
+   *  to trading account 1"). */
   label?: string;
+  /** For kind "orderbook": coins moved between two of the account's trading accounts (the
+   *  balance doesn't change, so `changes` doesn't show them). */
+  moved?: Coin[];
   counterparty?: string;
   /** This account paid the fee. */
   signed: boolean;
