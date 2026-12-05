@@ -41,6 +41,22 @@ const backend: Backend = {
   },
 };
 
+// The side panel's page is marked (panel.html); a tab is anything wider than the popup.
+const view = document.documentElement.dataset["view"] === "panel" ? "panel" : window.innerWidth > 400 ? "tab" : "popup";
+document.documentElement.dataset["view"] = view;
+backend.view = view;
+// The side panel opens only straight from a click, so the window is known before one.
+let windowId: number | undefined;
+void chrome.windows
+  .getCurrent()
+  .then((w) => (windowId = w.id))
+  .catch(() => undefined);
+backend.openView = (to) => {
+  if (to === "tab") void chrome.tabs.create({ url: chrome.runtime.getURL("popup.html") });
+  else if (windowId !== undefined) void chrome.sidePanel.open({ windowId }).catch(() => undefined);
+  if (view === "popup") window.close();
+};
+
 const params = new URLSearchParams(location.search);
 const approve = params.get("approve");
 const ledgerStep = params.get("ledger");

@@ -3,13 +3,15 @@
 // NFTs. Positions and Activity are tabs of their own; Swap and Stake open from here.
 
 import { chainCoin, formatShort, NETWORKS, usdValue, type AnyChain } from "@choice-wallet/chain";
-import type { ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import { ChevronRightIcon, EyeOffIcon, GlobeIcon, ReceiveIcon, SendIcon, SwapIcon } from "./icons";
 import { change24h, changeText, type Change } from "./change";
 import { useKept } from "./kept";
-import { Callout, formatUsd, tokenSub } from "./kit";
+import { Callout, compactUsd, dayDir, dayText, formatUsd, tokenSub } from "./kit";
+import { usdPrice } from "./PriceChart";
 import type { Balance, ChainHoldings, NetworkId, Replies, StakingSummary } from "./protocol";
+import { accountValue, total } from "./positions";
 import type { Sorted } from "./tokenFilter";
 import { TokenMark } from "./TokenMark";
 
@@ -73,6 +75,12 @@ export function InjectiveHome({
   pane: ReactNode | null;
 }) {
   const inj = balances?.find((b) => b.denom === "inj");
+  // Trading accounts are still yours too: their deposits, open margin and PnL count (the same
+  // reads, kept, as Positions).
+  const { value: inv } = useKept({ type: "inventory", part: "trading" });
+  const { value: markets } = useKept({ type: "perp_markets" });
+  const trading = inv && inv.subaccounts.length > 0 ? total(inv.subaccounts.map((s) => accountValue(s, inv.tokens, (id) => markets?.find((m) => m.id === id)))) : null;
+  const shownUsd = totalUsd === undefined ? undefined : totalUsd + (prices && trading ? trading : 0);
   /** A new wallet: INJ is always listed, so an empty one still has its 0 INJ row. */
   const nothing = balances !== null && !error && stakedAll === 0n && !balances.some((b) => BigInt(b.amount) > 0n);
   return (
@@ -82,10 +90,10 @@ export function InjectiveHome({
       <section className="balance-head" aria-label="Total balance">
         {balances === null ? (
           <div className="skeleton" style={{ width: 168, height: 40, margin: "3px auto" }} />
-        ) : totalUsd === undefined ? (
+        ) : shownUsd === undefined ? (
           <Figure text={formatShort((BigInt(inj?.amount ?? "0") + stakedAll).toString(), 18, 4)} unit="INJ" />
         ) : (
-          <Figure text={formatUsd(totalUsd)} />
+          <Figure text={formatUsd(shownUsd)} />
         )}
         {prices && balances !== null && <DayChange change={change24h([...(sorted?.shown ?? []), ...(injPrice ? [{ usd: usdValue(stakedAll.toString(), 18, injPrice), ...(inj?.change24h === undefined ? {} : { change24h: inj.change24h }) }] : [])])} />}
         <div className="balance-sub">
@@ -93,6 +101,7 @@ export function InjectiveHome({
           {balances !== null && stakedAll > 0n && (
             <span>Includes {totalUsd !== undefined && injPrice && prices ? formatUsd(usdValue(stakedAll.toString(), 18, injPrice)) : `${formatShort(stakedAll, 18, 4)} INJ`} staked</span>
           )}
+          {shownUsd !== undefined && prices && trading ? <span>Includes {formatUsd(trading)} in trading accounts</span> : null}
         </div>
       </section>
       <Actions canSend={!(watch || !sorted?.shown.some((b) => BigInt(b.amount) > 0n))} onSend={() => onSend()} onReceive={onReceive} onSwap={onSwap} onBridge={onBridge} />
@@ -119,22 +128,7 @@ export function InjectiveHome({
             {nothing && (
             <EmptyCard onReceive={onReceive} />
             )}
-            <div className="token-list">
-              {sorted.shown.map((b) => (
-                <button
-                  key={b.denom}
-                  className="token"
-                  title={b.denom}
-                  onClick={() => onToken(b.denom)}
-                >
-                  <TokenMark denom={b.denom} symbol={b.symbol} known={b.known} />
-                  <span className="name">
-                    <span className="symbol">{b.symbol}</span>
-                    <span className={b.known ? "sub" : "sub denom"}>{tokenSub(b)}</span>
-                  </span>
-                  <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} prices={prices} />
-                </button>
-              ))}
+            <HoldingTable list={sorted.shown} prices={prices} volume row={(b) => ({ sub: tokenSub(b), subClass: b.known ? "sub" : "sub denom", onClick: () => onToken(b.denom) })}>
               {sorted.hidden.length > 0 && (
                 <button className="hidden-row" onClick={onTokens}>
                   <EyeOffIcon size={16} />
@@ -142,7 +136,7 @@ export function InjectiveHome({
                   <ChevronRightIcon size={16} />
                 </button>
               )}
-            </div>
+            </HoldingTable>
             </>
           )}
           {/* Staked, unstaking and unclaimed INJ. Nothing staked: the Stake button above. */}
@@ -179,6 +173,84 @@ export function Figure({ text, unit }: { text: string; unit?: string }) {
       {dot >= 0 && <span className="cents">{text.slice(dot)}</span>}
       {unit && <span className="unit">{unit}</span>}
     </div>
+  );
+}
+
+type HoldingKey = "token" | "price" | "change" | "volume" | "value";
+
+/** A row of a HoldingTable: the line under the symbol, and what a click does. */
+type HoldingRow = { sub: string; subClass?: string; disabled?: boolean; onClick: () => void };
+
+/** A token's price in dollars, null when nothing prices it. */
+function priceOf(b: Balance): number | null {
+  const p = b.priceUsd === undefined ? NaN : Number(b.priceUsd);
+  return Number.isFinite(p) && p > 0 ? p : null;
+}
+
+/** Held tokens, one a row, in the order given until a column head is picked. In a big tab
+ *  the price, the day's move, the day's volume (with `volume`) and the value each have a
+ *  column; narrow, a row shows the value and amount and the heads still sort. With dollar
+ *  values off there are no figures to sort by: the plain list. */
+export function HoldingTable({ list, prices, volume, row, children }: { list: readonly Balance[]; prices: boolean; volume: boolean; row: (b: Balance) => HoldingRow; children?: ReactNode }) {
+  const [sort, setSort] = useState<{ key: HoldingKey; desc: boolean } | null>(null);
+  const shown = useMemo(() => {
+    if (!sort || !prices) return list;
+    const by = (b: Balance): number | null => (sort.key === "price" ? priceOf(b) : sort.key === "change" ? (b.change24h ?? null) : sort.key === "volume" ? (b.volume24hUsd ?? null) : sort.key === "value" ? (b.usd ?? null) : null);
+    // Stable: ties, and tokens without the figure (last either way), keep the order given.
+    return [...list].sort((a, b) => {
+      if (sort.key === "token") return (sort.desc ? -1 : 1) * a.symbol.localeCompare(b.symbol);
+      const x = by(a);
+      const y = by(b);
+      if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+      return sort.desc ? y - x : x - y;
+    });
+  }, [list, sort, prices]);
+  const head = (key: HoldingKey, label: string) => (
+    <button
+      type="button"
+      className={`eyebrow sort-head${sort?.key === key ? " on" : ""}`}
+      aria-sort={sort?.key === key ? (sort.desc ? "descending" : "ascending") : "none"}
+      onClick={() => setSort(sort?.key === key ? { key, desc: !sort.desc } : { key, desc: key !== "token" })}
+    >
+      {label}
+      {sort?.key === key ? (sort.desc ? " ↓" : " ↑") : ""}
+    </button>
+  );
+  const wide = volume ? " with-volume" : "";
+  return (
+    <>
+      {prices && list.length > 1 && (
+        <div className={`section-head holding-head${wide}`}>
+          {head("token", "Token")}
+          <span className="market-cols">
+            {head("price", "Price")}
+            {head("change", "24h")}
+            {volume && head("volume", "Volume")}
+            {head("value", "Value")}
+          </span>
+        </div>
+      )}
+      <div className={`token-list${prices ? ` holding-table${wide}` : ""}`}>
+        {shown.map((b) => {
+          const r = row(b);
+          const price = priceOf(b);
+          return (
+            <button key={b.denom} className="token" title={b.denom} disabled={r.disabled} onClick={r.onClick}>
+              <TokenMark denom={b.denom} symbol={b.symbol} known={b.known} />
+              <span className="name">
+                <span className="symbol">{b.symbol}</span>
+                <span className={r.subClass ?? "sub"}>{r.sub}</span>
+              </span>
+              {prices && <span className="col-num">{price === null ? "–" : usdPrice(price)}</span>}
+              {prices && <span className={`col-num ${b.change24h === undefined ? "" : dayDir(b.change24h)}`}>{b.change24h === undefined ? "–" : dayText(b.change24h)}</span>}
+              {prices && volume && <span className="col-num">{b.volume24hUsd === undefined ? "–" : compactUsd(b.volume24hUsd)}</span>}
+              <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} prices={prices} />
+            </button>
+          );
+        })}
+        {children}
+      </div>
+    </>
   );
 }
 
@@ -321,18 +393,7 @@ export function SolanaHome({
           {list === null ? (
             [0, 1].map((i) => <div key={i} className="skeleton" style={{ height: 40 }} />)
           ) : (
-            <div className="token-list">
-              {list.map((b) => (
-                <button key={b.denom} className="token" title={b.denom} disabled={watch || BigInt(b.amount) === 0n} onClick={() => onSend(b.denom)}>
-                  <TokenMark denom={b.denom} symbol={b.symbol} known={b.known} />
-                  <span className="name">
-                    <span className="symbol">{b.symbol}</span>
-                    <span className={b.known ? "sub" : "sub denom"}>{b.known ? b.name : tokenSub(b)}</span>
-                  </span>
-                  <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} prices={prices} />
-                </button>
-              ))}
-            </div>
+            <HoldingTable list={list} prices={prices} volume={false} row={(b) => ({ sub: b.known ? b.name : tokenSub(b), subClass: b.known ? "sub" : "sub denom", disabled: watch || BigInt(b.amount) === 0n, onClick: () => onSend(b.denom) })} />
           )}
           {(ready > 0 || waiting > 0) && (
             <button className="token" onClick={onBridge}>
@@ -436,18 +497,7 @@ export function EvmHome({
           {list === null ? (
             [0, 1].map((i) => <div key={i} className="skeleton" style={{ height: 40 }} />)
           ) : (
-            <div className="token-list">
-              {list.map((b) => (
-                <button key={b.denom} className="token" title={b.denom} disabled={watch || BigInt(b.amount) === 0n} onClick={() => onSend(b.denom)}>
-                  <TokenMark denom={b.denom} symbol={b.symbol} known={b.known} />
-                  <span className="name">
-                    <span className="symbol">{b.symbol}</span>
-                    <span className="sub">{b.denom === chainCoin(chain.caip2) ? `Pays fees on ${chain.name}` : b.name}</span>
-                  </span>
-                  <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} prices={prices} />
-                </button>
-              ))}
-            </div>
+            <HoldingTable list={list} prices={prices} volume={false} row={(b) => ({ sub: b.denom === chainCoin(chain.caip2) ? `Pays fees on ${chain.name}` : b.name, disabled: watch || BigInt(b.amount) === 0n, onClick: () => onSend(b.denom) })} />
           )}
           {chain.added && <p className="meta">Added by you. Chain ID {chain.chainId}.</p>}
         </>

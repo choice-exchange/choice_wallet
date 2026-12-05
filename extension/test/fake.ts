@@ -291,6 +291,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     broadcasts: [] as string[],
     simulations: 0,
     priceCalls: 0,
+    /** Choice's whole-list day reads (host/spot.ts), by path. */
+    spotAsks: [] as string[],
     /** Jupiter and DefiLlama requests, as sent. */
     priceAsks: [] as string[],
     pricesDown: opts.pricesDown ?? false,
@@ -906,6 +908,24 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       state.routeAsks.push(url.searchParams);
       const r = state.routes[`${url.searchParams.get("tokenIn")?.toLowerCase()} ${url.searchParams.get("tokenOut")?.toLowerCase()} ${url.searchParams.get("amountIn")}`];
       return r ? json(200, r) : json(404, { error: "no route" });
+    }
+    // Each venue's past day (host/spot.ts): INJ trades in an EVM pool (as wINJ), on the
+    // orderbook and in a CosmWasm pool; USDT in the orderbook market and an EVM pool.
+    if (url.host === "evm-api.choice.exchange" && ["/tokens", "/markets", "/wasm-pools", "/pumex-pools"].includes(p) && !(p === "/markets" && url.searchParams.get("kind") !== "spot")) {
+      state.spotAsks.push(p);
+      if (state.pricesDown) return new Response("down", { status: 503 });
+      if (p === "/tokens") {
+        return json(200, {
+          items: [
+            { address: "0x0000000088827d2d103ee2d9a6b781773ae03ffb", bankDenom: "inj", stats: { "24h": { volumeUsd: 1000, priceChangePct: 3 } } },
+            { address: "0x88f7f2b685f9692caf8c478f5badf09ee9b1cc13", bankDenom: USDT, stats: { "24h": { volumeUsd: 400, priceChangePct: null } } },
+            { address: LUMA, bankDenom: `erc20:${LUMA}`, stats: { "24h": { volumeUsd: 50, priceChangePct: -12.5 } } },
+          ],
+        });
+      }
+      if (p === "/markets") return json(200, { items: [{ base: { assetId: "inj" }, quote: { assetId: USDT }, day: { volumeUsd: 200 } }] });
+      if (p === "/wasm-pools") return json(200, { items: [{ assets: [{ assetId: "inj" }, { assetId: "inj1junkjunkjunk" }], day: { volumeUsd: 30 } }] });
+      return json(200, { items: [] });
     }
     if (url.host === "evm-api.choice.exchange" && p === "/prices") {
       state.priceCalls++;

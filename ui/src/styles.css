@@ -406,7 +406,9 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .activity { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 8px 8px; margin: 0 -8px; width: calc(100% + 16px); border: 0; border-radius: var(--radius-panel); background: transparent; text-align: left; }
 .activity:hover { background: rgba(255, 255, 255, 0.03); }
 .activity.is-hidden { opacity: 0.55; }
-.activity-icon { width: 36px; height: 36px; border-radius: var(--radius-control); flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); background: var(--raised); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+.activity-badge { position: absolute; right: -5px; bottom: -5px; display: inline-flex; }
+.activity-badge .mark.sm { width: 18px; height: 18px; font-size: 7px; box-shadow: 0 0 0 2px var(--ground); }
+.activity-icon { position: relative; width: 36px; height: 36px; border-radius: var(--radius-control); flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); background: var(--raised); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
 .activity-icon.in { color: var(--positive); background: rgba(52, 211, 153, 0.08); box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.22); }
 .activity-icon.failed { color: var(--negative); background: rgba(251, 113, 133, 0.08); box-shadow: inset 0 0 0 1px rgba(251, 113, 133, 0.25); }
 .activity .name { display: flex; flex-direction: column; min-width: 0; }
@@ -742,6 +744,7 @@ button.setting:focus-visible { outline-offset: -3px; border-radius: var(--radius
 /* Staking */
 .sort-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .dropdown { position: relative; }
+.view-menu .dropdown-menu { left: auto; right: 0; min-width: 0; }
 .dropdown-pill { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 12px; border-radius: var(--radius-control); border: 1px solid var(--hairline); background: var(--inner); color: var(--text); font-size: 13px; font-weight: 600; }
 .dropdown-pill:hover { background: var(--control); }
 .dropdown-pill[aria-expanded="true"] { border-color: rgba(253, 199, 12, 0.4); }
@@ -920,6 +923,10 @@ button.setting:focus-visible { outline-offset: -3px; border-radius: var(--radius
 .field-error { display: flex; align-items: center; gap: 6px; margin: -4px 4px 2px; color: var(--negative); font-size: 12.5px; line-height: 16px; text-align: left; }
 .field-error svg { flex-shrink: 0; }
 .market-sub { display: flex; align-items: center; gap: 6px; }
+.market-table .col-num, .holding-table .col-num { display: none; }
+.market-cols { display: flex; gap: 10px; }
+.sort-head { border: 0; background: transparent; padding: 0; cursor: pointer; }
+.sort-head:hover, .sort-head.on { color: var(--text); }
 .market-sub .side { font-size: 10.5px; line-height: 13px; padding: 1px 5px; }
 .price-label .up { color: var(--positive); }
 .price-label .down { color: var(--negative); }
@@ -934,6 +941,10 @@ button.setting:focus-visible { outline-offset: -3px; border-radius: var(--radius
 .leverage-value { font-size: 15px; font-weight: 600; }
 input.leverage { width: 100%; accent-color: var(--gold); }
 /* Positions: a card per trading account, XYK share and CLMM position. */
+.inv-cards { display: flex; flex-direction: column; gap: 10px; }
+.positions-table { display: flex; flex-direction: column; gap: 8px; }
+.positions-head .col-label { display: none; }
+.position-tag { font-size: 11.5px; font-weight: 500; color: var(--dim); white-space: nowrap; }
 .inv-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: var(--radius-card); background: var(--card); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
 .inv-card .position { background: var(--raised); }
 .inv-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -1004,3 +1015,79 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .inv-actions { display: flex; gap: 8px; }
 .inv-actions .btn { flex: 1; min-width: 0; height: 38px; padding: 0 8px; font-size: 13px; white-space: nowrap; }
 .inv-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* ── A big tab (the extension's page in a wide window): the sections in a rail down the left,
+   the screen beside it, wider; a screen without the sections (a send, a review) in one
+   centred column. The popup and the side panel keep the narrow wallet. ── */
+@media (min-width: 900px) and (min-height: 560px) {
+  html[data-view="tab"] .app { max-width: none; display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "nav top" "nav body" "nav foot"; }
+  html[data-view="tab"] .app::before { left: 240px; height: 320px; }
+  html[data-view="tab"] .app > .topbar { grid-area: top; }
+  html[data-view="tab"] .app > .body { grid-area: body; }
+  html[data-view="tab"] .app > .foot { grid-area: foot; }
+  html[data-view="tab"] .app > .topbar,
+  html[data-view="tab"] .app > .body,
+  html[data-view="tab"] .app > .foot { width: 100%; max-width: 960px; justify-self: center; box-sizing: border-box; }
+  html[data-view="tab"] .app > .topbar { min-height: 64px; padding-top: 8px; }
+  html[data-view="tab"] .app > .body { padding-left: 24px; padding-right: 24px; }
+  html[data-view="tab"] .app:not(:has(> .tabbar)) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "body" "foot"; }
+  html[data-view="tab"] .app:not(:has(> .tabbar))::before { left: 0; }
+  html[data-view="tab"] .app:not(:has(> .tabbar)) > .topbar,
+  html[data-view="tab"] .app:not(:has(> .tabbar)) > .body,
+  html[data-view="tab"] .app:not(:has(> .tabbar)) > .foot { max-width: 600px; }
+  html[data-view="tab"] .tabbar { grid-area: nav; grid-auto-flow: row; grid-auto-columns: auto; grid-auto-rows: 44px; align-content: start; gap: 4px; height: auto; padding: 76px 14px 16px; border-top: 0; border-right: 1px solid var(--rule); }
+  html[data-view="tab"] .tabbar::before { content: "Choice Wallet"; position: absolute; top: 26px; left: 28px; font-size: 16px; line-height: 22px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
+  html[data-view="tab"] .tabbar button { flex-direction: row; justify-content: flex-start; gap: 12px; padding: 0 14px; border-radius: 10px; font-size: 14px; line-height: 20px; letter-spacing: 0; }
+  html[data-view="tab"] .tabbar button:hover { background: var(--card); }
+  html[data-view="tab"] .tabbar button[aria-current="page"] { background: rgba(253, 199, 12, 0.08); }
+  html[data-view="tab"] .tabbar button[aria-current="page"]::before { top: 11px; bottom: 11px; left: -14px; right: auto; width: 3px; height: auto; border-radius: 0 2px 2px 0; }
+  /* Token rows two by two where there's room. */
+  html[data-view="tab"] .app:has(> .tabbar) .body > .token-list:not(.market-table, .holding-table),
+  html[data-view="tab"] .app:has(> .tabbar) .body .token-list:not(.sheet .token-list, .market-table, .holding-table) { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 8px; }
+  /* Perps: one market a row, its figures in columns, each column sorts. */
+  html[data-view="tab"] .market-table > .token,
+  html[data-view="tab"] .market-head { display: grid; grid-template-columns: 40px minmax(0, 1fr) 140px 90px 120px 90px; align-items: center; column-gap: 16px; }
+  html[data-view="tab"] .market-head { padding: 0 12px; }
+  html[data-view="tab"] .market-head > .sort-head:first-child { grid-column: 1 / 3; justify-self: start; }
+  html[data-view="tab"] .market-head .market-cols { display: contents; }
+  html[data-view="tab"] .market-table > .token .value { display: contents; }
+  html[data-view="tab"] .market-table > .token .value > *, html[data-view="tab"] .market-table .col-num { text-align: right; justify-self: end; }
+  html[data-view="tab"] .market-table .col-num { display: block; font-family: var(--mono); font-size: 13px; color: var(--muted); }
+  html[data-view="tab"] .market-head .sort-head { justify-self: end; }
+  /* Home: one token a row, price, 24h, volume and value in columns, each sorts. */
+  html[data-view="tab"] .holding-table > .token,
+  html[data-view="tab"] .holding-head { display: grid; grid-template-columns: 40px minmax(0, 1fr) 130px 90px 170px; align-items: center; column-gap: 16px; }
+  html[data-view="tab"] .holding-table.with-volume > .token,
+  html[data-view="tab"] .holding-head.with-volume { grid-template-columns: 40px minmax(0, 1fr) 130px 90px 110px 170px; }
+  html[data-view="tab"] .holding-head { padding: 0 12px; }
+  html[data-view="tab"] .holding-head > .sort-head:first-child { grid-column: 1 / 3; justify-self: start; }
+  html[data-view="tab"] .holding-head .market-cols { display: contents; }
+  html[data-view="tab"] .holding-head .sort-head { justify-self: end; }
+  html[data-view="tab"] .holding-table .col-num { display: block; text-align: right; justify-self: end; font-family: var(--mono); font-size: 13px; color: var(--muted); }
+  html[data-view="tab"] .holding-table .col-num.up { color: var(--positive); }
+  html[data-view="tab"] .holding-table .col-num.down { color: var(--negative); }
+  html[data-view="tab"] .holding-table > .token .value { justify-self: end; text-align: right; }
+  html[data-view="tab"] .balance-head { padding-block: 12px 4px; }
+  /* Activity: each day a card. */
+  html[data-view="tab"] .activity-group { padding: 8px 14px; border-radius: var(--radius-card); background: var(--card); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
+  html[data-view="tab"] .activity-group > .eyebrow { padding: 2px 0 4px; }
+  html[data-view="tab"] .activity { margin: 0 -6px; width: calc(100% + 12px); padding: 8px 6px; }
+  html[data-view="tab"] .activity + .activity { box-shadow: inset 0 1px 0 var(--rule); }
+  html[data-view="tab"] .activity-badge .mark.sm { box-shadow: 0 0 0 2px var(--card); }
+  /* Positions: one a row, its figures in columns; the trading accounts two by two. */
+  html[data-view="tab"] .positions-table .position,
+  html[data-view="tab"] .positions-head { display: grid; grid-template-columns: minmax(0, 1.7fr) repeat(6, minmax(0, 1fr)) minmax(0, 1.5fr); align-items: center; column-gap: 12px; }
+  html[data-view="tab"] .positions-head { padding: 0 14px; }
+  html[data-view="tab"] .positions-head .market-cols { display: contents; }
+  html[data-view="tab"] .positions-head .col-label { display: block; }
+  html[data-view="tab"] .positions-head .market-cols > * { justify-self: end; text-align: right; }
+  html[data-view="tab"] .positions-head > .sort-head:first-child { justify-self: start; }
+  html[data-view="tab"] .positions-table { gap: 6px; }
+  html[data-view="tab"] .positions-table .position { padding: 10px 14px; row-gap: 0; }
+  html[data-view="tab"] .positions-table .position-head,
+  html[data-view="tab"] .positions-table .position-grid { display: contents; }
+  html[data-view="tab"] .positions-table .position-pnl { order: 1; margin-left: 0; justify-self: end; text-align: right; }
+  html[data-view="tab"] .positions-table .position-grid > span { align-items: flex-end; text-align: right; }
+  html[data-view="tab"] .positions-table .position-grid > span > :first-child { display: none; }
+  html[data-view="tab"] .inv-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); align-items: start; }
+}

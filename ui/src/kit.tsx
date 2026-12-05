@@ -135,3 +135,23 @@ export function formatUsd(v: number): string {
   if (v > 0 && v < 0.01) return "<$0.01";
   return USD.format(v);
 }
+
+const PCT_DAY = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** A day's move as a fraction, shown: "+1.68%", "−11.52%", "0.00%". */
+export function dayText(f: number): string {
+  const n = PCT_DAY.format(Math.abs(f) * 100);
+  return n === "0.00" ? "0.00%" : `${f > 0 ? "+" : "−"}${n}%`;
+}
+
+/** The colour class for `dayText(f)`. */
+export function dayDir(f: number): "up" | "down" | "" {
+  return PCT_DAY.format(Math.abs(f) * 100) === "0.00" ? "" : f > 0 ? "up" : "down";
+}
+
+const COMPACT_USD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 });
+
+/** `$1.23M`, for turnover. */
+export function compactUsd(v: number): string {
+  return COMPACT_USD.format(v);
+}

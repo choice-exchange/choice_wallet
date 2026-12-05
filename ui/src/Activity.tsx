@@ -24,11 +24,12 @@ import {
   SwapIcon,
   WarningIcon,
 } from "./icons";
-import { Callout, shortAddress } from "./kit";
+import { Callout, PillTabs, shortAddress } from "./kit";
 import type { ActivityItem, ActivityKind, ActivityPage, Balance, ChainView, Coin, NetworkId, Replies } from "./protocol";
 import { useRequest } from "./request";
 import { ACTIVITY_FRESH_MS, merge, rowSymbol, type ActivityState } from "./activityState";
 import { hiddenWhy } from "./tokenFilter";
+import { TokenMark } from "./TokenMark";
 
 const TITLE: Record<ActivityKind, string> = {
   send: "Sent",
@@ -68,6 +69,34 @@ const ICON: Record<ActivityKind, (p: { size?: number }) => ReactNode> = {
 
 type Tokens = ActivityPage["tokens"];
 
+/** The Activity pane's filter: every row, or one sort of transaction. */
+type ActivityFilter = "all" | "transfers" | "swaps" | "trading" | "staking" | "other";
+const GROUP: Record<ActivityKind, Exclude<ActivityFilter, "all">> = {
+  send: "transfers",
+  receive: "transfers",
+  bridge: "transfers",
+  ibc: "transfers",
+  swap: "swaps",
+  convert: "swaps",
+  orderbook: "trading",
+  stake: "staking",
+  unstake: "staking",
+  redelegate: "staking",
+  rewards: "staking",
+  approve: "other",
+  contract: "other",
+  evm: "other",
+  other: "other",
+};
+const FILTERS: readonly (readonly [ActivityFilter, string])[] = [
+  ["all", "All"],
+  ["transfers", "Transfers"],
+  ["swaps", "Swaps"],
+  ["trading", "Trading"],
+  ["staking", "Staking"],
+  ["other", "Other"],
+];
+
 /** Where a transaction opens: its chain's explorer. */
 export function txUrl(network: NetworkId, a: ActivityItem): string {
   return a.chain?.startsWith("eip155:")
@@ -96,6 +125,7 @@ export function ActivityPane({
   const { run, error, busy } = useRequest();
   const [st, setSt] = useState<ActivityState | null>(kept ?? null);
   const [showHidden, setShowHidden] = useState(false);
+  const [only, setOnly] = useState<ActivityFilter>("all");
   /** The account's Solana history (its own key), when that's the chain shown. */
   const [sol, setSol] = useState<Replies["solana_activity"] | null>(null);
   const onSolana = chain === "solana";
@@ -170,9 +200,14 @@ export function ActivityPane({
   const hiddenCount = loaded.filter(junk).length;
   const visible = showHidden ? loaded : loaded.filter((a) => !junk(a));
 
+  // The filters with rows in what's loaded (and the one picked, so it can be picked back).
+  const present = new Set(visible.map((a) => GROUP[a.kind]));
+  const filters = FILTERS.filter(([f]) => f === "all" || f === only || present.has(f));
+  const rows = only === "all" ? visible : visible.filter((a) => GROUP[a.kind] === only);
+
   // Group by local day.
   const groups: { day: string; rows: ActivityItem[] }[] = [];
-  for (const a of visible) {
+  for (const a of rows) {
     const day = dayLabel(a.time);
     const last = groups[groups.length - 1];
     if (last && last.day === day) last.rows.push(a);
@@ -188,12 +223,14 @@ export function ActivityPane({
         </button>
       </div>
       {error && <Callout level="amber">{error}</Callout>}
+      {filters.length > 2 && <PillTabs options={filters} value={only} onChange={setOnly} label="Show" />}
       {items === null ? (
         !error && [0, 1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: 44 }} />)
       ) : visible.length === 0 && hiddenCount === 0 && !more && !sol?.next && !evm?.next ? (
         <p className="empty">No activity yet.</p>
       ) : (
         <>
+          {rows.length === 0 && visible.length > 0 && <p className="empty">No {FILTERS.find(([f]) => f === only)![1].toLowerCase()} in what&apos;s loaded.</p>}
           {groups.map((g) => (
             <div key={g.day} className="activity-group">
               <div className="eyebrow">{g.day}</div>
@@ -245,10 +282,17 @@ export function ActivityRow({ a, tokens, validators, dim, onOpen }: { a: Activit
   const party = a.counterparty === undefined ? "" : (validators[a.counterparty] ?? shortAddress(a.counterparty));
   const who = a.bridge?.recipient && !a.bridge.incoming ? ` · to ${shortAddress(a.bridge.recipient)}` : a.counterparty === undefined ? "" : ` · ${preposition} ${party}`;
   const lines = a.changes.slice(0, 2);
+  // The token it's about, on the icon's corner: what came in (a swap's buy), else what moved.
+  const badge = (a.changes.find((c) => !c.amount.startsWith("-")) ?? a.changes[0] ?? a.moved?.[0])?.denom ?? a.approval?.denom;
   return (
     <button className={dim ? "activity is-hidden" : "activity"} title={a.evmHash ?? a.hash} onClick={onOpen}>
       <span className={`activity-icon${!a.ok ? " failed" : incoming ? " in" : ""}`}>
         <Icon size={18} />
+        {badge && (
+          <span className="activity-badge">
+            <TokenMark denom={badge} symbol={rowSymbol(badge, tokens[badge])} known={tokens[badge]?.known ?? false} small />
+          </span>
+        )}
       </span>
       <span className="name">
         <span className="title-line">

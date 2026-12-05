@@ -9,7 +9,7 @@
 // (`planOpen`, `planClose`), built and graded by the vault with that market's mark price
 // beside it, and reviewed like a send.
 
-import { closePrice, NETWORKS, fetchPerpStats, PERP_STATS, perpBook, perpMarkets, perpQuote, planClose, planOpen, subaccountId, subaccountPositions, type Fetch, type NetworkId, type OrderPlan, type PerpBook, type PerpDay, type PerpMarket } from "@choice-wallet/chain";
+import { closePrice, NETWORKS, fetchPerpActivity, fetchPerpStats, PERP_STATS, perpBook, perpMarkets, perpQuote, planClose, planOpen, subaccountId, subaccountPositions, type Fetch, type NetworkId, type OrderPlan, type PerpActivity, type PerpBook, type PerpDay, type PerpMarket } from "@choice-wallet/chain";
 import type { AccountInfo, Result, SendReview } from "@choice-wallet/ui/protocol";
 
 import { freeIn, isTradingNonce } from "./inventory";
@@ -28,6 +28,8 @@ const MARKETS_STALE_MS = 5 * 60_000;
 /** The past day is read again after this long; one that failed, after a minute. */
 const STATS_TTL_MS = 5 * 60_000;
 const STATS_RETRY_MS = 60_000;
+/** Choice's counts of each market's day are read again after this long. */
+const ACTIVITY_TTL_MS = 60_000;
 /** The markets don't wait longer than this for it (a late answer is there next time). */
 const STATS_WAIT_MS = 1_500;
 /** How far past the book an order's worst price may go: 1% unless the user picks, 5% at most. */
@@ -44,6 +46,24 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
   const reading = new Map<NetworkId, Promise<PerpMarket[]>>();
   const sessionKey = (network: NetworkId) => `perp_markets_${network}`;
   const stats = new Map<NetworkId, { at: number; ok: boolean; answer: Promise<Map<string, PerpDay> | null> }>();
+  const activity = new Map<NetworkId, { at: number; ok: boolean; answer: Promise<Map<string, PerpActivity> | null> }>();
+
+  /** Each market's fills and turnover from Choice, or nothing: never an error, never long. */
+  async function activityOf(network: NetworkId): Promise<Map<string, PerpActivity> | null> {
+    if (!(await d.prices())) return null;
+    const s = activity.get(network);
+    if (!s || now() - s.at >= (s.ok ? ACTIVITY_TTL_MS : STATS_RETRY_MS)) {
+      const entry = { at: now(), ok: true, answer: Promise.resolve<Map<string, PerpActivity> | null>(null) };
+      entry.answer = fetchPerpActivity(d.fetch, NETWORKS[network].choice.api).catch(() => {
+        entry.ok = false;
+        return null;
+      });
+      activity.set(network, entry);
+    }
+    let timer: ReturnType<typeof setTimeout>;
+    const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), STATS_WAIT_MS)));
+    return Promise.race([activity.get(network)!.answer, late]).finally(() => clearTimeout(timer));
+  }
 
   /** Each market's past day, or nothing: never an error, never long. */
   async function days(network: NetworkId): Promise<Map<string, PerpDay> | null> {
@@ -67,8 +87,8 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
     if (!r) {
       r = (async () => {
         const lcd = await d.sender.lcd(network);
-        const [list, day] = await Promise.all([perpMarkets(lcd, now() / 1000), days(network)]);
-        const withDay = day ? list.map((m) => (day.has(m.id) ? { ...m, day: day.get(m.id)! } : m)) : list;
+        const [list, day, act] = await Promise.all([perpMarkets(lcd, now() / 1000), days(network), activityOf(network)]);
+        const withDay = list.map((m) => ({ ...m, ...(day?.has(m.id) ? { day: day.get(m.id)! } : {}), ...(act?.has(m.id) ? { activity: act.get(m.id)! } : {}) }));
         const k = { at: now(), markets: withDay };
         kept.set(network, k);
         // Kept for the browser session too: the worker sleeps between popups.

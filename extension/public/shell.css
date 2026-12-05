@@ -2,8 +2,7 @@
    popup at 800 by 600). */
 html, body { width: 360px; height: 600px; overflow: hidden; }
 
-/* Opened in a tab (chrome-extension://…/popup.html): the same 360 by 600 wallet, centred,
-   so it looks exactly as it does in the popup. */
+/* Opened in a small tab: the same 360 by 600 wallet, centred, as it looks in the popup. */
 @media (min-width: 420px) {
   html {
     width: 100%;
@@ -14,3 +13,14 @@ html, body { width: 360px; height: 600px; overflow: hidden; }
   }
   body { border-radius: 20px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 64px rgba(0, 0, 0, 0.55); }
 }
+
+/* A big tab: the whole page, the sections down the left (styles.css lays it out). The side
+   panel: the narrow wallet, as wide and tall as the panel. */
+@media (min-width: 900px) and (min-height: 560px) {
+  html[data-view="tab"], html[data-view="tab"] body { width: 100%; height: 100%; }
+  html[data-view="tab"] { display: block; background: #131214; }
+  html[data-view="tab"] body { border-radius: 0; box-shadow: none; }
+}
+html[data-view="panel"], html[data-view="panel"] body { width: 100%; height: 100%; }
+html[data-view="panel"] { display: block; }
+html[data-view="panel"] body { border-radius: 0; box-shadow: none; }

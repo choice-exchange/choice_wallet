@@ -18,7 +18,7 @@ import { merge, type ActivityState } from "./activityState";
 import { Kept, KeptContext } from "./kept";
 import { useBackend } from "./backend";
 import { ago, chainTotal, EvmHome, InjectiveHome, SolanaHome, solanaTotal } from "./Home";
-import { ChartIcon, TrendIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CopyIcon, SettingsIcon, WalletIcon } from "./icons";
+import { ChartIcon, TrendIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CopyIcon, ExpandIcon, PanelIcon, SettingsIcon, WalletIcon } from "./icons";
 import { BackBar, formatUsd, PillTabs, Screen } from "./kit";
 import { due, Latest, WAITING_MS } from "./latest";
 import { NftsPane, NftsView, NftView } from "./Nfts";
@@ -102,6 +102,50 @@ const TABS: readonly (readonly [Tab, string, typeof WalletIcon])[] = [
   ["positions", "Positions", ChartIcon],
   ["activity", "Activity", ClockIcon],
 ];
+
+/** Where else the wallet opens: a tab (the big screen), or the browser's side panel. */
+function ViewMenu() {
+  const backend = useBackend();
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+  const go = backend.openView;
+  if (!go) return null;
+  const options = [
+    ...(backend.view !== "tab" ? [{ to: "tab" as const, label: "Open in a tab", Icon: ExpandIcon }] : []),
+    ...(backend.view !== "panel" ? [{ to: "panel" as const, label: "Open in side panel", Icon: PanelIcon }] : []),
+  ];
+  return (
+    <div className="dropdown view-menu" ref={root}>
+      <button type="button" className="icon-btn" aria-label="Open the wallet in…" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {backend.view === "panel" ? <ExpandIcon /> : <PanelIcon />}
+      </button>
+      {open && (
+        <div className="dropdown-menu" role="menu">
+          {options.map(({ to, label, Icon }) => (
+            <button
+              key={to}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                go(to);
+              }}
+            >
+              <span>{label}</span>
+              <Icon size={16} />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function TabBar({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
   return (
@@ -994,6 +1038,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                   )}
                 </div>
                 <ChainPill chain={showAll ? ALL_CHAINS : chain} network={status.network} onClick={() => setPicking(true)} />
+                <ViewMenu />
                 {/* Lock is in Settings ("Lock now"), and the wallet locks itself when idle. */}
                 <button className="icon-btn" aria-label="Settings" onClick={() => setView({ name: "settings" })}>
                   <SettingsIcon />
