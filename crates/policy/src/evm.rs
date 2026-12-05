@@ -1662,6 +1662,12 @@ fn deposit(data: &[u8], from: &EthAddress) -> Option<Finding> {
     let v = args(data, &[Word, Bytes, Bytes, Word])?;
     let (id, denom, amount) = (v[1].bytes().ok()?, v[2].bytes().ok()?, v[3].uint().ok()?);
     let owner = subaccount_owner(id, from)?;
+    // The trading account's number: a short ID is the nonce itself, a full one ends in it.
+    // Unreadable reads as one the wallet doesn't show.
+    let nonce = std::str::from_utf8(id).ok().and_then(|t| {
+        if id.len() <= 3 { t.parse::<u128>().ok() } else { u128::from_str_radix(t.get(t.len() - 24..)?, 16).ok() }
+    });
+    let shown = nonce.is_some_and(|n| n < crate::cosmos::SHOWN_TRADING_ACCOUNTS);
     let denom = String::from_utf8(denom.to_vec()).ok()?;
     let params = json!({
         "precompile": "0x0000000000000000000000000000000000000065",
@@ -1671,11 +1677,21 @@ fn deposit(data: &[u8], from: &EthAddress) -> Option<Finding> {
         "denom": crate::text::clip(&denom, 128),
         "amount": amount.to_string(),
     });
-    Some(if owner == *from {
+    Some(if owner == *from && shown {
         finding(
             "precompile_call",
             Level::Info,
             "Moves funds into your INJ orderbook account.".into(),
+            params,
+        )
+    } else if owner == *from {
+        finding(
+            "exchange_deposit_unshown",
+            Level::Amber,
+            format!(
+                "Moves funds into your trading account {}, which this wallet doesn't show.",
+                nonce.map_or_else(|| "with that ID".to_owned(), |n| n.to_string())
+            ),
             params,
         )
     } else {
@@ -3218,6 +3234,19 @@ mod tests {
         for own in [id(FROM, "0x"), id(FROM, "")] {
             let a = grade(&deposit(addr_word(FROM), &own));
             assert_eq!((a.level, a.findings[0].rule), (Level::Info, "precompile_call"), "{own}");
+        }
+        // Run-7: an own trading account the wallet never reads is amber, as a Cosmos deposit
+        // there is: by a full ID or a short nonce.
+        let far = format!("0x{}{}", hex::encode(FROM), format!("{:024x}", 0x1000));
+        for (own, level, rule) in [
+            ("1", Level::Info, "precompile_call"),
+            ("9", Level::Info, "precompile_call"),
+            ("10", Level::Amber, "exchange_deposit_unshown"),
+            ("999", Level::Amber, "exchange_deposit_unshown"),
+            (far.as_str(), Level::Amber, "exchange_deposit_unshown"),
+        ] {
+            let a = grade(&deposit(addr_word(FROM), own));
+            assert_eq!((a.level, a.findings[0].rule), (level, rule), "{own}");
         }
         for other in [
             id([0xab; 20], "0x"),
