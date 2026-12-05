@@ -395,6 +395,20 @@ fn capitalized(s: &str) -> String {
 
 /// Seaport 1.6's `incrementCounter()` and `cancel(OrderComponents[])`.
 const SEAPORT_INCREMENT_COUNTER: [u8; 4] = [0x5b, 0x34, 0xb9, 0x66];
+/// Seaport's `validate(Order[])`: sent by the offerer, it lists orders with no signature.
+const SEAPORT_VALIDATE: [u8; 4] = [0x88, 0x14, 0x77, 0x32];
+/// Seaport's other canonical deployments (1.1, 1.4, 1.5). Each fills orders through what
+/// was approved to it or to a conduit, as 1.6 does (run-7).
+const OTHER_SEAPORTS: [&str; 3] = [
+    "0x00000000006c3852cbEf3e08E8dF289169EdE581",
+    "0x00000000000001ad428e4906aE43D8F9852d0dD6",
+    "0x00000000000000ADc04C56Bf30aC9d3c0aAF14dC",
+];
+
+/// Whether `a` is Seaport: 1.6, or one of its other canonical deployments.
+fn seaport_at(a: &EthAddress) -> bool {
+    *a == talis::seaport() || OTHER_SEAPORTS.iter().any(|s| EthAddress::parse_hex(s).is_ok_and(|x| x == *a))
+}
 const SEAPORT_CANCEL: [u8; 4] = [0xfd, 0x9f, 0x1e, 0x10];
 
 /// 20 bytes from 40 hex digits (a constant written in source).
@@ -1248,8 +1262,9 @@ fn contract_call(
         _ => {}
     }
     // Any other call to Seaport (validate, match, fulfil) can sell what the account approved
-    // to it on an order the calldata carries, which the wallet doesn't read (run-4).
-    if tx.to == talis::seaport() {
+    // to it on an order the calldata carries, which the wallet doesn't read (run-4). At any of
+    // its deployments, and `validate` wherever it is sent (run-7).
+    if seaport_at(&tx.to) || sel == SEAPORT_VALIDATE {
         out.push(finding(
             "seaport_call",
             Level::Red,
@@ -2769,7 +2784,15 @@ mod tests {
         assert_eq!(sel("incrementCounter()"), SEAPORT_INCREMENT_COUNTER);
         assert_eq!(sel(&format!("cancel({order}[])")), SEAPORT_CANCEL);
         let validate = sel(&format!("validate(({order},bytes)[])"));
+        assert_eq!(validate, SEAPORT_VALIDATE);
         let a = grade(&req(seaport, call(validate, &[[0u8; 32]])));
+        assert_eq!((a.level, a.findings[0].rule), (Level::Red, "seaport_call"));
+        // Run-7: the same at Seaport's other deployments, and validate sent anywhere.
+        for other in OTHER_SEAPORTS.iter().chain(["0x1111111111111111111111111111111111111111"].iter()) {
+            let a = grade(&req(EthAddress::parse_hex(other).unwrap(), call(validate, &[[0u8; 32]])));
+            assert_eq!((a.level, a.findings[0].rule), (Level::Red, "seaport_call"), "{other}");
+        }
+        let a = grade(&req(EthAddress::parse_hex(OTHER_SEAPORTS[2]).unwrap(), call([0xde, 0xad, 0xbe, 0xef], &[[0u8; 32]])));
         assert_eq!((a.level, a.findings[0].rule), (Level::Red, "seaport_call"));
         let a = grade(&req(seaport, SEAPORT_INCREMENT_COUNTER.to_vec()));
         assert_eq!((a.level, a.findings[0].rule), (Level::Info, "seaport_cancel"));
