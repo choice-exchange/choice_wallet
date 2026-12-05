@@ -9,6 +9,7 @@ import { EvmIndex } from "../src/evmindex.ts";
 import { Lcd } from "../src/lcd.ts";
 import { NETWORKS } from "../src/networks.ts";
 import { cw721Collections, CW721_PAGE, cw721Tokens, erc1155Collections, erc721Collections, erc721Lists, evmNftStandard, isTokenId, MAX_PER_COLLECTION, notHeld } from "../src/nfts.ts";
+import type { Seen } from "../src/nfts.ts";
 import type { Fetch } from "../src/pool.ts";
 
 const ME = "inj1npvwllfr9dqr8erajqqr6s0vxnk2ak55re90dz";
@@ -244,6 +245,40 @@ test("ERC1155: Blockscout names tokens, balanceOf says how many are held, uri fi
     },
   ]);
   assert.deepEqual(await erc1155Collections(rpc, null, ME_EVM), []);
+});
+
+test("run-7: a held ERC1155 behind more IDs than the cap checks says the list may be missing some", async () => {
+  const COLLECTION = "0x1111111111111111111111111111111111111111";
+  const word = (hex: string) => hex.replace(/^0x/, "").padStart(64, "0");
+  const zero = "0x0000000000000000000000000000000000000000";
+  const run = async (newer: number) => {
+    // Newest first: `newer` IDs sent later, then the held #7.
+    const rows = [...Array.from({ length: newer }, (_, i) => ({ contractAddress: COLLECTION, tokenID: String(1000 + i), tokenValue: "1", to: ME_EVM, from: zero })), { contractAddress: COLLECTION, tokenID: "7", tokenValue: "1", to: ME_EVM, from: zero }];
+    const fetch: Fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.host === "index.example") {
+        const page = Number(url.searchParams.get("page"));
+        const size = Number(url.searchParams.get("offset"));
+        return json(200, { status: "1", result: rows.slice((page - 1) * size, page * size) });
+      }
+      type Req = { id: number; method: string; params: [{ data: string }] };
+      const body = JSON.parse(String(init?.body)) as Req | Req[];
+      const answer = (r: Req) => {
+        if (r.method === "eth_chainId") return { jsonrpc: "2.0", id: r.id, result: "0x6f0" };
+        const d = r.params[0].data;
+        // Every ID is held once.
+        return { jsonrpc: "2.0", id: r.id, result: d.startsWith("0x00fdd58e") ? `0x${word("1")}` : "0x" };
+      };
+      return json(200, Array.isArray(body) ? body.map(answer) : answer(body));
+    };
+    const rpc = new EvmRpc(NETWORKS.mainnet, ["https://rpc.example"], fetch, 1000);
+    const index = new EvmIndex(["https://index.example"], fetch, 1000);
+    const seen: Seen = {};
+    const [c] = await erc1155Collections(rpc, index, ME_EVM, seen);
+    return { listed: c?.items.some((n) => n.tokenId === "7"), incomplete: seen.incomplete === true };
+  };
+  assert.deepEqual(await run(10), { listed: true, incomplete: false });
+  assert.deepEqual(await run(MAX_PER_COLLECTION), { listed: false, incomplete: true });
 });
 
 // Run-4: a contract that answers `tokens` with the same full pages in turn never reached a
