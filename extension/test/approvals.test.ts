@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { chainList } from "@choice-wallet/chain";
 
 import { NOT_READ, STANDING_RULES } from "../src/host/approvals";
-import { orderHash, ordersOf, unkept as seaportUnkept } from "../src/host/seaport";
+import { createSeaport, orderHash, ordersOf, unkept as seaportUnkept } from "../src/host/seaport";
 import { chain, CW, code, LUMA, ME_EVM, ok, THEM, wallet } from "./fake";
 
 type Summary = {
@@ -89,9 +89,13 @@ test("approvals: grants, fee grants, rewards address, CW20 and ERC20 allowances"
     "CW20 allowances on CW20s the wallet doesn't list or you no longer hold",
     "ERC-777 operators",
     "Seaport listings signed outside this wallet or validated on chain",
+    // Run-7: one signed here for another Seaport isn't kept, so it is named.
+    "Seaport listings signed for Seaport contracts other than 1.6",
     "token permits and transfer authorizations (EIP-3009) signed but not used",
     "orders signed for other exchanges not yet filled",
     "Safe transactions signed but not executed",
+    // Run-7: a signed delegation leaves no log until it is used.
+    "Aave credit delegations signed but not used",
     "Permit2 permits signed outside this wallet",
     "Permit2 allowances and permits at other Permit2 deployments",
     "meta-transactions and forward requests signed but not sent",
@@ -529,6 +533,28 @@ test("Seaport listings signed here: listed, and cancelled one by one where cance
   assert.equal(ok<Seaport>(await service.handle({ type: "approvals" })).seaport, undefined);
 });
 
+test("a Seaport signature whose keeping would push out an open listing isn't made (run-7)", async () => {
+  const data: Record<string, unknown> = {};
+  const store = {
+    get: async (keys: string[]) => Object.fromEntries(keys.filter((k) => k in data).map((k) => [k, data[k]])),
+    set: async (items: Record<string, unknown>) => void Object.assign(data, items),
+    remove: async (keys: string[]) => keys.forEach((k) => delete data[k]),
+  };
+  const seaport = createSeaport(store, () => 1_700_000_000);
+  // A tree of `n` of the signer's own orders, padded to a power of two.
+  const own = (n: number, from = 1000) => Array.from({ length: n }, (_, i) => ({ ...listingOrder, offer: [], salt: String(from + i) }));
+  const tree = (xs: unknown[]): unknown[] => (xs.length <= 2 ? [xs[0] ?? emptyOrder, xs[1] ?? emptyOrder] : [tree(xs.slice(0, Math.ceil(xs.length / 2))), tree(xs.slice(Math.ceil(xs.length / 2)))]);
+  const bulk = (n: number, from?: number) => bulkTyped(tree([...own(n, from), ...Array.from({ length: 128 - n }, () => emptyOrder)]), 7);
+  // With nothing kept, a full bulk signature of 100 is kept whole.
+  assert.equal(await seaport.crowds(ME_EVM, bulk(100)), false);
+  // One listing kept, then 100 more would drop it: refused.
+  await seaport.record(ME_EVM, seaportTyped(listingOrder));
+  assert.equal(await seaport.crowds(ME_EVM, bulk(100)), true);
+  assert.equal(await seaport.crowds(ME_EVM, bulk(99)), false);
+  // The same orders signed again push nothing out.
+  assert.equal(await seaport.crowds(ME_EVM, seaportTyped(listingOrder)), false);
+});
+
 test("a site's Seaport bulk listing: each order kept, listed and cancellable where cancel-all does nothing (run-6)", async () => {
   const net = chain();
   net.state.seaport.stuck = true;
@@ -670,7 +696,9 @@ test("Aave borrow allowances: found, read, and taken back", async () => {
   const { service } = await wallet(net);
   const s = ok<Summary & { borrow?: { token: string; delegatee: string; amount: string }[] }>(await service.handle({ type: "approvals" }));
   assert.deepEqual(s.borrow, [{ token: `evm:${DEBT}`, delegatee: SPENDER, amount: "5000000" }]);
-  assert.ok(!s.unchecked.some((u) => /Aave/.test(u)), s.unchecked.join("; "));
+  // The allowances are read; a delegation signed but not used leaves no log, and stays named.
+  assert.ok(!s.unchecked.some((u) => /Aave borrow/.test(u)), s.unchecked.join("; "));
+  assert.ok(s.unchecked.includes("Aave credit delegations signed but not used"));
   const r = ok<Review & { display: { call: Record<string, unknown> } }>(await service.handle({ type: "prepare_revoke_evm", kind: "borrow", contract: DEBT, spender: SPENDER }));
   assert.deepEqual([r.risk.level, r.risk.findings.map((f) => f.rule)], ["info", ["credit_delegation_revoke"]]);
   assert.equal(r.display.call["selector"], "0xc04a8a10");

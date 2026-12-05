@@ -11,6 +11,11 @@ use crate::orders;
 use crate::text::{clip, date, msg_name, short};
 use crate::{Assessment, Context, Finding, Level, finding, site};
 
+/// Trading accounts (subaccount nonces) the wallet reads and shows: 0 to this, less one, as
+/// `SUBACCOUNTS` in chain/src/inventory.ts. A move into an own one past them leaves what moved
+/// on no screen, with nothing here to withdraw or close it (run-7).
+pub(crate) const SHOWN_TRADING_ACCOUNTS: u128 = 10;
+
 /// The fee of a Cosmos transaction, as any sign path decodes it.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CosmosFee<'a> {
@@ -727,7 +732,18 @@ fn message(
             let nonce = u128::from_str_radix(subaccount_id.get(42..).unwrap_or(""), 16).unwrap_or(0);
             let what = ctx.token_name(amount.denom());
             let params = json!({ "subaccount_id": subaccount_id, "amount": amount });
-            if same(sender, &owner) {
+            if same(sender, &owner) && nonce >= SHOWN_TRADING_ACCOUNTS {
+                // Counted as leaving: the wallet won't show it again.
+                if let Some(o) = outflows.as_deref_mut() {
+                    o.add_str(amount.denom(), amount.amount());
+                }
+                out.push(finding(
+                    "exchange_deposit_unshown",
+                    Level::Amber,
+                    format!("Moves {what} to this account's trading account {nonce}, which this wallet doesn't show."),
+                    params,
+                ));
+            } else if same(sender, &owner) {
                 if let Some(o) = outflows.as_deref_mut() {
                     o.add_move(amount.denom(), amount.amount());
                 }
@@ -768,31 +784,41 @@ fn message(
                 "amount": amount,
             });
             // The chain keeps both ends with the signer; read it here too.
-            out.push(
-                if same(sender, &owner(source_subaccount_id)) && same(sender, &owner(destination_subaccount_id)) {
-                    finding(
-                        "subaccount_transfer",
-                        Level::Info,
-                        format!(
-                            "Moves {what} from trading account {} to trading account {}.",
-                            nonce(source_subaccount_id),
-                            nonce(destination_subaccount_id)
-                        ),
-                        params,
-                    )
-                } else {
-                    finding(
-                        "subaccount_transfer_other",
-                        Level::Red,
-                        format!(
-                            "Moves {what} between trading accounts that aren't both this account's ({} to {}).",
-                            short(&owner(source_subaccount_id)),
-                            short(&owner(destination_subaccount_id))
-                        ),
-                        params,
-                    )
-                },
-            );
+            let own = same(sender, &owner(source_subaccount_id)) && same(sender, &owner(destination_subaccount_id));
+            out.push(if own && nonce(destination_subaccount_id) >= SHOWN_TRADING_ACCOUNTS {
+                finding(
+                    "subaccount_transfer_unshown",
+                    Level::Amber,
+                    format!(
+                        "Moves {what} from trading account {} to trading account {}, which this wallet doesn't show.",
+                        nonce(source_subaccount_id),
+                        nonce(destination_subaccount_id)
+                    ),
+                    params,
+                )
+            } else if own {
+                finding(
+                    "subaccount_transfer",
+                    Level::Info,
+                    format!(
+                        "Moves {what} from trading account {} to trading account {}.",
+                        nonce(source_subaccount_id),
+                        nonce(destination_subaccount_id)
+                    ),
+                    params,
+                )
+            } else {
+                finding(
+                    "subaccount_transfer_other",
+                    Level::Red,
+                    format!(
+                        "Moves {what} between trading accounts that aren't both this account's ({} to {}).",
+                        short(&owner(source_subaccount_id)),
+                        short(&owner(destination_subaccount_id))
+                    ),
+                    params,
+                )
+            });
         }
         Msg::DerivativeMarketOrder {
             sender,
@@ -998,6 +1024,14 @@ fn allowance(ctx: &Context, token: &str, spender: &str, amount: &str, expires: O
             "allowance_over_balance",
             Level::Red,
             format!("{s} could take more of this token than you hold now."),
+            params,
+        )
+    } else if ctx.balances_unread.iter().any(|c| c == token) {
+        // As the Approvals screen grades a balance it couldn't read: never below a read one.
+        finding(
+            "allowance_over_balance",
+            Level::Red,
+            format!("{s} could spend this token, and the wallet couldn't read how much you hold."),
             params,
         )
     } else {
@@ -1276,7 +1310,12 @@ mod tests {
 
     #[test]
     fn moving_into_trading_accounts_is_info_unless_they_are_someone_elses() {
-        let hex = |a: &str| choice_wallet_core::address::parse_injective(a).unwrap().to_checksum_hex().to_lowercase();
+        let hex = |a: &str| {
+            choice_wallet_core::address::parse_injective(a)
+                .unwrap()
+                .to_checksum_hex()
+                .to_lowercase()
+        };
         let sub = |a: &str, n: u32| format!("{}{n:024x}", hex(a));
         let usdt = Coin::new("usdt", "5").unwrap();
         let deposit = |to: String| Msg::ExchangeDeposit {
@@ -1289,6 +1328,22 @@ mod tests {
         // Into another account's trading account: the coins leave, red.
         let a = grade(&[deposit(sub(OTHER, 1))]);
         assert_eq!((a.level, a.findings[0].rule), (Level::Red, "exchange_deposit_other"));
+        // Run-7: into an own trading account the wallet never reads: amber, and weighed as
+        // leaving (the whole balance raises most_of_balance).
+        for n in [10, 0x1000, u32::MAX] {
+            let a = grade(&[deposit(sub(ME, n))]);
+            assert_eq!(
+                (a.level, a.findings[0].rule),
+                (Level::Amber, "exchange_deposit_unshown"),
+                "{n}"
+            );
+        }
+        let a = grade(&[deposit(sub(ME, 9))]);
+        assert_eq!((a.level, a.findings[0].rule), (Level::Info, "exchange_deposit"));
+        assert!(
+            include_str!("../../../chain/src/inventory.ts")
+                .contains(&format!("export const SUBACCOUNTS = {SHOWN_TRADING_ACCOUNTS};"))
+        );
 
         let transfer = |from: String, to: String| Msg::SubaccountTransfer {
             sender: ME.into(),
@@ -1298,7 +1353,15 @@ mod tests {
         };
         let a = grade(&[transfer(sub(ME, 1), sub(ME, 2))]);
         assert_eq!((a.level, a.findings[0].rule), (Level::Info, "subaccount_transfer"));
-        assert_eq!(a.findings[0].message, "Moves usdt from trading account 1 to trading account 2.");
+        assert_eq!(
+            a.findings[0].message,
+            "Moves usdt from trading account 1 to trading account 2."
+        );
+        let a = grade(&[transfer(sub(ME, 1), sub(ME, 0x1000))]);
+        assert_eq!(
+            (a.level, a.findings[0].rule),
+            (Level::Amber, "subaccount_transfer_unshown")
+        );
         let a = grade(&[transfer(sub(ME, 1), sub(OTHER, 2))]);
         assert_eq!((a.level, a.findings[0].rule), (Level::Red, "subaccount_transfer_other"));
     }

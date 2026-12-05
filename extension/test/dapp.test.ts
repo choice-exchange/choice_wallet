@@ -200,8 +200,9 @@ test("a site on a phishing blocklist isn't connected, and its requests are Block
   ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
   await asked;
 
-  // A site connected while no list could be had, then listed: its signature request is graded
-  // Blocked and can't be signed, and asking for the account again opens a window that says why.
+  // A site connected while no list could be had, then listed: it is served as a site that
+  // never connected (run-7: its grant kept answering accounts, keys and switches), and asking
+  // for the account again opens a window that says why.
   const fresh = chain();
   fresh.state.blocklists.down = true;
   const s = await setup(fresh);
@@ -212,14 +213,13 @@ test("a site on a phishing blocklist isn't connected, and its requests are Block
   assert.deepEqual(await asked, { result: [ME_EVM.toLowerCase()] });
   fresh.state.blocklists.down = false;
   fresh.state.blocklists.keplr.push("app.example");
-  const signing = s.page(SITE)("personal_sign", ["0x6869", ME_EVM]);
-  w = await s.window();
-  const review = ok<DappReview>(await s.service.handle({ type: "dapp_review", id: w.id }));
-  assert.equal(review.risk.level, "blocked");
-  assert.ok(review.risk.findings.some((f) => f.rule === "site_blocked" && f.level === "blocked"));
-  assert.equal(code(await s.service.handle({ type: "dapp_answer", id: w.id, approve: true, digest: review.digest })), "blocked");
-  ok(await s.service.handle({ type: "dapp_answer", id: w.id, approve: false }));
-  assert.equal((await signing).error?.code, 4001);
+  assert.equal((await s.page(SITE)("personal_sign", ["0x6869", ME_EVM])).error?.code, 4100);
+  assert.deepEqual(await s.page(SITE)("eth_accounts"), { result: [] });
+  assert.deepEqual(await s.page(SITE)("wallet_getPermissions"), { result: [] });
+  assert.equal((await s.page(SITE)("wallet_switchEthereumChain", [{ chainId: "0x14a34" }])).error?.code, 4100);
+  assert.equal((await s.page(SITE)("choice_getKey", { chainId: "injective-1" })).error?.code, 4100);
+  assert.deepEqual(((await s.page(SITE)("solana_connect", { silent: true })).result as { accounts: unknown[] }).accounts, []);
+  assert.deepEqual(ok(await s.service.handle({ type: "connections" })).map((c: { origin: string }) => c.origin), [SITE]);
   asked = s.page(SITE)("eth_requestAccounts");
   w = await s.window();
   assert.deepEqual([w.req.kind, (w.req as { blocked?: boolean }).blocked], ["connect", true]);

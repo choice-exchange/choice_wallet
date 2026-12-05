@@ -237,8 +237,11 @@ function orderbook(messages: readonly Record<string, unknown>[], address: string
     return { label: typeof n === "number" ? `Moved from ${name(n)}` : "Moved from trading accounts" };
   }
   if (kind === "MsgDeposit") {
-    const n = one(messages.map((m) => nonceOf(m["subaccount_id"])));
-    if (n === null) return { label: "Sent to a trading account" };
+    const nonces = messages.map((m) => nonceOf(m["subaccount_id"]));
+    // Any of it into a trading account that isn't this account's left it, like a send
+    // (run-7: one own deposit beside it read as a move between this account's own).
+    if (nonces.includes(null)) return { label: "Sent to a trading account" };
+    const n = one(nonces);
     return { label: typeof n === "number" ? `Moved to ${name(n)}` : "Moved to trading accounts" };
   }
   if (kind === "MsgSubaccountTransfer") {

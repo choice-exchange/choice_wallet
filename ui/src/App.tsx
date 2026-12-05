@@ -8,6 +8,7 @@ import { useBackend } from "./backend";
 import { CheckIcon, EyeIcon, EyeOffIcon, GlobeIcon, LockIcon, SwapIcon, WarningIcon } from "./icons";
 import { BackBar, Callout, Phrase, Screen, Segmented } from "./kit";
 import type { NewSecret, Reply, Result, Status, UiRequest } from "./protocol";
+import { prune } from "./tradingAccounts";
 import { Wallet } from "./Wallet";
 
 const UNREACHABLE = "The wallet didn't answer. Try again.";
@@ -44,6 +45,9 @@ export function App() {
   }
   function show(s: Status) {
     setError(null);
+    // The page's own record of each account's trading account goes with the accounts.
+    if (!s.hasWallet) prune(null);
+    else if (s.unlocked) prune(new Set(s.accounts.map((a) => a.addresses["cosmos:injective-1"] ?? "")));
     move(s.unlocked ? { name: "home", status: s } : s.hasWallet ? { name: "unlock", phrase: s.phrase } : { name: "welcome" });
   }
   function go(v: View) {

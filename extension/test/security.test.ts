@@ -227,11 +227,11 @@ test("a background check waiting on the network writes nothing after a reset", a
 // its name.
 test("reset keeps the device's settings and nothing else of the wallet's", async () => {
   const { service, local } = await wallet();
-  await local.set({ anti_phishing: "abandon ability able", safety_words: true, some_future_record: { about: "an account" }, cache_unindexed: { x: 1 }, auto_lock: 60, endpoints: { mainnet: ["https://example.org"] }, cache_solana_tokens: {}, "solana_token:mainnet:abc": { symbol: "X" } });
+  await local.set({ anti_phishing: "abandon ability able", safety_words: true, some_future_record: { about: "an account" }, cache_unindexed: { x: 1 }, auto_lock: 60, endpoints: { mainnet: ["https://example.org"] }, cache_solana_tokens: {}, cache_blocklist_metamask: { at: 1, value: [] }, cache_blocklist_keplr: { at: 1, value: [] }, "solana_token:mainnet:abc": { symbol: "X" } });
   ok(await service.handle({ type: "reset", password: PASSWORD }));
   // Run-2 C12: Solana token descriptions live in one bounded cache, kept; the old
-  // one-item-per-mint records go.
-  assert.deepEqual([...local.data.keys()].sort(), ["anti_phishing", "auto_lock", "cache_solana_tokens", "endpoints", "safety_words"]);
+  // one-item-per-mint records go. Run-7: the phishing lists' last copy is kept too.
+  assert.deepEqual([...local.data.keys()].sort(), ["anti_phishing", "auto_lock", "cache_blocklist_keplr", "cache_blocklist_metamask", "cache_solana_tokens", "endpoints", "safety_words"]);
   assert.equal(local.data.get("anti_phishing"), "abandon ability able");
 });
 

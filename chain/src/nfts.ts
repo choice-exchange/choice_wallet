@@ -325,7 +325,7 @@ export async function erc721Collections(rpc: EvmRpc, index: EvmIndex | null, own
       const r = await rpc.batch(Array.from({ length: n }, (_, i) => call(address, `0x2f745c59${word(owner)}${u256(BigInt(i))}`)));
       for (const x of r) if (typeof x === "string" && /^0x[0-9a-fA-F]{64}$/.test(x)) named.add(BigInt(x).toString());
     }
-    const ids = [...named].filter((id) => UINT.test(id)).slice(0, MAX_PER_COLLECTION);
+    const ids = capped(named, seen);
     if (ids.length === 0) return null;
     // Held now: ownerOf says so (Blockscout's history can't).
     const owners = await rpc.batch(ids.map((id) => call(address, `0x6352211e${u256(BigInt(id))}`)));
@@ -345,6 +345,15 @@ export async function erc721Collections(rpc: EvmRpc, index: EvmIndex | null, own
   }, seen);
 }
 
+/** A collection's token IDs to check, at most MAX_PER_COLLECTION of them, newest first. The
+ *  ones past the cap are never asked about, so one of them may be held: the list then says it
+ *  may be missing some (run-7: a held ERC1155 behind 500 newer IDs was left out unsaid). */
+function capped(named: Set<string>, seen?: Seen): string[] {
+  const all = [...named].filter((id) => UINT.test(id));
+  if (all.length > MAX_PER_COLLECTION && seen) seen.incomplete = true;
+  return all.slice(0, MAX_PER_COLLECTION);
+}
+
 /** The ERC1155 tokens `owner` holds on an EVM chain: the index names what was ever sent to it
  *  and the user names token IDs by hand, `balanceOf` says what is held now, `uri` (with its
  *  `{id}`) where the metadata is. */
@@ -361,7 +370,7 @@ export async function erc1155Collections(rpc: EvmRpc, index: EvmIndex | null, ow
   if (byCollection.size === 0) return [];
   let budget = MAX_INFO;
   return eachCollection([...byCollection], COLLECTIONS_PARALLEL, async ([address, named]): Promise<NftCollection | null> => {
-    const ids = [...named].filter((id) => UINT.test(id)).slice(0, MAX_PER_COLLECTION);
+    const ids = capped(named, seen);
     const balances = await rpc.batch(ids.map((id) => call(address, `0x00fdd58e${word(owner)}${u256(BigInt(id))}`)));
     const held = ids.flatMap((id, i) => {
       const b = balances[i];

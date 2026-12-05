@@ -79,8 +79,14 @@ export function createDapps(h: DappHost) {
     });
   }
 
+  /** Whether a phishing blocklist names `origin`. */
+  const onBlocklist = async (origin: string) => (await h.blocked?.(origin)) === true;
+
+  /** A site with a grant that no phishing blocklist names. One listed after it connected is
+   *  served as one that never did: no account, key, reads or windows but a Blocked connect
+   *  (run-7). Its grant stays, for the user to see and remove. */
   async function isConnected(origin: string): Promise<boolean> {
-    return (await grants())[origin] !== undefined;
+    return (await grants())[origin] !== undefined && !(await onBlocklist(origin));
   }
 
   /** Put a request in front of the user. Resolves when they answer or close the window. */
@@ -131,9 +137,6 @@ export function createDapps(h: DappHost) {
     leave(id, next);
     w.resolve(reply);
   }
-
-  /** Whether a phishing blocklist names `origin`. */
-  const onBlocklist = async (origin: string) => (await h.blocked?.(origin)) === true;
 
   async function connect(origin: string, then: () => Promise<DappReply>): Promise<DappReply> {
     // A site on a blocklist isn't connected, nor answered as one: its window says why.
@@ -249,12 +252,15 @@ export function createDapps(h: DappHost) {
       // What the account holds of each CW20 the request sends, burns or lets someone take, so
       // the rules weigh it as they do bank coins (run-6: a site's review never carried it, so
       // an allowance over the balance read as capped).
+      // Those past the cap or unanswered go to the vault as unread, so the site's order of
+      // messages can't pick which balances are weighed (run-7).
       let reread = false;
-      const cw20 = cw20sOf(d.result.display).slice(0, MAX_REVIEW_TOKENS);
-      if (cw20.length > 0) {
-        const held = await cw20Held(network, u.account, cw20);
-        if (Object.keys(held).length > 0) {
-          context = withExtra(context, { balances: held });
+      const spends = cw20sOf(d.result.display);
+      if (spends.length > 0) {
+        const held = await cw20Held(network, u.account, spends.slice(0, MAX_REVIEW_TOKENS));
+        const unread = spends.filter((c) => held[c] === undefined);
+        if (Object.keys(held).length > 0 || unread.length > 0) {
+          context = withExtra(context, { balances: held, ...(unread.length > 0 ? { balances_unread: unread } : {}) });
           reread = true;
         }
       }
@@ -284,6 +290,7 @@ export function createDapps(h: DappHost) {
       if (named.perps.length + named.spots.length > 0) {
         try {
           const facts = await marketFacts(await h.sender.lcd(network), network, named, Date.now() / 1000);
+          await spotReferences(network, facts.spot_markets);
           const symbols = isObject(context["symbols"]) ? context["symbols"] : {};
           Object.assign(more, { perp_markets: facts.perp_markets, spot_markets: facts.spot_markets, symbols: { ...symbols, ...facts.symbols } });
         } catch (e) {
@@ -383,6 +390,24 @@ export function createDapps(h: DappHost) {
     } catch (e) {
       if (e instanceof Unreachable || e instanceof ChainError) return null;
       throw e;
+    }
+  }
+
+  /** Each spot market's price by Choice: the base's USD price over the quote's. The book's
+   *  top is whoever rests there, the requesting site included, so the vault weighs an order
+   *  against this too (run-7). Left out where either token isn't priced. */
+  async function spotReferences(network: NetworkId, markets: Record<string, unknown>): Promise<void> {
+    const all = Object.values(markets).filter(isObject);
+    const denoms = [...new Set(all.flatMap((m) => [m["base_denom"], m["quote_denom"]]).filter((d): d is string => typeof d === "string" && d !== ""))];
+    if (denoms.length === 0) return;
+    try {
+      const t = await h.sender.tokensFor(network, denoms, true);
+      for (const m of all) {
+        const [b, q] = [Number(t[String(m["base_denom"])]?.priceUsd), Number(t[String(m["quote_denom"])]?.priceUsd)];
+        if (b > 0 && q > 0 && Number.isFinite(b / q)) m["reference_price"] = String(b / q);
+      }
+    } catch (e) {
+      if (!(e instanceof Unreachable || e instanceof ChainError)) throw e;
     }
   }
 

@@ -350,7 +350,13 @@ pub fn exchange_deposit(chain: &Chain, from: &str, subaccount_id: &str, amount: 
 /// Injective: move `amount` from one of the signer's trading subaccounts to another of its own
 /// (exchange `MsgSubaccountTransfer`). Neither may be the default subaccount (the chain
 /// refuses it: to or from the balance is a deposit or a withdrawal).
-pub fn subaccount_transfer(chain: &Chain, from: &str, source: &str, destination: &str, amount: &Coin) -> Result<Any, Error> {
+pub fn subaccount_transfer(
+    chain: &Chain,
+    from: &str,
+    source: &str,
+    destination: &str,
+    amount: &Coin,
+) -> Result<Any, Error> {
     chain.check_address(from)?;
     check_amount(amount.amount())?;
     for id in [source, destination] {

@@ -718,7 +718,10 @@ fn moves_between_trading_accounts_build_decode_and_sign() {
         assert_eq!(d["display"]["messages"][0]["type"], rule);
         assert_eq!(d["risk"]["findings"][0]["rule"], rule);
         assert_eq!(d["risk"]["level"], "info");
-        assert!(d["risk"]["findings"][0]["message"].as_str().unwrap().contains(says), "{rule}");
+        assert!(
+            d["risk"]["findings"][0]["message"].as_str().unwrap().contains(says),
+            "{rule}"
+        );
         assert!(approve_and_sign(&request, account(0))["tx_raw"].is_string(), "{rule}");
     }
     // Moving more than the balance holds is flagged; most of it isn't (it stays the signer's).
@@ -733,7 +736,12 @@ fn moves_between_trading_accounts_build_decode_and_sign() {
             "decode",
             json!({ "request": request, "context": { "balances": { "peggy0xdAC17F958D2ee523a2206206994597C13D831ec7": amount } } }),
         );
-        let mut rules: Vec<_> = d["risk"]["findings"].as_array().unwrap().iter().map(|f| f["rule"].as_str().unwrap().to_owned()).collect();
+        let mut rules: Vec<_> = d["risk"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["rule"].as_str().unwrap().to_owned())
+            .collect();
         rules.sort();
         rules
     };
@@ -758,7 +766,10 @@ fn moves_between_trading_accounts_build_decode_and_sign() {
     .unwrap()["request"]
         .clone();
     let refused = call("decode", json!({ "request": amino })).unwrap_err();
-    assert!(refused["message"].as_str().unwrap().contains("no amino JSON encoding"), "{refused}");
+    assert!(
+        refused["message"].as_str().unwrap().contains("no amino JSON encoding"),
+        "{refused}"
+    );
 }
 
 #[test]

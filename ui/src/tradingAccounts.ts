@@ -38,6 +38,29 @@ export function store(key: string, n: number) {
   }
 }
 
+/** Keep only the picks of the accounts in `addresses` (their inj1 addresses, on any network);
+ *  with null (no wallet left: Reset or Forgot password), none. Reset and Remove clear every
+ *  record that names an account, and this one lives where the host can't reach (run-7). */
+export function prune(addresses: ReadonlySet<string> | null) {
+  try {
+    if (!addresses) return localStorage.removeItem(ACTIVE_KEY);
+    const raw = localStorage.getItem(ACTIVE_KEY);
+    if (raw === null) return;
+    const all = JSON.parse(raw) as Record<string, unknown>;
+    const kept = Object.entries(all).filter(([k]) => addresses.has(k.slice(k.indexOf(":") + 1)));
+    if (kept.length === Object.keys(all).length) return;
+    if (kept.length === 0) localStorage.removeItem(ACTIVE_KEY);
+    else localStorage.setItem(ACTIVE_KEY, JSON.stringify(Object.fromEntries(kept)));
+  } catch {
+    // Nothing readable kept: drop it.
+    try {
+      localStorage.removeItem(ACTIVE_KEY);
+    } catch {
+      // No page storage here.
+    }
+  }
+}
+
 /** "Default" or "Account 3": short, for a chip. */
 export const tradingShort = (n: number) => (n === 0 ? "Default" : `Account ${n}`);
 /** In a move, account 0 is the balance. */

@@ -681,6 +681,8 @@ export function createEvmSite(core: SiteCore) {
         // Likewise a Seaport listing it couldn't keep to cancel later.
         // A bulk signature lists every order in its tree, so each must be one it can keep (run-6).
         if (seaportUnkept(typed, await me())) throw new RangeError("The wallet can't keep this Seaport listing to cancel it later (at most 100 orders and 100 items each, every field in range), so it won't sign it.");
+        // Nor one whose keeping would drop a listing signed before that is still open (run-7).
+        if (await h.seaport?.crowds(await me(), typed)) throw new RangeError("The wallet keeps at most 100 Seaport listings to cancel. This one would push out a listing you signed before that hasn't ended, so it won't sign it.");
         const named = signatureContext(network, chain);
         // A Seaport order's payment is weighed against a dollar's worth (run-5), at whichever
         // Seaport address it names (run-6).

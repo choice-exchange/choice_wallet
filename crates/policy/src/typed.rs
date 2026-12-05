@@ -179,7 +179,7 @@ fn seaport_order(msg: &Value, signer: &EthAddress, ctx: &Context, talis: bool) -
         p.amount <= millionth || p.amount < floor
     };
     let zero = format!("0x{}", "0".repeat(40));
-    let paid = back.iter().any(|p| {
+    let counts = |p: &&SeaportItem| {
         !p.amount.is_zero()
             && match p.kind {
                 0 => p.token == zero,
@@ -188,7 +188,8 @@ fn seaport_order(msg: &Value, signer: &EthAddress, ctx: &Context, talis: bool) -
             }
             && p.amount >= to_others(p)
             && !dust(p)
-    });
+    };
+    let paid = back.iter().any(counts);
     if !gives.is_empty() && !paid {
         let got = if back.is_empty() {
             String::new()
@@ -203,9 +204,14 @@ fn seaport_order(msg: &Value, signer: &EthAddress, ctx: &Context, talis: bool) -
         ));
         return out;
     }
-    // Where the host priced everything given and everything back, the two are weighed as a
-    // simulated transaction's are (run-6: a sliver of a priced token back for a lot given was
-    // amber here, red as a transaction). An NFT has no price, so a listing isn't weighed.
+    // What is given and what comes back are weighed as a simulated transaction's are (run-6:
+    // a sliver of a priced token back for a lot given was amber here, red as a transaction).
+    // What is given counts on its priced part: something unpriced given (an NFT, an unlisted
+    // token) can only add to the loss, so it never cancels the weighing, else one unit of a
+    // token without a price added to the offer keeps a drain amber (run-7). What comes back
+    // counts only as the price the wallet can name above: an NFT or an unlisted token back is
+    // worth nothing, and a listed token it has no price for means it can't weigh the order.
+    // An NFT has no price, so a plain listing (an NFT for coins) isn't weighed.
     let usd = |i: &SeaportItem| {
         let key = if i.kind == 0 { "native" } else { i.token.as_str() };
         (i.kind <= 1)
@@ -214,10 +220,19 @@ fn seaport_order(msg: &Value, signer: &EthAddress, ctx: &Context, talis: bool) -
             .filter(|f| *f > 0.0)
             .map(|f| i.amount.to_string().parse::<f64>().unwrap_or(f64::MAX) / f)
     };
-    let total = |xs: &[&SeaportItem]| xs.iter().try_fold(0.0, |t, i| usd(i).map(|d| t + d));
-    if let (Some(out_usd), Some(in_usd)) = (total(&gives.iter().collect::<Vec<_>>()), total(&back))
-        && out_usd > 0.0
-    {
+    let worth = |xs: &mut dyn Iterator<Item = &SeaportItem>| {
+        let (mut total, mut unpriced) = (0.0, false);
+        for i in xs {
+            match usd(i) {
+                Some(d) => total += d,
+                None => unpriced = true,
+            }
+        }
+        (total, unpriced)
+    };
+    let (out_usd, out_unpriced) = worth(&mut gives.iter());
+    let (in_usd, in_unpriced) = worth(&mut back.iter().copied().filter(|p| counts(p)));
+    if out_usd > 0.0 && !in_unpriced {
         let lost_bps = ((out_usd - in_usd) / out_usd * 10_000.0).round() as i64;
         if lost_bps >= crate::swap::LOST_WARN_BPS {
             out.push(finding(
@@ -228,8 +243,13 @@ fn seaport_order(msg: &Value, signer: &EthAddress, ctx: &Context, talis: bool) -
                     Level::Amber
                 },
                 format!(
-                    "Gives about ${} for about ${} back. You would lose about {}% of it.",
+                    "Gives about ${}{} for about ${} back. You would lose about {}% of it.",
                     crate::evm::usd(out_usd),
+                    if out_unpriced {
+                        ", and more the wallet can't price,"
+                    } else {
+                        ""
+                    },
                     crate::evm::usd(in_usd),
                     lost_bps / 100
                 ),
@@ -420,12 +440,13 @@ fn rule(td: &TypedData, signer: &EthAddress) -> Finding {
             json!({ "forwarder": contract, "to": to }),
         );
     }
-    // Aave's credit delegation: the delegatee borrows, and the debt is the signer's.
+    // Aave's credit delegation: the delegatee borrows, and the debt is the signer's. Its own
+    // rule: unlike `approveDelegation`, nothing on chain shows it until it is used (run-7).
     if primary == "DelegationWithSig"
         && let Some(delegatee) = text(msg, "delegatee")
     {
         return finding(
-            "credit_delegation",
+            "credit_delegation_signed",
             Level::Red,
             format!(
                 "{} could borrow up to the amount shown, and the debt would be yours.",
@@ -539,7 +560,7 @@ mod tests {
             json!({ "DelegationWithSig": [{ "name": "delegatee", "type": "address" }, { "name": "value", "type": "uint256" }] }),
             json!({ "delegatee": SPENDER, "value": "1000" }),
         );
-        assert_eq!(rules(&credit), (Level::Red, vec!["credit_delegation"]));
+        assert_eq!(rules(&credit), (Level::Red, vec!["credit_delegation_signed"]));
         let order = |receiver: &str| {
             td(
                 dom("Gnosis Protocol"),
@@ -965,5 +986,41 @@ mod tests {
         assert_eq!((a.level, lost(&a)), (Level::Amber, None));
         // An NFT listing isn't weighed: the wallet has no price for the NFT.
         assert_eq!(lost(&read(json!([token(usdt, "2000000", me)]), &floored)), None);
+
+        // Run-7: something unpriced given beside the priced tokens never cancels the weighing
+        // (one base unit of an unlisted token, or an NFT), and an NFT or an unlisted token back
+        // is worth nothing, as in a simulated transaction.
+        let junk = "0x6666666666666666666666666666666666666666";
+        let give = |offer: Value, back: Value| {
+            typed_data(
+                &td(domain.clone(), "OrderComponents", types.clone(), order(offer, back)),
+                None,
+                &signer,
+                &floored,
+            )
+        };
+        let usdt_item = json!({ "itemType": 1, "token": usdt, "identifierOrCriteria": "0", "startAmount": "1000000000", "endAmount": "1000000000" });
+        let junk_item =
+            json!({ "itemType": 1, "token": junk, "identifierOrCriteria": "0", "startAmount": "1", "endAmount": "1" });
+        let nft_item =
+            json!({ "itemType": 2, "token": junk, "identifierOrCriteria": "7", "startAmount": "1", "endAmount": "1" });
+        let a = give(json!([usdt_item, junk_item]), json!([token(usdt, "2000000", me)]));
+        assert_eq!(
+            lost(&a),
+            Some((
+                Level::Red,
+                "Gives about $1000, and more the wallet can't price, for about $2.00 back. You would lose about 99% of it."
+                    .to_owned()
+            ))
+        );
+        assert_eq!(a.level, Level::Red);
+        let a = give(json!([nft_item, usdt_item]), json!([token(usdt, "2000000", me)]));
+        assert_eq!((a.level, lost(&a).map(|l| l.0)), (Level::Red, Some(Level::Red)));
+        let nft_back = json!({ "itemType": 2, "token": junk, "identifierOrCriteria": "8", "startAmount": "1", "endAmount": "1", "recipient": me });
+        let a = give(json!([usdt_item]), json!([token(usdt, "2000000", me), nft_back]));
+        assert_eq!((a.level, lost(&a).map(|l| l.0)), (Level::Red, Some(Level::Red)));
+        // A fair priced part with something unpriced given beside it isn't a loss.
+        let a = give(json!([usdt_item, junk_item]), json!([token(usdt, "990000000", me)]));
+        assert_eq!((a.level, lost(&a)), (Level::Amber, None));
     }
 }

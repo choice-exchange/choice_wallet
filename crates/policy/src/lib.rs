@@ -135,6 +135,10 @@ pub struct Context {
     /// contract address, or `native` for an EVM chain's coin.
     #[serde(default)]
     pub balances: BTreeMap<String, String>,
+    /// CW20 contracts a site's request spends whose balance the host didn't read (past its
+    /// cap, or unanswered): weighed as unknown, never as nothing to weigh (run-7).
+    #[serde(default)]
+    pub balances_unread: Vec<String>,
     /// The user's address book, and the user's own accounts.
     #[serde(default)]
     pub address_book: Vec<Contact>,
@@ -355,6 +359,11 @@ pub struct SpotMarketFacts {
     /// The best ask when read; empty when no one asks.
     #[serde(default)]
     pub best_ask: String,
+    /// Choice's price of the base in the quote (the ratio of their USD prices), a plain
+    /// decimal; empty when either can't be priced. The book's top is whoever rests there,
+    /// the requester included, so an order is weighed against this too (run-7).
+    #[serde(default)]
+    pub reference_price: String,
     /// The taker fee rate, a plain decimal ("0.0005" is 0.05%).
     #[serde(default)]
     pub taker_fee: String,

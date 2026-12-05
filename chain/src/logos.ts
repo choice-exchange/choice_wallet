@@ -12,7 +12,7 @@
 // a verified one or like a token on the wallet's own list: those keep their letters.
 
 import { isObject } from "./pool.ts";
-import { knownTokens } from "./tokens.ts";
+import { cleanText, knownTokens } from "./tokens.ts";
 import type { NetworkId } from "./networks.ts";
 
 /** injective-lists' shared placeholder image: it says nothing about the token. */
@@ -105,6 +105,19 @@ export function routeLogos(body: unknown, api: string): ListedLogo[] {
   });
 }
 
+/** A symbol folded as the wallet shows it: cleaned as the display cleans it, NFKC, uppercase,
+ *  letters and digits only. "US\u200bDT", "USD\u00adT" and "usdt " all fold to USDT (run-7:
+ *  the rule compared the list's raw text, and the screen showed the cleaned one). */
+export function symbolKey(s: string): string {
+  return cleanText(s, 64).normalize("NFKC").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+/** Latin letters beside another script's: how a lookalike spells USDT with a Cyrillic T. */
+function mixedScript(s: string): boolean {
+  const t = cleanText(s, 64).normalize("NFKC");
+  return /\p{Script=Latin}/u.test(t) && /(?!\p{Script=Latin})\p{L}/u.test(t);
+}
+
 /** Each token's logo URL, by `logoKey`, from the lists in the order given (the first to name a
  *  token wins). */
 export function choiceLogos(network: NetworkId, lists: readonly (readonly ListedLogo[])[]): Map<string, string> {
@@ -112,12 +125,12 @@ export function choiceLogos(network: NetworkId, lists: readonly (readonly Listed
   const keysOf = (l: ListedLogo) => [l.denom ? logoKey(l.denom) : null, l.address].filter((k): k is string => k !== null);
   // Symbols a real token holds: the wallet's own list's, and every verified token's. A token
   // one list verifies and another doesn't is still verified: the same token, by its keys.
-  const listed = new Set(knownTokens(network).map((t) => t.symbol.toUpperCase()));
+  const listed = new Set(knownTokens(network).map((t) => symbolKey(t.symbol)));
   const verified = new Set<string>();
   const verifiedKeys = new Set<string>();
   for (const l of all) {
     if (!l.verified || l.barred) continue;
-    verified.add(l.symbol.trim().toUpperCase());
+    verified.add(symbolKey(l.symbol));
     for (const k of keysOf(l)) verifiedKeys.add(k);
   }
   const ownKeys = new Set(knownTokens(network).map((t) => logoKey(t.denom)));
@@ -126,10 +139,11 @@ export function choiceLogos(network: NetworkId, lists: readonly (readonly Listed
   for (const l of all) {
     const keys = keysOf(l);
     if (keys.length === 0) continue;
-    const symbol = l.symbol.trim().toUpperCase();
+    const symbol = symbolKey(l.symbol);
     const own = keys.some((k) => ownKeys.has(k));
     const isVerified = l.verified || keys.some((k) => verifiedKeys.has(k));
-    const lookalike = !own && (listed.has(symbol) || (!isVerified && verified.has(symbol)));
+    const named = symbol !== "" && (listed.has(symbol) || (!isVerified && verified.has(symbol)));
+    const lookalike = !own && (named || (!isVerified && mixedScript(l.symbol)));
     if (l.barred || lookalike) {
       // Barred by any list: no other list's logo for it either.
       for (const k of keys) barred.add(k);
