@@ -290,6 +290,7 @@ export function createDapps(h: DappHost) {
       if (named.perps.length + named.spots.length > 0) {
         try {
           const facts = await marketFacts(await h.sender.lcd(network), network, named, Date.now() / 1000);
+          await spotReferences(network, facts.spot_markets);
           const symbols = isObject(context["symbols"]) ? context["symbols"] : {};
           Object.assign(more, { perp_markets: facts.perp_markets, spot_markets: facts.spot_markets, symbols: { ...symbols, ...facts.symbols } });
         } catch (e) {
@@ -389,6 +390,24 @@ export function createDapps(h: DappHost) {
     } catch (e) {
       if (e instanceof Unreachable || e instanceof ChainError) return null;
       throw e;
+    }
+  }
+
+  /** Each spot market's price by Choice: the base's USD price over the quote's. The book's
+   *  top is whoever rests there, the requesting site included, so the vault weighs an order
+   *  against this too (run-7). Left out where either token isn't priced. */
+  async function spotReferences(network: NetworkId, markets: Record<string, unknown>): Promise<void> {
+    const all = Object.values(markets).filter(isObject);
+    const denoms = [...new Set(all.flatMap((m) => [m["base_denom"], m["quote_denom"]]).filter((d): d is string => typeof d === "string" && d !== ""))];
+    if (denoms.length === 0) return;
+    try {
+      const t = await h.sender.tokensFor(network, denoms, true);
+      for (const m of all) {
+        const [b, q] = [Number(t[String(m["base_denom"])]?.priceUsd), Number(t[String(m["quote_denom"])]?.priceUsd)];
+        if (b > 0 && q > 0 && Number.isFinite(b / q)) m["reference_price"] = String(b / q);
+      }
+    } catch (e) {
+      if (!(e instanceof Unreachable || e instanceof ChainError)) throw e;
     }
   }
 

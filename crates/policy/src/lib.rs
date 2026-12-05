@@ -359,6 +359,11 @@ pub struct SpotMarketFacts {
     /// The best ask when read; empty when no one asks.
     #[serde(default)]
     pub best_ask: String,
+    /// Choice's price of the base in the quote (the ratio of their USD prices), a plain
+    /// decimal; empty when either can't be priced. The book's top is whoever rests there,
+    /// the requester included, so an order is weighed against this too (run-7).
+    #[serde(default)]
+    pub reference_price: String,
     /// The taker fee rate, a plain decimal ("0.0005" is 0.05%).
     #[serde(default)]
     pub taker_fee: String,

@@ -405,14 +405,22 @@ pub(crate) fn spot_order(ctx: &Context, o: &SpotOrder, outflows: Option<&mut Out
             o_.add_order(&f.base_denom, units);
         }
     }
-    // The middle of the book, or its one side when the other is empty.
+    // The middle of the book, and Choice's price: the worse of the two for the trader. One
+    // side of the book alone may be the requester's own order, so it is no market price; nor
+    // is a two-sided top alone when Choice prices the pair, since a dust order in the spread
+    // moves it (run-7).
     let side = |s: Option<&str>| s.and_then(num).filter(|v| *v > 0.0);
     let (bid, ask) = (
         side(facts.map(|f| f.best_bid.as_str())),
         side(facts.map(|f| f.best_ask.as_str())),
     );
-    let reference = match (bid, ask) {
+    let book = match (bid, ask) {
         (Some(b), Some(a)) => Some((b + a) / 2.0),
+        _ => None,
+    };
+    let independent = side(facts.map(|f| f.reference_price.as_str()));
+    let reference = match (book, independent) {
+        (Some(b), Some(i)) => Some(if o.buy { b.min(i) } else { b.max(i) }),
         (one, other) => one.or(other),
     };
     let Some(reference) = reference else {
@@ -607,6 +615,7 @@ mod tests {
                     quote_decimals: 6,
                     best_bid: "5.9".into(),
                     best_ask: "6.1".into(),
+                    reference_price: String::new(),
                     taker_fee: "0.001".into(),
                 },
             )]
@@ -726,13 +735,31 @@ mod tests {
         let a = grade(O::spot(true, false, "4.5", "1").msg(), &ctx());
         assert_eq!(a.level, Level::Red);
         assert!(said(&a, "order_price_far").starts_with("Its price is 25.0% below the market price, 6 USDT"));
-        // With one side of the book empty, the other is the reference.
+        // Run-7: with one side of the book empty, the other may be the requester's own order:
+        // unweighed, unless Choice prices the pair.
         let mut one = ctx();
         one.spot_markets.get_mut(SPOT).unwrap().best_bid = String::new();
         let a = grade(O::spot(false, true, "6.2", "1").msg(), &one);
+        assert_eq!((a.level, rules(&a)), (Level::Red, vec!["order_unweighed"]));
+        one.spot_markets.get_mut(SPOT).unwrap().reference_price = "4".into();
+        let a = grade(O::spot(false, true, "6.2", "1").msg(), &one);
+        assert_eq!((a.level, rules(&a)), (Level::Red, vec!["order_price_far", "spot_order"]));
+        assert_eq!(a.findings[1].params["market_price"], "4");
+        // A two-sided top a dust order moved: Choice's price is the worse for a buy, and for a
+        // sale the higher of the two.
+        let mut dust = ctx();
+        dust.spot_markets.get_mut(SPOT).unwrap().reference_price = "4".into();
+        let a = grade(O::spot(false, true, "6.06", "1").msg(), &dust);
+        assert_eq!((a.level, rules(&a)), (Level::Red, vec!["order_price_far", "spot_order"]));
+        dust.spot_markets.get_mut(SPOT).unwrap().reference_price = "8".into();
+        let a = grade(O::spot(true, false, "6", "1").msg(), &dust);
+        assert_eq!((a.level, rules(&a)), (Level::Red, vec!["order_price_far", "spot_order"]));
+        // Fair by both: still info.
+        dust.spot_markets.get_mut(SPOT).unwrap().reference_price = "6.01".into();
+        let a = grade(O::spot(false, true, "6.06", "1").msg(), &dust);
         assert_eq!(rules(&a), ["spot_order"]);
-        assert_eq!(a.findings[0].params["market_price"], "6.1");
         // An empty book, or a market the host didn't read: red.
+        one.spot_markets.get_mut(SPOT).unwrap().reference_price = String::new();
         one.spot_markets.get_mut(SPOT).unwrap().best_ask = String::new();
         let a = grade(O::spot(false, true, "6.2", "1").msg(), &one);
         assert_eq!((a.level, rules(&a)), (Level::Red, vec!["order_unweighed"]));
