@@ -231,7 +231,9 @@ pub(crate) fn cosmos(p: CosmosParams) -> Result<Value, VaultError> {
                 source_subaccount_id,
                 destination_subaccount_id,
                 amount,
-            } => builder::subaccount_transfer(chain, &from, &source_subaccount_id, &destination_subaccount_id, &amount)?,
+            } => {
+                builder::subaccount_transfer(chain, &from, &source_subaccount_id, &destination_subaccount_id, &amount)?
+            }
             OwnMsg::DerivativeMarketOrder {
                 market_id,
                 subaccount_id,

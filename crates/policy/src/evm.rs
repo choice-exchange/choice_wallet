@@ -407,7 +407,10 @@ const OTHER_SEAPORTS: [&str; 3] = [
 
 /// Whether `a` is Seaport: 1.6, or one of its other canonical deployments.
 fn seaport_at(a: &EthAddress) -> bool {
-    *a == talis::seaport() || OTHER_SEAPORTS.iter().any(|s| EthAddress::parse_hex(s).is_ok_and(|x| x == *a))
+    *a == talis::seaport()
+        || OTHER_SEAPORTS
+            .iter()
+            .any(|s| EthAddress::parse_hex(s).is_ok_and(|x| x == *a))
 }
 const SEAPORT_CANCEL: [u8; 4] = [0xfd, 0x9f, 0x1e, 0x10];
 
@@ -1665,7 +1668,11 @@ fn deposit(data: &[u8], from: &EthAddress) -> Option<Finding> {
     // The trading account's number: a short ID is the nonce itself, a full one ends in it.
     // Unreadable reads as one the wallet doesn't show.
     let nonce = std::str::from_utf8(id).ok().and_then(|t| {
-        if id.len() <= 3 { t.parse::<u128>().ok() } else { u128::from_str_radix(t.get(t.len() - 24..)?, 16).ok() }
+        if id.len() <= 3 {
+            t.parse::<u128>().ok()
+        } else {
+            u128::from_str_radix(t.get(t.len() - 24..)?, 16).ok()
+        }
     });
     let shown = nonce.is_some_and(|n| n < crate::cosmos::SHOWN_TRADING_ACCOUNTS);
     let denom = String::from_utf8(denom.to_vec()).ok()?;
@@ -2804,11 +2811,20 @@ mod tests {
         let a = grade(&req(seaport, call(validate, &[[0u8; 32]])));
         assert_eq!((a.level, a.findings[0].rule), (Level::Red, "seaport_call"));
         // Run-7: the same at Seaport's other deployments, and validate sent anywhere.
-        for other in OTHER_SEAPORTS.iter().chain(["0x1111111111111111111111111111111111111111"].iter()) {
-            let a = grade(&req(EthAddress::parse_hex(other).unwrap(), call(validate, &[[0u8; 32]])));
+        for other in OTHER_SEAPORTS
+            .iter()
+            .chain(["0x1111111111111111111111111111111111111111"].iter())
+        {
+            let a = grade(&req(
+                EthAddress::parse_hex(other).unwrap(),
+                call(validate, &[[0u8; 32]]),
+            ));
             assert_eq!((a.level, a.findings[0].rule), (Level::Red, "seaport_call"), "{other}");
         }
-        let a = grade(&req(EthAddress::parse_hex(OTHER_SEAPORTS[2]).unwrap(), call([0xde, 0xad, 0xbe, 0xef], &[[0u8; 32]])));
+        let a = grade(&req(
+            EthAddress::parse_hex(OTHER_SEAPORTS[2]).unwrap(),
+            call([0xde, 0xad, 0xbe, 0xef], &[[0u8; 32]]),
+        ));
         assert_eq!((a.level, a.findings[0].rule), (Level::Red, "seaport_call"));
         let a = grade(&req(seaport, SEAPORT_INCREMENT_COUNTER.to_vec()));
         assert_eq!((a.level, a.findings[0].rule), (Level::Info, "seaport_cancel"));
@@ -3237,7 +3253,7 @@ mod tests {
         }
         // Run-7: an own trading account the wallet never reads is amber, as a Cosmos deposit
         // there is: by a full ID or a short nonce.
-        let far = format!("0x{}{}", hex::encode(FROM), format!("{:024x}", 0x1000));
+        let far = format!("0x{}{:024x}", hex::encode(FROM), 0x1000);
         for (own, level, rule) in [
             ("1", Level::Info, "precompile_call"),
             ("9", Level::Info, "precompile_call"),

@@ -1000,8 +1000,10 @@ mod tests {
             )
         };
         let usdt_item = json!({ "itemType": 1, "token": usdt, "identifierOrCriteria": "0", "startAmount": "1000000000", "endAmount": "1000000000" });
-        let junk_item = json!({ "itemType": 1, "token": junk, "identifierOrCriteria": "0", "startAmount": "1", "endAmount": "1" });
-        let nft_item = json!({ "itemType": 2, "token": junk, "identifierOrCriteria": "7", "startAmount": "1", "endAmount": "1" });
+        let junk_item =
+            json!({ "itemType": 1, "token": junk, "identifierOrCriteria": "0", "startAmount": "1", "endAmount": "1" });
+        let nft_item =
+            json!({ "itemType": 2, "token": junk, "identifierOrCriteria": "7", "startAmount": "1", "endAmount": "1" });
         let a = give(json!([usdt_item, junk_item]), json!([token(usdt, "2000000", me)]));
         assert_eq!(
             lost(&a),

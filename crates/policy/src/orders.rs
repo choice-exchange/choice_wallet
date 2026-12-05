@@ -743,17 +743,26 @@ mod tests {
         assert_eq!((a.level, rules(&a)), (Level::Red, vec!["order_unweighed"]));
         one.spot_markets.get_mut(SPOT).unwrap().reference_price = "4".into();
         let a = grade(O::spot(false, true, "6.2", "1").msg(), &one);
-        assert_eq!((a.level, rules(&a)), (Level::Red, vec!["order_price_far", "spot_order"]));
+        assert_eq!(
+            (a.level, rules(&a)),
+            (Level::Red, vec!["order_price_far", "spot_order"])
+        );
         assert_eq!(a.findings[1].params["market_price"], "4");
         // A two-sided top a dust order moved: Choice's price is the worse for a buy, and for a
         // sale the higher of the two.
         let mut dust = ctx();
         dust.spot_markets.get_mut(SPOT).unwrap().reference_price = "4".into();
         let a = grade(O::spot(false, true, "6.06", "1").msg(), &dust);
-        assert_eq!((a.level, rules(&a)), (Level::Red, vec!["order_price_far", "spot_order"]));
+        assert_eq!(
+            (a.level, rules(&a)),
+            (Level::Red, vec!["order_price_far", "spot_order"])
+        );
         dust.spot_markets.get_mut(SPOT).unwrap().reference_price = "8".into();
         let a = grade(O::spot(true, false, "6", "1").msg(), &dust);
-        assert_eq!((a.level, rules(&a)), (Level::Red, vec!["order_price_far", "spot_order"]));
+        assert_eq!(
+            (a.level, rules(&a)),
+            (Level::Red, vec!["order_price_far", "spot_order"])
+        );
         // Fair by both: still info.
         dust.spot_markets.get_mut(SPOT).unwrap().reference_price = "6.01".into();
         let a = grade(O::spot(false, true, "6.06", "1").msg(), &dust);

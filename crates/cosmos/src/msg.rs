@@ -2248,7 +2248,10 @@ mod compat_tests {
     #[test]
     fn compat_funds_is_capped_and_linear() {
         let names = |n: usize| (0..n).map(|i| format!("1d{i:05}")).collect::<Vec<_>>().join(",");
-        assert_eq!(compat_funds(&names(MAX_COMPAT_COINS)).map(|c| c.len()), Some(MAX_COMPAT_COINS));
+        assert_eq!(
+            compat_funds(&names(MAX_COMPAT_COINS)).map(|c| c.len()),
+            Some(MAX_COMPAT_COINS)
+        );
         assert_eq!(compat_funds(&names(MAX_COMPAT_COINS + 1)), None);
         // A site's whole 1 MB request of distinct denoms is refused at the cap, not scanned.
         let at = std::time::Instant::now();
