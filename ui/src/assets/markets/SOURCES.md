@@ -98,3 +98,165 @@ The marks Injective lists for its markets' bases (`json/tokens/mainnet.json` in 
 | `zec.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/c032b7b7-0593-4532-53fe-e54cf82d4400/public | `e1d5c75ac3b87ed6a2468ce8b33ffca27d7a2dd86f9157f304b8c37dcb01999c` |
 | `zk.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/7c95b6eb-d13f-43e0-252f-536cd1336800/public | `7061373aa8d5c53a248abcf31a3d47f2a61c09ba73f1b7966825f5f79ae15767` |
 | `zro.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/8282352a-14df-405f-5107-fd84d1be0600/public | `2f40d0d9a7be1b70f878746ca0798fdbf0191e7a825e294b674ae7d355e1f06d` |
+
+## Stocks and funds
+
+From nvstly/icons (`ticker_icons/<TICKER>.png`, logos of NYSE and NASDAQ companies and funds), 64 px. Trademarks of their owners, shown to name each market. Fetched 2026-12-05; SHA-256 of each original.
+
+| File | Source | Original SHA-256 |
+| --- | --- | --- |
+| `abnb.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/ABNB.png | `183e24c6461d7f74d6638faf574668ffe279499627a26d5c222bb99b8334f939` |
+| `adbe.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/ADBE.png | `e48f89d4e1ebee9f4679a05dec4386adc62549f10bb89aa8886ff3a2629309a3` |
+| `afrm.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/AFRM.png | `c555b686d17c4bfc779f6809d406fa388d023d698064b810d352585d3742131e` |
+| `amc.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/AMC.png | `5752c44ce93ccfee89591c1685a557c0ae31e14c7f659001098d8d7bf5af2dc4` |
+| `amd.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/AMD.png | `2c94246f0c6dd24e4136d603400d486def9be17696db53d7841533011b3a99c9` |
+| `amgn.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/AMGN.png | `be0823b5af9e054f31f67a782b9563683e1575581c6c45538592fc6e61e54538` |
+| `amt.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/AMT.png | `412681c93217d06daaeb2621864a830429511a472e591867064792da7fe63d40` |
+| `anet.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/ANET.png | `8d92bfcf7390edba1ab178f3c090d2a5f36020e29a36cb532ae3bcf8020ba09f` |
+| `apo.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/APO.png | `475e7565d241c97c45e341187b7f8afbec7641349d2827d6fb63387462458793` |
+| `arm.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/ARM.png | `242aa6b7fe2df4ca8213df5ba69be70cb233debe35e6f11cfe4fd848f3339e20` |
+| `asml.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/ASML.png | `066822c3c362d456a18371f18f66426e661e7042e27cae8f79db3d47b9f9e860` |
+| `avgo.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/AVGO.png | `0afd68b45dbefb8ad9e75bc9cda3898a3d75ab026dde215cfe9def48d4fb4a41` |
+| `axp.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/AXP.png | `7c00ed137b208b3a8ba8607a212a2ff9961874c8c93a0488a5123875d99cd201` |
+| `azn.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/AZN.png | `7d8d7a335d1da4f85c378ce3177b95a0efd017888c650599308278cdb2819ebd` |
+| `ba.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/BA.png | `7b4d8a2bd69182a69b0faf2a29c08a811a9c76ab440fa62259792b79a83054c0` |
+| `baba.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/BABA.png | `9fc084fb10f7462a34a2c627f76fcd3d5700ac9f64b53fe1865d89f4d4054d7f` |
+| `bac.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/BAC.png | `b3b40cd5048cab28bd39df62fb7f4da0c13547cff272cbfc6951dc1c1f591643` |
+| `be.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/BE.png | `24e44000195cc877327ede36e74ecbd67f9abb77f8d7670db9903c3e043cc2f5` |
+| `bidu.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/BIDU.png | `bfed3b30590d215e068d04a6738cdb19eb75c983d2f40dc2374c31c438b30246` |
+| `biib.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/BIIB.png | `707722b4e6956623a8f7e82a3c707ce868e04678cd9ea50aab2a9ae983821a84` |
+| `bili.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/BILI.png | `4bbb4f3d8f39f698100db7e82a8b453c7203c8e3933f1b0f4b39e78c081af453` |
+| `bkng.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/BKNG.png | `396d5f6c5be56a1cbd727599de0f1f84ec6caf77d820ea6a34531494ff8d26d4` |
+| `blk.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/BLK.png | `84549b73db7988264c398ffb05b9a75982430eacf6f60ab07def3b10687f36b4` |
+| `bx.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/BX.png | `38aab8791af01e590323b19d108f434d091b67804d944e27f640cc5077ca637d` |
+| `bynd.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/BYND.png | `d4dfc44451c617147820448237a5a455535df73392d7bd4aea688f3c95120640` |
+| `cci.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/CCI.png | `d141d20b5ae3bc5d0d930698473a6fc5b6399b5b4a6c92aae398d143c22ad358` |
+| `chtr.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/CHTR.png | `94c0d535afee87016468f464b8bf7087a9a313997245d4a408ed62cac771abd8` |
+| `cme.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/CME.png | `bd9733505bd927f25ba446863960c8a29539aa7dc0e235c1a0f9c4b507e2d2ad` |
+| `cmg.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/CMG.png | `0883b68a6ab6d95c6018a114461a7a00205f3fdf9dc38a3c248ee5abca87db42` |
+| `cof.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/COF.png | `11f4d4fe74ed66a287ce7c602f0341639096acd716224de4894da5b421cbeeaf` |
+| `cost.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/COST.png | `64f1f9025601494ea8848780219672c8b83d1aa8993a2dd285183c89caf516a1` |
+| `crdo.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/CRDO.png | `d081abb463bbe92138fd933bf17a4b458a98ec0f489c6713df13ac0f5f89daad` |
+| `crm.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/CRM.png | `abd0c3efe9b4cd4541fbc642b1cf7575898361ca1d89d03b857d7bc0fd2fede5` |
+| `crwd.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/CRWD.png | `dc8d79793af5573e8c89256d46de5fb467ef4bd1b52158f06ae99d251e1b7adf` |
+| `dash.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/DASH.png | `0fc66c474393fb2df60013e62c85ed3fc0c6384224c2752da5fb640cca93fa84` |
+| `dell.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/DELL.png | `5c58f0394008867874719c0b600e11a1bc9e93c591bbca9e445b3f29c78ec246` |
+| `dis.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/DIS.png | `a03f60cf9c7961578f75b24583227ffd175454ad17e5fecf9d0d31041761a559` |
+| `dkng.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/DKNG.png | `9c23d68a0ade3e4b31f5fb5fbd939ea24f572d0eb329d1b58af05b894aefd4aa` |
+| `dlr.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/DLR.png | `6b90b587184b72cb2d9ec098c73dec7f318b7f9fd449167ec17edea09cec2656` |
+| `enph.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/ENPH.png | `44224065fb166333a592f39488e67dddf7f02419fddccc1df2fcc481af95bc53` |
+| `eqix.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/EQIX.png | `d3c24d1d89aee5c5e512b66e671c87571215c60a0583d70b44f118bebd5566c2` |
+| `fslr.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/FSLR.png | `f694e8a9c4a0e5563bb07e05d4ab5fe74800879fd30cd200bbb4ae31bdb4471e` |
+| `gd.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/GD.png | `bd22571d875b34668f2239bb97bcbd251feff1ceb82290ec9fff4e5690cc8996` |
+| `gild.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/GILD.png | `087a6d4a7dc456f30af105c8e7fbb080e0b5d0653410dfecc9c181de84a4029d` |
+| `grab.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/GRAB.png | `7dee220bc78b96c75824a9312d7cc9bb8e7edd55ca655532530db5be32dd7cc6` |
+| `gs.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/GS.png | `2ad76a855472a1b4a47733fec41c316b3700139ee8514b218e7bd10fb5554196` |
+| `hims.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/HIMS.png | `2661cdf133a00d260462b3bb8d6b0c2aadd3a226e204502f6ab6892f8d0723fa` |
+| `hpe.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/HPE.png | `fd27c19464f594a4c8f41fff59bf0e361d0b26894b8533ae2fabf73d1d0e4796` |
+| `ibm.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/IBM.png | `0c00f631f778b9945b7599e1b0174f0346bdd622bc5979bac50c8b996c8cf88d` |
+| `ice.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/ICE.png | `6511b12bd985793ddc03c9360c8d19baac9cd4d165913ce5c82146138fbd023a` |
+| `ilmn.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/ILMN.png | `dba4c7790ff34b83e75a442ad34367475ca71b4352751e1fec0678212018e041` |
+| `intc.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/INTC.png | `2945d0d001ec02285d97379147a3c4cafb47064e3ad82967c422de601c989b29` |
+| `iren.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/IREN.png | `6173e731e2755cd6ddd973baa962edc095d20a3597d7b98578558bb2f6edc6f9` |
+| `isrg.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/ISRG.png | `2d8379ef57dd4204f624353e5177e3609215f7a8ccc73ad775fdab79a2859d48` |
+| `jd.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/JD.png | `610d92c06757124499414d19b3238a1d53ede13a3d5b2a776c99edf65fa0f199` |
+| `jpm.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/JPM.png | `79b7f8e3a577e3abefac1c78c74aa8fc76c518549c2d39fbd1149e34f434f84c` |
+| `kkr.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/KKR.png | `3674ef6f1f63086499fbb6ec5b45fd3ec306e6a306cb7b3d2c8ba60614bebbfa` |
+| `ko.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/KO.png | `0b16138b7e293a63a7aa3417a6993f7f3deea5c33dfe43c380b9ebe12876dcd9` |
+| `li.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/LI.png | `fb34116cde790c4b3211d9bb07800dc2a774d1290e397c599639b3a2ca03fc89` |
+| `lly.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/LLY.png | `e51670387d685b1e5a01ebf54fc43b6dbabf04206787bfa9e54bd4048760590f` |
+| `lmt.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/LMT.png | `4d28a29af0d15d46ef4da0855e899bfc57ac43cc1d338fea30e29809fc95c4e7` |
+| `lulu.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/LULU.png | `3ac8b09ce259e3d918c809ea5004fe8b71600c8aa23a1eab97c63ee0e2ddf4e2` |
+| `lvs.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/LVS.png | `55213fa7d1b6e216e9d10db439dd0d1cc54e504d3be27c8963f0f01dfe417835` |
+| `lyv.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/LYV.png | `abbf932bbc3e1f871cb0cb9f6a13dd5cb4ac5a0b17faa4e86f05f15a8e6bfdeb` |
+| `ma.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/MA.png | `576c5f65faa602df0f1eed590072aa1e4a08d488cd7d07a5d1a027ba47b1fc9b` |
+| `mcd.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/MCD.png | `c7f24a76bf035ac59bc09366bbe8eb37f3fe79fcc53239e93169e2e9ee227d37` |
+| `meli.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/MELI.png | `a379f7289eeb6320d08c4139001e43b078b9c5019949a7c6bbb364e78ab4c5f1` |
+| `mgm.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/MGM.png | `fd11eac9192b277cd1bbb0729e578235f0ceefaadc1cc624742bad15ec0e0ff5` |
+| `mnst.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/MNST.png | `e084245956e7f3567126b0a8bce40ef87108ab8803a75085698bfb988f6fc11c` |
+| `mo.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/MO.png | `300500c29bc88fabc92025d9d78fc3126a9ac730828d103c524b56281063a5dc` |
+| `mrk.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/MRK.png | `64f37fe23c4de57f810b54664c25db9928113cef76451e86e180eebae3102c10` |
+| `mrna.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/MRNA.png | `57f9b4ece9db5aaa51d965c26aff5a21504062017f06e685f322597bf9a878b2` |
+| `mrvl.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/MRVL.png | `c6f5463cceacf32245f2d6488edd22c20567a72fd209aecfe9a5ea4b53edc26d` |
+| `ms.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/MS.png | `506109b984b105f774fc7649909bd0f689c0b697c575e2df23c9e51b42964953` |
+| `mu.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/MU.png | `c4c6752eef5eeef3392c61484b4e971eb95c4a3876fe5ce416a68d7ab9d43985` |
+| `nbis.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/NBIS.png | `4df53392052eda93a00671123c140e33294a36b19f1dcd95f1ff260a890df093` |
+| `nee.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/NEE.png | `a93d139f5ac02073c8c359fb84deb28694b5567cc9ac545362494a8915920fed` |
+| `nio.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/NIO.png | `74c601363332730081bec10b77d3eab17404028990d60e729bbdfe6abd7a7b5e` |
+| `nke.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/NKE.png | `a2eb7087831d5228cd8231b84e5e2ac254d8d5f6d35df1874780c7aa3acf8411` |
+| `noc.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/NOC.png | `4ab7e0710238512338206c416949fa4c4db489a6f2e11a54b422d0bd2361e3fc` |
+| `now.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/NOW.png | `37685add2efcbb11e9e9102e781ba89e562a920a664cc45a4c48c65385c1e2b4` |
+| `ntes.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/NTES.png | `10ea2879256a5d1d6ac7487883eab24d91ad9bd16078d9213f7b925a683905ca` |
+| `nvo.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/NVO.png | `753fbf247c9e6245e2d4ee295ff9ad7302713ce9eb4e00e1ab1b395ca118d9eb` |
+| `oklo.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/OKLO.png | `9ed1ddd0f957acb55a9e336d36bf242973bd48ec62a18f2526c252a725abb49f` |
+| `orcl.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/ORCL.png | `79bb1cdf0dc02acc962bff80867e4d4ce6d6a035cff1180270a71472fece99f0` |
+| `panw.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/PANW.png | `cef4b0f5b4260c13862ada016f5298570e20346e9d58f1778669709feb049f7f` |
+| `pbr.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/PBR.png | `7d014cf78f36dae367e3c1f0f5735d6b2ccfcf060e828d3896573748195345b8` |
+| `pdd.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/PDD.png | `203da96314dd9e713cc22c481bc1517faf654dea16da8bd82ffd5a1f1176c097` |
+| `pep.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/PEP.png | `ffe69a77f0ea958be96b464505f287dd4bcf56c6ff17f601035ec9287def0ddd` |
+| `pfe.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/PFE.png | `9cddfdf72e5d9eb617674bd5dd0c958b651a9bc03ba2c9208b45c2dc4be55ccd` |
+| `pins.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/PINS.png | `15890b1bdb1fcae7cb51482b1f606e9a98d0b5ee3209c6a124289793930bf6ee` |
+| `pld.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/PLD.png | `66f5184a3443a41f1a6a8966418a6f473fe33fbae88c33d66e6d7dbc12f07eb7` |
+| `plug.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/PLUG.png | `654f409c4232f5ec13c1e40c8cc4d9dcaff6d5264f26eb88732aa9e9b9069b87` |
+| `pm.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/PM.png | `3bd6c2fc394dd25a403a70354a2111894a4cbdd0dbe197de9554c0a6b7c69e72` |
+| `pypl.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/PYPL.png | `539c93fd1afdddb654bb8ee45a7e1ad813370acf00c06fac66561d25c5e9d860` |
+| `qcom.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/QCOM.png | `3b097b1488401cb2848e4cda192043098f14e37504a5e5f661516bb2e789d2a2` |
+| `rblx.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/RBLX.png | `e96501ca23b7c61bd442dbf5d73bfdfacf43033d937eeb9ee8adbd5e8c7da553` |
+| `regn.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/REGN.png | `c85f2f3ca52710f5a6df73fb6a94c5a34078910223ac5974ff67a6dd6a0625f0` |
+| `rio.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/RIO.png | `3c55fc76b587864ed98b308d868e91136081f562c768f4e02d901f96b112c1ff` |
+| `rivn.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/RIVN.png | `bc15a18afdede7b5c216e2f58e974fdcbaaac68eb1fc9465693a954a8c478afe` |
+| `rklb.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/RKLB.png | `ae6470a0216654f83a7dd733de15b77c36a037edc8790acbf4cd0bfbdf820fe2` |
+| `rtx.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/RTX.png | `1ce0e669f91c5a5125ac31e93fc1b81fa6989b0dd9f35766e73923ed34021219` |
+| `sap.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/SAP.png | `39f917b388a9ce8ce6a1df640c57b356a28de00e334a35379052d64ec441d290` |
+| `sbux.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/SBUX.png | `33aaa49b362e5f7b9826a8b0a6d20a420e51acb470b41053ee33c291128a44f4` |
+| `schw.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/SCHW.png | `24a552b83558d7e2d8d5defb4a248a622e815e5b180a8d735b120347e89141ec` |
+| `smci.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/SMCI.png | `8193770c6837c36dc6064388122b2d80e626a699f7637362445904a390c537bd` |
+| `snap.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/SNAP.png | `fe37e1f3b10bb2e4d723b4d17c3b85baa1e45a3b33fab3886677bbe069d1ef20` |
+| `snow.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/SNOW.png | `bd46063b61d215127e12d7b9ed1777c965f0cb0e4ec9bbf387acf7c54ec43b7c` |
+| `sofi.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/SOFI.png | `c6117c2961041554ddfe1e25d2fe8c31454629dc6d6ae1ac57c6cccfe555d3fe` |
+| `sony.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/SONY.png | `24300c1ae72ac1829cdb877e79f77fa2242656859e9f500b134979b72d65c105` |
+| `spgi.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/SPGI.png | `431724e71b8e7aa9ce89d51095981d77dc7eb1dd5706c7ac9429d3947eededec` |
+| `spot.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/SPOT.png | `c5dde25edcc35233150b06078c5f3b7b9c1a407d686560544bba81b9b3f6ba34` |
+| `tem.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/TEM.png | `ae999830b6926a25e094279ffa30f11dd7cf0262673d8f31f76a2ce9fffd2f42` |
+| `tgt.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/TGT.png | `7afd965a29503897889befe24cea6a944da98fa587604bc1e4ec4a711b96856e` |
+| `tme.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/TME.png | `048d3c1b9a94257efac526edf0a783b02b7bb952326e7a3362878772154813a4` |
+| `tmo.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/TMO.png | `62dbd6a7db09fc55d35fd8123307a75c18621b44cd499bca93a6b2f32aef5b35` |
+| `tsm.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/TSM.png | `7fabd18a1cc531cd6b815f95b4263bde42c5250f5bf846465925e85df55c4a95` |
+| `ttd.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/TTD.png | `8ccbcebb85511f2931bda6a7361d6bba3beab94eb2acd4017a66febf81bf0be6` |
+| `ttwo.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/TTWO.png | `65a459634b442ca787dea15eb698aaf5daf066c0a816ed5044d27e8ab02781ea` |
+| `uber.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/UBER.png | `2ca8f4fb1548dc9527b61b7c7f48b2f5ff80a407ffc934c969266a3716119f5b` |
+| `upst.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/UPST.png | `bec93e421bcc08c2da0cbc119b814e253314cc9a9030f782c5254a06037f8c63` |
+| `v.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/V.png | `67945a85198c451b6908f62706f8888bde37b06ad64abb27d160f3e3f7b15b33` |
+| `vale.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/VALE.png | `bcbfb1e2b5947eb79487d606d32f344df2c975b2a4fcd1b803bf45e7d7cf0c17` |
+| `vod.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/VOD.png | `35a278ff28a3faa4e9753bbb46d8faa247217bf15e144c3b45fa20854cf7d61b` |
+| `vrt.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/VRT.png | `adc256791d74adaaeff585f33fcd3ba77829240b8916db50846ac40f10224320` |
+| `vrtx.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/VRTX.png | `0981a9d147222aa04763ed29333a5ac4f839931307d0f1df3bee3e2d64ea4646` |
+| `vst.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/VST.png | `63c1f582f21b06b1c757287e9f6edc671e5999c69afd3224b8e7ebf075491b94` |
+| `wfc.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/WFC.png | `2a4e9130b49453e4033dd323b0e3c0d5d554064b012765ca793200b3c18f016e` |
+| `wmt.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/WMT.png | `e32229b23d924425247e8ec6f9e5baec93bcbf46bb935b2542fb01af1799f332` |
+| `wynn.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/WYNN.png | `e0382b4d319434ddda5c97718e5abb3fc5f25cf9547f1a1774b7b0b9f7b979ac` |
+| `xom.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/XOM.png | `0b1d5fb71de7b018cc54dc117fa26d2e7c679e41d13976d23be5ad1ef18c5ad2` |
+| `xpev.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/XPEV.png | `505dbe59e7d3a6e0a41298de5f8dfc61cab05238418ff693d466a40f5a852c62` |
+
+## Currencies and metals
+
+Currency pairs: the two Twemoji flags (Copyright Twitter, Inc and other contributors, CC-BY 4.0, jdecked/twemoji), drawn overlapping here. Metals: drawn here.
+
+| File | Source | Original SHA-256 |
+| --- | --- | --- |
+| `audusd.png` | Twemoji flags AU and US (jdecked/twemoji, CC-BY 4.0), drawn together here | — |
+| `eurusd.png` | Twemoji flags EU and US (jdecked/twemoji, CC-BY 4.0), drawn together here | — |
+| `gbpusd.png` | Twemoji flags GB and US (jdecked/twemoji, CC-BY 4.0), drawn together here | — |
+| `nzdusd.png` | Twemoji flags NZ and US (jdecked/twemoji, CC-BY 4.0), drawn together here | — |
+| `usdcad.png` | Twemoji flags US and CA (jdecked/twemoji, CC-BY 4.0), drawn together here | — |
+| `usdchf.png` | Twemoji flags US and CH (jdecked/twemoji, CC-BY 4.0), drawn together here | — |
+| `usdhkd.png` | Twemoji flags US and HK (jdecked/twemoji, CC-BY 4.0), drawn together here | — |
+| `usdjpy.png` | Twemoji flags US and JP (jdecked/twemoji, CC-BY 4.0), drawn together here | — |
+| `usdnok.png` | Twemoji flags US and NO (jdecked/twemoji, CC-BY 4.0), drawn together here | — |
+| `usdsek.png` | Twemoji flags US and SE (jdecked/twemoji, CC-BY 4.0), drawn together here | — |
+| `usdsgd.png` | Twemoji flags US and SG (jdecked/twemoji, CC-BY 4.0), drawn together here | — |
+| `xau.png` | Drawn here: the element's symbol on its colour | — |
+| `xag.png` | Drawn here: the element's symbol on its colour | — |
+| `xpt.png` | Drawn here: the element's symbol on its colour | — |
+| `xpd.png` | Drawn here: the element's symbol on its colour | — |
+| `copper.png` | Drawn here: the element's symbol on its colour | — |
