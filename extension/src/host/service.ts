@@ -280,7 +280,7 @@ export function createService(d: Deps) {
   };
   const nfts = createNfts({ sender, local: d.local, vault: d.vault });
   const inventory = createInventory({ sender, filter: tokenFilter });
-  const perps = createPerps({ sender, fetch: d.fetch, prices: showPrices });
+  const perps = createPerps({ sender, fetch: d.fetch, prices: showPrices, session: d.session });
   const rescue = createRescue({ sender, local: d.local, vault: d.vault, accounts: async () => (await wallets.stored()).accounts, turn: records });
   const contacts = createContacts({
     vault: d.vault,
@@ -893,7 +893,7 @@ export function createService(d: Deps) {
         if (r.type === "prepare_revoke") return approvals.prepare(a.net, a.account, r.items);
         if (r.type === "prepare_revoke_erc20") return approvals.prepareErc20(a.net, a.account, r.token, r.spender);
         if (r.type === "prepare_revoke_evm") return approvals.prepareEvmRevoke(a.net, a.account, r);
-        if (r.type === "inventory") return inventory.summary(a.net, a.account);
+        if (r.type === "inventory") return inventory.summary(a.net, a.account, r.part);
         if (r.type === "prepare_subaccount_withdraw") return inventory.prepareWithdraw(a.net, a.account, r.nonce);
         if (r.type === "prepare_trading_move") return inventory.prepareMove(a.net, a.account, r);
         if (r.type === "prepare_perp_order") return perps.prepareOrder(a.net, a.account, r);

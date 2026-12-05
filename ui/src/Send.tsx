@@ -1,6 +1,6 @@
 // Send: the form (with its token picker), the review, and the sent screen.
 
-import { chainByCaip2, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
+import { chainByCaip2, closePnl, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
 import { feeInMax, inputText, parseEntered, sendMax } from "./amount";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
@@ -1072,6 +1072,11 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
   // The chain takes the taker fee with the margin; the order doesn't carry it, so it is worked
   // out here from the market's rate: at most, since it is on the worst price.
   const feeMost = m ? Number(trade.price) * Number(trade.quantity) * m.takerFee : null;
+  // A close: what it makes or loses after the fee, where the book says it fills and at the
+  // worst price the order allows.
+  const closing = trade.reduce && m?.close ? m.close : null;
+  const pnlAt = (price: number) => (closing && m ? closePnl({ long, quantity: Number(trade.quantity), entryPrice: closing.entryPrice }, price, m.takerFee) : 0);
+  const quoteAmount = (v: number) => `${v >= 0 ? "+" : "-"}${String(Number(Math.abs(v).toFixed(Math.min(m?.quoteDecimals ?? 6, 6))))} ${quote}`;
   return (
     <div className="surface-hero">
       <div className="eyebrow">{trade.reduce ? `You close a ${long ? "long" : "short"}` : `You open a ${long ? "long" : "short"}`}</div>
@@ -1105,6 +1110,18 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
               {String(Number(feeMost.toFixed(Math.min(m!.quoteDecimals, 6))))} {quote}
             </span>
           </div>
+        )}
+        {closing && (
+          <>
+            <div className="row">
+              <span>Expected PnL, after fee</span>
+              <span className={`num ${pnlAt(closing.expectedPrice) >= 0 ? "up" : "down"}`}>{quoteAmount(pnlAt(closing.expectedPrice))}</span>
+            </div>
+            <div className="row">
+              <span>PnL at the worst price</span>
+              <span className={`num ${pnlAt(Number(trade.price)) >= 0 ? "up" : "down"}`}>{quoteAmount(pnlAt(Number(trade.price)))}</span>
+            </div>
+          </>
         )}
         <div className="row">
           <span>Trading account</span>

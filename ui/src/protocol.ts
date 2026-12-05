@@ -204,7 +204,9 @@ export type UiRequest =
   | { type: "prepare_rescue_grant" }
   | { type: "prepare_rescue" }
   /** Trading accounts and liquidity; a trading account's free coins back to the balance. */
-  | { type: "inventory" }
+  /** `part`: only the trading accounts, or only the liquidity (each screen waits only for its
+   *  own reads); both when absent. */
+  | { type: "inventory"; part?: "trading" | "liquidity" }
   | { type: "prepare_subaccount_withdraw"; nonce: number }
   /** Kept logos (WebP data URLs the wallet drew) of these denoms, those that have one. Read
    *  from disk only. */
@@ -552,7 +554,16 @@ export type SendReview = {
 };
 
 /** What the review names of an order's market. `takerFee`: a fraction, 0.0005 is 0.05%. */
-export type PerpReviewMarket = { id: string; ticker: string; base: string; quote: string; quoteDecimals: number; takerFee: number };
+export type PerpReviewMarket = {
+  id: string;
+  ticker: string;
+  base: string;
+  quote: string;
+  quoteDecimals: number;
+  takerFee: number;
+  /** A close: the position's entry price, and where the book says the close fills now. */
+  close?: { entryPrice: number; expectedPrice: number };
+};
 
 /** One step of a bridge transfer, as its quote said: on the chain the USDC is on (the
  *  approval, the burn), or on the destination when nobody minted it (`receive`). */

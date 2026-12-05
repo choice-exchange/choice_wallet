@@ -34,7 +34,11 @@ export async function freeIn(lcd: Awaited<ReturnType<Sender["lcd"]>>, owner0x: s
 }
 
 export function createInventory(d: { sender: Sender; filter: (network: NetworkId) => Promise<TokenFilter> }) {
-  async function summary(network: NetworkId, account: AccountInfo): Promise<Result<InventoryView>> {
+  /** The trading accounts and the liquidity, or only one `part` of them. */
+  async function summary(network: NetworkId, account: AccountInfo, part?: unknown): Promise<Result<InventoryView>> {
+    if (part !== undefined && part !== "trading" && part !== "liquidity") return fail("bad_request", "Which part?");
+    const trading = part !== "liquidity";
+    const liquidity = part !== "trading";
     const net = NETWORKS[network];
     const me = account.addresses[net.cosmos] ?? "";
     const owner0x = account.addresses[net.evm] ?? "";
@@ -42,11 +46,10 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
       const lcd = await d.sender.lcd(network);
       // All of it side by side, through one limit: the XYK shares wait only for the balance.
       const at = limit(READS_AT_ONCE);
-      const coins = lcd.balances(me);
       const [subs, xyk, clmm] = await Promise.all([
-        subaccounts(lcd, owner0x, SUBACCOUNTS, at),
-        coins.then((c) => xykPositions(lcd, c, at)),
-        clmmPositions(lcd, net.choice.clmmManager, me, undefined, at),
+        trading ? subaccounts(lcd, owner0x, SUBACCOUNTS, at) : [],
+        liquidity ? lcd.balances(me).then((c) => xykPositions(lcd, c, at)) : [],
+        liquidity ? clmmPositions(lcd, net.choice.clmmManager, me, undefined, at) : [],
       ]);
       const denoms = new Set<string>([net.feeDenom]);
       for (const s of subs) for (const x of s.deposits) denoms.add(x.denom);

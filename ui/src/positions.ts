@@ -73,6 +73,18 @@ export function accountValue(s: InventoryView["subaccounts"][number], tokens: To
   return total([...deposits, ...positions]);
 }
 
+/** Every open position's PnL at the mark, together, in USD (quote tokens at a dollar, as the
+ *  cards show). Null when there are none, or a position's market isn't known yet. */
+export function openPnl(subs: InventoryView["subaccounts"], marketOf: (id: string) => Market | undefined): number | null {
+  const parts = subs.flatMap((s) =>
+    s.positions.map((p) => {
+      const m = marketOf(p.marketId);
+      return m ? positionAt({ long: p.long, quantity: Number(p.quantity), entryPrice: Number(p.entryPrice), margin: Number(p.margin) }, m.markPrice, m.maintenanceMarginRatio).pnl : null;
+    }),
+  );
+  return parts.length === 0 ? null : total(parts);
+}
+
 /** An account a move or an order uses: null is the balance, 0 the default trading account
  *  (which trades from the balance), else trading account `n`. */
 export function tradingName(n: number | null): string {

@@ -7,13 +7,13 @@
 // a position. The ticket previews the order as `planOpen` works it out; the host works it out
 // again from the chain before the vault builds and grades it.
 
-import { formatUnits, maxLeverageOf, perpQuote, planOpen, positionAt, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
+import { closePnl, closePrice, formatUnits, maxLeverageOf, perpQuote, planOpen, positionAt, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
 import { BackIcon } from "./icons";
 import { useKept } from "./kept";
-import { BackBar, Callout, formatUsd, Screen, Segmented } from "./kit";
+import { BackBar, Callout, formatUsd, Screen, Segmented, signedUsd } from "./kit";
 import type { Balance, SendReview } from "./protocol";
 import { useRequest } from "./request";
 import { usdPrice } from "./PriceChart";
@@ -84,15 +84,24 @@ function PriceProtection({ value, onChange, note }: { value: Slippage; onChange:
   );
 }
 
-/** The markets, kept fresh while the screen is open. */
-function useMarkets() {
+/** The markets, kept fresh while the screen is open. The host answers at once with the list
+ *  it keeps (up to a few minutes old) and reads it again behind that, so the first ask again
+ *  comes soon. */
+export function useMarkets() {
   const kept = useKept({ type: "perp_markets" });
   useEffect(() => {
+    const soon = setTimeout(() => void kept.reload(), FIRST_REFRESH_MS);
     const t = setInterval(() => document.visibilityState === "visible" && void kept.reload(), REFRESH_MS);
-    return () => clearInterval(t);
+    return () => {
+      clearTimeout(soon);
+      clearInterval(t);
+    };
   }, []);
   return kept;
 }
+
+/** After the first answer (perhaps the host's kept list), how soon the markets are asked again. */
+const FIRST_REFRESH_MS = 4_000;
 
 /** The Perps tab: every active market, searchable, the most traded first. */
 export function PerpsView({ tabs, onMarket, trading, onTrading, onMove }: { tabs: ReactNode; onMarket: (id: string) => void; trading: number; onTrading: (n: number) => void; onMove?: (to: number) => void }) {
@@ -162,7 +171,7 @@ export function PerpMarketView({ id, canSign, onBack, onOrder, onReview }: { id:
   const backend = useBackend();
   const { run, error: closing, busy } = useRequest();
   const { value: markets, error } = useMarkets();
-  const { value: inv } = useKept({ type: "inventory" });
+  const { value: inv } = useKept({ type: "inventory", part: "trading" });
   const [book, setBook] = useState<PerpBook | null>(null);
   const [now, setNow] = useState(Date.now());
   const [slippage, setSlippage] = useState<Slippage>("100");
@@ -286,6 +295,7 @@ export function PerpMarketView({ id, canSign, onBack, onOrder, onReview }: { id:
               {mine.map((p) => (
                 <div key={`${p.nonce}`} className="position-with-close">
                   <PositionCard position={p} market={market} />
+                  <CloseEstimate position={p} market={market} book={book} />
                   {canSign && (
                     <button type="button" className="btn" disabled={busy} onClick={() => void close(p.nonce)}>
                       {busy ? "Checking…" : `Close ${p.long ? "long" : "short"}${p.nonce === 0 ? "" : ` (trading account ${p.nonce})`}`}
@@ -351,6 +361,20 @@ function OrderBook({ book, spread, px }: { book: PerpBook | null; spread: number
       {[...book.asks].reverse().map(row("ask"))}
       <div className="book-spread">{spread !== null ? `Spread ${px(spread)}` : "—"}</div>
       {book.bids.map(row("bid"))}
+    </div>
+  );
+}
+
+/** What closing now would make or lose: through the book, after the taker fee. */
+function CloseEstimate({ position: p, market, book }: { position: { long: boolean; quantity: string; entryPrice: string }; market: PerpMarket; book: PerpBook | null }) {
+  const q = Number(p.quantity);
+  if (!(q > 0)) return null;
+  const at = closePrice(market, book, p.long, q);
+  const v = closePnl({ long: p.long, quantity: q, entryPrice: Number(p.entryPrice) }, at, market.takerFee);
+  return (
+    <div className="close-estimate">
+      <span>If closed now, after fee</span>
+      <span className={`num ${v >= 0 ? "up" : "down"}`}>{signedUsd(v)}</span>
     </div>
   );
 }
@@ -438,7 +462,7 @@ export function PerpOrderView({
   onReview: (r: SendReview) => void;
 }) {
   const { value: markets, error: down } = useMarkets();
-  const { value: inv } = useKept({ type: "inventory" });
+  const { value: inv } = useKept({ type: "inventory", part: "trading" });
   const { run, error, busy } = useRequest();
   const [long, setLong] = useState(startLong);
   const [size, setSize] = useState("");

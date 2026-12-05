@@ -125,6 +125,11 @@ export function shortAddress(a: string): string {
 
 const USD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
+/** A profit or loss in dollars, signed: `+$1.20`, `-$0.40`, under a cent `<$0.01`. */
+export function signedUsd(v: number): string {
+  return Math.abs(v) < 0.01 ? "<$0.01" : `${v >= 0 ? "+" : "-"}${formatUsd(Math.abs(v))}`;
+}
+
 /** `$1,234.56`; a non-zero value under a cent shows as `<$0.01`. */
 export function formatUsd(v: number): string {
   if (v > 0 && v < 0.01) return "<$0.01";

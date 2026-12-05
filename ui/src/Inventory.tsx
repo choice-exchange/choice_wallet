@@ -9,10 +9,10 @@ import { shortDenom } from "@choice-wallet/chain";
 import type { ReactNode } from "react";
 
 import { MoveIcon } from "./icons";
-import { Callout, formatUsd, shortAddress, tokenSub } from "./kit";
-import { PositionCard } from "./Perps";
+import { Callout, formatUsd, shortAddress, signedUsd, tokenSub } from "./kit";
+import { PositionCard, useMarkets } from "./Perps";
 import { useKept } from "./kept";
-import { accountValue, clmmRange, poolShare, price, readable, readableOf, total, usdOf, type ClmmRange } from "./positions";
+import { accountValue, clmmRange, openPnl, poolShare, price, readable, readableOf, total, usdOf, type ClmmRange } from "./positions";
 import type { InventoryView, SendReview, TokenInfo } from "./protocol";
 import { useRequest } from "./request";
 import { TokenMark } from "./TokenMark";
@@ -81,16 +81,17 @@ function CardHead({ marks, title, sub, subTitle, value, tag }: { marks?: ReactNo
   );
 }
 
-/** Above two or more cards: what they're worth together (and fees owed, for liquidity). */
-function Summary({ items }: { items: [string, number | null][] }) {
-  const shown = items.filter((i): i is [string, number] => i[1] !== null);
+/** Above the cards: what they're worth together (and fees owed, for liquidity, or the open
+ *  PnL, signed, for trading). */
+function Summary({ items }: { items: [string, number | null, "signed"?][] }) {
+  const shown = items.filter((i): i is [string, number, "signed"?] => i[1] !== null);
   if (shown.length === 0) return null;
   return (
     <div className="inv-summary">
-      {shown.map(([label, v]) => (
+      {shown.map(([label, v, signed]) => (
         <span key={label}>
           <span>{label}</span>
-          <span className="num">{formatUsd(v)}</span>
+          <span className={signed ? `num ${v >= 0 ? "up" : "down"}` : "num"}>{signed ? signedUsd(v) : formatUsd(v)}</span>
         </span>
       ))}
     </div>
@@ -104,9 +105,9 @@ export type MovePrefill = { from?: number; to?: number; denom?: string };
  *  its positions; `active` is the one orders go from. */
 export function TradingPane({ canSign, active, onActive, onMove, onReview, onMarket }: { canSign: boolean; active: number; onActive: (n: number) => void; onMove: (p: MovePrefill) => void; onReview: (r: SendReview) => void; onMarket?: (id: string) => void }) {
   const { run, error, busy } = useRequest();
-  const { value: inv, error: problem } = useKept({ type: "inventory" });
-  // Names, mark prices and margin ratios for the positions.
-  const { value: markets } = useKept({ type: "perp_markets" });
+  const { value: inv, error: problem } = useKept({ type: "inventory", part: "trading" });
+  // Names, mark prices and margin ratios for the positions, kept fresh while it's open.
+  const { value: markets } = useMarkets();
   const marketOf = (id: string) => markets?.find((m) => m.id === id);
 
   async function withdraw(nonce: number) {
@@ -120,7 +121,14 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
     <>
       {problem && <Callout level="amber">{problem}</Callout>}
       {error && <Callout level="red">{error}</Callout>}
-      {inv && inv.subaccounts.length > 1 && <Summary items={[["Total", total([...values.values()])]]} />}
+      {inv && inv.subaccounts.length > 0 && (
+        <Summary
+          items={[
+            ["Trading balance", total([...values.values()])],
+            ["Open PnL", openPnl(inv.subaccounts, marketOf), "signed"],
+          ]}
+        />
+      )}
       {!inv && !problem && skeleton}
       {inv?.hiddenDeposits ? <p className="footnote">{inv.hiddenDeposits === 1 ? "1 hidden token" : `${inv.hiddenDeposits} hidden tokens`} in trading accounts, as your token filter hides them.</p> : null}
       {inv && inv.subaccounts.length === 0 && (
@@ -226,7 +234,7 @@ function RangeBar({ range, inRange }: { range: ClmmRange; inRange: boolean }) {
 
 /** The account's liquidity on Choice: XYK pool shares and CLMM positions. */
 export function LiquidityPane() {
-  const { value: inv, error: problem } = useKept({ type: "inventory" });
+  const { value: inv, error: problem } = useKept({ type: "inventory", part: "liquidity" });
   const t = inv?.tokens ?? {};
   const xykValue = (x: InventoryView["xyk"][number]) => total(x.assets.map((a) => usdOf(t, a.denom, a.amount)));
   const clmmValue = (c: InventoryView["clmm"][number]) => total([usdOf(t, c.token0, c.amount0), usdOf(t, c.token1, c.amount1)]);
