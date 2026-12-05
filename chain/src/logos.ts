@@ -12,7 +12,7 @@
 // a verified one or like a token on the wallet's own list: those keep their letters.
 
 import { isObject } from "./pool.ts";
-import { cleanText, knownTokens } from "./tokens.ts";
+import { cleanText, knownTokens, otherForm } from "./tokens.ts";
 import type { NetworkId } from "./networks.ts";
 
 /** injective-lists' shared placeholder image: it says nothing about the token. */
@@ -122,7 +122,12 @@ function mixedScript(s: string): boolean {
  *  token wins). */
 export function choiceLogos(network: NetworkId, lists: readonly (readonly ListedLogo[])[]): Map<string, string> {
   const all = lists.flat();
-  const keysOf = (l: ListedLogo) => [l.denom ? logoKey(l.denom) : null, l.address].filter((k): k is string => k !== null);
+  // A CW20 and its adapter denom are one token: the lists name a CW20 by its adapter denom
+  // (SHROOM's `factory/{adapter}/inj1300x…`), and the wallet holds it as `cw20:inj1300x…`.
+  const keysOf = (l: ListedLogo) => {
+    const other = l.denom ? otherForm(network, l.denom) : null;
+    return [l.denom ? logoKey(l.denom) : null, other, l.address].filter((k): k is string => k !== null);
+  };
   // Symbols a real token holds: the wallet's own list's, and every verified token's. A token
   // one list verifies and another doesn't is still verified: the same token, by its keys.
   const listed = new Set(knownTokens(network).map((t) => symbolKey(t.symbol)));
