@@ -68,6 +68,14 @@ test("a lookalike keeps its letters: named like a token on the wallet's list, or
   );
   const logos = choiceLogos("mainnet", [tokens]);
   assert.equal(logos.get(USDT), img("usdt"));
+  // Run-7: named as the wallet shows it. Invisible and control characters the display strips,
+  // and a Cyrillic letter among Latin ones, are lookalikes too; an emoji is not.
+  const disguised = ["US\u200bDT", "USD\u00adT", "USDT\u2060", "USDT\u0000", "\u202eUSDT", "USD\u0422", "ＵＳＤＴ"];
+  const mixed = choiceLogos("mainnet", [
+    tokenLogos({ tokens: [...disguised, "🍄SHROOM"].map((symbol, i) => ({ address: `0x${(i + 16).toString(16).repeat(20).slice(0, 40)}`, symbol, logo: img(`d${i}`), verification: "unverified", logoSource: "x" })) }, API),
+  ]);
+  disguised.forEach((sym, i) => assert.equal(mixed.get(`0x${(i + 16).toString(16).repeat(20).slice(0, 40)}`), undefined, JSON.stringify(sym)));
+  assert.equal(mixed.get(`0x${(disguised.length + 16).toString(16).repeat(20).slice(0, 40)}`), img(`d${disguised.length}`));
   assert.equal(logos.get("0x0000000088827d2d103ee2d9a6b781773ae03ffb"), img("winj"));
   for (const k of ["0x5555555555555555555555555555555555555555", "0x6666666666666666666666666666666666666666", "0x7777777777777777777777777777777777777777"]) assert.equal(logos.get(k), undefined, k);
   // A token one list verifies and another doesn't is the same token, not a lookalike of itself.
