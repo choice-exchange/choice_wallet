@@ -26,10 +26,10 @@ The app is a Tauri 2 shell:
 | | Tauri 2 (recommended) | React Native + uniffi | Capacitor + uniffi |
 | --- | --- | --- | --- |
 | UI | Reused | Rewritten in RN components: every screen, plus 1,100 lines of CSS | Reused |
-| Host and chain client | Reused, in the web view | Reused in Hermes, which needs polyfills (`AbortSignal.timeout`, WebCrypto bits) | Reused, in the web view |
+| Host and chain client | Reused, in the web view | Reused in Hermes, which has no `AbortSignal.timeout` and needs WebCrypto polyfills (recheck on Hermes V1, React Native's default since 0.84) | Reused, in the web view |
 | Vault | Linked in the Rust host, no bindings layer | uniffi to Swift and Kotlin, then JSI. Hermes has no WebAssembly | uniffi to Swift and Kotlin, through a Capacitor plugin |
 | Desktop | Same shell | Separate app | Separate app (Electron) |
-| Plugin maturity on phones | Younger. Official biometric, barcode, notification, deep-link, store, clipboard, haptics plugins. No official BLE | Mature | Mature, including community BLE |
+| Plugin maturity on phones | Younger. Official plugins for biometric, barcode, notification, deep-link, store, clipboard and haptics (all list iOS and Android). No official BLE plugin; the community has `tauri-plugin-blec` | Mature | Mature, including community BLE |
 | Native feel | Web view | Native | Web view |
 
 React Native costs a UI rewrite, which is most of the work, for a native feel the wallet doesn't need. Capacitor is the fallback if Tauri's mobile gaps bite (see Risks). Moving to it later keeps the UI, host and chain client, and only replaces the shell and the vault bindings.
@@ -74,35 +74,42 @@ React Native costs a UI rewrite, which is most of the work, for a native feel th
 
 ## Connecting to dapps
 
-1. **WalletConnect v2 (first).** Reown WalletKit runs in the host:
+1. **WalletConnect v2 (first).** Reown WalletKit runs in the host.
    - **Pairing:** a QR scan (barcode plugin), deep links (`choicewallet://wc?uri=…`) and universal links.
-   - **Namespaces:**
-     - `eip155` for Injective EVM: `eth_sendTransaction`, `personal_sign`, `eth_signTypedData_v4`.
-     - `cosmos` for `injective-1`: `cosmos_getAccounts`, `cosmos_signDirect`, `cosmos_signAmino`.
-     - `solana`.
+   - **Injective dapps use `eip155` only.** Checked in `@injectivelabs/wallet-wallet-connect` 1.20.41, which is built on Reown AppKit:
+     - Its methods are `eth_sendTransaction`, `personal_sign`, `eth_signTypedData_v4` and `eth_chainId`.
+     - Cosmos-side messages arrive as EIP-712 typed data through `eth_signTypedData_v4`.
+     - `signCosmosTransaction`, `signAminoCosmosTransaction` and `getPubKey` throw "not supported by WalletConnect".
+     - injective-ts puts WalletConnect on its EIP-712 v2-only list (`isEip712V2OnlyWallet`), so dapps send v2, which the vault already decodes.
+     - No injective-ts PR is needed for WalletConnect. The `rdns` PR in DESIGN.md is only for the injected providers.
+   - **Other namespaces:** add `cosmos` (`cosmos_getAccounts`, `cosmos_signDirect`, `cosmos_signAmino`, Reown's Cosmos RPC reference) for other Cosmos dapps later. Add `solana` when it's wanted.
    - **Same pipeline:** each request goes through the same dapp pipeline (`host/dapp/*`), with the same simulation, decode, risk rules and approval screen.
-   - **The origin is self-declared.** A WalletConnect peer names its own URL. Reown's Verify API returns valid, invalid, unknown or threat. That result feeds the risk rules:
-     - not valid: the approval shows the domain as unverified;
-     - a threat: red.
+   - **The origin is self-declared.** A WalletConnect peer names its own URL. Reown's Verify gives each proposal and request a `verifyContext.verified` with `validation` of `VALID`, `INVALID` or `UNKNOWN`, and an `isScam` flag (`@walletconnect/types`). That feeds the risk rules:
+     - not `VALID`: the approval shows the domain as unverified;
+     - `isScam`: red.
    - **Relay:** the relay sees only encrypted traffic, as DESIGN.md already discloses.
 2. **In-app browser (later).** This is a second, native web view with `inpage.js` injected at document start:
    - iOS injects it with a `WKUserScript`, Android with `addDocumentStartJavaScript`.
    - Native code takes each request's origin from the web view's committed URL, never from the page. This mirrors `sender.origin` today.
-   - It needs a native plugin, because Tauri's multi-webview feature is desktop-only, as far as we know (check at M0).
+   - It needs a native plugin. Tauri's `WebviewBuilder::build`, which adds a child web view to a window, is `#[cfg(desktop)]` behind the `unstable` feature, so it doesn't exist on iOS or Android.
 
 ## Ledger
 
 Phones reach a Ledger over Bluetooth: Nano X, Stax and Flex. An Android phone can also take a Nano S Plus over USB OTG, which iOS can't.
 
-DMK takes a custom transport. Write one that sends APDU frames to a small native BLE plugin, Swift on iOS and Kotlin on Android. The Cosmos signer kit and our own Ethereum and Solana commands stay as they are. The desktop app needs a Rust HID transport anyway, and both transports share the same DMK seam.
+DMK takes a custom transport: `addTransport(factory: TransportFactory)`, where `TransportFactory = (args) => Transport`. Its `web-ble` transport is no use here, because neither system web view implements Web Bluetooth. Write a transport that sends APDU frames to a native BLE plugin:
+- either a small Swift and Kotlin plugin of our own;
+- or `tauri-plugin-blec`, a community plugin, after checking its mobile support and upkeep. The Cosmos signer kit and our own Ethereum and Solana commands stay as they are. The desktop app needs a Rust HID transport anyway, and both transports share the same DMK seam.
 
 ## Unlock and keys at rest
 
-- **The password stays the root secret.** Argon2id with 64 MiB of memory runs natively, so expect it to take longer on budget Android phones than on a desktop. Measure on a low-end device.
+- **The password stays the root secret.** Argon2id with 64 MiB of memory runs natively. Nobody publishes a phone benchmark at these parameters. On a desktop, libsodium takes about 76 ms at 64 MiB and t=3, and our WASM build takes about 130 ms in Node. Budget Android phones will be several times slower, so M1 runs a timing check on a low-end device.
 - **Biometric unlock:** after a password unlock, the app can wrap the vault key with a hardware key that requires biometrics:
   - iOS: a Secure Enclave key with `biometryCurrentSet`;
   - Android: a Keystore key, StrongBox where the phone has one, with `setUserAuthenticationRequired`.
-  - Enrolling a new fingerprint or face invalidates the wrap, and the password is asked again. That needs a custom plugin, because Tauri's biometric plugin only prompts and doesn't bind a key.
+  - Enrolling a new fingerprint or face invalidates the wrap, and the password is asked again.
+  - On Android, Tauri's biometric plugin covers this with `biometricCipher`, which encrypts and decrypts with a key that needs biometrics (permission `biometric:allow-biometric-cipher`).
+  - On iOS, its README says it has no biometric cryptography, only a prompt. So iOS needs a small Swift plugin for the Secure Enclave key or a Keychain item with that access control.
 - **Screen protection:**
   - Phrase and key screens are hidden from screenshots and the app switcher: Android `FLAG_SECURE`, and a privacy cover on iOS.
   - Clipboard writes of secrets are marked local-only and expiring where the OS allows.
@@ -132,17 +139,33 @@ A wallet with send, swap, staking, perps, WalletConnect and biometric unlock (M0
 
 ## Store requirements
 
-- **Apple:** a crypto wallet must be published by an organization account, not an individual (App Store guideline 3.1.5(a)). Swaps and bridges inside the app are allowed. Buying digital content with crypto is not. App Review has pushed back on in-app dapp browsers before, which is one more reason the browser comes last.
+- **Apple:**
+  - Guideline 3.1.5(i): "Apps may facilitate virtual currency storage, provided they are offered by developers enrolled as an organization."
+  - Guideline 3.1.5(iii): exchange features only "in countries or regions where the app has appropriate licensing and permissions to provide a cryptocurrency exchange". Whether in-wallet swaps and perps on Injective's on-chain venues count as an exchange needs legal advice before submitting.
+  - Buying digital content with crypto is not allowed.
+  - App Review has pushed back on in-app dapp browsers before, which is one more reason the browser comes last.
 - **Google:** Play's financial-services and crypto declarations apply. Some countries also need a licence for an exchange or wallet listing: check where the app will be offered.
 - **Open source:** the repo is public, so the mobile shell is too. Signing keys and store credentials stay out of the repo, in CI secrets.
 
-## Open questions to settle at M0
+## Checked (2026-12-05)
 
-1. **Multiple web views:** do Tauri's multiple web views work on iOS and Android in the current release? If not, the in-app browser is a native plugin, as planned above.
-2. **WalletConnect for Injective dapps:** which Injective dapps connect through WalletConnect today, and with which namespaces? injective-ts's WalletConnect strategy may cover EVM only, so Cosmos-side signing from those dapps would need the same injective-ts PR noted in DESIGN.md.
-3. **Argon2id on a low-end Android:** if 64 MiB is too slow there, keep the parameters (they protect the vault) and show a progress state.
-4. **One host or two:** does the TypeScript host stay in the web view for good, or move into Rust over time? Keeping it in TypeScript keeps one host for every platform. Moving it would put more logic outside the web view, at the cost of a rewrite.
-5. **Store accounts:** which legal entity publishes the apps?
+| Question | Answer |
+| --- | --- |
+| Multiple web views on phones in Tauri? | No. `WebviewBuilder::build` is desktop-only. The in-app browser is a native plugin |
+| Do Injective dapps use WalletConnect's `cosmos` namespace? | No. `eip155` only, with Cosmos messages as EIP-712 v2 typed data (injective-ts 1.20.41) |
+| Does Tauri's biometric plugin bind a key? | On Android, yes (`biometricCipher`). On iOS, no: a Swift plugin is needed |
+| Can DMK take our own transport? | Yes, `addTransport(TransportFactory)` |
+| WalletConnect Verify statuses? | `VALID`, `INVALID` or `UNKNOWN`, plus `isScam` |
+| Apple's wallet rule? | 3.1.5(i): an organization account. 3.1.5(iii): exchange features need licensing per region |
+
+## Still open
+
+1. **Argon2id on a low-end Android:** M1 measures it. If 64 MiB is too slow there, keep the parameters (they protect the vault) and show a progress state.
+2. **`tauri-plugin-blec`:** does it work on iOS and Android, and is it maintained? Otherwise write our own BLE plugin.
+3. **Exchange licensing:** does Apple's 3.1.5(iii) apply to in-wallet swaps and perps? Needs legal advice.
+4. **One host or two (decision):** does the TypeScript host stay in the web view for good, or move into Rust over time? Keeping it in TypeScript keeps one host for every platform. Moving it would put more logic outside the web view, at the cost of a rewrite.
+5. **Store accounts (decision):** which legal entity publishes the apps?
+6. **Which Injective dapps offer WalletConnect in their connect menus** (Helix, Hub and others): check in their live apps.
 
 ## Not covered here
 
