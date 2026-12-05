@@ -32,6 +32,8 @@ export type PerpMarket = {
   id: string;
   /** Its past 24 hours, when the market-data service answered (and USD values are on). */
   day?: PerpDay;
+  /** Its past 24 hours as Choice's indexer counts them, when Choice answered. */
+  activity?: PerpActivity;
   /** "INJ/USDC PERP". */
   ticker: string;
   /** What it tracks: "INJ". */
@@ -231,6 +233,28 @@ export type PerpDay = { change: number; volume: number; high: number; low: numbe
 
 /** Every market's past 24 hours, by market ID. A market the service doesn't answer for, or
  *  answers for oddly, is absent. */
+/** A market's past 24 hours as Choice's indexer counts them: its fills, their dollar
+ *  turnover, and the accounts that traded. */
+export type PerpActivity = { trades: number; volumeUsd: number; traders: number };
+
+/** Every perpetual market's past day from Choice (`/markets?kind=perp`, the whole list). */
+export async function fetchPerpActivity(fetch: Fetch, api: string): Promise<Map<string, PerpActivity>> {
+  const r = await fetch(`${api}/markets?kind=perp`, { signal: AbortSignal.timeout(8000) });
+  if (!r.ok) throw new Error(`Choice markets: HTTP ${r.status}`);
+  const body: unknown = await r.json();
+  const list = Array.isArray(body) ? body : isObject(body) && Array.isArray(body["markets"]) ? body["markets"] : [];
+  const out = new Map<string, PerpActivity>();
+  for (const x of list) {
+    if (!isObject(x) || typeof x["id"] !== "string" || !/^0x[0-9a-f]{64}$/.test(x["id"]) || !isObject(x["day"])) continue;
+    const trades = Number(x["day"]["trades"]);
+    const volumeUsd = Number(x["day"]["volumeUsd"]);
+    const traders = Number(x["day"]["traders"]);
+    if (!Number.isInteger(trades) || trades < 0 || !Number.isFinite(volumeUsd) || volumeUsd < 0) continue;
+    out.set(x["id"], { trades, volumeUsd, traders: Number.isInteger(traders) && traders >= 0 ? traders : 0 });
+  }
+  return out;
+}
+
 export async function fetchPerpStats(fetch: Fetch, url: string): Promise<Map<string, PerpDay>> {
   const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`market data: HTTP ${r.status}`);

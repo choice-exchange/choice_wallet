@@ -73,7 +73,7 @@ export { Budget, Busy, ChainError, Down, isObject, Pool, readAtMost, siteBudget,
 export { fetchKeplrList, fetchMetaMaskList, KEPLR_LIST, listedHost, METAMASK_LIST, parseKeplr, parseMetaMask, siteBlocked, type Blocklists, type HostList, type MetaMaskList } from "./blocklist.ts";
 export { CHART_RANGES, CHOICE_PRICES, CLIENT, fetchJupiterPrices, fetchLlamaChanges, fetchLlamaChart, LLAMA_CHART, fetchLlamaPrices, fetchPrices, JUPITER_PRICES, LLAMA_PRICES, priceAddress, SOLANA_USDT, usdValue, valueLost, WRAPPED_SOL, type ChartRange, type PriceList, type PricePoint } from "./prices.ts";
 export { clmmAmounts, clmmPositions, decFloor, injHex, limit, ownNonce, READS_AT_ONCE, subaccountDeposits, subaccountId, subaccountPositions, subaccounts, SUBACCOUNTS, xykPositions, type ClmmPosition, type Deposit, type Limit, type Position, type Subaccount, type XykPosition } from "./inventory.ts";
-export { closePnl, closePrice, fetchPerpStats, fillPrice, fromE18, fundingEstimate, maxLeverageOf, parseMarket, PERP_STATS, perpBase, perpBook, perpMarkets, perpQuote, planClose, planOpen, positionAt, toE18, type BookLevel, type OrderPlan, type OrderProblem, type PerpBook, type PerpDay, type PerpMarket } from "./perps.ts";
+export { closePnl, closePrice, fetchPerpActivity, fetchPerpStats, fillPrice, fromE18, fundingEstimate, maxLeverageOf, parseMarket, PERP_STATS, perpBase, perpBook, perpMarkets, perpQuote, planClose, planOpen, positionAt, toE18, type BookLevel, type OrderPlan, type PerpActivity, type OrderProblem, type PerpBook, type PerpDay, type PerpMarket } from "./perps.ts";
 export { parseSpotMarket, perpMarket, spotMarket, type SpotMarketRead } from "./markets.ts";
 export {
   cw721Candidates,

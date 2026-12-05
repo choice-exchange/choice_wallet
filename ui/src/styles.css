@@ -921,6 +921,10 @@ button.setting:focus-visible { outline-offset: -3px; border-radius: var(--radius
 .field-error { display: flex; align-items: center; gap: 6px; margin: -4px 4px 2px; color: var(--negative); font-size: 12.5px; line-height: 16px; text-align: left; }
 .field-error svg { flex-shrink: 0; }
 .market-sub { display: flex; align-items: center; gap: 6px; }
+.market-table .col-num { display: none; }
+.market-cols { display: flex; gap: 10px; }
+.sort-head { border: 0; background: transparent; padding: 0; cursor: pointer; }
+.sort-head:hover, .sort-head.on { color: var(--text); }
 .market-sub .side { font-size: 10.5px; line-height: 13px; padding: 1px 5px; }
 .price-label .up { color: var(--positive); }
 .price-label .down { color: var(--negative); }
@@ -1032,7 +1036,17 @@ input.leverage { width: 100%; accent-color: var(--gold); }
   html[data-view="tab"] .tabbar button[aria-current="page"] { background: rgba(253, 199, 12, 0.08); }
   html[data-view="tab"] .tabbar button[aria-current="page"]::before { top: 11px; bottom: 11px; left: -14px; right: auto; width: 3px; height: auto; border-radius: 0 2px 2px 0; }
   /* Token rows two by two where there's room. */
-  html[data-view="tab"] .app:has(> .tabbar) .body > .token-list,
-  html[data-view="tab"] .app:has(> .tabbar) .body .token-list:not(.sheet .token-list) { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 8px; }
+  html[data-view="tab"] .app:has(> .tabbar) .body > .token-list:not(.market-table),
+  html[data-view="tab"] .app:has(> .tabbar) .body .token-list:not(.sheet .token-list, .market-table) { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 8px; }
+  /* Perps: one market a row, its figures in columns, each column sorts. */
+  html[data-view="tab"] .market-table > .token,
+  html[data-view="tab"] .market-head { display: grid; grid-template-columns: 40px minmax(0, 1fr) 140px 90px 120px 90px; align-items: center; column-gap: 16px; }
+  html[data-view="tab"] .market-head { padding: 0 12px; }
+  html[data-view="tab"] .market-head > .sort-head:first-child { grid-column: 1 / 3; justify-self: start; }
+  html[data-view="tab"] .market-head .market-cols { display: contents; }
+  html[data-view="tab"] .market-table > .token .value { display: contents; }
+  html[data-view="tab"] .market-table > .token .value > *, html[data-view="tab"] .market-table .col-num { text-align: right; justify-self: end; }
+  html[data-view="tab"] .market-table .col-num { display: block; font-family: var(--mono); font-size: 13px; color: var(--muted); }
+  html[data-view="tab"] .market-head .sort-head { justify-self: end; }
   html[data-view="tab"] .balance-head { padding-block: 12px 4px; }
 }

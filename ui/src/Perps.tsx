@@ -56,6 +56,15 @@ function dayDir(f: number): "up" | "down" | "" {
   return PCT_DAY.format(Math.abs(f) * 100) === "0.00" ? "" : f > 0 ? "up" : "down";
 }
 const VOLUME = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 });
+const COUNT = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+
+/** What the Perps list sorts by. */
+type SortKey = "market" | "price" | "change" | "volume" | "trades";
+
+/** A market's past day's dollar turnover: Choice's count, else the market-data service's. */
+function volumeOf(m: PerpMarket): number | null {
+  return m.activity?.volumeUsd ?? m.day?.volume ?? null;
+}
 
 function maxLeverage(m: PerpMarket): string {
   return `${maxLeverageOf(m)}×`;
@@ -107,16 +116,36 @@ const FIRST_REFRESH_MS = 4_000;
 export function PerpsView({ tabs, onMarket, trading, onTrading, onMove }: { tabs: ReactNode; onMarket: (id: string) => void; trading: number; onTrading: (n: number) => void; onMove?: (to: number) => void }) {
   const { value: markets, error } = useMarkets();
   const [find, setFind] = useState("");
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "volume", desc: true });
   const shown = useMemo(() => {
     const q = find.trim().toUpperCase();
     const rank = (m: PerpMarket) => {
       const i = FIRST.indexOf(m.base);
       return i < 0 ? FIRST.length : i;
     };
-    // The most traded first, by the past day's turnover; those without one after, in FIRST's order.
-    const traded = (m: PerpMarket) => m.day?.volume ?? -1;
-    return (markets ?? []).filter((m) => !q || m.ticker.toUpperCase().includes(q)).sort((a, b) => traded(b) - traded(a) || rank(a) - rank(b) || a.ticker.localeCompare(b.ticker));
-  }, [markets, find]);
+    // By the column picked (the most traded first unless another is); a market without the
+    // figure goes last either way, then FIRST's order.
+    const by = (m: PerpMarket): number | null => (sort.key === "price" ? m.markPrice : sort.key === "change" ? (m.day?.change ?? null) : sort.key === "trades" ? (m.activity?.trades ?? null) : sort.key === "volume" ? volumeOf(m) : null);
+    const cmp = (a: PerpMarket, b: PerpMarket) => {
+      if (sort.key === "market") return (sort.desc ? -1 : 1) * a.base.localeCompare(b.base);
+      const x = by(a);
+      const y = by(b);
+      if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+      return sort.desc ? y - x : x - y;
+    };
+    return (markets ?? []).filter((m) => !q || m.ticker.toUpperCase().includes(q)).sort((a, b) => cmp(a, b) || rank(a) - rank(b) || a.ticker.localeCompare(b.ticker));
+  }, [markets, find, sort]);
+  const head = (key: SortKey, label: string) => (
+    <button
+      type="button"
+      className={`eyebrow sort-head${sort.key === key ? " on" : ""}`}
+      aria-sort={sort.key === key ? (sort.desc ? "descending" : "ascending") : "none"}
+      onClick={() => setSort(sort.key === key ? { key, desc: !sort.desc } : { key, desc: key !== "market" })}
+    >
+      {label}
+      {sort.key === key ? (sort.desc ? " ↓" : " ↑") : ""}
+    </button>
+  );
   return (
     <Screen
       tabs={tabs}
@@ -131,12 +160,17 @@ export function PerpsView({ tabs, onMarket, trading, onTrading, onMove }: { tabs
       {error && <Callout level="amber">{error}</Callout>}
       {!markets && !error && [0, 1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: 60 }} />)}
       {markets && (
-        <div className="section-head">
-          <span className="eyebrow">{find.trim() ? `${shown.length} of ${markets.length} markets` : `${markets.length} markets`}</span>
-          <span className="eyebrow">Price · 24h</span>
+        <div className="section-head market-head">
+          {head("market", find.trim() ? `${shown.length} of ${markets.length} markets` : `${markets.length} markets`)}
+          <span className="market-cols">
+            {head("price", "Price")}
+            {head("change", "24h")}
+            {head("volume", "Volume")}
+            {head("trades", "Trades")}
+          </span>
         </div>
       )}
-      <div className="token-list">
+      <div className="token-list market-table">
         {shown.map((m) => (
           <button key={m.id} className="token" title={m.ticker} onClick={() => onMarket(m.id)}>
             <MarketMark market={m} />
@@ -149,8 +183,10 @@ export function PerpsView({ tabs, onMarket, trading, onTrading, onMove }: { tabs
             </span>
             <span className="value">
               <span className="amount">{usdPrice(m.markPrice)}</span>
-              {m.day && <span className={`usd ${dayDir(m.day.change)}`}>{dayText(m.day.change)}</span>}
+              {m.day ? <span className={`usd ${dayDir(m.day.change)}`}>{dayText(m.day.change)}</span> : <span className="usd" />}
             </span>
+            <span className="col-num">{volumeOf(m) === null ? "–" : VOLUME.format(volumeOf(m)!)}</span>
+            <span className="col-num">{m.activity ? COUNT.format(m.activity.trades) : "–"}</span>
           </button>
         ))}
       </div>
