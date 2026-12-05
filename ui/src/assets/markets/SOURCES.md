@@ -359,3 +359,24 @@ Crypto: CoinGecko's image for the coin its API returns for the market's base sym
 | `xaut.png` | https://coin-images.coingecko.com/coins/images/10481/large/logo.png?1774627372 (CoinGecko `tether-gold`) | `97589822037ef0687f42cf967da99ceecc2c53e0b67422c8927bbf00c1a0e932` |
 | `xdc.png` | https://coin-images.coingecko.com/coins/images/2912/large/xdc-icon.png?1696503661 (CoinGecko `xdce-crowd-sale`) | `3ce9f390c85e42a3d0fdb09bf405571c6142707cb179d41987457ed2213d2b2c` |
 | `zeta.png` | https://coin-images.coingecko.com/coins/images/26718/large/Twitter_icon.png?1696525788 (CoinGecko `zetachain`) | `7106fb0a679bb0cd3fc76e140f719d5f7964d02b1081667be9d010d649118c31` |
+
+## Funds, more stocks and energy
+
+Stocks and funds: Financial Modeling Prep's public logo images (`image-stock/<TICKER>.png`), 64 px. A fund shows its issuer's brand (ARK, Bitwise, Grayscale, SPDR, iShares). GLD, XBI and XLE reuse `dia.png` (SPDR) and MCHI reuses `eem.png` (iShares). US500 reuses `spx.png` (the S&P 500) and USTECH reuses `ndaq.png` (Nasdaq, for the Nasdaq-100). BRENT and NATGAS are Twemoji (Copyright Twitter, Inc and other contributors, CC-BY 4.0, jdecked/twemoji): an oil drum and a flame. Trademarks of their owners, shown to name each market. Fetched 2026-12-05; SHA-256 of each original.
+
+| File | Source | Original SHA-256 |
+| --- | --- | --- |
+| `arkb.png` | https://financialmodelingprep.com/image-stock/ARKB.png | `1705405484f0d40a44da2275add6209793233b124c8cfb4aaa47c7c34f25cab8` |
+| `arkk.png` | https://financialmodelingprep.com/image-stock/ARKK.png | `e8bf0c53bddb5855a7edcff9aaff033808c01153b06a60dfb56a29763146074d` |
+| `bitb.png` | https://financialmodelingprep.com/image-stock/BITB.png | `31df587c2d43ad74c700a75d744c87274256dbfa47b78c29f9e125998ea06484` |
+| `dia.png` | https://financialmodelingprep.com/image-stock/DIA.png | `20eef938b1449f910ecfb444c5acc01f4a18cfbeb286aa7cf34a591d11cc431c` |
+| `eem.png` | https://financialmodelingprep.com/image-stock/EEM.png | `21ca18ff633a0df7c481d622997d150dde9877878e68d3422d19d7a82dc89a8f` |
+| `flut.png` | https://financialmodelingprep.com/image-stock/FLUT.png | `69071b47c2cf71e064108bb9f46e02ed14c8e55b99098fc7943dc5c7d2df0102` |
+| `gbtc.png` | https://financialmodelingprep.com/image-stock/GBTC.png | `c54b8c48c900ded27a00865c2d999e2aee245f6f61fbb67427b3f2d4015d4bb9` |
+| `ibit.png` | https://financialmodelingprep.com/image-stock/IBIT.png | `1db47ec4a062686e252350d156c7ebd2d936622dd88592214e71ae964710ac34` |
+| `ndaq.png` | https://financialmodelingprep.com/image-stock/NDAQ.png | `6550d67416fdba10ad64414e3e4fc8c3e44e63adf1eb813878bbbf3752a6e994` |
+| `psa.png` | https://financialmodelingprep.com/image-stock/PSA.png | `2c392cafec9abfe118cfd090fa1cf5c49985661fe1669f31e7d34a839dc1c384` |
+| `tko.png` | https://financialmodelingprep.com/image-stock/TKO.png | `bf4c3c1acbaa725572f77daa4570f35ab15ecfbbf5446d43d0a1b4b1832566b0` |
+| `tlt.png` | https://financialmodelingprep.com/image-stock/TLT.png | `21ca18ff633a0df7c481d622997d150dde9877878e68d3422d19d7a82dc89a8f` |
+| `brent.png` | https://raw.githubusercontent.com/jdecked/twemoji/main/assets/72x72/1f6e2.png | `3926f3ec3209efd263a223edfe8c87678d41bb707e26256089b4abb7e622b754` |
+| `natgas.png` | https://raw.githubusercontent.com/jdecked/twemoji/main/assets/72x72/1f525.png | `b0f4c358afcce0ddcde029e72ea2d6054eece0ce5a34c9a7e0c5761ff4f33a25` |

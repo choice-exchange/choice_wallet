@@ -337,6 +337,20 @@ import mk_yfi from "./assets/markets/yfi.png";
 import mk_zec from "./assets/markets/zec.png";
 import mk_zk from "./assets/markets/zk.png";
 import mk_zro from "./assets/markets/zro.png";
+import mk_flut from "./assets/markets/flut.png";
+import mk_psa from "./assets/markets/psa.png";
+import mk_tko from "./assets/markets/tko.png";
+import mk_ndaq from "./assets/markets/ndaq.png";
+import mk_arkb from "./assets/markets/arkb.png";
+import mk_arkk from "./assets/markets/arkk.png";
+import mk_bitb from "./assets/markets/bitb.png";
+import mk_dia from "./assets/markets/dia.png";
+import mk_eem from "./assets/markets/eem.png";
+import mk_gbtc from "./assets/markets/gbtc.png";
+import mk_ibit from "./assets/markets/ibit.png";
+import mk_tlt from "./assets/markets/tlt.png";
+import mk_brent from "./assets/markets/brent.png";
+import mk_natgas from "./assets/markets/natgas.png";
 
 const LOGOS: Readonly<Record<string, string>> = {
   AAVE: aave,
@@ -679,6 +693,26 @@ const LOGOS: Readonly<Record<string, string>> = {
   HYPE: CHAIN_LOGOS["hyperevm"]!,
   MON: CHAIN_LOGOS["monad"]!,
   LINEA: CHAIN_LOGOS["linea"]!,
+  FLUT: mk_flut,
+  PSA: mk_psa,
+  TKO: mk_tko,
+  ARKB: mk_arkb,
+  ARKK: mk_arkk,
+  BITB: mk_bitb,
+  DIA: mk_dia,
+  EEM: mk_eem,
+  GBTC: mk_gbtc,
+  IBIT: mk_ibit,
+  TLT: mk_tlt,
+  BRENT: mk_brent,
+  NATGAS: mk_natgas,
+  // The fund's family (SPDR, iShares) or the same index (S&P 500, Nasdaq-100) as a logo above.
+  GLD: mk_dia,
+  XBI: mk_dia,
+  XLE: mk_dia,
+  MCHI: mk_eem,
+  US500: mk_spx,
+  USTECH: mk_ndaq,
 };
 
 /** The mark of what a market tracks, by its base ("BTC"), when the wallet ships one. */
