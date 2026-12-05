@@ -51,6 +51,21 @@ test("the lists are read; a barred token has no logo from any list", () => {
   });
 });
 
+test("a CW20's logo is kept under its adapter denom and its cw20: key, and barred under both", () => {
+  const cw20 = "inj1300xcg9naqy00fujsr9r8alwk7dh65uqu87xm8";
+  const adapter = `factory/inj14ejqjyq8um4p3xfqj74yld5waqljf88f9eneuk/${cw20}`;
+  const junk = `inj1${"q".repeat(58)}`;
+  const logos = choiceLogos("mainnet", [
+    tokenLogos({ tokens: [{ address: "0x4e03d02ac621c7c18a906a482efe9c492d06cd8d", bankDenom: adapter, symbol: "SHROOM", logo: img("shroom"), verification: "verified", hidden: false, impersonates: null }] }, API),
+    registryLogos({ entries: [{ denom: `factory/inj14ejqjyq8um4p3xfqj74yld5waqljf88f9eneuk/${junk}`, symbol: "JUNK", logo: img("junk"), hidden: true }] }, API),
+  ]);
+  assert.equal(logos.get(adapter), img("shroom"));
+  assert.equal(logos.get(`cw20:${cw20}`), img("shroom"));
+  assert.equal(logos.get(`cw20:${junk}`), undefined);
+  // Another adapter's denom is not the CW20.
+  assert.equal(choiceLogos("mainnet", [registryLogos({ entries: [{ denom: `factory/inj1other/${cw20}`, symbol: "SHROOM", logo: img("x"), verification: "verified" }] }, API)]).get(`cw20:${cw20}`), undefined);
+});
+
 test("a lookalike keeps its letters: named like a token on the wallet's list, or like a verified one", () => {
   const tokens = tokenLogos(
     {
