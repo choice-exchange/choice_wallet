@@ -174,25 +174,35 @@ pub const EXECUTE_CONTRACT_COMPAT: &str = "/injective.wasmx.v1.MsgExecuteContrac
 ///
 /// The chain is looser (`sdk.ParseCoinsNormalized`): it trims spaces, truncates decimal
 /// amounts, drops zero coins and sorts. Only the one spelling with none of that is read:
-/// whole canonical amounts above zero, no spaces, each denom once. `None` for any other
-/// string, which the wallet then shows unread rather than guess what the chain makes of it.
+/// whole canonical amounts above zero, no spaces, each denom once, at most
+/// [`MAX_COMPAT_COINS`] of them. `None` for any other string, which the wallet then shows
+/// unread rather than guess what the chain makes of it.
 pub(crate) fn compat_funds(s: &str) -> Option<Vec<Coin>> {
     if s.is_empty() || s == "0" {
         return Some(Vec::new());
     }
     let mut coins: Vec<Coin> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     for part in s.split(',') {
+        if coins.len() == MAX_COMPAT_COINS {
+            return None;
+        }
         // Every byte before the first non-digit is ASCII, so this is a character boundary.
         let at = part.bytes().position(|b| !b.is_ascii_digit())?;
         let (amount, denom) = part.split_at(at);
         let coin = Coin::new(denom, amount).ok()?;
-        if coins.iter().any(|c| c.denom == coin.denom) {
+        if !seen.insert(coin.denom.clone()) {
             return None;
         }
         coins.push(coin);
     }
     Some(coins)
 }
+
+/// The most coins a Compat `funds` string is read with. A site's string is decoded in the
+/// shared worker on every review, so its cost must stay small whatever the site writes; no
+/// real call carries anywhere near this many denoms, and more reads as unread (red).
+const MAX_COMPAT_COINS: usize = 64;
 
 /// Injective's exchange `OrderInfo` (v2). `price` and `quantity` are `LegacyDec`s, which go on
 /// the wire as the value times 10^18 in decimal digits ("1.5" is "1500000000000000000"),
@@ -2233,6 +2243,17 @@ mod compat_tests {
         ] {
             assert_eq!(compat_funds(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn compat_funds_is_capped_and_linear() {
+        let names = |n: usize| (0..n).map(|i| format!("1d{i:05}")).collect::<Vec<_>>().join(",");
+        assert_eq!(compat_funds(&names(MAX_COMPAT_COINS)).map(|c| c.len()), Some(MAX_COMPAT_COINS));
+        assert_eq!(compat_funds(&names(MAX_COMPAT_COINS + 1)), None);
+        // A site's whole 1 MB request of distinct denoms is refused at the cap, not scanned.
+        let at = std::time::Instant::now();
+        assert_eq!(compat_funds(&names(99_000)), None);
+        assert!(at.elapsed() < std::time::Duration::from_millis(200));
     }
 
     #[test]
