@@ -1028,6 +1028,14 @@ fn allowance(ctx: &Context, token: &str, spender: &str, amount: &str, expires: O
             format!("{s} could take more of this token than you hold now."),
             params,
         )
+    } else if ctx.balances_unread.iter().any(|c| c == token) {
+        // As the Approvals screen grades a balance it couldn't read: never below a read one.
+        finding(
+            "allowance_over_balance",
+            Level::Red,
+            format!("{s} could spend this token, and the wallet couldn't read how much you hold."),
+            params,
+        )
     } else {
         finding(
             "allowance",

@@ -135,6 +135,10 @@ pub struct Context {
     /// contract address, or `native` for an EVM chain's coin.
     #[serde(default)]
     pub balances: BTreeMap<String, String>,
+    /// CW20 contracts a site's request spends whose balance the host didn't read (past its
+    /// cap, or unanswered): weighed as unknown, never as nothing to weigh (run-7).
+    #[serde(default)]
+    pub balances_unread: Vec<String>,
     /// The user's address book, and the user's own accounts.
     #[serde(default)]
     pub address_book: Vec<Contact>,

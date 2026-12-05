@@ -252,12 +252,15 @@ export function createDapps(h: DappHost) {
       // What the account holds of each CW20 the request sends, burns or lets someone take, so
       // the rules weigh it as they do bank coins (run-6: a site's review never carried it, so
       // an allowance over the balance read as capped).
+      // Those past the cap or unanswered go to the vault as unread, so the site's order of
+      // messages can't pick which balances are weighed (run-7).
       let reread = false;
-      const cw20 = cw20sOf(d.result.display).slice(0, MAX_REVIEW_TOKENS);
-      if (cw20.length > 0) {
-        const held = await cw20Held(network, u.account, cw20);
-        if (Object.keys(held).length > 0) {
-          context = withExtra(context, { balances: held });
+      const spends = cw20sOf(d.result.display);
+      if (spends.length > 0) {
+        const held = await cw20Held(network, u.account, spends.slice(0, MAX_REVIEW_TOKENS));
+        const unread = spends.filter((c) => held[c] === undefined);
+        if (Object.keys(held).length > 0 || unread.length > 0) {
+          context = withExtra(context, { balances: held, ...(unread.length > 0 ? { balances_unread: unread } : {}) });
           reread = true;
         }
       }

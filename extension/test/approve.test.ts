@@ -195,6 +195,42 @@ test("a site's token approval or transfer is weighed against what the account ho
   assert.ok(rules(most).includes("most_of_balance"), JSON.stringify(most.risk));
 });
 
+// Run-7: the balance read stopped at the first 64 CW20s the site's messages named, so 64
+// calls on other contracts ahead of an allowance hid the balance and the Red with it.
+test("a CW20 allowance over the balance stays red behind 64 other CW20 calls", async () => {
+  const CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+  const bech32 = (hrp: string, data: Uint8Array) => {
+    const words: number[] = [];
+    let acc = 0;
+    let bits = 0;
+    for (const b of data) {
+      acc = ((acc << 8) | b) & 0xffff;
+      bits += 8;
+      while (bits >= 5) words.push((acc >> (bits -= 5)) & 31);
+    }
+    if (bits > 0) words.push((acc << (5 - bits)) & 31);
+    const polymod = (v: number[]) => {
+      const g = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+      let chk = 1;
+      for (const x of v) {
+        const top = chk >>> 25;
+        chk = ((chk & 0x1ffffff) << 5) ^ x;
+        for (let i = 0; i < 5; i++) if ((top >> i) & 1) chk ^= g[i]!;
+      }
+      return chk;
+    };
+    const hrpx = [...hrp].map((c) => c.charCodeAt(0) >> 5).concat([0], [...hrp].map((c) => c.charCodeAt(0) & 31));
+    const mod = polymod([...hrpx, ...words, 0, 0, 0, 0, 0, 0]) ^ 1;
+    return `${hrp}1${[...words, ...Array.from({ length: 6 }, (_, i) => (mod >>> (5 * (5 - i))) & 31)].map((w) => CHARSET[w]).join("")}`;
+  };
+  const rules = (r: DappReview) => r.risk.findings.map((f) => f.rule);
+  const cosmos = await connected(chain({ cw20: { [CW]: 500n } }));
+  const decoys = Array.from({ length: 64 }, (_, i) => execute(bech32("inj", new Uint8Array(20).fill(i + 1)), { increase_allowance: { spender: THEM, amount: "0" } }, []));
+  const allow = execute(CW, { increase_allowance: { spender: THEM, amount: "1000" } }, []);
+  const behind = await cosmos.review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([...decoys, allow]) });
+  assert.deepEqual([behind.risk.level, rules(behind).includes("allowance_over_balance")], ["red", true], JSON.stringify(behind.risk.findings.slice(-3)));
+});
+
 // Review: an NFT transfer that also sent coin showed only the coin; the NFT leaving the
 // wallet was in the findings alone.
 test("an NFT transfer that also sends coin still shows the transfer", async () => {
