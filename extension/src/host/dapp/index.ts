@@ -79,8 +79,14 @@ export function createDapps(h: DappHost) {
     });
   }
 
+  /** Whether a phishing blocklist names `origin`. */
+  const onBlocklist = async (origin: string) => (await h.blocked?.(origin)) === true;
+
+  /** A site with a grant that no phishing blocklist names. One listed after it connected is
+   *  served as one that never did: no account, key, reads or windows but a Blocked connect
+   *  (run-7). Its grant stays, for the user to see and remove. */
   async function isConnected(origin: string): Promise<boolean> {
-    return (await grants())[origin] !== undefined;
+    return (await grants())[origin] !== undefined && !(await onBlocklist(origin));
   }
 
   /** Put a request in front of the user. Resolves when they answer or close the window. */
@@ -131,9 +137,6 @@ export function createDapps(h: DappHost) {
     leave(id, next);
     w.resolve(reply);
   }
-
-  /** Whether a phishing blocklist names `origin`. */
-  const onBlocklist = async (origin: string) => (await h.blocked?.(origin)) === true;
 
   async function connect(origin: string, then: () => Promise<DappReply>): Promise<DappReply> {
     // A site on a blocklist isn't connected, nor answered as one: its window says why.
