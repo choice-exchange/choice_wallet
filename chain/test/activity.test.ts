@@ -210,6 +210,15 @@ test("moves between the balance and trading accounts say which account, and what
   assert.equal(deposit.label, "Moved to trading account 2");
   // Into someone else's trading account: not one of this account's.
   assert.equal(row([{ "@type": "/injective.exchange.v2.MsgDeposit", sender: ME, subaccount_id: sub("11".repeat(20), 1), amount: usdt }]).label, "Sent to a trading account");
+  // Run-7: beside a deposit into one of this account's own, it is still a send.
+  const mixed = [
+    { "@type": "/injective.exchange.v2.MsgDeposit", sender: ME, subaccount_id: sub(hex, 1), amount: usdt },
+    { "@type": "/injective.exchange.v2.MsgDeposit", sender: ME, subaccount_id: sub("11".repeat(20), 1), amount: usdt },
+  ];
+  assert.equal(row(mixed).label, "Sent to a trading account");
+  assert.equal(row([...mixed].reverse()).label, "Sent to a trading account");
+  // Two of this account's own: a move.
+  assert.equal(row([mixed[0]!, { ...mixed[0]!, subaccount_id: sub(hex, 2) }]).label, "Moved to trading accounts");
   // Between two trading accounts the balance doesn't change: what moved is kept apart.
   const transfer = row([
     { "@type": "/injective.exchange.v2.MsgSubaccountTransfer", sender: ME, source_subaccount_id: sub(hex, 1), destination_subaccount_id: sub(hex, 3), amount: usdt },
