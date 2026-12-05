@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { accountValue, clmmRange, poolShare, price, readable, total } from "../src/positions.ts";
+import { accountValue, clmmRange, openPnl, poolShare, price, readable, total } from "../src/positions.ts";
 import type { TokenInfo } from "../src/protocol.ts";
 
 const token = (denom: string, symbol: string, decimals: number, priceUsd?: string, known = true): TokenInfo => ({ denom, symbol, name: symbol, decimals, known, ...(priceUsd ? { priceUsd } : {}) });
@@ -80,4 +80,17 @@ test("pool prices keep 4 significant digits", () => {
   assert.equal(price(12345.6), "12,350");
   assert.equal(price(0.0000001234), "1.23e-7");
   assert.equal(price(0), "0");
+});
+
+test("open PnL: every position's at the mark, together; unknown until each market is", () => {
+  const pos = (long: boolean, entryPrice: string) => ({ marketId: "m", long, quantity: "2", entryPrice, margin: "4", cumulativeFundingEntry: "0" });
+  const subs = [
+    { id: "0xa", nonce: 0, deposits: [], positions: [pos(true, "5")] },
+    { id: "0xb", nonce: 1, deposits: [], positions: [pos(false, "7")] },
+  ];
+  const mark = () => ({ markPrice: 6, maintenanceMarginRatio: 0.05 });
+  // (6 − 5) × 2 + (7 − 6) × 2.
+  assert.equal(openPnl(subs, mark), 4);
+  assert.equal(openPnl(subs, () => undefined), null);
+  assert.equal(openPnl([{ id: "0xc", nonce: 2, deposits: [], positions: [] }], mark), null);
 });

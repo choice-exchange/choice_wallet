@@ -118,4 +118,8 @@ test("a token someone else deposited into a trading account is hidden as the tok
   const shown = ok<Inv>(await service.handle({ type: "inventory" }));
   assert.deepEqual(shown.subaccounts.map((s) => s.nonce), [1, 2]);
   assert.equal(shown.hiddenDeposits, undefined);
+  // Each screen asks only for its own part.
+  assert.deepEqual(ok<Inv>(await service.handle({ type: "inventory", part: "trading" })).subaccounts.map((s) => s.nonce), [1, 2]);
+  assert.deepEqual(ok<Inv>(await service.handle({ type: "inventory", part: "liquidity" })).subaccounts, []);
+  assert.equal(code(await service.handle({ type: "inventory", part: "everything" } as never)), "bad_request");
 });

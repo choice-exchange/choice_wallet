@@ -188,6 +188,37 @@ export function positionAt(p: { long: boolean; quantity: number; entryPrice: num
   };
 }
 
+/** Closing a position at `price`: what it makes (or loses, below zero) after the taker fee on
+ *  the close, in the quote token. Funding settled at the close isn't in it, as on the position
+ *  card. */
+export function closePnl(p: { long: boolean; quantity: number; entryPrice: number }, price: number, takerFee: number): number {
+  return (p.long ? price - p.entryPrice : p.entryPrice - price) * p.quantity - price * p.quantity * Math.max(0, takerFee);
+}
+
+/** The average price `quantity` fills at against `levels` (best first). What the levels don't
+ *  hold is taken at the last one's price (the book read is a few levels deep); null without
+ *  any level. */
+export function fillPrice(levels: readonly BookLevel[], quantity: number): number | null {
+  const last = levels[levels.length - 1];
+  if (!last || !(quantity > 0)) return null;
+  let left = quantity;
+  let cost = 0;
+  for (const l of levels) {
+    const take = Math.min(left, Math.max(0, l.quantity));
+    cost += take * l.price;
+    left -= take;
+    if (left <= 0) break;
+  }
+  if (left > 0) cost += left * last.price;
+  return cost / quantity;
+}
+
+/** Where closing a position now is expected to fill: through the book's side a close takes (a
+ *  long sells to the bids), else at its best price, else at the mark. */
+export function closePrice(m: Pick<PerpMarket, "bid" | "ask" | "markPrice">, book: PerpBook | null, long: boolean, quantity: number): number {
+  return (book ? fillPrice(long ? book.bids : book.asks, quantity) : null) ?? (long ? m.bid : m.ask) ?? m.markPrice;
+}
+
 /** Injective's public market-data service, per network: each market's past 24 hours. */
 export const PERP_STATS: Record<NetworkId, string> = {
   mainnet: "https://sentry.exchange.grpc-web.injective.network/api/chronos/v1/derivative/market_summary_all?resolution=24h",

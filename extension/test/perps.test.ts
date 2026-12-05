@@ -47,6 +47,10 @@ test("closing a short buys all of it back with no margin, from the account that 
   const [m] = review.display.messages;
   assert.deepEqual([m!["side"], m!["quantity"], m!["margin"], m!["subaccount_id"]], ["buy", "3.5", "0", `${ME_EVM.toLowerCase()}${"2".padStart(24, "0")}`]);
   assert.match(review.risk.findings[0]!.message, /^Reduces a short on INJ\/USDC PERP: buys up to 3\.5/);
+  // The review carries what the PnL is worked out from: the entry, and where the close fills.
+  const close = review.perp!["close"] as { entryPrice: number; expectedPrice: number };
+  assert.equal(close.entryPrice, 6.5);
+  assert.ok(close.expectedPrice > 0);
   ok(await service.handle({ type: "confirm_send", digest: review.digest }));
   assert.equal(net.state.broadcasts.length, 1);
   // Nothing to close in another trading account.

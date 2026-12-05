@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Lcd } from "../src/lcd.ts";
-import { fetchPerpStats, fromE18, fundingEstimate, parseMarket, PERP_STATS, perpBase, perpBook, perpQuote, planClose, planOpen, positionAt, toE18 } from "../src/perps.ts";
+import { closePnl, closePrice, fetchPerpStats, fillPrice, fromE18, fundingEstimate, parseMarket, PERP_STATS, perpBase, perpBook, perpQuote, planClose, planOpen, positionAt, toE18 } from "../src/perps.ts";
 
 // INJ/USDC PERP on mainnet as the chain gave it (2026-12-03), trimmed to what is read.
 const INJ = {
@@ -239,4 +239,26 @@ test("a close never names a price past the position's bankruptcy price", () => {
   assert.ok(!("problem" in near));
   assert.equal(near.price, "6.0901");
   assert.deepEqual(planClose(m, { ...at(true, "6.5", "x"), cumulativeFundingEntry: "0.5" }, 0.01), { problem: "The chain's answer for this position can't be read." });
+});
+
+test("closing: the PnL after the taker fee, at a fill walked through the book", () => {
+  // A long of 2 from 10, closed at 12 with a 0.1% fee: +4 less 0.024.
+  assert.ok(Math.abs(closePnl({ long: true, quantity: 2, entryPrice: 10 }, 12, 0.001) - 3.976) < 1e-9);
+  // A short of 2 from 10, closed at 12: -4 less 0.024.
+  assert.ok(Math.abs(closePnl({ long: false, quantity: 2, entryPrice: 10 }, 12, 0.001) + 4.024) < 1e-9);
+  const bids = [
+    { price: 11, quantity: 1 },
+    { price: 10, quantity: 1 },
+  ];
+  assert.equal(fillPrice(bids, 1), 11);
+  assert.equal(fillPrice(bids, 2), 10.5);
+  // Past the levels read, the rest at the last one.
+  assert.equal(fillPrice(bids, 4), (11 + 10 + 20) / 4);
+  assert.equal(fillPrice([], 1), null);
+  const m = { bid: 9, ask: 13, markPrice: 11 };
+  // A long sells to the bids, a short buys from the asks; without a book, the best price; without that, the mark.
+  assert.equal(closePrice(m, { bids, asks: [{ price: 12, quantity: 5 }] }, true, 2), 10.5);
+  assert.equal(closePrice(m, { bids, asks: [{ price: 12, quantity: 5 }] }, false, 2), 12);
+  assert.equal(closePrice(m, null, true, 2), 9);
+  assert.equal(closePrice({ bid: null, ask: null, markPrice: 11 }, { bids: [], asks: [] }, false, 2), 11);
 });

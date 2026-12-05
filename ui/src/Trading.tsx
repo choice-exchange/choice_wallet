@@ -77,7 +77,7 @@ function AccountSheet({ title, rows, current, onPick, onMove, onClose }: { title
 
 /** The trading account in use, as a pill that opens the switcher. */
 export function TradingSwitch({ active, onActive, onMove, quote }: { active: number; onActive: (n: number) => void; onMove?: (to: number) => void; quote?: { denom: string; symbol: string; balance: Balance | null } }) {
-  const { value: inv } = useKept({ type: "inventory" });
+  const { value: inv } = useKept({ type: "inventory", part: "trading" });
   const { value: markets } = useKept({ type: "perp_markets" });
   const [open, setOpen] = useState(false);
   const rows = tradingRows(inv, active, (id) => markets?.find((m) => m.id === id), quote);
@@ -122,7 +122,7 @@ export function TradingSwitch({ active, onActive, onMove, quote }: { active: num
 
 /** Moving coins between the balance and a trading account, or between two of them. */
 export function MoveView({ balances, from: startFrom, to: startTo, denom: startDenom, onBack, onReview }: { balances: Balance[] | null; from?: number; to?: number; denom?: string; onBack: () => void; onReview: (r: SendReview) => void }) {
-  const { value: inv, error: down } = useKept({ type: "inventory" });
+  const { value: inv, error: down } = useKept({ type: "inventory", part: "trading" });
   const { value: markets } = useKept({ type: "perp_markets" });
   const marketOf = (id: string) => markets?.find((m) => m.id === id);
   const { run, error, busy } = useRequest();
