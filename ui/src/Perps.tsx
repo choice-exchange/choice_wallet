@@ -407,7 +407,7 @@ function CloseEstimate({ position: p, market, book }: { position: { long: boolea
 
 /** A position, at the market's mark price when it's known: side, size, entry, mark, where
  *  liquidation starts, and its profit or loss. */
-export function PositionCard({ position, market }: { position: { long: boolean; quantity: string; entryPrice: string; margin: string; marketId: string }; market: PerpMarket | null | undefined }) {
+export function PositionCard({ position, market, tag }: { position: { long: boolean; quantity: string; entryPrice: string; margin: string; marketId: string }; market: PerpMarket | null | undefined; tag?: string }) {
   const q = Number(position.quantity);
   const entry = Number(position.entryPrice);
   const margin = Number(position.margin);
@@ -421,6 +421,7 @@ export function PositionCard({ position, market }: { position: { long: boolean; 
           {market ? market.base : position.marketId.slice(0, 10)}
           <span className={position.long ? "side long" : "side short"}>{position.long ? "Long" : "Short"}</span>
           {at?.leverage && <span className="side lev">{at.leverage.toFixed(1)}×</span>}
+          {tag && <span className="position-tag">{tag}</span>}
         </span>
         {at && (
           <span className={`position-pnl num ${up ? "up" : "down"}`}>

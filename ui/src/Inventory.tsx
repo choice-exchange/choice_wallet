@@ -5,8 +5,8 @@
 // Liquidity is shown, not managed: adding and removing it happens on Choice. What each card
 // shows is worked out in positions.ts.
 
-import { shortDenom } from "@choice-wallet/chain";
-import type { ReactNode } from "react";
+import { positionAt, shortDenom } from "@choice-wallet/chain";
+import { useMemo, useState, type ReactNode } from "react";
 
 import { MoveIcon } from "./icons";
 import { Callout, formatUsd, shortAddress, signedUsd, tokenSub } from "./kit";
@@ -18,6 +18,9 @@ import { useRequest } from "./request";
 import { TokenMark } from "./TokenMark";
 
 type Tokens = Record<string, TokenInfo>;
+
+/** What the open positions sort by. */
+type PositionSort = "market" | "margin" | "value" | "pnl";
 
 const skeleton = [0, 1].map((i) => <div key={i} className="skeleton" style={{ height: 96 }} />);
 const symbolOf = (t: Tokens, denom: string) => t[denom]?.symbol ?? shortDenom(denom);
@@ -117,6 +120,37 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
 
   const t = inv?.tokens ?? {};
   const values = new Map(inv?.subaccounts.map((s) => [s.id, accountValue(s, t, marketOf)]));
+  // Every open position, whichever trading account holds it, the biggest first.
+  const [sort, setSort] = useState<{ key: PositionSort; desc: boolean }>({ key: "value", desc: true });
+  const held = useMemo(() => {
+    const all = (inv?.subaccounts ?? []).flatMap((s) =>
+      s.positions.map((p) => {
+        const m = markets?.find((x) => x.id === p.marketId);
+        const at = m ? positionAt({ long: p.long, quantity: Number(p.quantity), entryPrice: Number(p.entryPrice), margin: Number(p.margin) }, m.markPrice, m.maintenanceMarginRatio) : null;
+        return { p, nonce: s.nonce, m, at, name: m?.base ?? p.marketId };
+      }),
+    );
+    const by = (h: (typeof all)[number]): number | null => (sort.key === "margin" ? Number(h.p.margin) : sort.key === "value" ? (h.at?.notional ?? null) : sort.key === "pnl" ? (h.at?.pnl ?? null) : null);
+    return all.sort((a, b) => {
+      if (sort.key === "market") return (sort.desc ? -1 : 1) * a.name.localeCompare(b.name);
+      const x = by(a);
+      const y = by(b);
+      if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+      return sort.desc ? y - x : x - y;
+    });
+  }, [inv, markets, sort]);
+  const accounts = new Set(held.map((h) => h.nonce)).size;
+  const head = (key: PositionSort, label: string, narrow = true) => (
+    <button
+      type="button"
+      className={`eyebrow sort-head${sort.key === key ? " on" : ""}${narrow ? "" : " col-label"}`}
+      aria-sort={sort.key === key ? (sort.desc ? "descending" : "ascending") : "none"}
+      onClick={() => setSort(sort.key === key ? { key, desc: !sort.desc } : { key, desc: key !== "market" })}
+    >
+      {label}
+      {sort.key === key ? (sort.desc ? " ↓" : " ↑") : ""}
+    </button>
+  );
   return (
     <>
       {problem && <Callout level="amber">{problem}</Callout>}
@@ -130,6 +164,35 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
         />
       )}
       {!inv && !problem && skeleton}
+      {held.length > 0 && (
+        <>
+          <div className="section-head positions-head">
+            {head("market", held.length === 1 ? "1 position" : `${held.length} positions`)}
+            <span className="market-cols">
+              <span className="eyebrow col-label">Size</span>
+              <span className="eyebrow col-label">Entry</span>
+              <span className="eyebrow col-label">Mark</span>
+              {head("margin", "Margin", false)}
+              <span className="eyebrow col-label">Liquidation</span>
+              {head("value", "Value")}
+              {head("pnl", "PnL")}
+            </span>
+          </div>
+          <div className="positions-table">
+            {held.map((h) => (
+              <button key={`${h.nonce} ${h.p.marketId}`} type="button" className="position-open" onClick={() => onMarket?.(h.p.marketId)} disabled={!onMarket} title={h.p.marketId}>
+                {/* Which account holds it, once more than one holds any. */}
+                <PositionCard position={h.p} market={h.m} {...(accounts > 1 ? { tag: h.nonce === 0 ? "Default account" : `Account ${h.nonce}` } : {})} />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {inv && inv.subaccounts.length > 0 && (
+        <div className="section-head">
+          <span className="eyebrow">Trading accounts</span>
+        </div>
+      )}
       {inv?.hiddenDeposits ? <p className="footnote">{inv.hiddenDeposits === 1 ? "1 hidden token" : `${inv.hiddenDeposits} hidden tokens`} in trading accounts, as your token filter hides them.</p> : null}
       {inv && inv.subaccounts.length === 0 && (
         <div className="empty-card">
@@ -143,6 +206,7 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
           {inv.subaccounts.some((s) => s.nonce > 0) ? "Move funds" : "Open a trading account"}
         </button>
       )}
+      <div className="inv-cards">
       {inv?.subaccounts.map((s) => {
         const free = s.deposits.filter((d) => BigInt(d.available) > 0n);
         return (
@@ -152,7 +216,12 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
               sub={shortAddress(s.id)}
               subTitle={s.id}
               value={values.get(s.id) ?? null}
-              tag={s.nonce === active ? <span className="side lev">Trading</span> : undefined}
+              tag={
+                <>
+                  {s.positions.length > 0 && <span className="meta">{s.positions.length === 1 ? "1 position" : `${s.positions.length} positions`}</span>}
+                  {s.nonce === active && <span className="side lev">Trading</span>}
+                </>
+              }
             />
             {s.deposits.length > 0 && (
               <div className="inv-tokens">
@@ -190,14 +259,10 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
                 )}
               </div>
             )}
-            {s.positions.map((p) => (
-              <button key={p.marketId} type="button" className="position-open" onClick={() => onMarket?.(p.marketId)} disabled={!onMarket} title={p.marketId}>
-                <PositionCard position={p} market={marketOf(p.marketId)} />
-              </button>
-            ))}
           </section>
         );
       })}
+      </div>
     </>
   );
 }
