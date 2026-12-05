@@ -9,7 +9,7 @@ import { shortDenom } from "@choice-wallet/chain";
 import type { ReactNode } from "react";
 
 import { MoveIcon } from "./icons";
-import { Callout, formatUsd, shortAddress } from "./kit";
+import { Callout, formatUsd, shortAddress, tokenSub } from "./kit";
 import { PositionCard } from "./Perps";
 import { useKept } from "./kept";
 import { accountValue, clmmRange, poolShare, price, readable, readableOf, total, usdOf, type ClmmRange } from "./positions";
@@ -35,7 +35,8 @@ function TokenLine({ tokens, denom, amount, note }: { tokens: Tokens; denom: str
       <TokenMark denom={denom} symbol={symbol} known={t?.known ?? false} small />
       <span className="name">
         <span className="symbol">{symbol}</span>
-        {note && <span className="sub">{note}</span>}
+        {/* An unlisted symbol is its creator's: where it lives is said, as Home says it (run-7). */}
+        {(note || !t?.known) && <span className="sub">{t?.known ? note : [tokenSub({ denom, name: t?.name ?? "", known: false }), note].filter(Boolean).join(" · ")}</span>}
       </span>
       <span className="value">
         <span className="amount">{usd === null ? shown : formatUsd(usd)}</span>
@@ -121,6 +122,7 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
       {error && <Callout level="red">{error}</Callout>}
       {inv && inv.subaccounts.length > 1 && <Summary items={[["Total", total([...values.values()])]]} />}
       {!inv && !problem && skeleton}
+      {inv?.hiddenDeposits ? <p className="footnote">{inv.hiddenDeposits === 1 ? "1 hidden token" : `${inv.hiddenDeposits} hidden tokens`} in trading accounts, as your token filter hides them.</p> : null}
       {inv && inv.subaccounts.length === 0 && (
         <div className="empty-card">
           <strong>No trading accounts in use</strong>

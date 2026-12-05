@@ -279,7 +279,7 @@ export function createService(d: Deps) {
     return wallets.status();
   };
   const nfts = createNfts({ sender, local: d.local, vault: d.vault });
-  const inventory = createInventory({ sender });
+  const inventory = createInventory({ sender, filter: tokenFilter });
   const perps = createPerps({ sender, fetch: d.fetch, prices: showPrices });
   const rescue = createRescue({ sender, local: d.local, vault: d.vault, accounts: async () => (await wallets.stored()).accounts, turn: records });
   const contacts = createContacts({

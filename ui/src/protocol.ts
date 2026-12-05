@@ -665,6 +665,8 @@ export type InventoryView = {
     deposits: { denom: string; available: string; total: string }[];
     positions: { marketId: string; long: boolean; quantity: string; entryPrice: string; margin: string; cumulativeFundingEntry: string }[];
   }[];
+  /** Trading-account deposits the token filter hides (anyone can deposit there). */
+  hiddenDeposits?: number;
   xyk: { pool: string; share: string; amount: string; totalShare: string; assets: Coin[] }[];
   clmm: {
     id: string;

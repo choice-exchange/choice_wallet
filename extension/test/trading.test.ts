@@ -101,3 +101,21 @@ test("an order against a position held in that trading account is refused, not o
   assert.equal(code(await service.handle({ type: "prepare_perp_order", market: INJ_PERP, long: true, quantity: "1", leverage: 2, nonce: 2 })), "opposite");
   ok<Review>(await service.handle({ type: "prepare_perp_order", market: INJ_PERP, long: true, quantity: "1", leverage: 2, nonce: 3 }));
 });
+
+// Run-7: anyone can deposit into a trading account 1-9. What the token filter hides elsewhere
+// is hidden here too, behind a count, and an account holding only that isn't in use.
+test("a token someone else deposited into a trading account is hidden as the token filter hides it", async () => {
+  const JUNK = "factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq/usdt";
+  const net = chain({ balances: { inj: 5n * INJ } });
+  net.state.subDeposits = { 1: { [JUNK]: { available: 10n ** 12n, total: 10n ** 12n } }, 2: { [USDC]: { available: 5_000_000n, total: 5_000_000n }, [JUNK]: { available: 1n, total: 1n } } };
+  const { service } = await wallet(net);
+  type Inv = { subaccounts: { nonce: number; deposits: { denom: string }[] }[]; hiddenDeposits?: number };
+  const inv = ok<Inv>(await service.handle({ type: "inventory" }));
+  assert.deepEqual(inv.subaccounts.map((s) => [s.nonce, s.deposits.map((x) => x.denom)]), [[2, [USDC]]]);
+  assert.equal(inv.hiddenDeposits, 2);
+  // Shown by the user: there again.
+  ok(await service.handle({ type: "save_token_filter", filter: { all: false, hideSmall: false, shown: [JUNK], hidden: [] } }));
+  const shown = ok<Inv>(await service.handle({ type: "inventory" }));
+  assert.deepEqual(shown.subaccounts.map((s) => s.nonce), [1, 2]);
+  assert.equal(shown.hiddenDeposits, undefined);
+});

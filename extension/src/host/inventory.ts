@@ -8,7 +8,8 @@
 
 import { ChainError, clmmPositions, limit, NETWORKS, READS_AT_ONCE, SUBACCOUNTS, subaccountDeposits, subaccountId, subaccounts, xykPositions, type NetworkId } from "@choice-wallet/chain";
 import { INJ_RESERVE } from "@choice-wallet/ui/amount";
-import type { AccountInfo, InventoryView, Result, SendReview } from "@choice-wallet/ui/protocol";
+import type { AccountInfo, InventoryView, Result, SendReview, TokenFilter } from "@choice-wallet/ui/protocol";
+import { hiddenWhy } from "@choice-wallet/ui/token-filter";
 
 import type { createSender } from "./send";
 import { fail } from "./util";
@@ -32,7 +33,7 @@ export async function freeIn(lcd: Awaited<ReturnType<Sender["lcd"]>>, owner0x: s
   return held.find((x) => x.denom === denom)?.available ?? 0n;
 }
 
-export function createInventory(d: { sender: Sender }) {
+export function createInventory(d: { sender: Sender; filter: (network: NetworkId) => Promise<TokenFilter> }) {
   async function summary(network: NetworkId, account: AccountInfo): Promise<Result<InventoryView>> {
     const net = NETWORKS[network];
     const me = account.addresses[net.cosmos] ?? "";
@@ -51,11 +52,26 @@ export function createInventory(d: { sender: Sender }) {
       for (const s of subs) for (const x of s.deposits) denoms.add(x.denom);
       for (const x of xyk) for (const a of x.assets) denoms.add(a.denom);
       for (const c of clmm) denoms.add(c.token0).add(c.token1);
-      const tokens = await d.sender.tokensFor(network, denoms);
+      const [tokens, labels, filter] = await Promise.all([d.sender.tokensFor(network, denoms), d.sender.labels(network, [...denoms], false), d.filter(network)]);
+      // Anyone can deposit into a trading account 1-9: what the token filter hides elsewhere
+      // is hidden here too, behind a count, and an account holding only that isn't in use
+      // (run-7: pushed junk showed as "USDT · Free 1,000,000").
+      const shows = (dn: string) => {
+        const t = labels[dn] ?? tokens[dn];
+        return hiddenWhy({ denom: dn, symbol: t?.symbol ?? "", name: t?.name ?? "", decimals: t?.decimals ?? 0, known: t?.known ?? false, amount: "0", ...(labels[dn]?.onChoice ? { onChoice: true } : {}) }, filter, net.feeDenom) === null;
+      };
+      let hiddenDeposits = 0;
+      const kept = subs
+        .map((s) => {
+          const deposits = s.deposits.filter((x) => shows(x.denom) || (hiddenDeposits++, false));
+          return { ...s, deposits };
+        })
+        .filter((s) => s.deposits.length > 0 || s.positions.length > 0);
       return {
         ok: true,
         result: {
-          subaccounts: subs.map((s) => ({ ...s, deposits: s.deposits.map((x) => ({ denom: x.denom, available: x.available.toString(), total: x.total.toString() })) })),
+          subaccounts: kept.map((s) => ({ ...s, deposits: s.deposits.map((x) => ({ denom: x.denom, available: x.available.toString(), total: x.total.toString() })) })),
+          ...(hiddenDeposits > 0 ? { hiddenDeposits } : {}),
           xyk: xyk.map((x) => ({ pool: x.pool, share: x.share, amount: x.amount.toString(), totalShare: x.totalShare.toString(), assets: x.assets.map((a) => ({ denom: a.denom, amount: a.amount.toString() })) })),
           clmm: clmm.map((c) => ({ ...c, liquidity: c.liquidity.toString(), amount0: c.amount0.toString(), amount1: c.amount1.toString(), owed0: c.owed0.toString(), owed1: c.owed1.toString(), sqrtPrice: c.sqrtPrice.toString() })),
           tokens,
