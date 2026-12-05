@@ -55,6 +55,8 @@ export interface HoldingsDeps {
   evmIndexEndpoints(network: NetworkId): Promise<readonly string[]>;
   /** Whether to show USD values (the user can turn them off). */
   prices(): Promise<boolean>;
+  /** Launchpad tokens' symbols and names from Choice's lists, by bank denom (host/logos.ts). */
+  launchNames?(network: NetworkId): Promise<Record<string, { symbol: string; name: string }>>;
 }
 
 const MINUTE = 60_000;
@@ -392,7 +394,17 @@ export function createHoldings(d: HoldingsDeps) {
       tokenCache.set(key, t);
       t.catch(() => tokenCache.delete(key));
     }
-    return t;
+    return knownToken(network, denom) ? t : t.then((x) => launchNamed(network, denom, x));
+  }
+
+  /** A launchpad token the chain names only by its denom (Sprout's first launchpad set no
+   *  metadata: `factory/…/shroom_11_…` reads SHROOM_11_…) gets the launch's symbol and name,
+   *  as Choice lists them. Any other token keeps the chain's. */
+  async function launchNamed(network: NetworkId, denom: string, t: Token): Promise<Token> {
+    const sub = /^factory\/inj1[02-9ac-hj-np-z]{38,58}\/([^/]+)$/.exec(denom)?.[1];
+    if (!sub || !d.launchNames || (t.name !== "" && t.name.toLowerCase() !== sub.toLowerCase())) return t;
+    const n = (await d.launchNames(network).catch(() => ({}) as Record<string, { symbol: string; name: string }>))[denom];
+    return n ? { ...t, symbol: n.symbol, name: n.name } : t;
   }
 
   /** How to show each denom, with Choice's price where it has one. An `evm:` key is read

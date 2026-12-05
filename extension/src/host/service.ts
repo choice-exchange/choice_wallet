@@ -224,6 +224,7 @@ export function createService(d: Deps) {
     evmEndpoints,
     evmIndexEndpoints,
     prices: showPrices,
+    launchNames: (n) => logos.names(n),
     riskFacts: (n, recipient) => contacts.facts(n, recipient),
     onBroadcast: (n, hash, from) => void watcher.track(n, hash, from).catch(() => {}),
     onDeposit: (n, deposit) => bridge.track(n, deposit),

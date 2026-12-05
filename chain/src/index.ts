@@ -116,5 +116,5 @@ export {
   type Token,
 } from "./tokens.ts";
 export { imageSize, isChainLogo, isTokenLogo, LOGO_SIDE, MAX_IMAGE_SIDE, type RasterType } from "./image.ts";
-export { choiceImage, choiceLogos, logoKey, registryLogos, routeLogos, tokenLogos, type ListedLogo } from "./logos.ts";
+export { choiceImage, choiceLogos, choiceNames, logoKey, registryLogos, routeLogos, tokenLogos, type ListedLogo } from "./logos.ts";
 export { ceilDecimal, formatShort, formatUnits, parseUnits, toBigInt } from "./units.ts";

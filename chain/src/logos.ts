@@ -30,6 +30,9 @@ export type ListedLogo = {
   verified: boolean;
   /** Hidden, an impersonator, flagged, or the placeholder: never shown. */
   barred: boolean;
+  /** Its name, and whether a launchpad made it (its symbol and name are the launch's). */
+  name?: string;
+  launch?: boolean;
 };
 
 /** Where a wallet denom's logo is kept: an ERC20's by its address (`erc20:` and `evm:` denoms
@@ -72,6 +75,8 @@ export function registryLogos(body: unknown, api: string): ListedLogo[] {
         url,
         verified: e["verification"] === "verified",
         barred: e["hidden"] === true || e["impersonates"] != null || e["logoIsGeneric"] === true,
+        name: text(e["name"]) ?? "",
+        launch: e["source"] === "launchpad" && isObject(e["launch"]),
       },
     ];
   });
@@ -121,6 +126,28 @@ function mixedScript(s: string): boolean {
 /** Each token's logo URL, by `logoKey`, from the lists in the order given (the first to name a
  *  token wins). */
 export function choiceLogos(network: NetworkId, lists: readonly (readonly ListedLogo[])[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const { entries, barred } = accepted(network, lists);
+  for (const { keys, l } of entries) for (const k of keys) if (!barred.has(k) && !out.has(k)) out.set(k, l.url);
+  return out;
+}
+
+/** A launchpad token's symbol and name as its launch gave them, by bank denom, for a token the
+ *  chain names only by its denom (Sprout's first launchpad: `factory/…/shroom_11_…` is BERB).
+ *  Taken only where its logo would be: not barred, not named like a verified token or one on
+ *  the wallet's list. */
+export function choiceNames(network: NetworkId, lists: readonly (readonly ListedLogo[])[]): Map<string, { symbol: string; name: string }> {
+  const out = new Map<string, { symbol: string; name: string }>();
+  const { entries, barred } = accepted(network, lists);
+  for (const { l } of entries) {
+    const symbol = cleanText(l.symbol, 12);
+    if (l.launch && l.denom && symbol && !barred.has(logoKey(l.denom)) && !out.has(l.denom)) out.set(l.denom, { symbol, name: cleanText(l.name ?? "", 40) });
+  }
+  return out;
+}
+
+/** The listed tokens whose logo (and launch name) may be shown, each with its keys. */
+function accepted(network: NetworkId, lists: readonly (readonly ListedLogo[])[]): { entries: { keys: string[]; l: ListedLogo }[]; barred: Set<string> } {
   const all = lists.flat();
   // A CW20 and its adapter denom are one token: the lists name a CW20 by its adapter denom
   // (SHROOM's `factory/{adapter}/inj1300x…`), and the wallet holds it as `cw20:inj1300x…`.
@@ -139,7 +166,7 @@ export function choiceLogos(network: NetworkId, lists: readonly (readonly Listed
     for (const k of keysOf(l)) verifiedKeys.add(k);
   }
   const ownKeys = new Set(knownTokens(network).map((t) => logoKey(t.denom)));
-  const out = new Map<string, string>();
+  const out: { keys: string[]; l: ListedLogo }[] = [];
   const barred = new Set<string>();
   for (const l of all) {
     const keys = keysOf(l);
@@ -154,8 +181,7 @@ export function choiceLogos(network: NetworkId, lists: readonly (readonly Listed
       for (const k of keys) barred.add(k);
       continue;
     }
-    for (const k of keys) if (!out.has(k)) out.set(k, l.url);
+    out.push({ keys, l });
   }
-  for (const k of barred) out.delete(k);
-  return out;
+  return { entries: out, barred };
 }

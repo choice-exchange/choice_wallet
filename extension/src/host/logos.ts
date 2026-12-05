@@ -9,7 +9,7 @@
 // size, never an SVG (as an added chain's logo, run-2 NV1), and kept only as the small WebP the
 // wallet draws of it.
 
-import { bytesToBase64, choiceLogos, imageSize, isTokenLogo, logoKey, MAX_IMAGE_SIDE, NETWORKS, registryLogos, routeLogos, tokenLogos, type Fetch, type ListedLogo, type NetworkId } from "@choice-wallet/chain";
+import { bytesToBase64, choiceLogos, choiceNames, cleanText, imageSize, isTokenLogo, logoKey, MAX_IMAGE_SIDE, NETWORKS, registryLogos, routeLogos, tokenLogos, type Fetch, type ListedLogo, type NetworkId } from "@choice-wallet/chain";
 
 import { capped } from "./addedchains";
 import type { Store } from "./service";
@@ -32,7 +32,13 @@ const WIDTH = 64;
 
 /** What is kept per network: the lists' logo URLs by `logoKey`, and each URL's image (the
  *  wallet's WebP data URL). */
-type Kept = { at: number; keys: Record<string, string>; images: Record<string, string> };
+/** `names`: launchpad tokens' symbols and names, by bank denom (`choiceNames`). */
+type Named = { symbol: string; name: string };
+type Kept = { at: number; keys: Record<string, string>; images: Record<string, string>; names?: Record<string, Named>; rules?: number };
+
+/** How `choiceLogos` matches logos to tokens. A list kept under other rules is read again at
+ *  once rather than after its day (2: a CW20 by its adapter denom, #43; 3: launch names). */
+const LOGO_RULES = 3;
 
 export interface LogosDeps {
   fetch: Fetch;
@@ -67,15 +73,20 @@ export function createLogos(d: LogosDeps) {
     const out: Kept = { at: 0, keys: {}, images: {} };
     if (typeof v !== "object" || v === null) return out;
     const o = v as Record<string, unknown>;
-    if (typeof o["at"] === "number") out.at = o["at"];
+    if (typeof o["at"] === "number" && o["rules"] === LOGO_RULES) out.at = o["at"];
     for (const [k, u] of Object.entries((o["keys"] ?? {}) as Record<string, unknown>)) if (typeof u === "string" && u.startsWith("https://")) out.keys[k] = u;
     for (const [u, img] of Object.entries((o["images"] ?? {}) as Record<string, unknown>)) if (isTokenLogo(img)) out.images[u] = img;
+    out.names = {};
+    for (const [dn, n] of Object.entries((o["names"] ?? {}) as Record<string, unknown>)) {
+      const v = n as Partial<Named> | null;
+      if (typeof v?.symbol === "string" && typeof v.name === "string" && cleanText(v.symbol, 12)) out.names[dn] = { symbol: cleanText(v.symbol, 12), name: cleanText(v.name, 40) };
+    }
     return out;
   }
 
   async function save(network: NetworkId, k: Kept) {
     memory.set(network, Promise.resolve(k));
-    await d.local.set({ [item(network)]: { at: k.at, keys: k.keys, images: k.images } });
+    await d.local.set({ [item(network)]: { at: k.at, keys: k.keys, images: k.images, names: k.names ?? {}, rules: LOGO_RULES } });
   }
 
   async function list(url: string, parse: (body: unknown, api: string) => ListedLogo[], api: string): Promise<ListedLogo[]> {
@@ -120,10 +131,12 @@ export function createLogos(d: LogosDeps) {
     ]);
     if (lists.every((l) => l === null)) throw new Error("logos: no list answered");
     const before = await kept(network);
-    const keys = Object.fromEntries([...choiceLogos(network, lists.filter((l) => l !== null))].slice(0, MAX_LOGOS));
+    const answered = lists.filter((l) => l !== null);
+    const keys = Object.fromEntries([...choiceLogos(network, answered)].slice(0, MAX_LOGOS));
+    const names = Object.fromEntries([...choiceNames(network, answered)].slice(0, MAX_LOGOS));
     const wanted = new Set(Object.values(keys));
     const images = Object.fromEntries(Object.entries(before.images).filter(([u]) => wanted.has(u)));
-    const k: Kept = { at: now(), keys, images };
+    const k: Kept = { at: now(), keys, images, names, rules: LOGO_RULES };
     await save(network, k);
     const todo = [...wanted].filter((u) => !images[u]);
     let since = 0;
@@ -173,5 +186,12 @@ export function createLogos(d: LogosDeps) {
   /** The refresh running now, if any (tests). */
   const settled = (network: NetworkId) => running.get(network) ?? Promise.resolve();
 
-  return { logos, refresh, settled };
+  /** The launch names kept for `network` (read again in the background when a day old). */
+  async function names(network: NetworkId): Promise<Record<string, Named>> {
+    const k = await kept(network);
+    void freshen(network, k);
+    return k.names ?? {};
+  }
+
+  return { logos, names, refresh, settled };
 }

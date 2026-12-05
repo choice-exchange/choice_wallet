@@ -22,13 +22,17 @@
       "32": "icons/icon-32.png"
     }
   },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
   "permissions": [
     "storage",
     "unlimitedStorage",
     "alarms",
     "notifications",
     "offscreen",
-    "clipboardWrite"
+    "clipboardWrite",
+    "sidePanel"
   ],
   "content_scripts": [
     {

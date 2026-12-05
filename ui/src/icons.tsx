@@ -144,6 +144,19 @@ export const ChevronDownIcon = (p: P) => (
     <path d="m6 9 6 6 6-6" />
   </Icon>
 );
+export const ExpandIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6" />
+  </Icon>
+);
+
+export const PanelIcon = (p: P) => (
+  <Icon {...p}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+    <path d="M14.5 4.5v15" />
+  </Icon>
+);
+
 export const ExternalIcon = (p: P) => (
   <Icon {...p}>
     <path d="M14 4h6v6M20 4l-9 9M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10" />

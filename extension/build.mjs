@@ -92,10 +92,10 @@ function copyStatic() {
     }
     writeFileSync(join(dist, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   }
-  if (dev) {
-    const page = readFileSync(join(here, "public/popup.html"), "utf8");
-    writeFileSync(join(dist, "popup.html"), page.replace("</body>", '  <script type="module" src="dev.js"></script>\n  </body>'));
-  }
+  // The side panel's page: the popup's, marked so the page fills the panel.
+  const page = readFileSync(join(here, "public/popup.html"), "utf8").replace('<html lang="en">', '<html lang="en" data-view="tab">');
+  const pages = { "popup.html": page.replace(' data-view="tab"', ""), "panel.html": page.replace('data-view="tab"', 'data-view="panel"') };
+  for (const [name, html] of Object.entries(pages)) writeFileSync(join(dist, name), dev ? html.replace("</body>", '  <script type="module" src="dev.js"></script>\n  </body>') : html);
 }
 
 // 2. Bundles. No minification, so a store reviewer (or anyone) can read what ships.
@@ -172,7 +172,7 @@ if (!dev) {
     const assets = existsSync(join(dist, "assets")) ? readdirSync(join(dist, "assets")).map((f) => `assets/${f}`).sort() : [];
     const chunks = existsSync(join(dist, "chunks")) ? readdirSync(join(dist, "chunks")).map((f) => `chunks/${f}`).sort() : [];
     const s = {
-      page: digest(["popup.js", "popup.css", "popup.html", "shell.css", "clear.js", "clear.html", ...assets, ...chunks]),
+      page: digest(["popup.js", "popup.css", "popup.html", "panel.html", "shell.css", "clear.js", "clear.html", ...assets, ...chunks]),
       worker: digest(["background.js", "inpage.js", "relay.js", "manifest.json", "vault/choice_wallet_wasm_bg.wasm"]),
     };
     writeFileSync(join(dist, "dev-build.json"), JSON.stringify(s) + "\n");

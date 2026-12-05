@@ -742,6 +742,7 @@ button.setting:focus-visible { outline-offset: -3px; border-radius: var(--radius
 /* Staking */
 .sort-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .dropdown { position: relative; }
+.view-menu .dropdown-menu { left: auto; right: 0; min-width: 0; }
 .dropdown-pill { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 12px; border-radius: var(--radius-control); border: 1px solid var(--hairline); background: var(--inner); color: var(--text); font-size: 13px; font-weight: 600; }
 .dropdown-pill:hover { background: var(--control); }
 .dropdown-pill[aria-expanded="true"] { border-color: rgba(253, 199, 12, 0.4); }
@@ -1004,3 +1005,34 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .inv-actions { display: flex; gap: 8px; }
 .inv-actions .btn { flex: 1; min-width: 0; height: 38px; padding: 0 8px; font-size: 13px; white-space: nowrap; }
 .inv-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* ── A big tab (the extension's page in a wide window): the sections in a rail down the left,
+   the screen beside it, wider; a screen without the sections (a send, a review) in one
+   centred column. The popup and the side panel keep the narrow wallet. ── */
+@media (min-width: 900px) and (min-height: 560px) {
+  html[data-view="tab"] .app { max-width: none; display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "nav top" "nav body" "nav foot"; }
+  html[data-view="tab"] .app::before { left: 240px; height: 320px; }
+  html[data-view="tab"] .app > .topbar { grid-area: top; }
+  html[data-view="tab"] .app > .body { grid-area: body; }
+  html[data-view="tab"] .app > .foot { grid-area: foot; }
+  html[data-view="tab"] .app > .topbar,
+  html[data-view="tab"] .app > .body,
+  html[data-view="tab"] .app > .foot { width: 100%; max-width: 960px; justify-self: center; box-sizing: border-box; }
+  html[data-view="tab"] .app > .topbar { min-height: 64px; padding-top: 8px; }
+  html[data-view="tab"] .app > .body { padding-left: 24px; padding-right: 24px; }
+  html[data-view="tab"] .app:not(:has(> .tabbar)) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "body" "foot"; }
+  html[data-view="tab"] .app:not(:has(> .tabbar))::before { left: 0; }
+  html[data-view="tab"] .app:not(:has(> .tabbar)) > .topbar,
+  html[data-view="tab"] .app:not(:has(> .tabbar)) > .body,
+  html[data-view="tab"] .app:not(:has(> .tabbar)) > .foot { max-width: 600px; }
+  html[data-view="tab"] .tabbar { grid-area: nav; grid-auto-flow: row; grid-auto-columns: auto; grid-auto-rows: 44px; align-content: start; gap: 4px; height: auto; padding: 76px 14px 16px; border-top: 0; border-right: 1px solid var(--rule); }
+  html[data-view="tab"] .tabbar::before { content: "Choice Wallet"; position: absolute; top: 26px; left: 28px; font-size: 16px; line-height: 22px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
+  html[data-view="tab"] .tabbar button { flex-direction: row; justify-content: flex-start; gap: 12px; padding: 0 14px; border-radius: 10px; font-size: 14px; line-height: 20px; letter-spacing: 0; }
+  html[data-view="tab"] .tabbar button:hover { background: var(--card); }
+  html[data-view="tab"] .tabbar button[aria-current="page"] { background: rgba(253, 199, 12, 0.08); }
+  html[data-view="tab"] .tabbar button[aria-current="page"]::before { top: 11px; bottom: 11px; left: -14px; right: auto; width: 3px; height: auto; border-radius: 0 2px 2px 0; }
+  /* Token rows two by two where there's room. */
+  html[data-view="tab"] .app:has(> .tabbar) .body > .token-list,
+  html[data-view="tab"] .app:has(> .tabbar) .body .token-list:not(.sheet .token-list) { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 8px; }
+  html[data-view="tab"] .balance-head { padding-block: 12px 4px; }
+}

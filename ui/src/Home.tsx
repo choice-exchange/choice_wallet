@@ -10,6 +10,7 @@ import { change24h, changeText, type Change } from "./change";
 import { useKept } from "./kept";
 import { Callout, formatUsd, tokenSub } from "./kit";
 import type { Balance, ChainHoldings, NetworkId, Replies, StakingSummary } from "./protocol";
+import { accountValue, total } from "./positions";
 import type { Sorted } from "./tokenFilter";
 import { TokenMark } from "./TokenMark";
 
@@ -73,6 +74,12 @@ export function InjectiveHome({
   pane: ReactNode | null;
 }) {
   const inj = balances?.find((b) => b.denom === "inj");
+  // Trading accounts are still yours too: their deposits, open margin and PnL count (the same
+  // reads, kept, as Positions).
+  const { value: inv } = useKept({ type: "inventory", part: "trading" });
+  const { value: markets } = useKept({ type: "perp_markets" });
+  const trading = inv && inv.subaccounts.length > 0 ? total(inv.subaccounts.map((s) => accountValue(s, inv.tokens, (id) => markets?.find((m) => m.id === id)))) : null;
+  const shownUsd = totalUsd === undefined ? undefined : totalUsd + (prices && trading ? trading : 0);
   /** A new wallet: INJ is always listed, so an empty one still has its 0 INJ row. */
   const nothing = balances !== null && !error && stakedAll === 0n && !balances.some((b) => BigInt(b.amount) > 0n);
   return (
@@ -82,10 +89,10 @@ export function InjectiveHome({
       <section className="balance-head" aria-label="Total balance">
         {balances === null ? (
           <div className="skeleton" style={{ width: 168, height: 40, margin: "3px auto" }} />
-        ) : totalUsd === undefined ? (
+        ) : shownUsd === undefined ? (
           <Figure text={formatShort((BigInt(inj?.amount ?? "0") + stakedAll).toString(), 18, 4)} unit="INJ" />
         ) : (
-          <Figure text={formatUsd(totalUsd)} />
+          <Figure text={formatUsd(shownUsd)} />
         )}
         {prices && balances !== null && <DayChange change={change24h([...(sorted?.shown ?? []), ...(injPrice ? [{ usd: usdValue(stakedAll.toString(), 18, injPrice), ...(inj?.change24h === undefined ? {} : { change24h: inj.change24h }) }] : [])])} />}
         <div className="balance-sub">
@@ -93,6 +100,7 @@ export function InjectiveHome({
           {balances !== null && stakedAll > 0n && (
             <span>Includes {totalUsd !== undefined && injPrice && prices ? formatUsd(usdValue(stakedAll.toString(), 18, injPrice)) : `${formatShort(stakedAll, 18, 4)} INJ`} staked</span>
           )}
+          {shownUsd !== undefined && prices && trading ? <span>Includes {formatUsd(trading)} in trading accounts</span> : null}
         </div>
       </section>
       <Actions canSend={!(watch || !sorted?.shown.some((b) => BigInt(b.amount) > 0n))} onSend={() => onSend()} onReceive={onReceive} onSwap={onSwap} onBridge={onBridge} />

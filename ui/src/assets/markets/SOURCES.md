@@ -40,3 +40,61 @@ The mark of what a perpetual market tracks, 64 px, resized from its source below
 | `jup.png` | https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/solana/assets/JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN/logo.png | `e239ffeda682be609698fd512d2820c0fb20e06c07ddf8ac55a753a57e4ad162` |
 | `wif.png` | https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/solana/assets/EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm/logo.png | `b63ed7066bba7a166fdc94a09b053435cf90134080c8c77cec1d3bd51cc6f02f` |
 | `pyth.png` | https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/solana/assets/HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3/logo.png | `7d634d3f00d1c7e31a7ecdd0bb6e4607af3a029f20bac47e1697d049725602fb` |
+
+## From Injective's token list
+
+The marks Injective lists for its markets' bases (`json/tokens/mainnet.json` in InjectiveLabs/injective-lists: its `symbol` tokens, else a verified token), 64 px, resized from the image below. Fetched 2026-12-05; SHA-256 of each original.
+
+| File | Source | Original SHA-256 |
+| --- | --- | --- |
+| `1inch.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/03b101a6-c732-4532-f32d-7096ca5fe700/public | `79f9f6174eb567aa5266ba5a310782aaddc82554f92400834fd6611145a6a8cd` |
+| `2z.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/9efebb86-837c-4055-bc45-57a85ee6e500/public | `9969068812762e22dcf91a92297b818738ff0d83c5624bae471b8efc8f81c558` |
+| `aapl.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/5352575c-cfb8-40ad-d577-d2764283dc00/public | `254c1c349d511956b30ca0bbc22f5caeeca03440a45d7b7c6cbb95f90973bbdb` |
+| `amzn.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/92f3173c-5998-41be-7037-97c901a0cd00/public | `fc2bdaecfa2ec7a341067a69e3f0ce30db81fd059ff20c20368d09aa9773e269` |
+| `ape.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/c6970c7a-3870-480a-0ab7-6bf0d0c25700/public | `3e3ba846da099c42348c6cfcf863526883ab04398296000f6a7c67afa966b9e6` |
+| `aster.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/2b9acd54-8786-4181-420d-9fe7a8ec6d00/public | `ca1143c62cd3d8c2a1224e62f3fa69c90afa734ee9e7c30ea682ff9a14448e9a` |
+| `axs.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/9d09420a-f0fe-477f-f24c-a3ed77fcf300/public | `7b6ff09f9193cea48df8c32abe2aa2c632677a5fbed81ddf8acebf00c8c66543` |
+| `bera.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/a6316853-cdc5-4909-6332-f01fa166df00/public | `bc77db6f46c68bc2ae824f6207df26f20457ab4bb6256fac0e4b58a3f61c6ded` |
+| `chz.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/2e43d39d-b42e-4721-7ee6-7ec04df58d00/public | `141b14ba04874d5aede5291dfa813c9f804665c50673f3f890630dcd374caeae` |
+| `coin.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/a96fd8aa-5345-4496-c097-88038f770200/public | `c66a705c895d07db1a0e90f3df10a8fbffc829e2eaf3becaedf939e9d8647a81` |
+| `comp.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/e520f481-eb5a-4cae-cd9e-95852e829500/public | `9551aab51ecd39bf7da329a433dbe0936d6f6524ba59381a571efd1927fbfdc3` |
+| `crcl.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/b128a96d-eb75-4e0a-ed7e-4bec9b2d4500/public | `b10681a7e536cfc3395849875690fd4941aa6cce32886e7242965d4a69a449c9` |
+| `dydx.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/7dcb52bc-2936-4224-f711-91a58c75c100/public | `584e0c4a5617e7db8ea2bfabed2038b3b2ba7d42510489eab03e6c2fecf75c79` |
+| `enj.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/4282b59b-8c8c-4e7e-4288-3f84876be300/public | `a086f9422dd6f2abb2937cb4f29801a91cb48c6cac2a6481b0d07f0679747963` |
+| `fet.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/8d6e9e41-3cb9-4980-312c-71a57048bc00/public | `5134e707e231dfed797ef1e4fe4c8cb3d28819ae74cb7656b11ebafb35df8103` |
+| `gme.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/6c24f2ad-f045-47df-4ed5-f55af6930a00/public | `939d5435350808fa44553d16ea2dd2204ba4406be316567b9101eed9bde4ffe9` |
+| `googl.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/5f913b7c-6286-4871-ce1c-e1eab277ba00/public | `7c950759b20e99d92eb492405f5a9ea93db6a9c93470c684268887ffdf5bb7ec` |
+| `grt.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/6f107307-2733-4eed-15e9-ba5193911300/public | `03ea877d63fe50512a24a69c7d9256d2e83b9dfd7e475e39fcdc128c0f26bceb` |
+| `hood.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/70be479d-162e-45f7-5986-7ebdc17cb200/public | `60303579d32b7b3669f302d62581855103783b0f6714fd84fa16e7ea631e6fa8` |
+| `kaito.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/fb54ea7d-a6a0-4561-dd32-4458f891f500/public | `7c34eba226d872d7f54bb34c9095b6d66ed1c363b273629a3cd00ea53829f7f6` |
+| `lit.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/cac320f5-b566-48c6-5df1-edb19c8f1f00/public | `067aa1b4fee3a1c7523a655d0df367c08169bca3deedcd4cbfab6f0c86da21a6` |
+| `meta.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/29312712-db89-4b4e-3bcd-32255bd4f700/public | `9d7d1b88a342b447b111f02a7e2013ca7b3eff0b1dc58e0f9e27fcc4d98e85a0` |
+| `move.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/744a72f4-a522-4579-f578-cabc0ad5ce00/public | `0d5dd57df997ba4b92c000aab4849df82fe3ca9b3ef30fd77f1305193f027492` |
+| `msft.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/13760492-2bb3-4380-6c45-b2559e592e00/public | `68461babc30caaf98bd4bdf90f3e7469b8960620e929afc7798cf4e90a85120f` |
+| `mstr.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/a683cc85-65be-42e6-e3ca-fa7a2ce88700/public | `5f3d0747add8dc5b73b0a70684680fb3e89fedc67e8d09f2af8cedebce94c8a5` |
+| `nflx.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/895a509e-7e43-4e9a-16bf-fba4ae7ec400/public | `61b3d9ff41787ad13d9b04505c664c9376f2a6b8b6fabbd1a6b89cb3c6bea8f7` |
+| `nvda.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/d3bd302f-2001-40a9-2718-b3ec5293c000/public | `fef68b378a478385f679d1453ffdf18f4f30f281b6fae01c5ad62ce5e5ce7d9c` |
+| `pengu.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/4dbbda20-2e62-4511-9188-6b0b5ab4d900/public | `9879346f3d3af51e6cbea668c02187ddeb8b32e0c32da9550e77312a97394758` |
+| `pltr.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/8f40f529-1b63-44e1-dea2-bde68a1fdc00/public | `6bfc3cbe9984ad2f34bff00d26e8224c0a11c1c1442b0e86447210de6fb5a256` |
+| `popcat.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/e518f87d-eacc-4cac-01bb-c7c6bd46ef00/public | `0a3f494de930bfefd6318cb0a53fe1e1ae57e4980120e11710c887f2c6df4713` |
+| `pump.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/a4211494-ab97-4afe-e046-8305c702fc00/public | `53749efd1149a581f4c0fb76d45a1073653b5ae33ba7dc468448dfbffb4b2b25` |
+| `qnt.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/c3972ca1-7f19-4b5c-bb08-b25b0e4ffc00/public | `7c57aa8e56c58d55660428759d0c0a376aea3fec6ede48aa6cbacb188a5a95aa` |
+| `rune.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/49af325c-86db-41c7-192a-f6dd51b7fe00/public | `964154e2cdb27c04f043809d926f05fbeeafcb6df491367c24a6706f0bf01139` |
+| `sky.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/28351d34-e936-4b64-26cd-93f220b4f900/public | `606918d86be456d983beae6ebe7103443edae4c9a22b5ceac7dfdca7fa031a2f` |
+| `snx.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/19abc0ce-85e4-4045-2022-4e10031c5600/public | `ffb615df20e6760576d166201d2543a46e675a7df69ee72ed59351c106f9fd70` |
+| `spx.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/7359bada-a1db-41f8-5cd8-473995c59800/public | `5e11048a3241834e9d615615a38db11e4fbac2e348f8926ed58ab325a7ade635` |
+| `stx.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/0abef12a-367c-438d-7b12-fa1b82f03700/public | `af438fcc68492257ccdcab4f43bb26e0000b3550dd19db4ff21e75614f297ab2` |
+| `sushi.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/b5e4b689-cfd6-4d4d-2023-d972e538e600/public | `0de16c174c462b648cfdc6a4e912d2a374e8e7bc735d801b6f7cf282df3e6c37` |
+| `tao.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/64b09a57-bb44-43ad-6a5f-d02bb7d91300/public | `ce161dce9f20c241029c410e14b34d8c7a60fe6238aa1770e00cc3bd32604bcf` |
+| `tia.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/323dfe0d-e86a-491a-afc0-08bc95951f00/public | `422607f6004dd115451d93b043c5da5b1a4a85331e776eedd0f0cbc87341ad38` |
+| `trump.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/ac453b87-5bb8-4360-42fc-a10915473c00/public | `023f4f27a5bbce66aeac23bb687210f2515c81b3e97c8a05c336bf50dc526dfb` |
+| `tsla.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/039df1cd-aefe-419c-d91e-84e875cc7300/public | `9d1a6c4a3cf22392c542b784f46f585dde91e8595a6f8f649c4b540b2f140f45` |
+| `w.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/1151d3be-488c-40f8-7c96-c7aa994d2700/public | `a7356d4b1261e2f4654b254a41537f3c764053251b78e3da8acca78fb47aa024` |
+| `wlfi.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/691874f2-7d2a-4104-b302-a89736ae5600/public | `a6650c85d3a127b0b7b37646916e9f375d5d26ffdf67745c5da6ae8f9440b352` |
+| `wti.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/8f01e331-3092-4905-440c-f7ffbeba7700/public | `06ec76f3876571f0a3934e62e117577a880da038863a80be79094e900e1c3750` |
+| `xmr.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/a8db300b-2aba-4732-de0b-e4547ed6f300/public | `21b3dc85cf2cd4b2fb9da2ad1985ce4ea8276a62db13e0b1d2764b4bc010c0ac` |
+| `xpl.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/ac03c8c8-ca9c-4d62-8b46-8c4da2f9b400/public | `401b50bdac86713af653fbfedc6a693eaefbabf8136e7554fffac10aed08e278` |
+| `yfi.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/8c95cada-8c30-4e4f-57c5-64137605f900/public | `a3d141eb73d81bacad8d614a0b1ea884c0768b95d5cb53e99050b404291adb66` |
+| `zec.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/c032b7b7-0593-4532-53fe-e54cf82d4400/public | `e1d5c75ac3b87ed6a2468ce8b33ffca27d7a2dd86f9157f304b8c37dcb01999c` |
+| `zk.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/7c95b6eb-d13f-43e0-252f-536cd1336800/public | `7061373aa8d5c53a248abcf31a3d47f2a61c09ba73f1b7966825f5f79ae15767` |
+| `zro.png` | https://imagedelivery.net/lPzngbR8EltRfBOi_WYaXw/8282352a-14df-405f-5107-fd84d1be0600/public | `2f40d0d9a7be1b70f878746ca0798fdbf0191e7a825e294b674ae7d355e1f06d` |

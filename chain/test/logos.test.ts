@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { isTokenLogo } from "../src/image.ts";
-import { choiceImage, choiceLogos, logoKey, registryLogos, routeLogos, tokenLogos } from "../src/logos.ts";
+import { choiceImage, choiceLogos, choiceNames, logoKey, registryLogos, routeLogos, tokenLogos } from "../src/logos.ts";
 
 const API = "https://evm-api.choice.exchange";
 const img = (id: string) => `${API}/img?url=https%3A%2F%2Fimagedelivery.net%2F${id}&w=64&sig=abc`;
@@ -125,4 +125,28 @@ test("a kept logo is a small WebP or PNG data URL the wallet drew, nothing else"
   assert.ok(!isTokenLogo(png(64).replace("image/png", "image/webp")));
   assert.ok(!isTokenLogo("data:image/svg+xml;base64,PHN2Zz4="));
   assert.ok(!isTokenLogo("https://evm-api.choice.exchange/img?sig=a"));
+});
+
+test("a launchpad token's symbol and name come with its logo, under the same rules", () => {
+  const berb = "factory/inj13j2rpnlwl30c02d4pzukykwfeyyhelvry9cqte/shroom_11_273ee1ea53abbcad";
+  const launch = { core: "0xebf62508f322137ee0986935ee3b4a60a3f0d227", onchainId: 11, launchpad: "sprout" };
+  const names = choiceNames(
+    "mainnet",
+    [
+      registryLogos(
+        {
+          entries: [
+            { denom: berb, symbol: "BERB", name: "canary in a coal mine", logo: img("berb"), verification: "unverified", source: "launchpad", launch },
+            // Not a launch: the chain's name stands.
+            { denom: "factory/inj1x/PLAIN", symbol: "PLAIN", name: "plain", logo: img("plain"), source: "injective-lists" },
+            // A launch named like a token on the wallet's list: no name, as no logo.
+            { denom: "factory/inj1x/fake", symbol: "USDT", name: "Tether", logo: img("fake"), source: "launchpad", launch },
+            { denom: "factory/inj1x/hid", symbol: "HID", name: "hidden", logo: img("hid"), source: "launchpad", launch, hidden: true },
+          ],
+        },
+        API,
+      ),
+    ],
+  );
+  assert.deepEqual(Object.fromEntries(names), { [berb]: { symbol: "BERB", name: "canary in a coal mine" } });
 });

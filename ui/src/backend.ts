@@ -38,6 +38,10 @@ export interface Backend {
   /** Open the wallet's Ledger screen where pairing works (the extension: a tab, since the
    *  device chooser closes a popup): to add accounts, or the Solana keys of those here. */
   openLedgerPage?(step?: "solana"): void;
+  /** Where this page is: the toolbar popup, a tab, or the browser's side panel. */
+  view?: "popup" | "tab" | "panel";
+  /** The wallet in a tab, or in the side panel (the popup closes behind it). */
+  openView?(view: "tab" | "panel"): void;
   /** Call `listener` when the host says what the wallet shows has changed (a transaction
    *  landed, tokens came in). Returns the unsubscribe. */
   onRefresh?(listener: () => void): () => void;
