@@ -43,6 +43,99 @@ import wif from "./assets/markets/wif.png";
 import xlm from "./assets/markets/xlm.png";
 import xrp from "./assets/markets/xrp.png";
 import xtz from "./assets/markets/xtz.png";
+// Crypto from CoinGecko, matched by symbol and checked against the market's price.
+import mk_a from "./assets/markets/a.png";
+import mk_aero from "./assets/markets/aero.png";
+import mk_ai from "./assets/markets/ai.png";
+import mk_akt from "./assets/markets/akt.png";
+import mk_alt from "./assets/markets/alt.png";
+import mk_ar from "./assets/markets/ar.png";
+import mk_beam from "./assets/markets/beam.png";
+import mk_blur from "./assets/markets/blur.png";
+import mk_bome from "./assets/markets/bome.png";
+import mk_brett from "./assets/markets/brett.png";
+import mk_bsv from "./assets/markets/bsv.png";
+import mk_c from "./assets/markets/c.png";
+import mk_cake from "./assets/markets/cake.png";
+import mk_cashcat from "./assets/markets/cashcat.png";
+import mk_cc from "./assets/markets/cc.png";
+import mk_celo from "./assets/markets/celo.png";
+import mk_cro from "./assets/markets/cro.png";
+import mk_crwv from "./assets/markets/crwv.png";
+import mk_cvx from "./assets/markets/cvx.png";
+import mk_degen from "./assets/markets/degen.png";
+import mk_dexe from "./assets/markets/dexe.png";
+import mk_drift from "./assets/markets/drift.png";
+import mk_dym from "./assets/markets/dym.png";
+import mk_edu from "./assets/markets/edu.png";
+import mk_eigen from "./assets/markets/eigen.png";
+import mk_ethfi from "./assets/markets/ethfi.png";
+import mk_fartcoin from "./assets/markets/fartcoin.png";
+import mk_fis from "./assets/markets/fis.png";
+import mk_floki from "./assets/markets/floki.png";
+import mk_flow from "./assets/markets/flow.png";
+import mk_flr from "./assets/markets/flr.png";
+import mk_fluid from "./assets/markets/fluid.png";
+import mk_gala from "./assets/markets/gala.png";
+import mk_glxy from "./assets/markets/glxy.png";
+import mk_gmx from "./assets/markets/gmx.png";
+import mk_gram from "./assets/markets/gram.png";
+import mk_grass from "./assets/markets/grass.png";
+import mk_h from "./assets/markets/h.png";
+import mk_hnt from "./assets/markets/hnt.png";
+import mk_ilv from "./assets/markets/ilv.png";
+import mk_imx from "./assets/markets/imx.png";
+import mk_io from "./assets/markets/io.png";
+import mk_jto from "./assets/markets/jto.png";
+import mk_kas from "./assets/markets/kas.png";
+import mk_layer from "./assets/markets/layer.png";
+import mk_lqty from "./assets/markets/lqty.png";
+import mk_lunc from "./assets/markets/lunc.png";
+import mk_mana from "./assets/markets/mana.png";
+import mk_manta from "./assets/markets/manta.png";
+import mk_metis from "./assets/markets/metis.png";
+import mk_mew from "./assets/markets/mew.png";
+import mk_mnt from "./assets/markets/mnt.png";
+import mk_morpho from "./assets/markets/morpho.png";
+import mk_neiro from "./assets/markets/neiro.png";
+import mk_night from "./assets/markets/night.png";
+import mk_not from "./assets/markets/not.png";
+import mk_nu from "./assets/markets/nu.png";
+import mk_o from "./assets/markets/o.png";
+import mk_okb from "./assets/markets/okb.png";
+import mk_onto from "./assets/markets/onto.png";
+import mk_orca from "./assets/markets/orca.png";
+import mk_ordi from "./assets/markets/ordi.png";
+import mk_pendle from "./assets/markets/pendle.png";
+import mk_pi from "./assets/markets/pi.png";
+import mk_pons from "./assets/markets/pons.png";
+import mk_ray from "./assets/markets/ray.png";
+import mk_render from "./assets/markets/render.png";
+import mk_rez from "./assets/markets/rez.png";
+import mk_ron from "./assets/markets/ron.png";
+import mk_rpl from "./assets/markets/rpl.png";
+import mk_rsr from "./assets/markets/rsr.png";
+import mk_safe from "./assets/markets/safe.png";
+import mk_sand from "./assets/markets/sand.png";
+import mk_scr from "./assets/markets/scr.png";
+import mk_skl from "./assets/markets/skl.png";
+import mk_spg from "./assets/markets/spg.png";
+import mk_strc from "./assets/markets/strc.png";
+import mk_strk from "./assets/markets/strk.png";
+import mk_sun from "./assets/markets/sun.png";
+import mk_taiko from "./assets/markets/taiko.png";
+import mk_tap from "./assets/markets/tap.png";
+import mk_theta from "./assets/markets/theta.png";
+import mk_turbo from "./assets/markets/turbo.png";
+import mk_twt from "./assets/markets/twt.png";
+import mk_useless from "./assets/markets/useless.png";
+import mk_usual from "./assets/markets/usual.png";
+import mk_virtual from "./assets/markets/virtual.png";
+import mk_vvv from "./assets/markets/vvv.png";
+import mk_wld from "./assets/markets/wld.png";
+import mk_xaut from "./assets/markets/xaut.png";
+import mk_xdc from "./assets/markets/xdc.png";
+import mk_zeta from "./assets/markets/zeta.png";
 // Stocks and funds (nvstly/icons), currencies (Twemoji flags), metals (drawn).
 import mk_abnb from "./assets/markets/abnb.png";
 import mk_adbe from "./assets/markets/adbe.png";
@@ -481,6 +574,98 @@ const LOGOS: Readonly<Record<string, string>> = {
   XPT: mk_xpt,
   XPD: mk_xpd,
   COPPER: mk_copper,
+  A: mk_a,
+  AERO: mk_aero,
+  AI: mk_ai,
+  AKT: mk_akt,
+  ALT: mk_alt,
+  AR: mk_ar,
+  BEAM: mk_beam,
+  BLUR: mk_blur,
+  BOME: mk_bome,
+  BRETT: mk_brett,
+  BSV: mk_bsv,
+  C: mk_c,
+  CAKE: mk_cake,
+  CASHCAT: mk_cashcat,
+  CC: mk_cc,
+  CELO: mk_celo,
+  CRO: mk_cro,
+  CRWV: mk_crwv,
+  CVX: mk_cvx,
+  DEGEN: mk_degen,
+  DEXE: mk_dexe,
+  DRIFT: mk_drift,
+  DYM: mk_dym,
+  EDU: mk_edu,
+  EIGEN: mk_eigen,
+  ETHFI: mk_ethfi,
+  FARTCOIN: mk_fartcoin,
+  FIS: mk_fis,
+  FLOKI: mk_floki,
+  FLOW: mk_flow,
+  FLR: mk_flr,
+  FLUID: mk_fluid,
+  GALA: mk_gala,
+  GLXY: mk_glxy,
+  GMX: mk_gmx,
+  GRAM: mk_gram,
+  GRASS: mk_grass,
+  H: mk_h,
+  HNT: mk_hnt,
+  ILV: mk_ilv,
+  IMX: mk_imx,
+  IO: mk_io,
+  JTO: mk_jto,
+  KAS: mk_kas,
+  LAYER: mk_layer,
+  LQTY: mk_lqty,
+  LUNC: mk_lunc,
+  MANA: mk_mana,
+  MANTA: mk_manta,
+  METIS: mk_metis,
+  MEW: mk_mew,
+  MNT: mk_mnt,
+  MORPHO: mk_morpho,
+  NEIRO: mk_neiro,
+  NIGHT: mk_night,
+  NOT: mk_not,
+  NU: mk_nu,
+  O: mk_o,
+  OKB: mk_okb,
+  ONTO: mk_onto,
+  ORCA: mk_orca,
+  ORDI: mk_ordi,
+  PENDLE: mk_pendle,
+  PI: mk_pi,
+  PONS: mk_pons,
+  RAY: mk_ray,
+  RENDER: mk_render,
+  REZ: mk_rez,
+  RON: mk_ron,
+  RPL: mk_rpl,
+  RSR: mk_rsr,
+  SAFE: mk_safe,
+  SAND: mk_sand,
+  SCR: mk_scr,
+  SKL: mk_skl,
+  SPG: mk_spg,
+  STRC: mk_strc,
+  STRK: mk_strk,
+  SUN: mk_sun,
+  TAIKO: mk_taiko,
+  TAP: mk_tap,
+  THETA: mk_theta,
+  TURBO: mk_turbo,
+  TWT: mk_twt,
+  USELESS: mk_useless,
+  USUAL: mk_usual,
+  VIRTUAL: mk_virtual,
+  VVV: mk_vvv,
+  WLD: mk_wld,
+  XAUT: mk_xaut,
+  XDC: mk_xdc,
+  ZETA: mk_zeta,
   INJ: inj,
   ATOM: atom,
   SOL: sol,

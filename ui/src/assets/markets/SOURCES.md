@@ -260,3 +260,102 @@ Currency pairs: the two Twemoji flags (Copyright Twitter, Inc and other contribu
 | `xpt.png` | Drawn here: the element's symbol on its colour | — |
 | `xpd.png` | Drawn here: the element's symbol on its colour | — |
 | `copper.png` | Drawn here: the element's symbol on its colour | — |
+
+## Crypto (and a few more stocks)
+
+Crypto: CoinGecko's image for the coin its API returns for the market's base symbol (the largest by market cap), kept only when CoinGecko's price is within a factor of 2.5 of the market's mark price. Stocks: nvstly/icons, as above. 64 px. Fetched 2026-12-05; SHA-256 of each original.
+
+| File | Source | Original SHA-256 |
+| --- | --- | --- |
+| `a.png` | https://coin-images.coingecko.com/coins/images/55616/large/Vaulta_CEX_Icon_Circle_-_cmc.png?1746859132 (CoinGecko `vaulta`) | `3f502e8cd95be43a0308d05f1c289df5bb5c14345c0cf99688142be52d273fad` |
+| `aero.png` | https://coin-images.coingecko.com/coins/images/102179737/large/aero-token.png?1792751076 (CoinGecko `aero`) | `9e6b88287f712938c76541c603bd9b40f7d082677db4c90fe3b81af056dd35b2` |
+| `ai.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/AI.png | `3c99b9f37a14a333ba1a89cbf0bf083e241b620c0015023b642733b63e80e385` |
+| `akt.png` | https://coin-images.coingecko.com/coins/images/12785/large/akash-logo.png?1696512580 (CoinGecko `akash-network`) | `952c405ac3f726d889fb612b7fa99e5034b5d43a4193389f56961ad26817e67e` |
+| `alt.png` | https://coin-images.coingecko.com/coins/images/34608/large/Logomark_200x200.png?1715107868 (CoinGecko `altlayer`) | `686c1dcbc9c44211500b2eed943cb2036ec25b54fcc4b63ca4c36b0e3e7560f9` |
+| `ar.png` | https://coin-images.coingecko.com/coins/images/4343/large/oRt6SiEN_400x400.jpg?1696504946 (CoinGecko `arweave`) | `a4b5b445029b6cebbb6a8ddb8fa7d09bff79dcc68517a574e3d7e5f8158efffe` |
+| `beam.png` | https://coin-images.coingecko.com/coins/images/32417/large/cgicon.png?1747892021 (CoinGecko `beam-2`) | `41a7ba6c149539dd94dd4b6e86e9e1e24135e69e3fc4650c6f29c6226ca0ce9d` |
+| `blur.png` | https://coin-images.coingecko.com/coins/images/28453/large/blur.png?1696527448 (CoinGecko `blur`) | `a3f09188662cea3f672e9b11ae6cc92c3f79e8b284228c532ca3b645e90dd6c3` |
+| `bome.png` | https://coin-images.coingecko.com/coins/images/36071/large/bome.png?1710407255 (CoinGecko `book-of-meme`) | `60ce56ae40df00cb98817d91d12bddb89f3f81199914d7603038318ec41d8e8c` |
+| `brett.png` | https://coin-images.coingecko.com/coins/images/35529/large/1000050750.png?1709031995 (CoinGecko `based-brett`) | `e97dd309b5151e47899b43f9175bf8fcc1e9023bd739a755c04f6f6d0baee409` |
+| `bsv.png` | https://coin-images.coingecko.com/coins/images/6799/large/BSV.png?1696507128 (CoinGecko `bitcoin-cash-sv`) | `4e21bf3d96af2e017dbd6830aed3f91458b0d87a0d8c5e33d616b7a87b61f095` |
+| `c.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/C.png | `60de9540d5421b99daacce2a0b51670a00ac3785bdc27ca5d3247f38b8b7438d` |
+| `cake.png` | https://coin-images.coingecko.com/coins/images/12632/large/pancakeswap-cake-logo_%281%29.png?1696512440 (CoinGecko `pancakeswap-token`) | `777b3d184b11d75e0e5be7391d24e838248e79acb5384e3b29ee4810a292b67f` |
+| `cashcat.png` | https://coin-images.coingecko.com/coins/images/102174280/large/cashcat-logo.jpg?1782922765 (CoinGecko `cash-cat`) | `168f971b6f871d1054629930d0ba96451d4664d6b6630e774af0935f22537884` |
+| `cc.png` | https://coin-images.coingecko.com/coins/images/70468/large/Canton-Ticker_%281%29.png?1762826299 (CoinGecko `canton-network`) | `8a8344e6b6f965853277230aecd3c8b59c39db61c2a5a08f2c2a8525e837b696` |
+| `celo.png` | https://coin-images.coingecko.com/coins/images/11090/large/InjXBNx9_400x400.jpg?1696511031 (CoinGecko `celo`) | `86c8c836c40ba77754411b56457d3466308f8b55e2966d15e1660241a56447b8` |
+| `cro.png` | https://coin-images.coingecko.com/coins/images/7310/large/CRO.png?1794186148 (CoinGecko `crypto-com-chain`) | `30550c6af76bec114267ad18defb5f498f5b876ef878f562a3644b6207bf3dcf` |
+| `crwv.png` | https://coin-images.coingecko.com/coins/images/102174127/large/0x5f10a1c971b69e47e059e1dc91901b59b3fb49c3.png?1782444608 (CoinGecko `coreweave-robinhood-tokenized-stock`) | `24dd42678265fa2a889aab44bd36336ac70512c9ac5c600df85800136a5b9109` |
+| `cvx.png` | https://coin-images.coingecko.com/coins/images/15585/large/convex.png?1696515221 (CoinGecko `convex-finance`) | `d4bf0274f61e6e104c600b4c6335d701c549a1f168b5a3bd5305d8559e9544a2` |
+| `degen.png` | https://coin-images.coingecko.com/coins/images/34515/large/degen.png?1796007988 (CoinGecko `degen-base`) | `aa8336a6df76a4aada460186357467fabd54cb7a5ba8884c8059d3079079f401` |
+| `dexe.png` | https://coin-images.coingecko.com/coins/images/12713/large/DEXE_token_logo.png?1696512514 (CoinGecko `dexe`) | `232a56788ccc6c9022e43410562f18d85f4b0669e869ce13c29926102ecbd163` |
+| `drift.png` | https://coin-images.coingecko.com/coins/images/37509/large/DRIFT.png?1715842607 (CoinGecko `drift-protocol`) | `52056f3b76b99a501ecd0e47411a32f5719b6bef0b555561ce8bada92ed45bcd` |
+| `dym.png` | https://coin-images.coingecko.com/coins/images/34182/large/dym.png?1704253006 (CoinGecko `dymension`) | `2d51bb7a94061af83436ef06f594bb79125ab6829eeda1306f6b23b1d3094b66` |
+| `edu.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/EDU.png | `0b190fc82437c10dd5393bf43621892ceaa2d996a37f50b07dcf8ebce054cad4` |
+| `eigen.png` | https://coin-images.coingecko.com/coins/images/37441/large/eigencloud.jpg?1751003565 (CoinGecko `eigenlayer`) | `5dded7573a6fca941e53450f0c9e9db8a4bc167ab96c109f5ca86b50c432bc95` |
+| `ethfi.png` | https://coin-images.coingecko.com/coins/images/35958/large/etherfi.jpeg?1710254562 (CoinGecko `ether-fi`) | `98a4df07771160109216fd82a34d1537af3f4567b8cb6328eed267ab5d4dcb39` |
+| `fartcoin.png` | https://coin-images.coingecko.com/coins/images/50891/large/fart.jpg?1729503972 (CoinGecko `fartcoin`) | `bdbe282097b8142c522a79a59940cd061774bb01e960c13849fe17f668eb4b36` |
+| `fis.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/FIS.png | `b4a66bdc547cc8c5ee952164e09424b03b7c8c4c6063d8107e8c43a14968c42b` |
+| `floki.png` | https://coin-images.coingecko.com/coins/images/16746/large/PNG_image.png?1696516318 (CoinGecko `floki`) | `baa6302ddbd42ba41853a5b5e641a7ce094c82bb272c66890cd2e4d7d7dda77d` |
+| `flow.png` | https://coin-images.coingecko.com/coins/images/13446/large/5f6294c0c7a8cda55cb1c936_Flow_Wordmark.png?1696513210 (CoinGecko `flow`) | `43065d2377749fcacf7927960e62e9380f2dcd3e36cec07b48ff09a9b3fe74f8` |
+| `flr.png` | https://coin-images.coingecko.com/coins/images/28624/large/FLR-icon200x200.png?1696527609 (CoinGecko `flare-networks`) | `6fe91bad842e54582f8315ba5a99a49fbb85509ee419fabb1bb44c2da7a4262e` |
+| `fluid.png` | https://coin-images.coingecko.com/coins/images/14688/large/Frame_1686566116_%281%29_%281%29.png?1784708239 (CoinGecko `instadapp`) | `e2ea8fd70c9b937c09b561e15effeb07a3653861bd0ffdc83ea37070f1bbc12d` |
+| `gala.png` | https://coin-images.coingecko.com/coins/images/12493/large/GALA_token_image_-_200PNG.png?1709725869 (CoinGecko `gala`) | `c8713233b3d23b44d06b9348b51f5f571b719876b439684f49c430a45ace69f0` |
+| `glxy.png` | https://coin-images.coingecko.com/coins/images/102175402/large/GLXY.png?1786287575 (CoinGecko `galaxy-digital-inc-robinhood-token`) | `7cdae5e45a5da3b22896ec6ea26aaef9a4e1fb44c05a68cfbdec3e4cebe87f02` |
+| `gmx.png` | https://coin-images.coingecko.com/coins/images/18323/large/arbit.png?1696517814 (CoinGecko `gmx`) | `b8249699c2dfc1e92e7e48be78d6302284153a8d7cee3706580f82599b29e954` |
+| `gram.png` | https://coin-images.coingecko.com/coins/images/17980/large/Gram_Circular_Badge.png?1781524778 (CoinGecko `the-open-network`) | `374f256cd2031b4b2526b4950533b2bf3788fa9b3f4c78118af079157061e764` |
+| `grass.png` | https://coin-images.coingecko.com/coins/images/40094/large/Grass.jpg?1725697048 (CoinGecko `grass`) | `c100215e574df0bc7b9c45de92211a73cf56b13f2338cfd5e8fe70b920b8705b` |
+| `h.png` | https://coin-images.coingecko.com/coins/images/66811/large/H_tokenLogo_original.png?1750581252 (CoinGecko `humanity`) | `bff482a16ac1005c6a7197d6e0184c7c6e143a0f08ae69ba3abb9ac7e80737c3` |
+| `hnt.png` | https://coin-images.coingecko.com/coins/images/4284/large/helium_logo_use.png?1748092589 (CoinGecko `helium`) | `5f0796d94de4c7cf6283a885dcc0f95c11e50850dc7133a4908c99094f3bf8e3` |
+| `ilv.png` | https://coin-images.coingecko.com/coins/images/14468/large/logo-200x200.png?1696514154 (CoinGecko `illuvium`) | `fdaa2a791b5624080d1888713e970dea203dc470ca208f2027d31dc87a9868d9` |
+| `imx.png` | https://coin-images.coingecko.com/coins/images/17233/large/immutableX-symbol-BLK-RGB.png?1696516787 (CoinGecko `immutable-x`) | `3669ab119f71564eeceafc2a754691fd404a7ae30368012f9141dc23ddb82a1a` |
+| `io.png` | https://coin-images.coingecko.com/coins/images/37754/large/io_blackbg.png?1715446363 (CoinGecko `io`) | `b9c54dd30f1f85c1f2a1e429e7f76c2a551156b53a12894a166dcdd22b2a6037` |
+| `jto.png` | https://coin-images.coingecko.com/coins/images/33228/large/jto.png?1701137022 (CoinGecko `jito-governance-token`) | `43cf1567c7aeefc471dc820ca629ca5c3951e0139c5a24c45af92a724e034d8d` |
+| `kas.png` | https://coin-images.coingecko.com/coins/images/25751/large/kaspa-icon-exchanges.png?1696524837 (CoinGecko `kaspa`) | `37018f6a4d134a5bca96b77a1b49ccb54af5f6972d0b29894b04073260027bd4` |
+| `layer.png` | https://coin-images.coingecko.com/coins/images/53498/large/Layer_Green.png?1744950002 (CoinGecko `solayer`) | `99292fa99878ef1f455fdf6e87c507e7f3a2a0717051047d28ed2808803911e3` |
+| `lqty.png` | https://coin-images.coingecko.com/coins/images/14665/large/logo_V2.png?1725437146 (CoinGecko `liquity`) | `b826a627b921d8ab8a257fecf930d9547cbbf302b61b0fc151e1b204aa09086c` |
+| `lunc.png` | https://coin-images.coingecko.com/coins/images/8284/large/01_LunaClassic_color.png?1696508486 (CoinGecko `terra-luna`) | `7192b1c3c0790c29111f18fd5d257ccae01ec9d9ca1c8b98c376da233b7a8ebd` |
+| `mana.png` | https://coin-images.coingecko.com/coins/images/878/large/decentraland-mana.png?1696502010 (CoinGecko `decentraland`) | `cf5979cd91517296b25efd806e9d58c5c863b42a9c3e47dc85182b4d32213ffa` |
+| `manta.png` | https://coin-images.coingecko.com/coins/images/34289/large/manta.jpg?1704468717 (CoinGecko `manta-network`) | `041e714e26d8e37fd0917bd388afe363d815ae6e58d1a1ca3b3198da8b88c0c7` |
+| `metis.png` | https://coin-images.coingecko.com/coins/images/15595/large/Metis_Black_Bg.png?1702968192 (CoinGecko `metis-token`) | `dc3f3cf14f9b8841ee90c0478dfc455564aba3f90b8e1ff1ebc067a411f8b616` |
+| `mew.png` | https://coin-images.coingecko.com/coins/images/36440/large/MEW.png?1711442286 (CoinGecko `cat-in-a-dogs-world`) | `c420e3d9f0e392ecfdb0916177bc328620880aa2c193f198b249722a446c28b0` |
+| `mnt.png` | https://coin-images.coingecko.com/coins/images/30980/large/MNT_Token_Logo.png?1765516974 (CoinGecko `mantle`) | `70d42fe92fa6901d1f30e10feb9757ead1d49cb1dc80b8feffce72864b35ea5d` |
+| `morpho.png` | https://coin-images.coingecko.com/coins/images/29837/large/Morpho-token-icon.png?1726771230 (CoinGecko `morpho`) | `f0f3afdfda62c302aec5e955ba659086d6fb4ddf9d1d86a5164d5971d2dd82dc` |
+| `neiro.png` | https://coin-images.coingecko.com/coins/images/39488/large/neiro.jpg?1731449567 (CoinGecko `neiro-3`) | `29be8008afa2891f4c907dcdc19c76d1065790ea5115cf0b3764d2c8fdfa9aaa` |
+| `night.png` | https://coin-images.coingecko.com/coins/images/71015/large/midnight.png?1765193080 (CoinGecko `midnight-3`) | `c921af90962d6a178bb08afe712360a0913ca29df9761bc4ce10d25f5d114d16` |
+| `not.png` | https://coin-images.coingecko.com/coins/images/33453/large/rFmThDiD_400x400.jpg?1701876350 (CoinGecko `notcoin`) | `c8e477259aabf60d8866fae66727db0b43efe0135616235d50c9af7a2df9f9d1` |
+| `nu.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/NU.png | `e55f451c2ac914984263f6eceee08f6beeab74bb912fe52ed60f8cf29674a0e1` |
+| `o.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/O.png | `b6732cfe5a1b0fa0c0be2bcdf22b389a18eed60c95ed8d95cd79af966a031998` |
+| `okb.png` | https://coin-images.coingecko.com/coins/images/4463/large/WeChat_Image_20220118095654.png?1696505053 (CoinGecko `okb`) | `abba7b628877f42e5a6f26a7f0757f6ffbcc940dd25cf1b7bad3ed070ddabafc` |
+| `onto.png` | https://coin-images.coingecko.com/coins/images/102175429/large/ONTO.png?1786299373 (CoinGecko `onto-innovation-inc-robinhood-token`) | `7bd1a93ceaf4882327b7f9e57cb8db1c5f61bfb918e8415ce69b6803b36c5a7f` |
+| `orca.png` | https://coin-images.coingecko.com/coins/images/17547/large/Orca_Logo.png?1696517083 (CoinGecko `orca`) | `a4dbdcd2d7e017115c278df959f41d6b16975397a156893862c753d6c8922726` |
+| `ordi.png` | https://coin-images.coingecko.com/coins/images/30162/large/ordi.png?1696529082 (CoinGecko `ordinals`) | `7e2f1c16c0ba981dc5fda7145c6303111f6ef9111e23359270de2fde3476b9aa` |
+| `pendle.png` | https://coin-images.coingecko.com/coins/images/15069/large/Pendle_Logo_Normal-03.png?1696514728 (CoinGecko `pendle`) | `1d2536e6496a600ab8064391f80a9ffb9596f2d1f3b466b9757fc1257589fb91` |
+| `pi.png` | https://coin-images.coingecko.com/coins/images/54342/large/pi_network.jpg?1739347576 (CoinGecko `pi-network`) | `e8f5d3b2458db22231cd770961c4b60c2b6f3bdc1991ed82a020dbdeeff18d6e` |
+| `pons.png` | https://coin-images.coingecko.com/coins/images/102174571/large/jhitvkisdq8fhxvimdkpcw7y3dx5.?1784093932 (CoinGecko `pons`) | `f03b6095dc83bde168cab16013205334941f599c7405682cced179242df940f8` |
+| `ray.png` | https://coin-images.coingecko.com/coins/images/13928/large/PSigc4ie_400x400.jpg?1696513668 (CoinGecko `raydium`) | `0f8ad2491e7ec7d4e4a99a01cdffa15e0f996949866e80b29d62d8b0d95f24ad` |
+| `render.png` | https://coin-images.coingecko.com/coins/images/11636/large/rndr.png?1696511529 (CoinGecko `render-token`) | `80e6fa401dbbeaad577ff66238f211606da8d358b61d6427bfef0042cd3c7905` |
+| `rez.png` | https://coin-images.coingecko.com/coins/images/37327/large/renzo-avatar-dark-200.png?1789110122 (CoinGecko `renzo`) | `8f00cd4f581752dc3e7614da3047c2e80348827d49329f0c2c4f5d110c59c3ce` |
+| `ron.png` | https://coin-images.coingecko.com/coins/images/20009/large/photo_2024-04-06_22-52-24.jpg?1712415367 (CoinGecko `ronin`) | `9e0a36b67bb8d68517e3ceeb8737df95dc6465361027484ccf2a7f86c5c4eccf` |
+| `rpl.png` | https://coin-images.coingecko.com/coins/images/2090/large/rocket_pool_%28RPL%29.png?1696503058 (CoinGecko `rocket-pool`) | `7c8ee8d7296786bcb0a39390ab44f72af34ee0ed8bddcc8ed70d95fbcbcca121` |
+| `rsr.png` | https://coin-images.coingecko.com/coins/images/8365/large/RSR_Blue_Circle_1000.png?1721777856 (CoinGecko `reserve-rights-token`) | `9aaa234e7955d6fc870668d937f4c0a56bf384d3807dba562ff0f5cadf500f9e` |
+| `safe.png` | https://coin-images.coingecko.com/coins/images/27032/large/Artboard_1_copy_8circle-1.png?1696526084 (CoinGecko `safe`) | `9f5e3540500ce99ce0976cad2f99fd8bfeda1939318052aecb5e9f911e6f8d61` |
+| `sand.png` | https://coin-images.coingecko.com/coins/images/12129/large/sandbox_logo.jpg?1696511971 (CoinGecko `the-sandbox`) | `6da629f38b839086af83aa191bead6c37d79c27003e18fb7290431d56e71f18f` |
+| `scr.png` | https://coin-images.coingecko.com/coins/images/50571/large/scroll.jpg?1728376125 (CoinGecko `scroll`) | `c123d872408705c23dd71d63508689032e7e215e0c43ee2ddd8dfcde64c3beb9` |
+| `skl.png` | https://coin-images.coingecko.com/coins/images/13245/large/SKALE_token_300x300.png?1696513021 (CoinGecko `skale`) | `e89321fb1f3cd88b09b04fbca6698f0248c5c5d95c2bdd277d65b7b29abfce05` |
+| `spg.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/SPG.png | `13570e6761f09fc89c3efb09b9388eca39eac2b0650bf29c3ea8ad21f1f14b1e` |
+| `strc.png` | https://coin-images.coingecko.com/coins/images/102175169/large/dinari-logo-green-with-margin.png?1785403447 (CoinGecko `strategy-stretch-preferred-dinari-tokenized-stock`) | `b1e53141a86c838208d6075b41b89cf3ce7bce6006d89abd06dc63a641bfcc8c` |
+| `strk.png` | https://coin-images.coingecko.com/coins/images/26433/large/starknet.png?1696525507 (CoinGecko `starknet`) | `eab874c381e66b8844e9d83462cb8b62353f8a614aa9ac5a2208be8758e7651e` |
+| `sun.png` | https://coin-images.coingecko.com/coins/images/12424/large/RSFOmQ.png?1696512245 (CoinGecko `sun-token`) | `fff7bdc33d5107cf1b154d1a4d9d0551cb593aed6f9e8e4379f7e4a22d4d22fb` |
+| `taiko.png` | https://coin-images.coingecko.com/coins/images/38058/large/icon.png?1717626867 (CoinGecko `taiko`) | `e91d0350cdd5b78bf90f3a9100fbd608df409380ebb024d4531368638b3b3951` |
+| `tap.png` | https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/TAP.png | `9ef9c8435e8a6c64eed25f14679761b90d8156086c83020f8142a8ba81ca81d2` |
+| `theta.png` | https://coin-images.coingecko.com/coins/images/2538/large/theta-token-logo.png?1696503349 (CoinGecko `theta-token`) | `62a2826be0569c9542cb9b2e6970bd000762129a30947bffbb1742b398560107` |
+| `turbo.png` | https://coin-images.coingecko.com/coins/images/30117/large/TurboMark-QL_200.png?1708079597 (CoinGecko `turbo`) | `b26f14d22fa0662c3bcb5c0a2c6f712d70016aa627d0bdb8496584f46541c4f2` |
+| `twt.png` | https://coin-images.coingecko.com/coins/images/11085/large/Trust.png?1696511026 (CoinGecko `trust-wallet-token`) | `9733d14e387b953e6cef622a97eb68b3c827455a4c4b658ad9ae422dd91f0383` |
+| `useless.png` | https://coin-images.coingecko.com/coins/images/55684/large/coingeckoupdate.png?1755203747 (CoinGecko `useless-3`) | `c8edefd1b2944637e6fe33e25896d701ab348b54a0d53ab4303e78598e1f451f` |
+| `usual.png` | https://coin-images.coingecko.com/coins/images/51091/large/USUAL.jpg?1730035787 (CoinGecko `usual`) | `5ebc2675f73dc87414e17e106389733f9b906fb6d6a548e7b63636c005f675a8` |
+| `virtual.png` | https://coin-images.coingecko.com/coins/images/34057/large/LOGOMARK.png?1708356054 (CoinGecko `virtual-protocol`) | `69cc9e856f37ad98facc3fa4035bc05f35173e85d27afc917cc68e7fb554328a` |
+| `vvv.png` | https://coin-images.coingecko.com/coins/images/54023/large/VVV_Token_Transparent.png?1741856877 (CoinGecko `venice-token`) | `b6644efa710212de2dd11b620840502e76fd0da4f97d60f9295d65b5efb0d39f` |
+| `wld.png` | https://coin-images.coingecko.com/coins/images/31069/large/worldcoin.jpeg?1696529903 (CoinGecko `worldcoin-wld`) | `ebbccc9ba2160d314a3adf7fa2576668fbeb7881979b9521bb70bec49d4566a8` |
+| `xaut.png` | https://coin-images.coingecko.com/coins/images/10481/large/logo.png?1774627372 (CoinGecko `tether-gold`) | `97589822037ef0687f42cf967da99ceecc2c53e0b67422c8927bbf00c1a0e932` |
+| `xdc.png` | https://coin-images.coingecko.com/coins/images/2912/large/xdc-icon.png?1696503661 (CoinGecko `xdce-crowd-sale`) | `3ce9f390c85e42a3d0fdb09bf405571c6142707cb179d41987457ed2213d2b2c` |
+| `zeta.png` | https://coin-images.coingecko.com/coins/images/26718/large/Twitter_icon.png?1696525788 (CoinGecko `zetachain`) | `7106fb0a679bb0cd3fc76e140f719d5f7964d02b1081667be9d010d649118c31` |
