@@ -6,13 +6,15 @@ import { test } from "node:test";
 import { createChanges, withChange } from "../src/host/changes";
 import { chain, INJ, ok, wallet } from "./fake";
 
-type B = { balances: { denom: string; change24h?: number }[] };
+type B = { balances: { denom: string; change24h?: number; volume24hUsd?: number }[] };
 const inj = (b: B) => b.balances.find((x) => x.denom === "inj")?.change24h;
 
 test("balances carry the day's change, from one list that isn't the account's", async () => {
   const net = chain({ balances: { inj: 2n * INJ } });
   const { service } = await wallet(net);
-  assert.equal(inj(ok<B>(await service.handle({ type: "balances" }))), 0.07);
+  const read = ok<B>(await service.handle({ type: "balances" }));
+  assert.equal(inj(read), 0.07, "the main list's change, over Choice's");
+  assert.equal(read.balances.find((x) => x.denom === "inj")?.volume24hUsd, 1230, "every venue: wINJ's EVM pools, the orderbook, a CosmWasm pool");
   const asked = net.state.priceAsks.filter((u) => u.includes("/percentage/"));
   assert.equal(asked.length, 1);
   assert.ok(asked[0]!.includes("injective:0x0000000000000000000000000000000000000000"));

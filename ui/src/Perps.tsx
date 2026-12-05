@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import { useBackend } from "./backend";
 import { BackIcon } from "./icons";
 import { useKept } from "./kept";
-import { BackBar, Callout, formatUsd, Screen, Segmented, signedUsd } from "./kit";
+import { BackBar, Callout, compactUsd, dayDir, dayText, formatUsd, Screen, Segmented, signedUsd } from "./kit";
 import type { Balance, SendReview } from "./protocol";
 import { useRequest } from "./request";
 import { usdPrice } from "./PriceChart";
@@ -46,16 +46,6 @@ export function fundingText(f: number): string {
   return `${f > 0 ? "+" : f < 0 ? "−" : ""}${PCT4.format(Math.abs(f) * 100)}%`;
 }
 
-const PCT_DAY = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-/** "+1.68%", "−11.52%", "0.00%". */
-function dayText(f: number): string {
-  const n = PCT_DAY.format(Math.abs(f) * 100);
-  return n === "0.00" ? "0.00%" : `${f > 0 ? "+" : "−"}${n}%`;
-}
-function dayDir(f: number): "up" | "down" | "" {
-  return PCT_DAY.format(Math.abs(f) * 100) === "0.00" ? "" : f > 0 ? "up" : "down";
-}
-const VOLUME = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 });
 const COUNT = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
 /** What the Perps list sorts by. */
@@ -185,7 +175,7 @@ export function PerpsView({ tabs, onMarket, trading, onTrading, onMove }: { tabs
               <span className="amount">{usdPrice(m.markPrice)}</span>
               {m.day ? <span className={`usd ${dayDir(m.day.change)}`}>{dayText(m.day.change)}</span> : <span className="usd" />}
             </span>
-            <span className="col-num">{volumeOf(m) === null ? "–" : VOLUME.format(volumeOf(m)!)}</span>
+            <span className="col-num">{volumeOf(m) === null ? "–" : compactUsd(volumeOf(m)!)}</span>
             <span className="col-num">{m.activity ? COUNT.format(m.activity.trades) : "–"}</span>
           </button>
         ))}
@@ -290,7 +280,7 @@ export function PerpMarketView({ id, canSign, onBack, onOrder, onReview }: { id:
                 </div>
                 <div className="fact">
                   <span>24h volume</span>
-                  <span className="num">{VOLUME.format(market.day.volume)}</span>
+                  <span className="num">{compactUsd(market.day.volume)}</span>
                 </div>
               </>
             )}

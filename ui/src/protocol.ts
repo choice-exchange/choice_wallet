@@ -297,6 +297,8 @@ export type Balance = TokenInfo & {
   usd?: number;
   /** How far its price moved over the past 24 hours, as a fraction, when known. */
   change24h?: number;
+  /** Its past day's dollar turnover across every venue Choice indexes, when known. */
+  volume24hUsd?: number;
   /** Choice has priced it within the past week: it trades somewhere real. Filters only;
    *  `priceUsd` is the price to show. */
   onChoice?: boolean;

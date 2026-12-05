@@ -20,6 +20,7 @@ import { createDapps, type DappReply } from "./dapp";
 import { createAddedChains } from "./addedchains";
 import { createGov } from "./gov";
 import { createChanges, createCharts, priced as withPrice, withChange } from "./changes";
+import { createSpot, withSpot } from "./spot";
 import { createEvmChains, evmChains as evmChainsOf, type ChainEndpoints } from "./evmchains";
 import { createSender, sourceOfChain } from "./send";
 import { createApprovals } from "./approvals";
@@ -212,6 +213,7 @@ export function createService(d: Deps) {
   });
   const evmChains = createEvmChains({ fetch: d.fetch, local: d.local, prices: showPrices, owned, turn: records });
   const changes = createChanges({ fetch: d.fetch, prices: showPrices });
+  const spotDay = createSpot({ fetch: d.fetch, prices: showPrices });
   const charts = createCharts({ fetch: d.fetch, prices: showPrices });
   const added = createAddedChains({ fetch: d.fetch, local: d.local, turn: records, ...(d.resizeImage ? { resize: d.resizeImage } : {}) });
   const logos = createLogos({ fetch: d.fetch, local: d.local, allowed: showPrices, ...(d.resizeLogo ? { resize: d.resizeLogo } : {}) });
@@ -842,9 +844,9 @@ export function createService(d: Deps) {
         }
         if (r.type === "snapshot") return { ok: true, result: await snapshot(a.net, a.account) };
         if (r.type === "balances") {
-          const [read, others, moved] = await Promise.all([sender.balances(a.net, a.account), r.part === "injective" ? null : otherBalances(a.net, a.account), changes(a.net)]);
+          const [read, others, moved, spot] = await Promise.all([sender.balances(a.net, a.account), r.part === "injective" ? null : otherBalances(a.net, a.account), changes(a.net), spotDay(a.net)]);
           if (!read.ok) return read;
-          const b = { ...read, result: { ...read.result, balances: read.result.balances.map((x) => withChange(x, moved)) } };
+          const b = { ...read, result: { ...read.result, balances: read.result.balances.map((x) => withSpot(withChange(x, moved), spot)) } };
           // Each side is kept as its own part, so neither's answer rewrites the other's.
           keep(a.net, a.account, "balances", b.result);
           if (others) keep(a.net, a.account, "others", others);
