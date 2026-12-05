@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { chainList } from "@choice-wallet/chain";
 
 import { NOT_READ, STANDING_RULES } from "../src/host/approvals";
-import { orderHash, ordersOf, unkept as seaportUnkept } from "../src/host/seaport";
+import { createSeaport, orderHash, ordersOf, unkept as seaportUnkept } from "../src/host/seaport";
 import { chain, CW, code, LUMA, ME_EVM, ok, THEM, wallet } from "./fake";
 
 type Summary = {
@@ -527,6 +527,28 @@ test("Seaport listings signed here: listed, and cancelled one by one where cance
   net.state.seaport.status = {};
   net.state.seaport.counter = 5n;
   assert.equal(ok<Seaport>(await service.handle({ type: "approvals" })).seaport, undefined);
+});
+
+test("a Seaport signature whose keeping would push out an open listing isn't made (run-7)", async () => {
+  const data: Record<string, unknown> = {};
+  const store = {
+    get: async (keys: string[]) => Object.fromEntries(keys.filter((k) => k in data).map((k) => [k, data[k]])),
+    set: async (items: Record<string, unknown>) => void Object.assign(data, items),
+    remove: async (keys: string[]) => keys.forEach((k) => delete data[k]),
+  };
+  const seaport = createSeaport(store, () => 1_700_000_000);
+  // A tree of `n` of the signer's own orders, padded to a power of two.
+  const own = (n: number, from = 1000) => Array.from({ length: n }, (_, i) => ({ ...listingOrder, offer: [], salt: String(from + i) }));
+  const tree = (xs: unknown[]): unknown[] => (xs.length <= 2 ? [xs[0] ?? emptyOrder, xs[1] ?? emptyOrder] : [tree(xs.slice(0, Math.ceil(xs.length / 2))), tree(xs.slice(Math.ceil(xs.length / 2)))]);
+  const bulk = (n: number, from?: number) => bulkTyped(tree([...own(n, from), ...Array.from({ length: 128 - n }, () => emptyOrder)]), 7);
+  // With nothing kept, a full bulk signature of 100 is kept whole.
+  assert.equal(await seaport.crowds(ME_EVM, bulk(100)), false);
+  // One listing kept, then 100 more would drop it: refused.
+  await seaport.record(ME_EVM, seaportTyped(listingOrder));
+  assert.equal(await seaport.crowds(ME_EVM, bulk(100)), true);
+  assert.equal(await seaport.crowds(ME_EVM, bulk(99)), false);
+  // The same orders signed again push nothing out.
+  assert.equal(await seaport.crowds(ME_EVM, seaportTyped(listingOrder)), false);
 });
 
 test("a site's Seaport bulk listing: each order kept, listed and cancellable where cancel-all does nothing (run-6)", async () => {

@@ -239,6 +239,19 @@ export function createSeaport(local: Store, now: () => number = () => Math.floor
     });
   }
 
+  /** Whether keeping the orders of `typed`, a signature `owner` is about to make, would push
+   *  out of the records a listing signed before that hasn't ended. On a chain where cancel-all
+   *  does nothing, a listing no longer kept can't be cancelled here, so such a signature isn't
+   *  made (run-7: one bulk signature of 100 orders dropped every earlier listing). */
+  async function crowds(owner: string, typed: unknown): Promise<boolean> {
+    const got = ordersOf(typed, owner);
+    if (!got || got === "unkept" || got.orders.length === 0) return false;
+    const hashes = new Set(got.orders.map((o) => o.hash));
+    const at = now();
+    const before = ((await all())[key(got.chain, owner)] ?? []).filter((o) => o.end >= at && !hashes.has(o.hash));
+    return before.length > 0 && before.length + got.orders.length > MAX_RECORDS;
+  }
+
   /** The order `owner` signed on `chain` with hash `hash`, unexpired. */
   async function find(chain: string, owner: string, hash: string): Promise<SeaportOrder | null> {
     return ((await all())[key(chain, owner)] ?? []).find((o) => o.hash === hash.toLowerCase() && o.end >= now()) ?? null;
@@ -286,7 +299,7 @@ export function createSeaport(local: Store, now: () => number = () => Math.floor
 
   // A reset removes them with the wallet's records; a removed account's go in its pruning
   // (service.ts, forgetGone).
-  return { record, find, live };
+  return { record, crowds, find, live };
 }
 
 export type SeaportRecords = ReturnType<typeof createSeaport>;
