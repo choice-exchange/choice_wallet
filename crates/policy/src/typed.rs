@@ -440,12 +440,13 @@ fn rule(td: &TypedData, signer: &EthAddress) -> Finding {
             json!({ "forwarder": contract, "to": to }),
         );
     }
-    // Aave's credit delegation: the delegatee borrows, and the debt is the signer's.
+    // Aave's credit delegation: the delegatee borrows, and the debt is the signer's. Its own
+    // rule: unlike `approveDelegation`, nothing on chain shows it until it is used (run-7).
     if primary == "DelegationWithSig"
         && let Some(delegatee) = text(msg, "delegatee")
     {
         return finding(
-            "credit_delegation",
+            "credit_delegation_signed",
             Level::Red,
             format!(
                 "{} could borrow up to the amount shown, and the debt would be yours.",
@@ -559,7 +560,7 @@ mod tests {
             json!({ "DelegationWithSig": [{ "name": "delegatee", "type": "address" }, { "name": "value", "type": "uint256" }] }),
             json!({ "delegatee": SPENDER, "value": "1000" }),
         );
-        assert_eq!(rules(&credit), (Level::Red, vec!["credit_delegation"]));
+        assert_eq!(rules(&credit), (Level::Red, vec!["credit_delegation_signed"]));
         let order = |receiver: &str| {
             td(
                 dom("Gnosis Protocol"),

@@ -89,9 +89,13 @@ test("approvals: grants, fee grants, rewards address, CW20 and ERC20 allowances"
     "CW20 allowances on CW20s the wallet doesn't list or you no longer hold",
     "ERC-777 operators",
     "Seaport listings signed outside this wallet or validated on chain",
+    // Run-7: one signed here for another Seaport isn't kept, so it is named.
+    "Seaport listings signed for Seaport contracts other than 1.6",
     "token permits and transfer authorizations (EIP-3009) signed but not used",
     "orders signed for other exchanges not yet filled",
     "Safe transactions signed but not executed",
+    // Run-7: a signed delegation leaves no log until it is used.
+    "Aave credit delegations signed but not used",
     "Permit2 permits signed outside this wallet",
     "Permit2 allowances and permits at other Permit2 deployments",
     "meta-transactions and forward requests signed but not sent",
@@ -692,7 +696,9 @@ test("Aave borrow allowances: found, read, and taken back", async () => {
   const { service } = await wallet(net);
   const s = ok<Summary & { borrow?: { token: string; delegatee: string; amount: string }[] }>(await service.handle({ type: "approvals" }));
   assert.deepEqual(s.borrow, [{ token: `evm:${DEBT}`, delegatee: SPENDER, amount: "5000000" }]);
-  assert.ok(!s.unchecked.some((u) => /Aave/.test(u)), s.unchecked.join("; "));
+  // The allowances are read; a delegation signed but not used leaves no log, and stays named.
+  assert.ok(!s.unchecked.some((u) => /Aave borrow/.test(u)), s.unchecked.join("; "));
+  assert.ok(s.unchecked.includes("Aave credit delegations signed but not used"));
   const r = ok<Review & { display: { call: Record<string, unknown> } }>(await service.handle({ type: "prepare_revoke_evm", kind: "borrow", contract: DEBT, spender: SPENDER }));
   assert.deepEqual([r.risk.level, r.risk.findings.map((f) => f.rule)], ["info", ["credit_delegation_revoke"]]);
   assert.equal(r.display.call["selector"], "0xc04a8a10");
