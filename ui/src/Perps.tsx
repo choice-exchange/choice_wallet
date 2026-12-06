@@ -7,7 +7,7 @@
 // a position. The ticket previews the order as `planOpen` works it out; the host works it out
 // again from the chain before the vault builds and grades it.
 
-import { closePnl, closePrice, discountedFees, formatUnits, maxLeverageOf, parseUnits, perpQuote, fundingOwed, mostRemovable, planClose, planLimit, planOpen, planTrigger, positionAt, splitQuantity, triggerKind, type OpenOrder, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
+import { closePnl, closePrice, discountedFees, entryGuardProblem, formatUnits, leftToFill, liquidationPrice, marginRemovable, maxLeverageOf, parseUnits, perpQuote, fundingOwed, mostRemovable, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, splitQuantity, triggerKind, type OpenOrder, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
@@ -499,7 +499,8 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
 }
 
 /** Margin into a position or out of it: how much, and where liquidation and leverage go. Out,
- *  no more than the chain lets go (`mostRemovable`). */
+ *  no more than the chain lets go (`mostRemovable`), and only on a market whose price feed
+ *  the chain lets margin out on. */
 function MarginPanel({
   market: m,
   position: p,
@@ -515,6 +516,7 @@ function MarginPanel({
   busy: boolean;
   onSubmit: (amount: string, add: boolean) => void;
 }) {
+  const removable = marginRemovable(m);
   const [add, setAdd] = useState(true);
   const [amount, setAmount] = useState("");
   const quote = perpQuote(m.ticker);
@@ -526,6 +528,9 @@ function MarginPanel({
   const base = { long: p.long, quantity: Number(p.quantity), entryPrice: Number(p.entryPrice) };
   const now = positionAt({ ...base, margin }, m.markPrice, m.maintenanceMarginRatio);
   const then = positionAt({ ...base, margin: after }, m.markPrice, m.maintenanceMarginRatio);
+  // Where liquidation starts, as the chain counts it: with the funding the position owes.
+  const liqNow = liquidationPrice(m, p);
+  const liqThen = liquidationPrice(m, p, after);
   let units: bigint | null = null;
   try {
     units = amount.trim() ? parseUnits(amount, m.quoteDecimals) : null;
@@ -541,10 +546,11 @@ function MarginPanel({
         <button type="button" className={add ? "on add" : ""} aria-pressed={add} onClick={() => setAdd(true)}>
           Add
         </button>
-        <button type="button" className={add ? "" : "on add"} aria-pressed={!add} onClick={() => setAdd(false)}>
+        <button type="button" className={add ? "" : "on add"} aria-pressed={!add} disabled={!removable} onClick={() => setAdd(false)}>
           Remove
         </button>
       </div>
+      {!removable && <p className="meta trigger-note">This market's price feed doesn't let margin come out.</p>}
       <div className="trigger-field">
         <div className="order-card-head">
           <span className="eyebrow">Amount, {quote}</span>
@@ -568,7 +574,7 @@ function MarginPanel({
         <div className="row">
           <span>Liquidation</span>
           <span className="num">
-            {now.liquidation ? px(now.liquidation) : "None"} → {then.liquidation ? px(then.liquidation) : "None"}
+            {liqNow ? px(liqNow) : "None"} → {liqThen ? px(liqThen) : "None"}
           </span>
         </div>
         <div className="row">
@@ -591,15 +597,20 @@ function MarginPanel({
   );
 }
 
-/** An order changed in place: a waiting one's trigger, a resting one's price and size. The
- *  host cancels it and places the new one in one transaction. */
-function EditOrder({ market: m, order: o, busy, onSubmit }: { market: PerpMarket; order: OpenOrder; busy: boolean; onSubmit: (change: { trigger?: string; price?: string; quantity?: string }) => void }) {
+/** An order changed in place: a waiting one's trigger, a resting one's price, size and
+ *  post-only. The host cancels it and places the new one in one transaction. The chain
+ *  doesn't list whether an order was post-only, so that's picked again here. */
+function EditOrder({ market: m, order: o, busy, onSubmit }: { market: PerpMarket; order: OpenOrder; busy: boolean; onSubmit: (change: { trigger?: string; price?: string; quantity?: string; postOnly?: boolean }) => void }) {
   const waiting = o.trigger !== undefined;
   const [trigger, setTrigger] = useState(waiting ? atTick(o.trigger!, m.minPriceTick) : "");
-  const [price, setPrice] = useState(atTick(o.price, m.minPriceTick));
-  const [size, setSize] = useState(String(o.quantity - o.filled));
+  const startPrice = o.exact?.price ?? atTick(o.price, m.minPriceTick);
+  // What's left of it, as the chain wrote it: the floats' 1.1 − 0.8 is off the size step.
+  const startSize = leftToFill(o);
+  const [price, setPrice] = useState(startPrice);
+  const [size, setSize] = useState(startSize);
+  const [postOnly, setPostOnly] = useState(false);
   const quote = perpQuote(m.ticker);
-  const same = waiting ? Number(trigger) === o.trigger : Number(price) === o.price && Number(size) === o.quantity - o.filled;
+  const same = waiting ? Number(trigger) === o.trigger : price.trim() === startPrice && size.trim() === startSize && !postOnly;
   const ready = !same && (waiting ? Number(trigger) > 0 : Number(price) > 0 && Number(size) > 0);
   const field = (label: string, value: string, set: (v: string) => void) => (
     <label className="edit-field">
@@ -615,9 +626,13 @@ function EditOrder({ market: m, order: o, busy, onSubmit }: { market: PerpMarket
         <>
           {field(`Price, ${quote}`, price, setPrice)}
           {field(`Size, ${m.base}`, size, setSize)}
+          <label className="check-row" title="It only rests on the book, as a maker: if it would fill at once, the chain refuses it.">
+            <input type="checkbox" checked={postOnly} onChange={(e) => setPostOnly(e.target.checked)} />
+            <span>Post only</span>
+          </label>
         </>
       )}
-      <button type="button" className="btn btn-gold" disabled={busy || !ready} onClick={() => onSubmit(waiting ? { trigger: trigger.trim() } : { price: price.trim(), quantity: size.trim() })}>
+      <button type="button" className="btn btn-gold" disabled={busy || !ready} onClick={() => onSubmit(waiting ? { trigger: trigger.trim() } : { price: price.trim(), quantity: size.trim(), ...(postOnly ? { postOnly: true } : {}) })}>
         {busy ? "Checking…" : "Review"}
       </button>
     </div>
@@ -641,7 +656,7 @@ function TriggerPanel({
   busy: boolean;
   onSubmit: (takes: TakeLevel[] | null, stop: string | null) => void;
 }) {
-  const kindOf = (o: OpenOrder) => triggerKind({ long: o.long, trigger: o.trigger! }, m.markPrice);
+  const kindOf = (o: OpenOrder) => triggerKind({ long: o.long, trigger: o.trigger! }, m.markPrice, Number(p.entryPrice));
   const q = Number(p.quantity);
   // The take profits already waiting, as levels: each the share of the position it closes.
   const wasTakes = useMemo<TakeLevel[]>(() => {
@@ -767,8 +782,8 @@ function TriggerPanel({
       {problem && <p className="error">{problem}</p>}
       <p className="meta trigger-note">
         {several
-          ? `Each level closes its share of the position at its own price once the mark reaches it; the stop closes the rest at market. The +% buttons price a level to make that share of the ${QTY.format(margin)} ${quote} margin.`
-          : `When the mark price reaches one, it closes the whole ${p.long ? "long" : "short"} at market; the other is then cancelled with the position. The percentages are of the ${QTY.format(margin)} ${quote} margin.`}
+          ? `Once the mark reaches a level, it rests at its own price to close its share, and may not fill if the price turns back. The stop closes the rest at market. The +% buttons price a level to make that share of the ${QTY.format(margin)} ${quote} margin.`
+          : `When the mark reaches one, it closes the whole ${p.long ? "long" : "short"} at market. The chain then cancels the other, unless another order of yours still waits here. The percentages are of the ${QTY.format(margin)} ${quote} margin.`}
       </p>
       <button type="button" className="btn btn-gold" disabled={busy || !ready} onClick={() => onSubmit(changedTake ? takes.map((t) => ({ price: t.price.trim(), percent: several ? t.percent : 100 })) : null, changedStop ? stop.trim() : null)}>
         {busy ? "Checking…" : !changedTake && !changedStop ? "Set a price" : "Review TP / SL"}
@@ -902,6 +917,8 @@ export function PositionCard({ position, market, tag }: { position: { long: bool
   const entry = Number(position.entryPrice);
   const margin = Number(position.margin);
   const at = market ? positionAt({ long: position.long, quantity: q, entryPrice: entry, margin }, market.markPrice, market.maintenanceMarginRatio) : null;
+  // Where liquidation starts, as the chain counts it: with the funding the position owes.
+  const liquidation = market ? liquidationPrice(market, position) : null;
   const up = (at?.pnl ?? 0) >= 0;
   return (
     <div className="position">
@@ -942,7 +959,7 @@ export function PositionCard({ position, market, tag }: { position: { long: bool
         </span>
         <span>
           <span>Liquidation</span>
-          <span className="num">{at ? (at.liquidation ? usdPrice(at.liquidation) : "None") : "—"}</span>
+          <span className="num">{at ? (liquidation ? usdPrice(liquidation) : "None") : "—"}</span>
         </span>
         <span>
           <span>Value</span>
@@ -1016,15 +1033,14 @@ export function PerpOrderView({
   // be on the other side: a long is reduced by selling).
   const held = (inv?.subaccounts.find((s) => s.nonce === trading)?.positions ?? []).find((p) => p.marketId === id) ?? null;
   const against = held && held.long !== long ? held : null;
-  // A stop-limit is planned as a limit order placed when the mark is at its trigger: its
-  // margin is weighed there. The trigger can't be the mark itself.
+  // A stop-limit is planned as a limit order placed when the mark is at its trigger, with room
+  // for the mark to pass it: its margin is weighed there. The trigger can't be the mark itself.
   const triggerAt = Number(trigger);
-  const triggerProblem = !stopping || !trigger.trim() || !market ? null : !(triggerAt > 0) ? "Enter a trigger price." : triggerAt === market.markPrice ? "The trigger is the mark price now: place a limit order instead." : null;
   const plan =
-    !market || !size.trim() || (limit && !price.trim()) || (stopping && (!trigger.trim() || triggerProblem))
+    !market || !size.trim() || (limit && !price.trim()) || (stopping && !trigger.trim())
       ? null
       : stopping
-        ? planLimit({ ...market, markPrice: triggerAt, bid: null, ask: null }, { long, quantity: size.trim(), price: price.trim(), leverage: lev })
+        ? planStopLimit(market, { long, quantity: size.trim(), price: price.trim(), leverage: lev, trigger: trigger.trim() })
       : reduce && !against
         ? null
         : limit
@@ -1032,7 +1048,7 @@ export function PerpOrderView({
           : reduce && against
             ? planClose(market, against, slippage, size.trim())
             : planOpen(market, { long, quantity: size.trim(), leverage: lev, slippage });
-  const problem = triggerProblem ?? (plan && "problem" in plan ? plan.problem : null);
+  const problem = plan && "problem" in plan ? plan.problem : null;
   const ready = plan && !("problem" in plan) ? plan : null;
   const quote = market ? perpQuote(market.ticker) : "";
   // Balances not read yet: the host checks; read, a token not held is none of it.
@@ -1050,7 +1066,14 @@ export function PerpOrderView({
   const triggerPlan = (v: string, isTake: boolean) => (market && opened && v.trim() ? planTrigger(market, opened, { take: isTake, trigger: v.trim(), slippage }) : null);
   const takePlan = triggerPlan(take, true);
   const stopPlan = triggerPlan(stop, false);
-  const guardProblem = (takePlan && "problem" in takePlan ? takePlan.problem : null) ?? (stopPlan && "problem" in stopPlan ? stopPlan.problem : null);
+  // A limit's TP / SL go on the position it opens: one held here already has its own. And
+  // the chain fires them on the mark alone, so they go on the far sides of the order's price.
+  const heldHere = limit && guarding && held && held.long === long ? held : null;
+  const guardProblem =
+    (heldHere ? `This trading account already holds a ${heldHere.long ? "long" : "short"} here: set its TP / SL from the position.` : null) ??
+    (limit && guarding && ready ? entryGuardProblem({ long, entry: ready.price, take: take.trim() || undefined, stop: stop.trim() || undefined }) : null) ??
+    (takePlan && "problem" in takePlan ? takePlan.problem : null) ??
+    (stopPlan && "problem" in stopPlan ? stopPlan.problem : null);
   const guardPnl = (v: string) => (market && opened && Number(v) > 0 ? closePnl({ long, quantity: Number(opened.quantity), entryPrice: entryAt }, Number(v), market.takerFee) : null);
   const guards = guarding ? { ...(take.trim() ? { take: take.trim() } : {}), ...(stop.trim() ? { stop: stop.trim() } : {}) } : {};
 
@@ -1386,8 +1409,12 @@ export function PerpOrderView({
               )}
             </div>
             {limit ? (
-              !guarding && <p className="meta order-note">
-                {stopping ? "When the mark reaches the trigger, it rests at its price until it fills or you cancel it." : "Rests on the book until it fills or you cancel it."}{stopping || reduce ? "" : guarding ? " Its TP / SL go with it, and are cancelled with it." : " Its margin and fee are held meanwhile."}
+              <p className="meta order-note">
+                {guarding
+                  ? "Rests on the book until it fills or you cancel it. A TP / SL the mark reaches before it fills is dropped. Cancelling the order cancels them too."
+                  : stopping
+                    ? "When the mark reaches the trigger, it rests at its price until it fills or you cancel it. Its margin and fee are held from now, with room for the mark to pass the trigger."
+                    : `Rests on the book until it fills or you cancel it.${reduce ? "" : " Its margin and fee are held meanwhile."}`}
               </p>
             ) : (
             <PriceProtection

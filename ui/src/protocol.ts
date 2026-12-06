@@ -593,13 +593,18 @@ export type PerpReviewMarket = {
   quote: string;
   quoteDecimals: number;
   takerFee: number;
+  /** The maker fee, a fraction (below 0 a rebate): what a post-only order holds. */
+  makerFee?: number;
   /** A close: the position's entry price, and where the book says the close fills now. */
   close?: { entryPrice: number; expectedPrice: number };
   /** A take profit or stop loss: the position it closes, for the profit or loss at each trigger. */
   position?: { entryPrice: number; quantity: number; long: boolean };
-  /** Margin moved: the position's margin before, and the market's maintenance ratio, for its
-   *  liquidation price before and after. */
-  margin?: { before: number; maintenance: number };
+  /** Margin moved: the position's margin before, the market's maintenance ratio and the
+   *  funding it owes (taken from the margin first), for its liquidation price before and after. */
+  margin?: { before: number; maintenance: number; owed?: number };
+  /** Each order cancelled, as the chain listed it: what it is, and what it gives back (an
+   *  amount with its token) when it held any. */
+  cancels?: { hash: string; what: string; back?: string }[];
 };
 
 /** One step of a bridge transfer, as its quote said: on the chain the USDC is on (the

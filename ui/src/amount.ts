@@ -1,7 +1,7 @@
 // Amounts typed into a form, and what "Max" comes to. The host is asked for "max" where the
 // fee comes out of it, since only it knows the fee; the form shows the figure meanwhile.
 
-import { chainByCaip2, formatUnits, parseUnits } from "@choice-wallet/chain";
+import { chainByCaip2, formatUnits, parseUnits, toE18 } from "@choice-wallet/chain";
 
 import type { Balance } from "./protocol";
 
@@ -69,12 +69,14 @@ export function parseEntered(amount: string, max: boolean, token: Pick<Balance, 
 export function usdToAmount(usd: string, priceUsd: string, decimals: number): string {
   const t = usd.trim().replace(/^\$/, "").replace(/,/g, "");
   if (!t) return "";
-  const v = Number(t) / Number(priceUsd);
-  if (!/^(\d+\.?\d*|\.\d+)$/.test(t) || !Number.isFinite(v)) return t;
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(t)) return t;
+  // Worked out in whole units, not floats: a float divided and printed to the places kept
+  // rounds up at the last one ($1.2345679999 at $1 would be 1.234568).
+  const dollars = toE18(t.startsWith(".") ? `0${t}` : t);
+  const price = toE18(Number(priceUsd));
+  if (dollars === null || price === null || price === 0n) return t;
   const places = Math.min(decimals, 8);
-  const [whole = "0", frac = ""] = v.toFixed(places + 2).split(".");
-  const cut = frac.slice(0, places).replace(/0+$/, "");
-  return cut ? `${whole}.${cut}` : whole;
+  return formatUnits((dollars * 10n ** BigInt(places)) / price, places);
 }
 
 /** A token amount's value as a dollar figure for an input: two decimals, cut. */

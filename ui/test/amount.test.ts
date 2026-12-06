@@ -44,6 +44,8 @@ test("a dollar figure becomes the token amount it buys, cut, and back", async ()
   assert.equal(usdToAmount("10", "4", 18), "2.5");
   assert.equal(usdToAmount("$1", "3", 18), "0.33333333", "cut to 8 places, never rounded up");
   assert.equal(usdToAmount("1", "3", 6), "0.333333", "or the token's own");
+  assert.equal(usdToAmount("1.2345679999", "1", 6), "1.234567", "never rounded up at the last place");
+  assert.equal(usdToAmount(".5", "0.0000001", 18), "5000000");
   assert.equal(usdToAmount("", "3", 6), "");
   assert.equal(usdToAmount("abc", "3", 6), "abc", "left for parseEntered to refuse");
   assert.equal(usdToAmount("1.2.3", "3", 6), "1.2.3");

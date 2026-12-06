@@ -65,7 +65,20 @@ export type PerpMarket = {
   cumulativeFunding: string | null;
   /** The most one funding can charge, as a fraction of the mark price; null when unknown. */
   fundingCap: number | null;
+  /** Where its price comes from ("PythPro", "Provider"); null when the chain didn't say. */
+  oracleType?: string | null;
 };
+
+/** The price feeds whose markets let margin come out of a position (injective-core
+ *  `enabledOracleTypes`, msg_server_derivative.go): a market on another (a "Provider" one, as
+ *  BRENT and WTI are) refuses `MsgDecreasePositionMargin`. */
+const MARGIN_OUT_ORACLES = new Set(["Coinbase", "Razor", "Dia", "API3", "Uma", "Pyth", "PythPro", "Stork", "ChainlinkDataStreams", "SedaFast"]);
+
+/** Whether the chain lets margin come out of a position on `m`, as far as its price feed says
+ *  (a feed the chain didn't name isn't held against it). */
+export function marginRemovable(m: Pick<PerpMarket, "oracleType">): boolean {
+  return m.oracleType === undefined || m.oracleType === null || MARGIN_OUT_ORACLES.has(m.oracleType);
+}
 
 /** A signed chain decimal, as the funding totals are. */
 const SIGNED_DEC = /^-?[0-9]{1,40}(\.[0-9]{1,18})?$/;
@@ -147,6 +160,7 @@ export function parseMarket(m: unknown, nowSec: number): PerpMarket | null {
     nextFunding: next,
     cumulativeFunding: typeof total === "string" && SIGNED_DEC.test(total) ? total : null,
     fundingCap: cap !== null && cap >= 0 ? cap : null,
+    oracleType: typeof k["oracle_type"] === "string" && /^[A-Za-z0-9]{1,32}$/.test(k["oracle_type"]) ? k["oracle_type"] : null,
   };
 }
 
@@ -299,6 +313,13 @@ function plainDecimal(v: number): string {
   if (point <= 0) return `0.${"0".repeat(-point)}${digits}`;
   if (point >= digits.length) return digits + "0".repeat(point - digits.length);
   return `${digits.slice(0, point)}.${digits.slice(point)}`;
+}
+
+/** A price for a sentence, to `digits` significant digits (six unless asked) and never in
+ *  exponent form: "5.2287", "64210.5", "0.00000095" (a PEPE perp's), where `toPrecision`
+ *  writes "9.50000e-7". */
+export function plainPrice(v: number, digits = 6): string {
+  return Number.isFinite(v) && v > 0 ? plainDecimal(Number(v.toPrecision(digits))) : String(v);
 }
 
 /** A decimal (a float or "1.5") in 10^18 units, truncated past 18 places; null when it isn't
@@ -461,14 +482,15 @@ function closingBound(m: PerpMarket, position: ClosingPosition, q: bigint): { bo
 /** A limit order: `quantity` at `price` exactly, resting on the book until it fills or is
  *  cancelled. With `reduce` (the position it shrinks, on the other side) it puts up no margin
  *  and only reduces, as a close does. Otherwise margin as `planOpen` works it out, at the
- *  limit price, with the mark as it is now (moved a quarter of a percent against the order
- *  in case it moves while the review is open). Its fee is held at the taker rate: it is a
- *  taker if it fills on arrival, and the chain gives back the difference if it rests.
- *  `postOnly`: it must rest, so a buy at or above the best ask (a sell at or below the best
- *  bid) is refused, as the chain would. */
+ *  limit price, with the mark as it is now moved `markBuffer` against the order (a quarter of
+ *  a percent unless asked: in case it moves while the review is open). Its fee is held at the
+ *  taker rate: it is a taker if it fills on arrival, and the chain gives back the difference
+ *  if it rests. `postOnly`: it must rest, so a buy at or above the best ask (a sell at or
+ *  below the best bid) is refused, as the chain would, and its fee is held at the maker rate
+ *  (none for a rebate), as the chain holds it (`EnsureValidDerivativeOrder`'s `isMaker`). */
 export function planLimit(
   m: PerpMarket,
-  o: { long: boolean; quantity: string; price: string; leverage: number; postOnly?: boolean },
+  o: { long: boolean; quantity: string; price: string; leverage: number; postOnly?: boolean; markBuffer?: number },
   reduce?: ClosingPosition,
 ): OrderPlan | OrderProblem {
   const qTick = toE18(m.minQuantityTick) ?? 0n;
@@ -487,7 +509,7 @@ export function planLimit(
     if (at !== null && (o.long ? p >= at : p <= at)) return { problem: `Post-only: the price must be ${o.long ? "under the best ask" : "over the best bid"} (${across}), or it would fill at once.` };
   }
   const unit = 10n ** BigInt(Math.max(0, 18 - m.quoteDecimals));
-  const feeE18 = up((notionalE18 * (toE18(Math.max(0, m.takerFee)) ?? 0n)) / E18, unit);
+  const feeE18 = up((notionalE18 * (toE18(Math.max(0, o.postOnly ? m.makerFee : m.takerFee)) ?? 0n)) / E18, unit);
   const quantity = Number(fromE18(q));
   const price = Number(fromE18(p));
   if (reduce) {
@@ -504,7 +526,7 @@ export function planLimit(
   const most = maxLeverageOf(m);
   if (!(o.leverage >= 1 && o.leverage <= most)) return { problem: `Leverage goes from 1× to ${most}×.` };
   const imr = toE18(m.initialMarginRatio) ?? 0n;
-  const ppm = 2_500n;
+  const ppm = BigInt(Math.round(Math.min(0.5, Math.max(0, o.markBuffer ?? 0.0025)) * 1e6));
   const markNow = toE18(m.markPrice) ?? 0n;
   const mark = o.long ? (markNow * (1_000_000n - ppm)) / 1_000_000n : (markNow * (1_000_000n + ppm) + 999_999n) / 1_000_000n;
   const byLeverage = (notionalE18 * 1000n) / BigInt(Math.round(o.leverage * 1000));
@@ -527,6 +549,44 @@ export function planLimit(
   };
 }
 
+/** How far past its trigger the mark may be when a stop-limit fires, for its margin: a take
+ *  (a buy waiting for the mark to fall to it, a sell for it to rise) fires with the mark
+ *  already past the trigger, against the order, and the chain checks the margin again then
+ *  (`TriggerConditionalDerivativeLimitOrder`) and drops the order if it falls short; a stop
+ *  fires with the mark past it the order's way. */
+const STOP_LIMIT_PAST = { take: 0.01, stop: 0.0025 } as const;
+
+/** A stop-limit: when the mark reaches `trigger`, a limit order of `quantity` at `price`. Its
+ *  kind is which way the mark moves to it (a buy above the mark is a stop, below it a take; a
+ *  sell the other way). Its margin is worked out as `planLimit` does with the mark at the
+ *  trigger, moved past it against the order by `STOP_LIMIT_PAST`: what the chain holds when
+ *  it's placed, and checks again when it fires. */
+export function planStopLimit(m: PerpMarket, o: { long: boolean; quantity: string; price: string; leverage: number; trigger: string }): (OrderPlan & { kind: "take" | "stop"; trigger: string }) | OrderProblem {
+  const tick = toE18(m.minPriceTick) ?? 0n;
+  const t = toE18(o.trigger.trim());
+  if (t === null || t === 0n) return { problem: "Enter a trigger price." };
+  if (tick > 0n && t % tick !== 0n) return { problem: `Prices go in steps of ${m.minPriceTick}.` };
+  if (t === toE18(m.markPrice)) return { problem: "The trigger is the mark price now: place a limit order instead." };
+  const at = Number(fromE18(t));
+  const kind = triggerKind({ long: o.long, trigger: at }, m.markPrice);
+  const plan = planLimit({ ...m, markPrice: at, bid: null, ask: null }, { long: o.long, quantity: o.quantity, price: o.price, leverage: o.leverage, markBuffer: STOP_LIMIT_PAST[kind] });
+  return "problem" in plan ? plan : { ...plan, kind, trigger: fromE18(t) };
+}
+
+/** A take profit and stop loss set with a limit order that opens a position: on the far sides
+ *  of its price (a long's take above it, its stop below; a short's the other way). The chain
+ *  fires them on the mark alone, filled or not, and one that fires before the order fills
+ *  finds nothing to close and is dropped. Null when they're on the right sides. */
+export function entryGuardProblem(o: { long: boolean; entry: string; take?: string | undefined; stop?: string | undefined }): string | null {
+  const e = toE18(o.entry.trim());
+  if (e === null || e === 0n) return null;
+  const take = o.take === undefined ? null : toE18(o.take.trim());
+  const stop = o.stop === undefined ? null : toE18(o.stop.trim());
+  if (take !== null && (o.long ? take <= e : take >= e)) return `The take profit goes ${o.long ? "above" : "below"} the order's price, ${fromE18(e)}.`;
+  if (stop !== null && (o.long ? stop >= e : stop <= e)) return `The stop loss goes ${o.long ? "below" : "above"} the order's price, ${fromE18(e)}.`;
+  return null;
+}
+
 /** An order of the account's resting on a market's book, as the chain lists it. */
 export type OpenOrder = {
   hash: string;
@@ -541,7 +601,40 @@ export type OpenOrder = {
   /** A stop or take that rests at `price` once it fires, rather than filling as a market
    *  order no worse than it. */
   limit?: boolean;
+  /** The chain's own decimals, for what is worked out from them exactly (an edit's refund and
+   *  sizes): its price, its whole size, what's left of it to fill, and its margin. */
+  exact?: { price: string; quantity: string; fillable: string; margin: string };
 };
+
+/** A chain decimal ("4.000000000000000000") as the vault writes one ("4"); null if it isn't. */
+function exactDec(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const e = toE18(v);
+  return e === null || !/^[0-9]+(\.[0-9]+)?$/.test(v.trim()) ? null : fromE18(e);
+}
+
+/** What cancelling `o` gives back to its trading account, in the quote token's base units
+ *  (rounded down), as the chain works it out (`GetCancelRefundAmount`): the part of its
+ *  margin for what's left to fill, and the fee held on that part, at the maker rate for an
+ *  order resting on the book and the taker rate for a stop-limit still waiting. An order that
+ *  only reduces holds nothing. */
+export function cancelRefund(m: Pick<PerpMarket, "makerFee" | "takerFee" | "quoteDecimals">, o: OpenOrder): bigint {
+  if (o.reduce || !o.exact) return 0n;
+  const q = toE18(o.exact.quantity);
+  const left = toE18(o.exact.fillable);
+  const margin = toE18(o.exact.margin);
+  const price = toE18(o.exact.price);
+  if (q === null || q === 0n || left === null || margin === null || price === null) return 0n;
+  const rate = toE18(Math.max(0, o.trigger === undefined ? m.makerFee : m.takerFee)) ?? 0n;
+  const refund = (left * margin) / q + (((left * price) / E18) * rate) / E18;
+  return refund / 10n ** BigInt(Math.max(0, 18 - m.quoteDecimals));
+}
+
+/** What's left of `o` to fill, as the chain wrote it: "0.3" of 1.1, where the floats give
+ *  1.1 − 0.8 = 0.30000000000000004 (a size off the market's step). */
+export function leftToFill(o: Pick<OpenOrder, "quantity" | "filled" | "exact">): string {
+  return o.exact?.fillable ?? plainPrice(o.quantity - o.filled, 12);
+}
 
 /** The orders trading account `subaccountId` has resting on `marketId`'s book. */
 export async function openPerpOrders(lcd: Lcd, marketId: string, subaccountId: string): Promise<OpenOrder[]> {
@@ -558,7 +651,9 @@ export async function openPerpOrders(lcd: Lcd, marketId: string, subaccountId: s
     const margin = n(o["margin"]);
     const buy = o["isBuy"] ?? o["is_buy"];
     if (!/^0x[0-9a-fA-F]{64}$/.test(hash) || typeof buy !== "boolean" || !(price > 0) || !(quantity > 0) || !(fillable >= 0) || !(margin >= 0)) continue;
-    out.push({ hash, long: buy, price, quantity, filled: Math.max(0, quantity - fillable), margin, reduce: margin === 0 });
+    const exact = { price: exactDec(o["price"]), quantity: exactDec(o["quantity"]), fillable: exactDec(o["fillable"]), margin: exactDec(o["margin"]) };
+    const whole = exact.price !== null && exact.quantity !== null && exact.fillable !== null && exact.margin !== null ? { exact: exact as Required<OpenOrder>["exact"] } : {};
+    out.push({ hash, long: buy, price, quantity, filled: Math.max(0, quantity - fillable), margin, reduce: margin === 0, ...whole });
   }
   return out;
 }
@@ -579,14 +674,18 @@ export async function openPerpTriggers(lcd: Lcd, marketId: string, subaccountId:
     const buy = o["isBuy"] ?? o["is_buy"];
     if (!/^0x[0-9a-fA-F]{64}$/.test(hash) || typeof buy !== "boolean" || !(price > 0) || !(quantity > 0) || !(margin >= 0) || !(trigger > 0)) continue;
     const limit = o["isLimit"] ?? o["is_limit"];
-    out.push({ hash, long: buy, price, quantity, filled: 0, margin, reduce: margin === 0, trigger, ...(limit === true ? { limit: true } : {}) });
+    // Waiting, all of it is left to fill.
+    const exact = { price: exactDec(o["price"]), quantity: exactDec(o["quantity"]), margin: exactDec(o["margin"]) };
+    const whole = exact.price !== null && exact.quantity !== null && exact.margin !== null ? { exact: { price: exact.price, quantity: exact.quantity, fillable: exact.quantity, margin: exact.margin } } : {};
+    out.push({ hash, long: buy, price, quantity, filled: 0, margin, reduce: margin === 0, trigger, ...(limit === true ? { limit: true } : {}), ...whole });
   }
   return out;
 }
 
 /** The markets where trading account `subaccountId` has any order, resting or waiting, from
- *  the chain's per-account order counts: one read instead of one per market. Spot markets
- *  are in it too; the caller keeps the ones it knows. */
+ *  the chain's per-account order counts: one read instead of one per market. The chain lists
+ *  every derivative and binary-options market in it (a few hundred, most with no orders, so
+ *  it's a large answer: read it sparingly); the caller keeps the perpetual ones it knows. */
 export async function marketsWithOrders(lcd: Lcd, subaccountId: string): Promise<string[]> {
   const body = await lcd.get(`/injective/exchange/v2/order_metadata/${subaccountId}`);
   const list = isObject(body) && Array.isArray(body["metadata"]) ? body["metadata"] : [];
@@ -607,8 +706,11 @@ export async function marketsWithOrders(lcd: Lcd, subaccountId: string): Promise
 
 /** A waiting order's kind, from which way it fires: a sell that fires as the mark rises (or
  *  a buy as it falls) takes profit; the others stop a loss. Untriggered, a rising one's
- *  trigger is above the mark. */
-export function triggerKind(o: { long: boolean; trigger: number }, mark: number): "take" | "stop" {
+ *  trigger is above the mark. With the mark exactly at the trigger that says nothing, so an
+ *  order closing a position (`entry`, its entry price) is a take when it closes in profit: a
+ *  sell at or over the entry, a buy at or under it. */
+export function triggerKind(o: { long: boolean; trigger: number }, mark: number, entry?: number): "take" | "stop" {
+  if (o.trigger === mark && entry !== undefined && entry > 0) return (o.long ? o.trigger <= entry : o.trigger >= entry) ? "take" : "stop";
   const rising = o.trigger > mark;
   return o.long !== rising ? "take" : "stop";
 }
@@ -696,10 +798,10 @@ export function planTrigger(
   if (qTick > 0n && q % qTick !== 0n) return { problem: `This position isn't a multiple of the market's size step (${m.minQuantityTick} ${m.base}), so an order can't close it.` };
   const buy = !position.long;
   if (!o.take) {
-    const margin = Number(position.margin);
-    const liq = positionAt({ long: position.long, quantity: Number(position.quantity), entryPrice: Number(position.entryPrice), margin }, m.markPrice, m.maintenanceMarginRatio).liquidation;
+    // Where liquidation starts as the chain counts it: with the funding the position owes.
+    const liq = liquidationPrice(m, position);
     const at = Number(fromE18(t));
-    if (liq !== null && (position.long ? at <= liq : at >= liq)) return { problem: `Liquidation comes first, near ${liq.toPrecision(6).replace(/\.?0+$/, "")}: set the stop ${position.long ? "above" : "below"} it.` };
+    if (liq !== null && (position.long ? at <= liq : at >= liq)) return { problem: `Liquidation comes first, near ${plainPrice(liq)}: set the stop ${position.long ? "above" : "below"} it.` };
   }
   const ppm = BigInt(Math.round(o.slippage * 1e6));
   if (ppm < 0n || ppm >= 1_000_000n) return { problem: "The price protection can't be read." };
@@ -751,7 +853,7 @@ export function splitQuantity(m: Pick<PerpMarket, "minQuantityTick" | "base">, q
 /** Funding the position owes since it last changed (when the chain settled what it owed
  *  into its margin), in the quote token: below zero, what it is owed. Null when the market
  *  didn't give its running total. */
-export function fundingOwed(m: PerpMarket, p: { long: boolean; quantity: string; cumulativeFundingEntry: string }): number | null {
+export function fundingOwed(m: Pick<PerpMarket, "cumulativeFunding">, p: { long: boolean; quantity: string; cumulativeFundingEntry: string }): number | null {
   if (m.cumulativeFunding === null) return null;
   const total = signedE18(m.cumulativeFunding);
   const since = signedE18(p.cumulativeFundingEntry);
@@ -761,16 +863,25 @@ export function fundingOwed(m: PerpMarket, p: { long: boolean; quantity: string;
   return Number(fromE18(owed < 0n ? -owed : owed)) * (owed < 0n === p.long ? -1 : 1);
 }
 
-/** How near a position is to liquidation: where it starts, with the margin less the funding
- *  it owes, and how far the mark has to move there, as a fraction of the mark (0 or less:
- *  it's there). Null when it can't be worked out. */
-export function liquidationDistance(m: PerpMarket, p: ClosingPosition): { liquidation: number; distance: number } | null {
-  const owed = fundingOwed(m, p) ?? 0;
-  const margin = Number(p.margin) - owed;
+/** Where liquidation starts for a position, as the chain works it out (`GetLiquidationPrice`):
+ *  with its margin less the funding it owes (plus what it's owed). Every place the wallet
+ *  shows or guards a liquidation price uses this one. Null when it can't be reached or
+ *  worked out. `margin`: another margin than the position's (one being added or taken out). */
+export function liquidationPrice(m: Pick<PerpMarket, "cumulativeFunding" | "maintenanceMarginRatio" | "markPrice">, p: { long: boolean; quantity: string; entryPrice: string; margin: string; cumulativeFundingEntry?: string | undefined }, margin?: number): number | null {
+  const owed = p.cumulativeFundingEntry === undefined ? 0 : (fundingOwed(m, { long: p.long, quantity: p.quantity, cumulativeFundingEntry: p.cumulativeFundingEntry }) ?? 0);
+  const left = (margin ?? Number(p.margin)) - owed;
   const q = Number(p.quantity);
   const entry = Number(p.entryPrice);
-  if (!(q > 0) || !(entry > 0) || !(m.markPrice > 0) || !Number.isFinite(margin)) return null;
-  const liquidation = positionAt({ long: p.long, quantity: q, entryPrice: entry, margin }, m.markPrice, m.maintenanceMarginRatio).liquidation;
+  if (!(q > 0) || !(entry > 0) || !Number.isFinite(left)) return null;
+  return positionAt({ long: p.long, quantity: q, entryPrice: entry, margin: left }, m.markPrice, m.maintenanceMarginRatio).liquidation;
+}
+
+/** How near a position is to liquidation: where it starts (`liquidationPrice`), and how far
+ *  the mark has to move there, as a fraction of the mark (0 or less: it's there). Null when
+ *  it can't be worked out. */
+export function liquidationDistance(m: PerpMarket, p: ClosingPosition): { liquidation: number; distance: number } | null {
+  if (!(m.markPrice > 0)) return null;
+  const liquidation = liquidationPrice(m, p);
   if (liquidation === null) return null;
   return { liquidation, distance: (p.long ? m.markPrice - liquidation : liquidation - m.markPrice) / m.markPrice };
 }

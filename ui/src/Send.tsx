@@ -1,6 +1,6 @@
 // Send: the form (with its token picker), the review, and the sent screen.
 
-import { chainByCaip2, closePnl, positionAt, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
+import { chainByCaip2, closePnl, positionAt, plainPrice, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
 import { amountToUsd, feeInMax, inputText, parseEntered, sendMax, usdToAmount } from "./amount";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
@@ -673,7 +673,8 @@ export function Review({
         const p = m?.position;
         const before = m?.margin?.before;
         const after = before === undefined ? undefined : before + (g.add ? 1 : -1) * Number(g.amount);
-        const liq = (margin: number) => (p && m?.margin ? positionAt({ long: p.long, quantity: p.quantity, entryPrice: p.entryPrice, margin }, p.entryPrice, m.margin.maintenance).liquidation : null);
+        // Where liquidation starts, as the chain counts it: with the funding the position owes.
+        const liq = (margin: number) => (p && m?.margin ? positionAt({ long: p.long, quantity: p.quantity, entryPrice: p.entryPrice, margin: margin - (m.margin.owed ?? 0) }, p.entryPrice, m.margin.maintenance).liquidation : null);
         return (
           <div className="surface-hero" key={`g${i}`}>
             <div className="eyebrow">{g.add ? "You add margin" : "You take margin out"}</div>
@@ -697,7 +698,7 @@ export function Review({
                 <div className="row">
                   <span>Liquidation near</span>
                   <span className="num">
-                    {liq(before)!.toPrecision(5)} → {liq(after) === null ? "None" : liq(after)!.toPrecision(5)}
+                    {plainPrice(liq(before)!, 5)} → {liq(after) === null ? "None" : plainPrice(liq(after)!, 5)}
                   </span>
                 </div>
               )}
@@ -711,12 +712,15 @@ export function Review({
       })}
       {cancels.map((c, i) => {
         const m = review.perp?.id === c.marketId ? review.perp : null;
+        // The order as the host read it from the chain: what it is, and what it gives back.
+        const note = m?.cancels?.find((n) => n.hash.toLowerCase() === c.hash.toLowerCase());
         return (
           <div className="surface-hero" key={`c${i}`}>
             <div className="eyebrow">{trades.length > 0 ? "It replaces this order" : "You cancel an order"}</div>
             <div className="hero" style={{ fontSize: 22 }}>
               {m ? m.ticker : shortAddress(c.marketId)}
             </div>
+            {note && <div className="meta">{note.what}</div>}
             <div className="meta mono" title={c.hash}>
               {shortAddress(c.hash)}
             </div>
@@ -726,10 +730,19 @@ export function Review({
                 <span>Trading account</span>
                 <span>{c.nonce === 0 ? "Default" : `${c.nonce}`}</span>
               </div>
-              <div className="row">
-                <span>What it held</span>
-                <span>Back to the account, free</span>
-              </div>
+              {note ? (
+                note.back && (
+                  <div className="row">
+                    <span>{c.nonce === 0 ? "Back to your balance" : `Back to trading account ${c.nonce}`}</span>
+                    <span className="num">{note.back}</span>
+                  </div>
+                )
+              ) : (
+                <div className="row">
+                  <span>What it held, if any</span>
+                  <span>Back to the account</span>
+                </div>
+              )}
             </div>
           </div>
         );
@@ -1254,8 +1267,9 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
   const quote = m?.quote ?? "";
   const long = trade.side === "buy" ? !trade.reduce : trade.reduce;
   // The chain takes the taker fee with the margin; the order doesn't carry it, so it is worked
-  // out here from the market's rate: at most, since it is on the worst price.
-  const feeMost = m ? Number(trade.price) * Number(trade.quantity) * m.takerFee : null;
+  // out here from the market's rate: at most, since it is on the worst price. A post-only
+  // order only makes, so the maker rate (none for a rebate).
+  const feeMost = m ? Number(trade.price) * Number(trade.quantity) * (trade.postOnly ? Math.max(0, m.makerFee ?? m.takerFee) : m.takerFee) : null;
   // A close: what it makes or loses after the fee, where the book says it fills and at the
   // worst price the order allows.
   const closing = trade.reduce && m?.close ? m.close : null;
@@ -1286,7 +1300,7 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
         {m ? m.ticker : shortAddress(trade.marketId)}
       </div>
       <hr className="divider" style={{ margin: "14px 0 12px" }} />
-"      <div className="rows">
+      <div className="rows">
         {trig && (
           <div className="row">
             <span>Fires when the mark price {trig.rising ? "rises" : "falls"} to</span>
