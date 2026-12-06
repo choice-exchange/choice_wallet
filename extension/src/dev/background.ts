@@ -2,6 +2,8 @@
 // was installed from, and the reopening of a wallet tab that a dev reload closed (see
 // ./page.ts).
 
+// Made-up NFTs for the NFT screens, set before the service starts.
+import "./nfts";
 import "../background";
 
 void chrome.action.setBadgeText({ text: "DEV" });

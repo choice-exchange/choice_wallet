@@ -23,6 +23,7 @@ import { marketLogo } from "./marketLogos";
 import { TokenMark } from "./TokenMark";
 import { TradingSwitch } from "./Trading";
 import { readable } from "./positions";
+import { parseSlippage, SLIPPAGE_PRESETS, SLIPPAGE_WARN, slippageText, storedSlippage, storeSlippage } from "./slippage";
 
 /** Without the past day's turnover (USD values off, the service down): these first. */
 const FIRST = ["BTC", "ETH", "SOL", "INJ", "XRP", "BNB", "DOGE", "SUI", "LINK", "AVAX", "TIA", "ATOM"];
@@ -62,24 +63,57 @@ function maxLeverage(m: PerpMarket): string {
   return `${maxLeverageOf(m)}×`;
 }
 
-/** How far past the book an order's worst price may go: 1% unless the user picks more (the
- *  host takes up to 5%). Basis points, as the picker keeps them. */
-type Slippage = "100" | "200" | "500";
-const SLIPPAGES: readonly (readonly [Slippage, string])[] = [
-  ["100", "1%"],
-  ["200", "2%"],
-  ["500", "5%"],
-];
-
-/** The slippage picker, as the swap screen has it. */
-function PriceProtection({ value, onChange, note }: { value: Slippage; onChange: (v: Slippage) => void; note: string }) {
+/** The price protection picker: 1%, 2%, 5% or a value of your own (0.1% to 5%), in basis
+ *  points, kept per market (slippage.ts). */
+function PriceProtection({ value, onChange, note }: { value: number; onChange: (bps: number) => void; note: string }) {
+  const preset = SLIPPAGE_PRESETS.includes(value);
+  const [custom, setCustom] = useState(!preset);
+  const [text, setText] = useState(preset ? "" : String(value / 100));
+  const typed = custom && text.trim() ? parseSlippage(text) : null;
+  const options = [...SLIPPAGE_PRESETS.map((b) => [String(b), slippageText(b)] as const), ["custom", "Custom"] as const];
   return (
     <details className="advanced">
-      <summary>Price protection: {Number(value) / 100}%</summary>
+      <summary>Price protection: {slippageText(value)}</summary>
       <div className="advanced-body">
-        <span className="eyebrow">Price protection (slippage)</span>
-        <Segmented label="Slippage" options={SLIPPAGES} value={value} onChange={onChange} />
-        <span className="meta">{note}</span>
+        <Segmented
+          label="Price protection"
+          options={options}
+          value={custom ? "custom" : String(value)}
+          onChange={(v) => {
+            if (v === "custom") {
+              setCustom(true);
+              if (!text) setText(String(value / 100));
+              return;
+            }
+            setCustom(false);
+            onChange(Number(v));
+          }}
+        />
+        {custom && (
+          <label className="slippage-custom">
+            <input
+              className="num"
+              inputMode="decimal"
+              autoComplete="off"
+              aria-label="Price protection, percent"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                const r = parseSlippage(e.target.value);
+                if ("bps" in r) onChange(r.bps);
+              }}
+            />
+            <span className="meta">%</span>
+          </label>
+        )}
+        {/* Past 2%, the warning says it instead of the note. */}
+        {typed && "problem" in typed ? (
+          <span className="error">{typed.problem}</span>
+        ) : value > SLIPPAGE_WARN ? (
+          <span className="slippage-warn">It may fill up to {slippageText(value)} worse than the book.</span>
+        ) : (
+          <span className="meta">{note}</span>
+        )}
       </div>
     </details>
   );
@@ -259,7 +293,11 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
   /** Orders resting on this market, per trading account: read with the book. */
   const [orders, setOrders] = useState<{ nonce: number; orders: OpenOrder[] }[] | null>(null);
   const [now, setNow] = useState(Date.now());
-  const [slippage, setSlippage] = useState<Slippage>("100");
+  const [slippage, setSlippageNow] = useState(() => storedSlippage(id));
+  const setSlippage = (bps: number) => {
+    setSlippageNow(bps);
+    storeSlippage(id, bps);
+  };
   /** The trading account whose position's TP / SL panel is open. */
   const [panel, setPanel] = useState<{ nonce: number; kind: "tpsl" | "margin" } | null>(null);
   const open = (nonce: number, kind: "tpsl" | "margin") => setPanel(panel?.nonce === nonce && panel.kind === kind ? null : { nonce, kind });
@@ -429,7 +467,7 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                 <PriceProtection
                   value={slippage}
                   onChange={setSlippage}
-                  note="A close fills against the book at no worse than this past the best price (a take profit or stop loss, past its trigger), and never past where the chain lets a losing position close. In a thin or fast market, more lets it fill."
+                  note="Closes, take profits and stop losses fill no worse than this past the price, or not at all."
                 />
               )}
             </>
@@ -1016,7 +1054,11 @@ export function PerpOrderView({
   const [levText, setLevText] = useState<string | null>(null);
   /** Reduce only: an order that only shrinks the position on the other side, by the size. */
   const [reduce, setReduce] = useState(false);
-  const [protection, setProtection] = useState<Slippage>("100");
+  const [protection, setProtectionNow] = useState(() => storedSlippage(id));
+  const setProtection = (bps: number) => {
+    setProtectionNow(bps);
+    storeSlippage(id, bps);
+  };
   /** A limit order rests on the book at `price` until it fills or is cancelled; a stop-limit
    *  waits for the mark to reach `trigger` first. */
   const [kind, setKind] = useState<"market" | "limit" | "stop">("market");
@@ -1420,7 +1462,7 @@ export function PerpOrderView({
             <PriceProtection
               value={protection}
               onChange={setProtection}
-              note={`A market order: it fills at once against the book, at no worse than ${Number(protection) / 100}% past the best ${long ? "ask" : "bid"}. If the book moves past that first, it fills less or not at all and only the network fee is spent. Margin comes from ${trading === 0 ? `your ${quote} balance` : `trading account ${trading}'s ${quote}`}.${guarding ? " The take profit and stop loss are set once it fills, with one more confirm." : ""}`}
+              note={`Fills no worse than ${slippageText(protection)} past the best ${long ? "ask" : "bid"}, or not at all.${guarding ? " TP / SL are set once it fills." : ""}`}
             />
             )}
           </>

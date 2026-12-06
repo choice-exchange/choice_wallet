@@ -1,0 +1,52 @@
+// Price protection on perps orders: how far past the book (or a trigger) an order may fill, in
+// basis points. 1%, 2% and 5%, or a value typed from 0.1% to 5% (the host refuses more), kept
+// on this device per market so a thin market keeps its wider setting.
+
+export const SLIPPAGE_DEFAULT = 100;
+export const SLIPPAGE_MIN = 10;
+export const SLIPPAGE_MAX = 500;
+/** Past this, the picker says how far off a fill may be. */
+export const SLIPPAGE_WARN = 200;
+export const SLIPPAGE_PRESETS: readonly number[] = [100, 200, 500];
+
+const KEY = "choice_perp_slippage";
+
+/** "1.5%" for 150. */
+export function slippageText(bps: number): string {
+  return `${Number((bps / 100).toFixed(2))}%`;
+}
+
+/** A typed percentage ("1.5", "0.25") as basis points, or what's wrong with it. */
+export function parseSlippage(text: string): { bps: number } | { problem: string } {
+  const t = text.trim().replace(/%$/, "").trim();
+  if (!/^\d{0,2}(\.\d{0,2})?$/.test(t) || !(Number(t) > 0)) return { problem: "Enter a percentage." };
+  const bps = Math.round(Number(t) * 100);
+  if (bps < SLIPPAGE_MIN) return { problem: `At least ${slippageText(SLIPPAGE_MIN)}: less rarely fills.` };
+  if (bps > SLIPPAGE_MAX) return { problem: `At most ${slippageText(SLIPPAGE_MAX)}.` };
+  return { bps };
+}
+
+const ok = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= SLIPPAGE_MIN && v <= SLIPPAGE_MAX;
+
+/** The price protection kept for `market`, 1% when none. */
+export function storedSlippage(market: string): number {
+  try {
+    const v = (JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, unknown>)[market];
+    return ok(v) ? v : SLIPPAGE_DEFAULT;
+  } catch {
+    return SLIPPAGE_DEFAULT;
+  }
+}
+
+/** Keep `bps` for `market`; the default is kept as no entry. */
+export function storeSlippage(market: string, bps: number): void {
+  if (!ok(bps)) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, unknown>;
+    if (bps === SLIPPAGE_DEFAULT) delete all[market];
+    else all[market] = bps;
+    localStorage.setItem(KEY, JSON.stringify(all));
+  } catch {
+    // Kept for this popup only.
+  }
+}

@@ -103,7 +103,7 @@ export function SettingsView({
   };
 
   /** Drawn at once, then kept; put back as the host has it if that fails. */
-  function change(patch: Partial<Pick<Settings, "prices" | "autoLock" | "notify" | "liqAlert" | "safetyWords">>) {
+  function change(patch: Partial<Pick<Settings, "prices" | "testnetPrices" | "autoLock" | "notify" | "liqAlert" | "safetyWords">>) {
     if (!settings) return;
     setSettings({ ...settings, ...patch });
     saving.current = saving.current.then(async () => {
@@ -278,6 +278,14 @@ export function SettingsView({
           )}
           <Group title="Advanced">
             <LinkRow icon={<ServerIcon />} label="Network servers" value={picked.name} onClick={() => open("servers")} />
+            {/* As MetaMask has it: off, test tokens show no price (they are worth nothing). */}
+            <SwitchRow
+              icon={<DollarIcon />}
+              label="Testnet prices"
+              {...(settings.prices ? {} : { sub: "Needs USD values on" })}
+              checked={settings.testnetPrices && settings.prices}
+              onChange={(testnetPrices) => change({ testnetPrices })}
+            />
             <LinkRow icon={<TrashIcon />} label="Reset Choice Wallet" danger onClick={() => open("reset")} />
           </Group>
           <p className="footnote">Choice Wallet 0.1.0. Pre-alpha. Not for real funds.</p>

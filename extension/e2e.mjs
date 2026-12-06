@@ -1433,7 +1433,7 @@ try {
   // the ID held (ownerOf checks it) it is listed (run-6).
   await p.click("NFTs");
   await p.waitText("Some NFTs may not be listed here.", 90000);
-  await p.click("Add a collection");
+  await p.click("Add collection");
   await p.fill('input[aria-label="Collection contract"]', 0, CATS);
   await p.click("Add");
   await p.waitText("Enter a token ID: this collection can't list what you hold.", 30000);

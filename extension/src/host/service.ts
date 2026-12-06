@@ -11,9 +11,9 @@
 // - The vault is stateless: every call that needs a key gets the keystore and unlock key
 //   from here. UI pages never see either.
 
-import { CHART_RANGES, chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, type Fetch, type NetworkId } from "@choice-wallet/chain";
+import { CHART_RANGES, chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, twinValues, type Fetch, type NetworkId } from "@choice-wallet/chain";
 import { ALL_CHAINS } from "@choice-wallet/ui/protocol";
-import type { AccountInfo, AccountPrefs, Balance, ChainHoldings, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
+import type { AccountInfo, AccountPrefs, Balance, ChainHoldings, NftCollection, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
 import { DEFAULT_FILTER } from "@choice-wallet/ui/token-filter";
 
 import { createDapps, type DappReply } from "./dapp";
@@ -97,7 +97,7 @@ const WALLET_KEYS = ["vault", "wallets", "keystore", "kind", "accounts", "active
  *  pairs, prices, the phishing lists). Everything else in local storage goes. The lists' last
  *  copy stands in when a fetch fails, so erasing them would let a listed site connect while
  *  GitHub is out of reach (run-7). */
-const DEVICE_KEYS = new Set(["network", "chain", "endpoints", "evm_endpoints", "evm_index", "solana_endpoints", "chain_endpoints", "chain_history", "added_chains", "auto_lock", "notify", "liq_alert", "prices", "dev_reopen", "cache_tokens", "cache_erc20", "cache_pairs", "cache_prices", "cache_solana_tokens", "cache_blocklist_metamask", "cache_blocklist_keplr", "choice_seen", "anti_phishing", "safety_words"]);
+const DEVICE_KEYS = new Set(["network", "chain", "endpoints", "evm_endpoints", "evm_index", "solana_endpoints", "chain_endpoints", "chain_history", "added_chains", "auto_lock", "notify", "liq_alert", "testnet_prices", "prices", "dev_reopen", "cache_tokens", "cache_erc20", "cache_pairs", "cache_prices", "cache_solana_tokens", "cache_blocklist_metamask", "cache_blocklist_keplr", "choice_seen", "anti_phishing", "safety_words"]);
 /** Solana token descriptions, one item per mint, before they moved into a bounded cache:
  *  removed on the next start (run-2 C12). */
 const OLD_SOLANA_TOKENS = "solana_token:";
@@ -182,6 +182,12 @@ export function createService(d: Deps) {
     const { prices } = await d.local.get(["prices"]);
     return prices !== false;
   }
+  /** "Show conversion on test networks", as MetaMask has it: test tokens at their mainnet
+   *  twins' prices, for display. Off unless turned on, and only with USD values on. */
+  async function testnetPrices(): Promise<boolean> {
+    const { testnet_prices } = await d.local.get(["testnet_prices"]);
+    return testnet_prices === true && (await showPrices());
+  }
 
   /** How near liquidation (percent of the mark) a position is said to be; 0: off. */
   async function liqAlert(): Promise<number> {
@@ -223,10 +229,10 @@ export function createService(d: Deps) {
     owned,
     turn: records,
   });
-  const evmChains = createEvmChains({ fetch: d.fetch, local: d.local, prices: showPrices, owned, turn: records });
-  const changes = createChanges({ fetch: d.fetch, prices: showPrices });
+  const evmChains = createEvmChains({ fetch: d.fetch, local: d.local, prices: showPrices, testnetPrices, owned, turn: records });
+  const changes = createChanges({ fetch: d.fetch, prices: showPrices, testnetPrices });
   const spotDay = createSpot({ fetch: d.fetch, prices: showPrices });
-  const charts = createCharts({ fetch: d.fetch, prices: showPrices });
+  const charts = createCharts({ fetch: d.fetch, prices: showPrices, testnetPrices });
   const added = createAddedChains({ fetch: d.fetch, local: d.local, turn: records, ...(d.resizeImage ? { resize: d.resizeImage } : {}) });
   const logos = createLogos({ fetch: d.fetch, local: d.local, allowed: showPrices, ...(d.resizeLogo ? { resize: d.resizeLogo } : {}) });
   const sender = createSender({
@@ -238,6 +244,7 @@ export function createService(d: Deps) {
     evmEndpoints,
     evmIndexEndpoints,
     prices: showPrices,
+    testnetPrices,
     launchNames: (n) => logos.names(n),
     riskFacts: (n, recipient) => contacts.facts(n, recipient),
     onBroadcast: (n, hash, from) => void watcher.track(n, hash, from).catch(() => {}),
@@ -404,13 +411,18 @@ export function createService(d: Deps) {
    *  side that can't be asked says so. The chain on screen (or `fresh`) is read now. */
   async function otherBalances(net: NetworkId, account: AccountInfo, fresh?: string): Promise<Pick<Replies["balances"], "solana"> & { chains: ChainHoldings[] }> {
     const picked = fresh ?? (await wallets.chain());
-    // Prices are mainnet's only: a test token is worth nothing, so it shows none.
-    const [held, sol, chains, moved] = await Promise.all([
+    // A test token is worth nothing, so it shows no price, unless "Show conversion on test
+    // networks" is on: then SOL, the coins and USDC show their mainnet twins' prices and moves.
+    const twins = net !== "mainnet" && (await testnetPrices());
+    const [held, solFrom, chains, movedFrom] = await Promise.all([
       solana.holdings(net, account),
-      sender.solanaPrices(net).catch(() => new Map<string, string>()),
+      sender.solanaPrices(twins ? "mainnet" : net).catch(() => new Map<string, string>()),
       evmChains.all(net, account, picked),
-      changes(net),
+      changes(twins ? "mainnet" : net),
     ]);
+    const denoms = [...(held?.balances ?? []), ...chains.flatMap((c) => c.balances)].map((b) => b.denom);
+    const sol = twins ? twinValues(net, denoms, solFrom) : solFrom;
+    const moved = twins ? twinValues(net, denoms, movedFrom) : movedFrom;
     const priced = (x: Balance) => withChange(withPrice(x, sol), moved);
     const each = chains.map((c) => ({ ...c, balances: c.balances.map((x) => withChange(x, moved)) }));
     return { ...(held ? { solana: { ...held, balances: held.balances.map(priced) } } : {}), chains: each };
@@ -531,6 +543,7 @@ export function createService(d: Deps) {
         chainHistory: { mainnet: await chainHistory("mainnet"), testnet: await chainHistory("testnet") },
         chainHistoryDefault: { mainnet: historyDefaults("mainnet"), testnet: historyDefaults("testnet") },
         prices: await showPrices(),
+        testnetPrices: (await d.local.get(["testnet_prices"]))["testnet_prices"] === true,
         autoLock: await lockAfter(),
         notify: await notifyMode(),
         liqAlert: await liqAlert(),
@@ -581,7 +594,8 @@ export function createService(d: Deps) {
     return next;
   }
 
-  async function saveSettings(net: unknown, lcd: unknown, evm: unknown, evmIndex: unknown, prices: unknown, autoLock: unknown, notify?: unknown, solana?: unknown, chain?: unknown, safetyWords?: unknown, liq?: unknown): Promise<UiResponse<Settings>> {
+  async function saveSettings(net: unknown, lcd: unknown, evm: unknown, evmIndex: unknown, prices: unknown, autoLock: unknown, notify?: unknown, solana?: unknown, chain?: unknown, safetyWords?: unknown, liq?: unknown, testnetConversion?: unknown): Promise<UiResponse<Settings>> {
+    if (testnetConversion !== undefined && typeof testnetConversion !== "boolean") return err("bad_request", "testnetPrices must be true or false.");
     if (safetyWords !== undefined && typeof safetyWords !== "boolean") return err("bad_request", "safetyWords must be true or false.");
     if (liq !== undefined && !(typeof liq === "number" && LIQ_CHOICES.includes(liq))) return err("bad_request", `liqAlert must be one of ${LIQ_CHOICES.join(", ")}.`);
     // A switch tapped in Settings names no network: it saves on the one in use now, so a
@@ -639,6 +653,7 @@ export function createService(d: Deps) {
       ...(autoLock === undefined ? {} : { auto_lock: autoLock }),
       ...(notify === undefined ? {} : { notify }),
       ...(liq === undefined ? {} : { liq_alert: liq }),
+      ...(testnetConversion === undefined ? {} : { testnet_prices: testnetConversion }),
       ...(safetyWords === undefined ? {} : { safety_words: safetyWords }),
     });
     if (autoLock !== undefined && (await unlockKey()) !== undefined) await touch();
@@ -864,7 +879,7 @@ export function createService(d: Deps) {
         return setAccountPref(r);
       }
       case "save_settings":
-        return saveSettings(r.network, r.lcd, r.evm, r.evmIndex, r.prices, r.autoLock, r.notify, r.solana, r.chain, r.safetyWords, r.liqAlert);
+        return saveSettings(r.network, r.lcd, r.evm, r.evmIndex, r.prices, r.autoLock, r.notify, r.solana, r.chain, r.safetyWords, r.liqAlert, r.testnetPrices);
       case "seen":
         await watcher.seen();
         return { ok: true, result: null };
@@ -1017,7 +1032,12 @@ export function createService(d: Deps) {
         if (r.type === "set_rescue") return rescue.set(a.account, r.address);
         if (r.type === "prepare_rescue_grant") return rescue.prepareGrant(a.net, a.account);
         if (r.type === "prepare_rescue") return rescue.prepare(a.net, a.account);
-        if (r.type === "nfts") return nfts.list(a.net, a.account);
+        if (r.type === "nfts") {
+          const listed = await nfts.list(a.net, a.account);
+          // Dev builds list made-up collections first (../dev/nfts.ts); a release build has none.
+          const samples = (globalThis as { __choiceSampleNfts?: NftCollection[] }).__choiceSampleNfts;
+          return samples && listed.ok ? { ok: true, result: { ...listed.result, collections: [...samples, ...listed.result.collections] } } : listed;
+        }
         if (r.type === "add_nft_collection") return nfts.add(a.net, a.account, r.address, r.tokenIds);
         if (r.type === "prepare_nft_send") return nfts.prepare(a.net, a.account, r);
         if (r.type === "confirm_send") return sender.confirm(a.key, wallets.signer, r);

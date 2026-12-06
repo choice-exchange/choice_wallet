@@ -73,3 +73,17 @@ test("price charts: the whole list in one ask, oldest first, junk and doubtful c
   assert.equal(asked, "https://coins.llama.fi/chart/injective:0x0000000000000000000000000000000000000000,base:0xaa,solana:x?start=913600&span=96&period=15m");
   assert.deepEqual([...got], [["injective:0x0000000000000000000000000000000000000000", [[100, 6], [200, 6.1]]]]);
 });
+
+test("testnet's listed tokens are priced as their mainnet twins, and nothing else is", async () => {
+  const { boundErc20, knownToken, knownTokens, mainnetTwin } = await import("../src/tokens.ts");
+  for (const t of knownTokens("testnet")) {
+    const twin = mainnetTwin("testnet", t.denom);
+    assert.ok(twin, t.denom);
+    const main = knownToken("mainnet", twin);
+    assert.equal(main?.symbol, t.symbol, "a twin is the same token");
+    assert.equal(main?.decimals, t.decimals);
+    assert.ok(boundErc20("mainnet", twin), "and Choice prices it under a pinned address");
+  }
+  assert.equal(mainnetTwin("testnet", "factory/inj1xyz/foo"), null);
+  assert.equal(mainnetTwin("mainnet", "factory/inj1xyz/foo"), "factory/inj1xyz/foo");
+});

@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { chainByKey, chainCoin, chainUsdc, mainnetTwin, twinValues } from "@choice-wallet/chain";
 import { createChanges, withChange } from "../src/host/changes";
-import { chain, INJ, ok, wallet } from "./fake";
+import { chain, code, INJ, ok, wallet } from "./fake";
 
 type B = { balances: { denom: string; change24h?: number; volume24hUsd?: number }[] };
 const inj = (b: B) => b.balances.find((x) => x.denom === "inj")?.change24h;
@@ -64,6 +65,42 @@ test("on the test networks nothing has a price or a change, and no price source 
   assert.ok(others.chains.length > 0 && others.chains.every((c) => c.balances.every((b) => b.usd === undefined && b.change24h === undefined)));
   assert.ok((others.solana?.balances ?? []).every((b) => b.usd === undefined));
   assert.deepEqual([net.state.priceCalls, net.state.priceAsks.length], asked);
+});
+
+test("with \"Show conversion on test networks\" on, test tokens take their mainnet twins' price and change", async () => {
+  // The source answers for mainnet's list; testnet's listed INJ takes mainnet INJ's change.
+  const fetch = async () => new Response(JSON.stringify({ coins: { "injective:0x0000000000000000000000000000000000000000": 5 } }));
+  let twins = false;
+  const changes = createChanges({ fetch, prices: async () => true, testnetPrices: async () => twins });
+  assert.equal((await changes("testnet")).size, 0, "off: none");
+  twins = true;
+  assert.deepEqual([...(await changes("testnet"))], [["inj", 0.05]], "5% from the source, as a fraction");
+
+  // Through the wallet: off by default, saved, and only with USD values on.
+  const net = chain({ balances: { inj: 2n * INJ } });
+  const { service } = await wallet(net);
+  type S = { testnetPrices: boolean };
+  assert.equal(ok<S>(await service.handle({ type: "settings" })).testnetPrices, false);
+  assert.equal(ok<S>(await service.handle({ type: "save_settings", testnetPrices: true })).testnetPrices, true);
+  net.state.chainId = "injective-888";
+  ok(await service.handle({ type: "pick_chain", chain: "injective", network: "testnet" }));
+  const read = ok<B & { balances: { denom: string; priceUsd?: string }[] }>(await service.handle({ type: "balances" }));
+  assert.ok(read.balances.find((x) => x.denom === "inj")?.priceUsd !== undefined, "test INJ shows mainnet INJ's price");
+  ok(await service.handle({ type: "save_settings", prices: false }));
+  const off = ok<B & { balances: { denom: string; priceUsd?: string }[] }>(await service.handle({ type: "balances" }));
+  assert.equal(off.balances.find((x) => x.denom === "inj")?.priceUsd, undefined, "never with USD values off");
+  assert.equal(code(await service.handle({ type: "save_settings", testnetPrices: "yes" } as never)), "bad_request");
+});
+
+test("test chains' coins twin mainnet's: Sepolia's ETH is Ethereum's, test SOL is SOL", () => {
+  const sepolia = chainByKey("testnet", "ethereum")!;
+  const ethereum = chainByKey("mainnet", "ethereum")!;
+  assert.equal(mainnetTwin("testnet", chainCoin(sepolia.caip2)), chainCoin(ethereum.caip2));
+  assert.equal(mainnetTwin("testnet", chainUsdc(sepolia.caip2)), chainUsdc(ethereum.caip2));
+  assert.equal(mainnetTwin("testnet", "sol"), "sol");
+  assert.equal(mainnetTwin("testnet", "native:eip155:999999"), null);
+  const shown = twinValues("testnet", [chainCoin(sepolia.caip2), "native:eip155:999999"], new Map([[chainCoin(ethereum.caip2), "3000"]]));
+  assert.deepEqual([...shown], [[chainCoin(sepolia.caip2), "3000"]]);
 });
 
 test("a token with no price gets no change", () => {

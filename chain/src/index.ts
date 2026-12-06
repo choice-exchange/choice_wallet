@@ -102,6 +102,8 @@ export {
   adapterCw20,
   adapterDenom,
   boundErc20,
+  mainnetTwin,
+  twinValues,
   cleanText,
   cw20Address,
   cw20Denom,

@@ -127,6 +127,8 @@ export type UiRequest =
       safetyWords?: boolean;
       /** Liquidation alerts: how near (percent of the mark), 0 for off. */
       liqAlert?: number;
+      /** Show test tokens at their mainnet twins' prices. */
+      testnetPrices?: boolean;
     }
   | { type: "balances"; poll?: boolean; part?: "injective" }
   /** A token's USD price over `range`, for its screen. */
@@ -1007,6 +1009,9 @@ export type Settings = {
   chainHistoryDefault: Record<NetworkId, Record<string, string[]>>;
   /** Show USD values (Choice's price index). */
   prices: boolean;
+  /** "Show conversion on test networks": test tokens at their mainnet twins' prices, for
+   *  display. Off unless turned on, as in MetaMask. */
+  testnetPrices: boolean;
   /** Minutes without activity before the wallet locks: 5, 15, 60 or 240. */
   autoLock: number;
   /** Notifications for tokens in and out, and the wallet's own transactions landing. */
