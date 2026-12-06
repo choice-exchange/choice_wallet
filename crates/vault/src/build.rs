@@ -368,7 +368,15 @@ pub(crate) fn cosmos(p: CosmosParams) -> Result<Value, VaultError> {
                 source_subaccount_id,
                 destination_subaccount_id,
                 amount,
-            } => builder::position_margin(chain, &from, add, &market_id, &source_subaccount_id, &destination_subaccount_id, &amount)?,
+            } => builder::position_margin(
+                chain,
+                &from,
+                add,
+                &market_id,
+                &source_subaccount_id,
+                &destination_subaccount_id,
+                &amount,
+            )?,
             OwnMsg::CancelDerivativeOrder {
                 market_id,
                 subaccount_id,

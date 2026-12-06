@@ -961,19 +961,37 @@ fn derivative_limit_orders_and_cancels_build_and_read_back() {
 
     // A limit buy resting under the mark, and a post-only one: read back as limit orders.
     for post_only in [false, true] {
-        let d = decode(json!([{ "type": "derivative_limit_order", "market_id": market, "subaccount_id": sub(&me, 0),
-                                "side": "buy", "price": "5.5", "quantity": "10", "margin": "11", "post_only": post_only }]));
+        let d = decode(
+            json!([{ "type": "derivative_limit_order", "market_id": market, "subaccount_id": sub(&me, 0),
+                                "side": "buy", "price": "5.5", "quantity": "10", "margin": "11", "post_only": post_only }]),
+        );
         let m = &d["display"]["messages"][0];
         assert_eq!(m["type"], "exchange_order", "{m}");
-        assert_eq!((m["limit"].as_bool(), m["post_only"].as_bool()), (Some(true), Some(post_only)));
-        assert_eq!((m["side"].as_str(), m["price"].as_str(), m["quantity"].as_str(), m["margin"].as_str()), (Some("buy"), Some("5.5"), Some("10"), Some("11")));
+        assert_eq!(
+            (m["limit"].as_bool(), m["post_only"].as_bool()),
+            (Some(true), Some(post_only))
+        );
+        assert_eq!(
+            (
+                m["side"].as_str(),
+                m["price"].as_str(),
+                m["quantity"].as_str(),
+                m["margin"].as_str()
+            ),
+            (Some("buy"), Some("5.5"), Some("10"), Some("11"))
+        );
     }
 
     // A cancel of one of its own orders, by hash.
-    let d = decode(json!([{ "type": "cancel_derivative_order", "market_id": market, "subaccount_id": sub(&me, 2), "order_hash": hash }]));
+    let d = decode(
+        json!([{ "type": "cancel_derivative_order", "market_id": market, "subaccount_id": sub(&me, 2), "order_hash": hash }]),
+    );
     let m = &d["display"]["messages"][0];
     assert_eq!(m["type"], "cancel_order", "{m}");
-    assert_eq!((m["order_hash"].as_str(), m["subaccount_id"].as_str()), (Some(hash.as_str()), Some(sub(&me, 2).as_str())));
+    assert_eq!(
+        (m["order_hash"].as_str(), m["subaccount_id"].as_str()),
+        (Some(hash.as_str()), Some(sub(&me, 2).as_str()))
+    );
 
     // Not built: another account's subaccount, a bad hash, a bad side.
     for b in [
@@ -1009,23 +1027,54 @@ fn take_profits_and_stop_losses_build_and_read_back() {
         let d = ok("decode", json!({ "request": request, "context": facts }));
         let m = &d["display"]["messages"][0];
         assert_eq!(m["type"], "exchange_order", "{m}");
-        assert_eq!((m["limit"].as_bool(), m["side"].as_str(), m["price"].as_str(), m["margin"].as_str()), (Some(false), Some(side), Some(price), Some("0")));
-        assert_eq!(m["trigger"], json!({ "kind": kind, "price": trigger, "rising": rising }), "{m}");
+        assert_eq!(
+            (
+                m["limit"].as_bool(),
+                m["side"].as_str(),
+                m["price"].as_str(),
+                m["margin"].as_str()
+            ),
+            (Some(false), Some(side), Some(price), Some("0"))
+        );
+        assert_eq!(
+            m["trigger"],
+            json!({ "kind": kind, "price": trigger, "rising": rising }),
+            "{m}"
+        );
     }
     // A stop-limit opening a long (buys when the mark rises to 7, resting at 7.1 with its
     // margin), and a take profit resting at its own price: limit orders with their triggers.
-    for (side, kind, price, margin, trigger, rising) in [("buy", "stop", "7.1", "14.2", "7", true), ("sell", "take", "7.5", "0", "7.5", true)] {
+    for (side, kind, price, margin, trigger, rising) in [
+        ("buy", "stop", "7.1", "14.2", "7", true),
+        ("sell", "take", "7.5", "0", "7.5", true),
+    ] {
         let o = json!([{ "type": "derivative_trigger_order", "market_id": market, "subaccount_id": sub, "side": side, "kind": kind,
                          "price": price, "quantity": "10", "margin": margin, "trigger_price": trigger, "limit": true }]);
         let request = build_staking(o, "direct").unwrap()["request"].clone();
         let d = ok("decode", json!({ "request": request, "context": facts }));
         let m = &d["display"]["messages"][0];
-        assert_eq!((m["type"].as_str(), m["limit"].as_bool(), m["price"].as_str(), m["margin"].as_str()), (Some("exchange_order"), Some(true), Some(price), Some(margin)), "{m}");
-        assert_eq!(m["trigger"], json!({ "kind": kind, "price": trigger, "rising": rising }), "{m}");
+        assert_eq!(
+            (
+                m["type"].as_str(),
+                m["limit"].as_bool(),
+                m["price"].as_str(),
+                m["margin"].as_str()
+            ),
+            (Some("exchange_order"), Some(true), Some(price), Some(margin)),
+            "{m}"
+        );
+        assert_eq!(
+            m["trigger"],
+            json!({ "kind": kind, "price": trigger, "rising": rising }),
+            "{m}"
+        );
     }
     // Not built: no trigger, a zero one, or a kind that isn't take or stop.
     for (kind, trigger) in [("take", "0"), ("stop", ""), ("limit", "7")] {
-        assert!(build_staking(order("sell", kind, "6.93", trigger), "direct").is_err(), "{kind} {trigger}");
+        assert!(
+            build_staking(order("sell", kind, "6.93", trigger), "direct").is_err(),
+            "{kind} {trigger}"
+        );
     }
 }
 
@@ -1037,20 +1086,30 @@ fn position_margin_builds_and_reads_back() {
     let sub = |owner: &str, nonce: u32| format!("0x{owner}{nonce:024x}");
     let market = "0x9b9980167ecc3645ff1a5517886652d94a0825e54a77d2057cbbe3ebee015963";
     let facts = json!({ "perp_markets": { market: { "ticker": "INJ/USDT PERP", "mark": "6", "quote": "USDT", "maintenance_margin_ratio": "0.025" } } });
-    let msg = |add: bool, source: String, destination: String, amount: &str| {
-        json!([{ "type": "position_margin", "add": add, "market_id": market, "source_subaccount_id": source, "destination_subaccount_id": destination, "amount": amount }])
-    };
+    let msg = |add: bool, source: String, destination: String, amount: &str| json!([{ "type": "position_margin", "add": add, "market_id": market, "source_subaccount_id": source, "destination_subaccount_id": destination, "amount": amount }]);
     for add in [true, false] {
         let request = build_staking(msg(add, sub(&me, 1), sub(&me, 1), "12.5"), "direct").unwrap()["request"].clone();
         let d = ok("decode", json!({ "request": request, "context": facts }));
         let m = &d["display"]["messages"][0];
         assert_eq!(m["type"], "position_margin", "{m}");
-        assert_eq!((m["add"].as_bool(), m["amount"].as_str()), (Some(add), Some("12.5")), "{m}");
-        let said = d["risk"]["findings"].as_array().unwrap().iter().any(|f| f["rule"] == "position_margin");
+        assert_eq!(
+            (m["add"].as_bool(), m["amount"].as_str()),
+            (Some(add), Some("12.5")),
+            "{m}"
+        );
+        let said = d["risk"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["rule"] == "position_margin");
         assert!(said, "{d}");
     }
     // Not built: another account's subaccount on either side, or no amount.
-    for b in [msg(true, sub(&other, 0), sub(&me, 1), "1"), msg(false, sub(&me, 1), sub(&other, 0), "1"), msg(true, sub(&me, 0), sub(&me, 0), "0")] {
+    for b in [
+        msg(true, sub(&other, 0), sub(&me, 1), "1"),
+        msg(false, sub(&me, 1), sub(&other, 0), "1"),
+        msg(true, sub(&me, 0), sub(&me, 0), "0"),
+    ] {
         assert!(build_staking(b.clone(), "direct").is_err(), "{b}");
     }
 }
