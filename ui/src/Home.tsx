@@ -85,17 +85,13 @@ export function InjectiveHome({
   pane: ReactNode | null;
 }) {
   const inj = balances?.find((b) => b.denom === "inj");
-  // Trading accounts are still yours too: their deposits, open margin and PnL count (the same
-  // reads, kept, as Positions).
-  const { value: inv } = useKept({ type: "inventory", part: "trading" });
-  const { value: markets } = useKept({ type: "perp_markets" });
-  const trading = inv && inv.subaccounts.length > 0 ? total(inv.subaccounts.map((s) => accountValue(s, inv.tokens, (id) => markets?.find((m) => m.id === id)))) : null;
-  const shownUsd = totalUsd === undefined ? undefined : totalUsd + (prices && trading ? trading : 0);
+  const { value: trading, any: hasTrading } = useTrading();
+  const shownUsd = withTrading(totalUsd, trading, prices);
   return (
     <>
       {/* Everything the account holds, staking included: in USD when Choice prices
-          something here, otherwise in INJ. */}
-      {fund ? (
+          something here, otherwise in INJ. Money in trading accounts isn't "nothing": no card. */}
+      {fund && !hasTrading ? (
         <EmptyCard onReceive={onReceive} />
       ) : (
         <section className="balance-head" aria-label="Total balance">
@@ -297,9 +293,9 @@ export function DayChange({ change }: { change: Change | null }) {
   if (!change) return null;
   const { text, dir } = changeText(change);
   return (
-    // Over the past day, as the hover says; the line itself needs no label.
+    // Labelled: without it, a move under a total reads as all-time profit (no hover on touch).
     <div className={`balance-change ${dir}`} title="Price changes over the past 24 hours">
-      {text}
+      {text} <span>24h</span>
     </div>
   );
 }
@@ -322,6 +318,22 @@ export function EmptyCard({ onReceive }: { onReceive: () => void }) {
 }
 
 /** A wallet with a gold coin dropping in. */
+/** The account's trading accounts: what they're worth (deposits, open margin and PnL; the
+ *  same reads, kept, as Positions), null when unknown, and whether it has any. */
+export function useTrading(): { value: number | null; any: boolean } {
+  const { value: inv } = useKept({ type: "inventory", part: "trading" });
+  const { value: markets } = useKept({ type: "perp_markets" });
+  if (!inv || inv.subaccounts.length === 0) return { value: null, any: false };
+  return { value: total(inv.subaccounts.map((s) => accountValue(s, inv.tokens, (id) => markets?.find((m) => m.id === id)))), any: true };
+}
+
+/** A total in USD with the trading accounts' value added; their value alone when nothing else
+ *  is priced. Undefined with dollar values off, or nothing priced at all. */
+export function withTrading(usd: number | undefined, trading: number | null, prices: boolean): number | undefined {
+  const t = prices && trading ? trading : 0;
+  return usd === undefined ? (t > 0 ? t : undefined) : usd + t;
+}
+
 function FundArt() {
   return (
     <svg className="fund-art" width={112} height={88} viewBox="0 0 112 88" fill="none" aria-hidden="true">
@@ -354,22 +366,22 @@ function FundArt() {
 type SolanaHoldings = NonNullable<Replies["balances"]["solana"]>;
 
 /** What the account holds on Solana, in one figure: the USD of what has a price (as
- *  Injective's total), or its SOL with dollar values off. */
+ *  Injective's total), or its SOL with dollar values off or nothing priced (test networks). */
 export function solanaTotal(balances: Balance[], prices: boolean): { text: string; usd?: number } {
-  // Dollars whenever dollar values are on ($0.00 with nothing priced), as every Home is.
-  if (prices) {
-    const usd = balances.reduce((t, b) => t + (b.usd ?? 0), 0);
+  const priced = balances.filter((b) => b.usd !== undefined);
+  if (prices && priced.length > 0) {
+    const usd = priced.reduce((t, b) => t + (b.usd ?? 0), 0);
     return { text: formatUsd(usd), usd };
   }
   return { text: `${formatShort(balances.find((b) => b.denom === "sol")?.amount ?? "0", 9, 4)} SOL` };
 }
 
-/** An EVM chain's total: in USD with dollar values on, otherwise its coin (USDC on Arc,
- *  whose coin is its USDC). */
+/** An EVM chain's total: USD when something there is priced, otherwise its coin (USDC on
+ *  Arc, whose coin is its USDC). */
 export function chainTotal(c: AnyChain, balances: Balance[], prices: boolean): { text: string; usd?: number } {
-  // Dollars whenever dollar values are on ($0.00 with nothing priced), as every Home is.
-  if (prices) {
-    const usd = balances.reduce((t, b) => t + (b.usd ?? 0), 0);
+  const priced = balances.filter((b) => b.usd !== undefined);
+  if (prices && priced.length > 0) {
+    const usd = priced.reduce((t, b) => t + (b.usd ?? 0), 0);
     return { text: formatUsd(usd), usd };
   }
   const main = balances.find((b) => b.denom === chainCoin(c.caip2)) ?? balances[0];

@@ -14,8 +14,8 @@ export type Holding = { chain: string; balance: Balance };
 export type Everywhere = {
   /** What's held, the most valuable first, what has no price last. */
   holdings: Holding[];
-  /** The priced holdings and `staked` in USD; absent when prices are off, or while chains
-   *  are still answering and nothing yet has a price. 0 when nothing held has a price. */
+  /** The priced holdings and `staked` in USD; absent when prices are off, or nothing held
+   *  has one. 0 when every chain answered and nothing is held. */
   usd?: number;
   /** Held, but with no price: not in the total. */
   unpriced: number;
@@ -38,9 +38,8 @@ export function everywhere(parts: readonly Part[], prices: boolean, staked: { he
   const missing = parts.filter((p) => p.state === "down").map((p) => p.name);
   const loading = parts.some((p) => p.state === "loading");
   const unpriced = prices ? holdings.filter((h) => value(h) === undefined).length + (staked.held && staked.usd === undefined ? 1 : 0) : 0;
-  // In dollars whenever dollar values are on, as each network's Home is: $0.00 with nothing
-  // priced, once every chain has answered.
-  const usd = !prices ? undefined : priced.length > 0 ? priced.reduce((t, v) => t + v, 0) : !loading ? 0 : undefined;
+  const empty = holdings.length === 0 && !staked.held && missing.length === 0 && !loading;
+  const usd = !prices ? undefined : priced.length > 0 ? priced.reduce((t, v) => t + v, 0) : empty ? 0 : undefined;
   return { holdings, unpriced, missing, loading, ...(usd === undefined ? {} : { usd }) };
 }
 

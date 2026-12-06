@@ -149,7 +149,7 @@ export function AccountsView({ status, onStatus, onBack }: { status: Status; onS
           </span>
           <span className="value account-value">
             {/* Until it's read, a placeholder its size, so the row doesn't shift when it lands. */}
-            {totals[address] !== undefined ? <span className="amount">{formatUsd(totals[address])}</span> : kept === null ? <span className="skeleton account-value-skeleton" aria-label="Loading balance" /> : null}
+            {totals[address] !== undefined ? <span className="amount" title="Its tokens on Injective that Choice prices. Not staking, trading accounts or other networks.">{formatUsd(totals[address])}</span> : kept === null ? <span className="skeleton account-value-skeleton" aria-label="Loading balance" /> : null}
             {/* The one in use needs no mark: its row is tinted, its total gold. */}
           </span>
           <div className="row-menu" onClick={(e) => e.stopPropagation()}>

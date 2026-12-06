@@ -1,10 +1,10 @@
 // How far each price moved over the past day, for the line under a total. From DefiLlama,
 // which has it for the main coins and dollars on every chain: one fixed list, the same for
 // every user (chains they added are left out), never about what one account holds. Tokens it
-// doesn't follow have none. On testnet the listed tokens take their mainnet twins' (see
-// mainnetTwin): they are worth nothing, but read like a real wallet. Display only, like the prices.
+// doesn't follow have none, and nothing on the test networks has one (their tokens have no
+// price: they are worth nothing). Display only, like the prices.
 
-import { CHAINS, chainCoin, knownTokens, mainnetTwin, chainUsdc, fetchLlamaChanges, fetchLlamaChart, NETWORKS, SOLANA_USDT, usdValue, WRAPPED_SOL, type ChartRange, type Fetch, type NetworkId, type PricePoint } from "@choice-wallet/chain";
+import { CHAINS, chainCoin, chainUsdc, fetchLlamaChanges, fetchLlamaChart, NETWORKS, SOLANA_USDT, usdValue, WRAPPED_SOL, type ChartRange, type Fetch, type NetworkId, type PricePoint } from "@choice-wallet/chain";
 import type { Balance } from "@choice-wallet/ui/protocol";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
@@ -43,14 +43,10 @@ export function createChanges(d: { fetch: Fetch; prices(): Promise<boolean>; now
   let asked: { at: number; answer: Promise<void> } | null = null;
   let good = { at: 0, map: new Map<string, number>() };
 
-  /** Each denom's change over 24 hours, as a fraction. Empty with USD values off. On testnet,
-   *  the listed tokens' mainnet twins'. Never an error. */
+  /** Each denom's change over 24 hours, as a fraction. Empty with USD values off, and on the
+   *  test networks. Never an error. */
   async function changes(network: NetworkId): Promise<ReadonlyMap<string, number>> {
-    if (network === "mainnet") return mainnetChanges();
-    return twinMap(network, await mainnetChanges());
-  }
-  async function mainnetChanges(): Promise<ReadonlyMap<string, number>> {
-    if (!(await d.prices())) return new Map();
+    if (network !== "mainnet" || !(await d.prices())) return new Map();
     const wait = now() - good.at < TTL_MS ? TTL_MS : RETRY_MS;
     if (!asked || now() - asked.at >= wait) {
       const want = keys();
@@ -75,17 +71,6 @@ export function createChanges(d: { fetch: Fetch; prices(): Promise<boolean>; now
   return changes;
 }
 
-/** `main` (keyed by mainnet denoms) re-keyed by the listed `network` tokens that twin them. */
-function twinMap<T>(network: NetworkId, main: ReadonlyMap<string, T>): Map<string, T> {
-  const out = new Map<string, T>();
-  for (const t of knownTokens(network)) {
-    const twin = mainnetTwin(network, t.denom);
-    const v = twin === null ? undefined : main.get(twin);
-    if (v !== undefined) out.set(t.denom, v);
-  }
-  return out;
-}
-
 /** `b` with its price, when there is one and it has none of its own. */
 export function priced(b: Balance, prices: ReadonlyMap<string, string>): Balance {
   const p = b.priceUsd === undefined ? prices.get(b.denom) : undefined;
@@ -105,10 +90,9 @@ export function createCharts(d: { fetch: Fetch; prices(): Promise<boolean>; now?
   const kept = new Map<ChartRange, { at: number; answer: Promise<Map<string, PricePoint[]> | null> }>();
 
   /** `denom`'s prices over `range`, oldest first; null when its price isn't followed, the
-   *  source didn't answer, or USD values are off. On testnet, a listed token's mainnet twin's. Never an error. */
-  async function chart(network: NetworkId, asked: string, range: ChartRange): Promise<PricePoint[] | null> {
-    const denom = mainnetTwin(network, asked);
-    if (denom === null || !(await d.prices())) return null;
+   *  source didn't answer, USD values are off, or on the test networks. Never an error. */
+  async function chart(network: NetworkId, denom: string, range: ChartRange): Promise<PricePoint[] | null> {
+    if (network !== "mainnet" || !(await d.prices())) return null;
     const last = kept.get(range);
     if (!last || now() - last.at >= TTL_MS) {
       const want = keys();

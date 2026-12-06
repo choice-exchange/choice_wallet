@@ -26,18 +26,15 @@ test("staked INJ counts", () => {
 test("a chain that didn't answer is missing, and its zeros aren't a balance", () => {
   const e = everywhere([part("injective", [bal("INJ", "5", 30)]), part("base", [bal("ETH", "0", 0)], "down")], true, none);
   assert.deepEqual([e.usd, e.missing], [30, ["base"]]);
-  // Nothing else held: $0.00, as every Home is, with the chain that didn't answer named
-  // beside it (AllHome), so it isn't read as an empty wallet.
+  // Nothing else held: not $0.00, which would say the wallet is empty.
   const nothing = everywhere([part("injective", []), part("base", [bal("ETH", "0", 0)], "down")], true, none);
-  assert.deepEqual([nothing.usd, nothing.missing], [0, ["base"]]);
+  assert.deepEqual([nothing.usd, nothing.missing], [undefined, ["base"]]);
 });
 
 test("what has no price is counted apart, never as nothing", () => {
   const e = everywhere([part("injective", [bal("INJ", "5", 30), bal("ODD", "7")])], true, none);
   assert.deepEqual([e.usd, e.unpriced, e.holdings.length], [30, 1, 2]);
-  // Only unpriced tokens: $0.00, with the count of those left out beside it (AllHome).
-  const odd = everywhere([part("injective", [bal("ODD", "7")])], true, none);
-  assert.deepEqual([odd.usd, odd.unpriced], [0, 1]);
+  assert.equal(everywhere([part("injective", [bal("ODD", "7")])], true, none).usd, undefined);
 });
 
 test("prices off: no total at all", () => {

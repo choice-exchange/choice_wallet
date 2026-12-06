@@ -139,6 +139,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   /** The EVM chains beside Injective: the account's coin and USDC on each. */
   const [chains, setChains] = useState<ChainHoldings[] | null>(null);
   const [refresh, setRefresh] = useState(0);
+  /** Advanced by the tokens bar's Refresh alone: the NFTs pane reads again then. */
+  const [nftsRead, setNftsRead] = useState(0);
   /** How Home's tokens are sorted, kept while the wallet is open. */
   const [holdingSort, setHoldingSort] = useState<HoldingSort>(DEFAULT_SORT);
   const [staking, setStaking] = useState<StakingSummary | null>(null);
@@ -394,9 +396,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const injPrice = balances?.find((b) => b.denom === "inj")?.priceUsd;
   // Staked, unstaking and unclaimed INJ are still yours: they count in the total.
   const stakedAll = staking ? BigInt(staking.staked) + BigInt(staking.unbondingTotal) + BigInt(staking.rewards) : 0n;
-  // In dollars whenever dollar values are on, as every network's Home is ($0.00 with nothing
-  // priced), so the headline keeps one form; in INJ only with them off.
-  const totalUsd = !sorted || !prices ? undefined : (sorted.totalUsd ?? 0) + (injPrice ? usdValue(stakedAll.toString(), 18, injPrice) : 0);
+  // In dollars when something is priced; otherwise (dollar values off, the test networks) in INJ.
+  const totalUsd = sorted?.totalUsd === undefined ? undefined : sorted.totalUsd + (injPrice && prices ? usdValue(stakedAll.toString(), 18, injPrice) : 0);
   const solTotal = solana ? solanaTotal(solana.balances, prices) : null;
 
   /** Show another chain, or switch between mainnet and the test networks (the sheet stays
@@ -989,14 +990,19 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             network={<ChainPill chain={showAll ? ALL_CHAINS : chain} network={status.network} onClick={() => setPicking(true)} />}
             {...(hasNfts ? { nfts: { on: shownPane === "nfts", onToggle: () => setPane(shownPane === "nfts" ? "tokens" : "nfts") } } : {})}
             onManage={showAll || chain === "injective" ? () => setView({ name: "tokens" }) : undefined}
-            onRefresh={() => setRefresh((n) => n + 1)}
+            onRefresh={() => {
+              setRefresh((n) => n + 1);
+              setNftsRead((n) => n + 1);
+            }}
           />
         );
         const paneBody =
           shownPane === "nfts" ? (
             <>
               {bar}
-              <NftsPane key={refresh} canSign={!watch} onOpen={(collection, nft) => setView({ name: "nft", collection, nft })} />
+              {/* Read again on Refresh only: keyed by the poll's counter, a list slower to read
+                  than a poll (many NFTs, a slow index) would start over each time and never show. */}
+              <NftsPane key={nftsRead} canSign={!watch} onOpen={(collection, nft) => setView({ name: "nft", collection, nft })} />
             </>
           ) : null;
         return (
@@ -1016,8 +1022,15 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                     <ChevronDownIcon size={16} />
                   </button>
                   <AddressMenu addresses={account?.addresses ?? {}} network={status.network}>
-                    {/* Every network together: the 0x address, which most of them share; the card has the rest. */}
-                    <CopyAddress address={showAll ? (account?.addresses[NETWORKS[status.network].evm] ?? address) : chain !== "injective" ? (account?.addresses[picked?.caip2 ?? ""] ?? address) : address} />
+                    {showAll ? (
+                      // Which address depends on the chain: Receive asks (the card has each one too).
+                      <button className="address-copy" onClick={() => setView({ name: "receive" })}>
+                        <span>My addresses</span>
+                        <ChevronRightIcon size={12} />
+                      </button>
+                    ) : (
+                      <CopyAddress address={chain !== "injective" ? (account?.addresses[picked?.caip2 ?? ""] ?? address) : address} />
+                    )}
                   </AddressMenu>
                 </div>
                 {/* Lock is in Settings ("Lock now"), and the wallet locks itself when idle. */}

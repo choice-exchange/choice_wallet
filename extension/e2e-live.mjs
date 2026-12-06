@@ -1428,7 +1428,7 @@ try {
     await evalIn(`document.querySelector(".chain-pill").click()`);
     await waitText("Base Sepolia");
     await evalIn(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Base Sepolia").click()`);
-    for (let t = 0; t < 200 && !(await evalIn(`document.body.textContent.includes("Pays fees on Base Sepolia")`)); t++) await new Promise((r) => setTimeout(r, 100));
+    await waitText("Pays fees on Base Sepolia", 20000);
     await shot("live-x2-home-base");
     await click("Bridge");
     for (let n = 0; !(await evalIn(`!document.querySelector('[aria-label="Choose the chain"]').disabled`)); n += 300) {

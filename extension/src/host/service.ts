@@ -11,7 +11,7 @@
 // - The vault is stateless: every call that needs a key gets the keystore and unlock key
 //   from here. UI pages never see either.
 
-import { CHART_RANGES, chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, twinValues, type Fetch, type NetworkId } from "@choice-wallet/chain";
+import { CHART_RANGES, chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, type Fetch, type NetworkId } from "@choice-wallet/chain";
 import { ALL_CHAINS } from "@choice-wallet/ui/protocol";
 import type { AccountInfo, AccountPrefs, Balance, ChainHoldings, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
 import { DEFAULT_FILTER } from "@choice-wallet/ui/token-filter";
@@ -91,7 +91,7 @@ export const AUTO_LOCK_MINUTES = 15;
 const LOCK_CHOICES = [5, 15, 60, 240];
 /** Local storage that belongs to the wallet, not the device: removing the wallet clears it.
  *  Endpoints, the network and other settings stay. */
-const WALLET_KEYS = ["vault", "wallets", "keystore", "kind", "accounts", "active_account", "connections", "custom_tokens", "custom_nfts", "custom_nft_ids", "rescue", "token_filter", "address_book", "watch", "watch_own", "liq_watch", "bridge_transfers", "chain_sent", "votes_cast", "solana_rent", "site_chains", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow"];
+const WALLET_KEYS = ["vault", "wallets", "keystore", "kind", "accounts", "active_account", "connections", "custom_tokens", "custom_nfts", "custom_nft_ids", "rescue", "token_filter", "address_book", "watch", "watch_own", "liq_watch", "account_prefs", "bridge_transfers", "chain_sent", "votes_cast", "solana_rent", "site_chains", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow"];
 
 /** What a reset keeps: the device's settings, and caches of public data (token details,
  *  pairs, prices, the phishing lists). Everything else in local storage goes. The lists' last
@@ -188,9 +188,10 @@ export function createService(d: Deps) {
     const { liq_alert } = await d.local.get(["liq_alert"]);
     return typeof liq_alert === "number" && LIQ_CHOICES.includes(liq_alert) ? liq_alert : DEFAULT_LIQ;
   }
-  /** Whether the background check runs: for tokens in and out, or for liquidation alerts. */
+  /** Whether the background check runs: only with Notifications on (Off means no checks in
+   *  the background at all). Liquidation alerts ride on it, for the accounts it follows. */
   async function watchOn(): Promise<boolean> {
-    return (await notifyMode()) !== "off" || (await liqAlert()) > 0;
+    return (await notifyMode()) !== "off";
   }
 
   async function notifyMode(): Promise<NotifyMode> {
@@ -364,7 +365,7 @@ export function createService(d: Deps) {
         const gone = solanaMintKeys(before).filter((k) => !kept.has(k));
         if (gone.length > 0) await d.local.remove(gone);
       }
-    const got = (await d.local.get(["votes_cast", "chain_sent", "bridge_transfers", "solana_rent", "rescue", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow"])) as Record<string, unknown>;
+    const got = (await d.local.get(["votes_cast", "chain_sent", "bridge_transfers", "solana_rent", "rescue", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow", "account_prefs", "liq_watch"])) as Record<string, unknown>;
     const only = (o: unknown, keep: (k: string) => boolean) => Object.fromEntries(Object.entries(isObject(o) ? o : {}).filter(([k]) => keep(k)));
     const next: Record<string, unknown> = {};
     // votes_cast[network][inj1]; chain_sent["<network> <chain> <0x>"]; rescue[inj1].
@@ -379,6 +380,11 @@ export function createService(d: Deps) {
     if (isObject(got["seaport_overflow"])) next["seaport_overflow"] = only(got["seaport_overflow"], (k) => has(k.split(" ")[1]));
     if (Array.isArray(got["bridge_transfers"])) next["bridge_transfers"] = got["bridge_transfers"].filter((t: unknown) => isObject(t) && has(t["account"]));
     if (Array.isArray(got["solana_rent"])) next["solana_rent"] = got["solana_rent"].filter((t: unknown) => isObject(t) && has(t["owner"]));
+    // account_prefs {pinned, hidden}: inj1 addresses; liq_watch.alerted["<network> <0x> <nonce> <market>"].
+    const prefs = got["account_prefs"];
+    if (isObject(prefs)) next["account_prefs"] = { pinned: (Array.isArray(prefs["pinned"]) ? prefs["pinned"] : []).filter(has), hidden: (Array.isArray(prefs["hidden"]) ? prefs["hidden"] : []).filter(has) };
+    const liq = got["liq_watch"];
+    if (isObject(liq) && isObject(liq["alerted"])) next["liq_watch"] = { ...liq, alerted: only(liq["alerted"], (k) => has(k.split(" ")[1])) };
     if (Object.keys(next).length > 0) await d.local.set(next);
     });
     await snapshots.keepOnly(left);
@@ -398,17 +404,13 @@ export function createService(d: Deps) {
    *  side that can't be asked says so. The chain on screen (or `fresh`) is read now. */
   async function otherBalances(net: NetworkId, account: AccountInfo, fresh?: string): Promise<Pick<Replies["balances"], "solana"> & { chains: ChainHoldings[] }> {
     const picked = fresh ?? (await wallets.chain());
-    // On testnet, SOL, the coins and USDC are shown at their mainnet twins' prices and moves
-    // (as Injective's listed tokens are, holdings.ts), so a test wallet reads like a real one.
-    const [held, solMain, chains, movedMain] = await Promise.all([
+    // Prices are mainnet's only: a test token is worth nothing, so it shows none.
+    const [held, sol, chains, moved] = await Promise.all([
       solana.holdings(net, account),
-      sender.solanaPrices("mainnet").catch(() => new Map<string, string>()),
+      sender.solanaPrices(net).catch(() => new Map<string, string>()),
       evmChains.all(net, account, picked),
-      changes("mainnet"),
+      changes(net),
     ]);
-    const denoms = [...(held?.balances ?? []), ...chains.flatMap((c) => c.balances)].map((b) => b.denom);
-    const sol = twinValues(net, denoms, solMain);
-    const moved = twinValues(net, denoms, movedMain);
     const priced = (x: Balance) => withChange(withPrice(x, sol), moved);
     const each = chains.map((c) => ({ ...c, balances: c.balances.map((x) => withChange(x, moved)) }));
     return { ...(held ? { solana: { ...held, balances: held.balances.map(priced) } } : {}), chains: each };
@@ -665,11 +667,12 @@ export function createService(d: Deps) {
 
   /** Each account's Injective tokens in dollars, for the Accounts list: the tokens Choice
    *  prices (its own list, or one it has priced), so a token anyone can mint at any price
-   *  doesn't count. The first 20 accounts; empty with USD values off. Every account is read
-   *  from the same endpoints, which see them together, as notifications for every account
-   *  do. A read that fails leaves its account out. */
+   *  doesn't count. The first 20 accounts. Every account is read from the same endpoints,
+   *  which see them together, so only once the user chose that (Notifications for all
+   *  accounts); empty otherwise, with USD values off, and on the test networks (nothing there
+   *  has a price). A read that fails leaves its account out. */
   async function accountTotals(net: NetworkId): Promise<Record<string, number>> {
-    if (!(await showPrices())) return {};
+    if (net !== "mainnet" || !(await showPrices()) || (await notifyMode()) !== "all") return {};
     const out: Record<string, number> = {};
     const { accounts } = await status();
     await Promise.all(
@@ -697,15 +700,18 @@ export function createService(d: Deps) {
     const address = r.address;
     // Only an account in the wallet: the list never fills with addresses it doesn't have.
     if (!(await status()).accounts.some((a) => a.addresses["cosmos:injective-1"] === address)) return err("bad_request", "address must be an account's address.");
-    const p = await accountPrefs();
-    const set = (list: string[], on: boolean | undefined) => (on === undefined ? list : on ? [...list.filter((x) => x !== address), address] : list.filter((x) => x !== address));
-    // A hidden account isn't pinned, and pinning one shows it again.
-    const next: AccountPrefs = {
-      pinned: set(p.pinned, r.hidden === true ? false : (r.pinned as boolean | undefined)),
-      hidden: set(p.hidden, r.pinned === true ? false : (r.hidden as boolean | undefined)),
-    };
-    await d.local.set({ account_prefs: next });
-    return { ok: true, result: next };
+    // In the records' turn, so it never puts back what an account's removal just pruned.
+    return records(async () => {
+      const p = await accountPrefs();
+      const set = (list: string[], on: boolean | undefined) => (on === undefined ? list : on ? [...list.filter((x) => x !== address), address] : list.filter((x) => x !== address));
+      // A hidden account isn't pinned, and pinning one shows it again.
+      const next: AccountPrefs = {
+        pinned: set(p.pinned, r.hidden === true ? false : (r.pinned as boolean | undefined)),
+        hidden: set(p.hidden, r.pinned === true ? false : (r.hidden as boolean | undefined)),
+      };
+      await d.local.set({ account_prefs: next });
+      return { ok: true as const, result: next };
+    });
   }
 
   /** Storage an older version kept that this one doesn't: removed once per start. */

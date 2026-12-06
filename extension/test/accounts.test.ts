@@ -125,9 +125,21 @@ test("accounts: pinned and hidden, one or the other, kept by address", async () 
   }
 });
 
-test("accounts: totals per account, none with dollar values off", async () => {
+test("accounts: a removed account's pins and hides go with it", async () => {
+  const { service } = await wallet();
+  const watched = ok<Status>(await service.handle({ type: "add_watch", address: THEM }));
+  ok(await service.handle({ type: "set_account_pref", address: THEM, pinned: true }));
+  ok(await service.handle({ type: "set_account_pref", address: ME, hidden: true }));
+  ok(await service.handle({ type: "remove_account", index: watched.accounts.length - 1 }));
+  assert.deepEqual(ok<Prefs>(await service.handle({ type: "account_prefs" })), { pinned: [], hidden: [ME] });
+});
+
+test("accounts: totals per account only once the endpoint may see them together, none with dollar values off", async () => {
   const { service } = await wallet();
   ok(await service.handle({ type: "add_watch", address: THEM }));
+  // Reading every account from one endpoint links them: only with Notifications for all accounts.
+  assert.deepEqual(ok(await service.handle({ type: "account_totals" })), {});
+  ok(await service.handle({ type: "save_settings", network: "mainnet", lcd: null, notify: "all" }));
   const totals = ok<Record<string, number>>(await service.handle({ type: "account_totals" }));
   assert.ok(typeof totals[ME] === "number" && totals[ME]! > 0, "the wallet's own priced tokens add up");
   assert.ok(THEM in totals);

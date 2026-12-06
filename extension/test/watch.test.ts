@@ -223,10 +223,9 @@ test("who is watched: the account in use, every account, or nobody", async () =>
   assert.deepEqual(net.state.balanceAsked, [ME, second]);
 
   ok(await service.handle({ type: "save_settings", network: "mainnet", lcd: null, notify: "off" }));
-  // Liquidation alerts (on unless turned off) still want the alarm; with them off, it goes.
-  assert.equal(ui.watching, true);
-  ok(await service.handle({ type: "save_settings", liqAlert: 0 }));
+  // Off is no background checks at all, liquidation alerts (which ride on them) included.
   assert.equal(ui.watching, false);
+  assert.deepEqual(await service.liquidationCheck(), []);
   net.state.balanceAsked.length = 0;
   await service.watch();
   assert.deepEqual(net.state.balanceAsked, []);

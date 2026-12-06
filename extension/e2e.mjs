@@ -442,11 +442,13 @@ async function servers(pg) {
   await pg.waitText("One per line, tried in order.");
 }
 /** Save what was typed there: back on Settings, then on Home, at `text`. */
-async function saveServers(pg, text = "Manage") {
+/** Save Settings' servers and back to Home: until `text`, or else its tokens bar. */
+async function saveServers(pg, text) {
   await pg.click("Save");
   await pg.waitText("Lock now");
   await toWallet(pg);
-  await pg.waitText(text, 15000);
+  if (text) await pg.waitText(text, 15000);
+  else await pg.waitSel('button[aria-label="Sort tokens"]', 15000);
 }
 
 const problems = [];
@@ -532,6 +534,14 @@ try {
           await sleep(100);
         }
         throw new Error(`timed out waiting for "${text}" in the page`);
+      },
+      /** Until an element matching `selector` is in the page (a field known by its label). */
+      async waitSel(selector, ms = 8000) {
+        for (let t = 0; t < ms; t += 100) {
+          if (await page.eval(`!!document.querySelector(${JSON.stringify(selector)})`)) return;
+          await sleep(100);
+        }
+        throw new Error(`timed out waiting for ${selector}; page: ${await page.eval("document.body.innerText")}`);
       },
       async click(text) {
         // By its text, or by its accessible name for an icon button. A button still disabled
@@ -622,12 +632,12 @@ try {
   await p.click("Open my wallet");
   await p.waitText("Account 1");
   // A new wallet opens on every network together. The rest of this is Injective's.
-  for (let t = 0; t < 150 && !(await p.eval(`!!document.querySelector("[aria-label='Chain: All networks. Change chain']")`)); t++) await sleep(100);
+  await p.waitSel("[aria-label='Chain: All networks. Change chain']", 15000);
   await p.shot("04c-home-all");
   await p.click("Chain: All networks. Change chain");
   await p.waitText("Select network");
   await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Injective").click()`);
-  await p.waitText("Liquidity");
+  await p.waitText("NFTs");
   if (live) {
     // The default mainnet endpoints, from the browser: a fresh account has no tokens.
     await p.waitText("Fund your wallet", 20000);
@@ -755,7 +765,8 @@ try {
   p = await openPopup();
   await p.waitText("factory/inj1");
   if ((await homeTokens()).length !== 3) throw new Error("the shown token didn't stay shown");
-  await p.click("Manage");
+  await p.click("More");
+  await p.click("Manage tokens");
   await p.waitText("Hidden tokens stay in your account.");
   // Hiding it again drops the choice: it is back to hidden by the rules.
   await p.eval(`document.querySelector('.token[title="${SCAM}"] button').click()`);
@@ -774,7 +785,8 @@ try {
 
   // 4c. Add a token by contract, read from the real EVM side (the default JSON-RPC): an
   // address that isn't a token is refused; LUMA, an ERC20 with no bank denom, joins the list.
-  await p.click("Manage");
+  await p.click("More");
+  await p.click("Manage tokens");
   await p.waitText("Hidden tokens stay in your account.");
   await p.click("Add a token by contract");
   await p.fill('input[aria-label="Token contract"]', 0, "0x2222222222222222222222222222222222222222");
@@ -791,7 +803,8 @@ try {
 
   // 4d. A CW20, added by its contract: its own screen, and the review of a conversion into
   // its bank form (cancelled here; the live testnet run converts for real).
-  await p.click("Manage");
+  await p.click("More");
+  await p.click("Manage tokens");
   await p.waitText("Hidden tokens stay in your account.");
   await p.click("Add a token by contract");
   await p.fill('input[aria-label="Token contract"]', 0, CW20);
@@ -912,7 +925,7 @@ try {
   const THEM_EVM = "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F";
   // Send opens on the asset picker; the form follows the pick.
   await p.click("Send");
-  await p.waitText("Search for an asset to send");
+  await p.waitSel('input[aria-label="Search for an asset to send"]');
   await p.shot("10-token-picker");
   await p.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
   await p.waitText("5 INJ available");
@@ -956,7 +969,7 @@ try {
 
   // 6. Max: the review shows the risk rules' amber finding. Cancel sends nothing.
   await p.click("Send");
-  await p.waitText("Search for an asset to send");
+  await p.waitSel('input[aria-label="Search for an asset to send"]');
   await p.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
   await p.waitText("5 INJ available");
   await p.fill('input[aria-label="To"]', 0, THEM_EVM);
@@ -986,7 +999,7 @@ try {
     shownRows.length !== 4 ||
     !sent.startsWith("Sent") ||
     !sent.includes("-1.5 INJ") ||
-    !luma.startsWith("Received") ||
+    !/^(\S+ )?Received/.test(luma) ||
     !luma.includes("from 0x9d8a62f6…855a4f") ||
     !luma.includes("+2 LUMA") ||
     !approved.startsWith("Approved") ||
@@ -1192,7 +1205,7 @@ try {
   await p.click("Positions");
   await p.click("Trading");
   await p.waitText("Default trading account", 15000);
-  await p.waitText("4 USDT free");
+  await p.waitText("6 USDT in open orders");
   // The position's card, once its market is known (the markets load after the card): its side
   // in the head, its size in INJ in the grid.
   await p.waitText("2.5 INJ", 15000);
@@ -1245,9 +1258,9 @@ try {
   await toWallet(p);
   await p.click("Positions");
   await p.click("Liquidity");
-  await p.waitText("No liquidity in Choice pools.");
+  await p.waitText("No liquidity on Choice");
   await toWallet(p);
-  await p.waitText("Manage");
+  await p.waitSel('button[aria-label="Sort tokens"]');
   // NFTs, Home's other pane: the index has more transfers than the wallet reads (spam), so the
   // list says some may be missing rather than drop held NFTs unsaid (run-6).
   await p.click("NFTs");
@@ -1255,7 +1268,7 @@ try {
   await p.waitText("Some NFTs may not be listed here.", 90000);
   await p.shot("16g3-nfts-partial");
   await p.click("Tokens");
-  await p.waitText("Manage");
+  await p.waitSel('button[aria-label="Sort tokens"]');
   console.log("panes: Trading (a trading account, what's free, its long), its market: the long closed and a new one opened, each reviewed and broadcast; Liquidity (none), back to Tokens");
 
   // 7c. Approvals and grants, from Settings: rewards redirected (red), a grant that can send
@@ -1303,9 +1316,9 @@ try {
   await p.shot("16k-address-book");
   await p.click("Back");
   await toWallet(p);
-  await p.waitText("Manage", 15000);
+  await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   await p.click("Send");
-  await p.waitText("Search for an asset to send");
+  await p.waitSel('input[aria-label="Search for an asset to send"]');
   await p.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
   await p.waitText("available");
   await p.click("Contacts");
@@ -1371,14 +1384,14 @@ try {
   if ((await p.eval(`document.querySelector('input[aria-label="Contact memo"]').value`)) !== "555") throw new Error("the memo wasn't filled in");
   await p.fill('input[aria-label="Contact name"]', 0, "Other exchange");
   await p.click("Save");
-  await p.waitText("Manage", 15000);
+  await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   await settings(p);
   await p.click("Address book");
   await p.waitText("Other exchange");
   await p.waitText("memo 555");
   await p.click("Back");
   await toWallet(p);
-  await p.waitText("Manage", 15000);
+  await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   console.log("address book: a contact with its memo picked in Send and named in the review, red without the memo; an exchange found from its deposits, sent with a memo and saved");
 
   // 7e. Swaps, quoted by Choice's real routing API (its calldata pays this wallet), sent to
@@ -1433,7 +1446,7 @@ try {
   await p.waitText("#7");
   await p.shot("16h5-nfts-by-token-id");
   await p.click("Tokens");
-  await p.waitText("Manage");
+  await p.waitSel('button[aria-label="Sort tokens"]');
   console.log("nfts: an ERC721 that doesn't enumerate asks for a token ID, refuses one not held, lists the one held past the index's spam");
   /** Pick a token in the swap picker once its row is there (the list loads with the screen). */
   const pickToken = async (denom) => {
@@ -1471,7 +1484,7 @@ try {
   if (evmRaw.length !== 1 || !evmRaw[0].toLowerCase().includes("a705d0d5f549af25024038dc575e3074b9bd37c9")) throw new Error("the swap wasn't sent to Choice's aggregator");
   await p.click("Done");
   await toWallet(p);
-  await p.waitText("Manage", 15000);
+  await p.waitSel('button[aria-label="Sort tokens"]', 15000);
 
   await p.click("Swap");
   await p.waitText("You pay");
@@ -1506,7 +1519,7 @@ try {
   }
   await p.click("Done");
   await toWallet(p);
-  await p.waitText("Manage", 15000);
+  await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   console.log("swaps: INJ to USDT in one step; USDT to INJ through approve, Permit2 and the swap, each exact; all quoted live by Choice");
 
   // 7f. Bridging USDC out over Circle's CCTP: Circle's real fee API answers the extension
@@ -1543,7 +1556,7 @@ try {
   }
   await p.click("Done");
   await toWallet(p);
-  await p.waitText("Manage", 15000);
+  await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   usdcHeld = false;
   console.log("bridge: 1 USDC to this account's address on Base; Circle's fee quoted live from the extension; approve exact, then the burn the vault read");
 
@@ -1561,7 +1574,7 @@ try {
   if (!(await p.eval(`document.querySelector("[aria-label='Choose the chain']")?.innerText ?? ""`)).includes("Injective")) throw new Error("from Base, the transfer doesn't go to Injective");
   await p.shot("16z2-bridge-from-base");
   await toWallet(p);
-  await p.waitText("Manage", 15000);
+  await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   console.log("bridge from another chain: every chain's USDC read live from its public endpoint; from Base it goes to Injective");
 
   // 7h. Another EVM chain: Base, picked in the chain sheet (each chain's total read live from
@@ -1595,7 +1608,7 @@ try {
   await toWallet(p);
   await p.click("Chain: Base. Change chain");
   await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Injective").click()`);
-  await p.waitText("Manage", 15000);
+  await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   console.log("chains: Base from the sheet, its coin and USDC, its Activity, and Settings with only Base's endpoints");
 
   // 7h2. Every network together: each holding says where it is; one that doesn't answer is
@@ -1614,9 +1627,13 @@ try {
     await p.shot("16zb2-home-all");
     const total = await p.eval(`document.querySelector(".balance-figure").textContent`);
     const sum = await p.eval(`[...document.querySelectorAll(".body .token")].map((t) => /^\\$[0-9]/.test(t.querySelector(".amount")?.textContent ?? "") ? parseFloat(t.querySelector(".amount").textContent.replace(/[$,]/g, "")) : 0).reduce((a, b) => a + b, 0)`);
-    if (Math.abs(parseFloat(total.replace(/[$,]/g, "")) - sum) > 0.05) throw new Error(`the total ${total} isn't the rows' sum ${sum}`);
-    // Every network together: the 0x address under the name.
-    if (!(await p.eval(`document.querySelector("[aria-label='Copy address']")?.title ?? ""`)).startsWith("0x")) throw new Error("All networks doesn't offer the 0x address");
+    // Plus the trading accounts, which the total counts as Injective's Home does, and says so.
+    const trading = await p.eval(`(() => { const m = document.querySelector(".balance-sub")?.innerText.match(/Includes \\$([0-9,.]+) in trading accounts/); return m ? parseFloat(m[1].replace(/,/g, "")) : 0; })()`);
+    if (!(trading > 0)) throw new Error("the trading accounts aren't in the total");
+    if (Math.abs(parseFloat(total.replace(/[$,]/g, "")) - sum - trading) > 0.05) throw new Error(`the total ${total} isn't the rows' sum ${sum} and the trading accounts' ${trading}`);
+    // Every network together: no one address to copy (which one depends on the chain); Receive asks.
+    if (await p.eval(`!!document.querySelector("[aria-label='Copy address']")`)) throw new Error("one address offered for every network");
+    await p.waitText("My addresses");
     await p.click("Receive");
     await p.waitText("Which network?");
     await p.shot("16zb3-receive-which");
@@ -1626,7 +1643,7 @@ try {
     await p.click("Back");
     await p.waitText("Which network?");
     await p.click("Back");
-    for (let t = 0; t < 150 && !(await p.eval(`!!document.querySelector("[aria-label='Chain: All networks. Change chain']")`)); t++) await sleep(100);
+    await p.waitSel("[aria-label='Chain: All networks. Change chain']", 15000);
     // Base answers nothing.
     await p.eval(`chrome.runtime.sendMessage({ type: "save_settings", network: "mainnet", chain: { key: "base", rpc: ["http://127.0.0.1:9"] } })`);
     await pickRow("Base");
@@ -1641,7 +1658,7 @@ try {
     await p.waitDom("Pays fees on Base");
     for (let t = 0; t < 30000 && (await p.eval(`document.body.innerText.toLowerCase().includes("base didn't answer")`)); t += 200) await sleep(200);
     await pickRow("Injective");
-    await p.waitText("Manage", 15000);
+    await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   }
 
   // 7i. A chain added from chainlist.org, live: found by name, its endpoints checked by the
@@ -1672,7 +1689,7 @@ try {
   await p.click(removeLabel);
   await p.click(`${removeLabel}? Tap again`);
   await toWallet(p);
-  await p.waitText("Manage", 15000);
+  await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   await p.click("Chain: Injective. Change chain");
   await p.waitText("Add a chain");
   if (await p.eval(`[...document.querySelectorAll(".chain-row .symbol")].some((s) => s.textContent.includes("BNB"))`)) throw new Error("the removed chain is still listed");
@@ -1872,7 +1889,7 @@ try {
   // renamed; an address to watch, which can't send; then back to the first.
   const pill = () => p.eval(`document.querySelector("[aria-label='Copy address']").title`);
   await toWallet(p);
-  await p.waitText("Manage", 15000);
+  await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   await p.click("Account: Account 1. Switch accounts");
   // The next account from the phrase, in a tap under its wallet.
   await p.click("Add account to Wallet 1");
@@ -1934,7 +1951,7 @@ try {
   await p.waitText("Trading");
   await p.shot("21-accounts");
   await p.eval(`document.querySelectorAll(".account-row")[0].click()`);
-  await p.waitText("Manage", 15000);
+  await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   for (let t = 0; t < 5000 && (await pill()) !== addrs[0]; t += 100) await sleep(100);
   if ((await pill()) !== addrs[0]) throw new Error("switching back didn't show account 1");
   console.log("accounts: a second from the phrase (= the vault's derivation), renamed, an address watched (can't send), back to the first");
@@ -1994,7 +2011,7 @@ try {
     await tab.close();
 
     const lp = await ledgerPage("popup.html");
-    await lp.waitText("Manage", 15000);
+    await lp.waitSel('button[aria-label="Sort tokens"]', 15000);
     const inUse = await lp.eval(`document.querySelector("[aria-label='Copy address']")?.title ?? ""`);
     if (inUse !== first.address) throw new Error(`the Ledger account isn't in use: ${inUse}`);
     // Its Solana address, in the chain sheet.
@@ -2005,7 +2022,7 @@ try {
     // A send, signed in the Cosmos app.
     const before = broadcasts.length;
     await lp.click("Send");
-    await lp.waitText("Search for an asset to send");
+    await lp.waitSel('input[aria-label="Search for an asset to send"]');
     await lp.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
     await lp.waitText("5 INJ available");
     await lp.fill('input[aria-label="To"]', 0, SENT_TO);
@@ -2023,7 +2040,7 @@ try {
     if (!Buffer.from(broadcasts.at(-1), "base64").includes(Buffer.from(first.public_key, "hex"))) throw new Error("the broadcast tx isn't signed by the Ledger's key");
     await lp.click("Done");
     await toWallet(lp);
-    await lp.waitText("Manage", 15000);
+    await lp.waitSel('button[aria-label="Sort tokens"]', 15000);
     // A swap, signed in the Ethereum app, sent to the mock EVM endpoint.
     const evmEndpoints = async (urls) => {
       await servers(lp);
@@ -2055,18 +2072,18 @@ try {
     if (evmSigned?.app !== "ethereum" || evmSigned.kind !== "transaction" || !evmRaw.at(-1).toLowerCase().includes(fields)) throw new Error("the sent transaction isn't the one the Ethereum app signed");
     await lp.click("Done");
     await toWallet(lp);
-    await lp.waitText("Manage", 15000);
+    await lp.waitSel('button[aria-label="Sort tokens"]', 15000);
     await evmEndpoints("https://sentry.evm-rpc.injective.network\nhttps://injective-evm-rpc.publicnode.com");
     await lp.close();
     console.log(`ledger: account added from the device (${first.address}, Solana ${firstSol} from its Solana app), a send signed in its Cosmos app and a swap in its Ethereum app, each checked by the vault`);
     // Back to the phrase's first account for the rest.
     await p.close();
     p = await openPopup();
-    await p.waitText("Manage", 15000);
+    await p.waitSel('button[aria-label="Sort tokens"]', 15000);
     await p.eval(`document.querySelector(".account-switch").click()`);
     await p.waitText("Accounts");
     await p.eval(`document.querySelectorAll(".account-row")[0].click()`);
-    await p.waitText("Manage", 15000);
+    await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   }
 
   // 10. Security: the phrase behind the password; a new password (the old one stops
@@ -2118,7 +2135,7 @@ try {
   await p.waitText("Wrong password");
   await p.fill("input[type=password]", 0, "a brand new passphrase");
   await p.click("Unlock");
-  await p.waitText("Manage", 15000);
+  await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   await settings(p);
   await p.click("Reset Choice Wallet");
   await p.fill('input[aria-label="Password"]', 0, "a brand new passphrase");

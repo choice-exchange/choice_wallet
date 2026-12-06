@@ -15,9 +15,8 @@ test("24h change: today's amounts at yesterday's prices", () => {
 });
 
 test("24h change: only when nearly all of the total's value is covered", () => {
-  // Nothing priced held: no move, shown as one.
-  assert.deepEqual(change24h([]), { usd: 0, pct: 0 });
-  assert.deepEqual(change24h([{ usd: 0, change24h: 0.1 }]), { usd: 0, pct: 0 });
+  assert.equal(change24h([]), null);
+  assert.equal(change24h([{ usd: 0, change24h: 0.1 }]), null);
   assert.equal(change24h([{ usd: 100 }]), null);
   assert.equal(change24h([{ usd: 80, change24h: 0.1 }, { usd: 20 }]), null);
   assert.ok(change24h([{ usd: 95, change24h: 0.1 }, { usd: 5 }]));
@@ -31,5 +30,5 @@ test("24h change in words", () => {
   assert.deepEqual(changeText({ usd: -1234.5, pct: -0.1 }), { text: "-$1,234.50 (-10.00%)", dir: "down" });
   assert.deepEqual(changeText({ usd: 0.001, pct: 0.02 }), { text: "+<$0.01 (+2.00%)", dir: "up" });
   assert.deepEqual(changeText({ usd: 3, pct: 0.00001 }), { text: "+$3.00 (0.00%)", dir: "up" });
-  assert.deepEqual(changeText({ usd: -0, pct: -0 }), { text: "+$0.00 (+0.00%)", dir: "flat" });
+  assert.deepEqual(changeText({ usd: -0, pct: -0 }), { text: "$0.00 (0.00%)", dir: "flat" });
 });

@@ -145,6 +145,7 @@ export function ChainSheet({
           </button>
         </div>
         <Switch label="Test networks" checked={network === "testnet"} onChange={onTestnet} />
+        {network === "testnet" && <p className="meta">Each chain's test network. Test tokens only.</p>}
       </div>
     </div>
   );

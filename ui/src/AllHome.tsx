@@ -7,9 +7,9 @@ import { useMemo, type ReactNode } from "react";
 import { change24h } from "./change";
 import { ChainMark } from "./Chains";
 import { type Everywhere, type Holding, names } from "./everywhere";
-import { Actions, EmptyCard, Figure, DayChange, HoldingTable, HoldingValue } from "./Home";
+import { Actions, EmptyCard, Figure, DayChange, HoldingTable, HoldingValue, useTrading, withTrading } from "./Home";
 import { ChevronRightIcon, EyeOffIcon } from "./icons";
-import { Callout, formatUsd, tokenSub } from "./kit";
+import { Callout, dayDir, dayText, formatUsd, tokenSub } from "./kit";
 import { TokenMark } from "./TokenMark";
 
 export function AllHome({
@@ -57,7 +57,10 @@ export function AllHome({
   /** What shows in place of the bar and token list (the NFTs, under their own bar); null: the tokens. */
   pane?: ReactNode | null;
 }) {
-  const { holdings, usd, missing, unpriced, loading } = all;
+  const { holdings, missing, unpriced, loading } = all;
+  // Trading accounts count, as on Injective's Home (their value isn't a chain's holding).
+  const { value: trading, any: hasTrading } = useTrading();
+  const usd = withTrading(all.usd, trading, prices);
   const byBalance = useMemo(() => new Map(holdings.map((h) => [h.balance, h])), [holdings]);
   // Staked INJ moves as INJ does, held or not.
   const change = change24h([...holdings.map((h) => h.balance), ...(staked?.usd === undefined ? [] : [{ usd: staked.usd, ...(staked.change24h === undefined ? {} : { change24h: staked.change24h }) }])]);
@@ -66,7 +69,7 @@ export function AllHome({
   const state = loading ? "Still adding it up…" : usd === undefined ? (prices ? "No prices for these" : "Dollar values are off") : partial ? "At least, across all networks" : null;
   return (
     <>
-      {fund ? (
+      {fund && !hasTrading ? (
         <EmptyCard onReceive={onReceive} />
       ) : (
         <section className="balance-head" aria-label="Total balance on every network">
@@ -78,10 +81,11 @@ export function AllHome({
             <Figure text={String(holdings.length)} unit={holdings.length === 1 ? "token" : "tokens"} />
           )}
           {prices && usd !== undefined && !loading && <DayChange change={change} />}
-          {(watch || state) && (
+          {(watch || state || (usd !== undefined && prices && trading)) && (
             <div className="balance-sub">
               {watch && <span className="flag quiet">Watch-only</span>}
               {state && <span>{state}</span>}
+              {usd !== undefined && prices && trading ? <span>Includes {formatUsd(trading)} in trading accounts</span> : null}
             </div>
           )}
         </section>
@@ -129,6 +133,9 @@ export function AllHome({
               <span className="symbol">Staked INJ</span>
               <span className="sub">Earning rewards</span>
             </span>
+            {/* The table's price and 24h columns (shown in a big tab), so the value lines up under Value. */}
+            {prices && <span className="col-num">–</span>}
+            {prices && <span className={`col-num ${staked.change24h === undefined ? "" : dayDir(staked.change24h)}`}>{staked.change24h === undefined ? "–" : dayText(staked.change24h)}</span>}
             <HoldingValue amount={formatShort(staked.amount, 18, 4)} symbol="INJ" usd={staked.usd} prices={prices} />
           </button>
         )}

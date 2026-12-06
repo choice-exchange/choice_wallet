@@ -206,11 +206,12 @@ export function SendForm({
           </>
         }
       >
-        <button type="button" className="send-asset" onClick={() => setPicking(true)} aria-label={`Sending ${token.symbol}${several ? ` on ${on(token)}` : ""}. Choose another token`}>
+        <button type="button" className="send-asset" onClick={() => setPicking(true)} aria-label={`Sending ${token.symbol}${several || solana || elsewhere ? ` on ${on(token)}` : ""}. Choose another token`}>
           <OnChain b={token} network={network} big />
           <span className="send-asset-name">{token.symbol}</span>
           <span className="meta">
-            {several ? `On ${on(token)}` : tokenSub(token)} <ChevronDownIcon size={12} />
+            {/* Off Injective, always which network it leaves from. */}
+            {several || solana || elsewhere ? `On ${on(token)}` : tokenSub(token)} <ChevronDownIcon size={12} />
           </span>
         </button>
         <div className="field">

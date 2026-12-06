@@ -111,8 +111,6 @@ export {
   isContractAddress,
   knownToken,
   knownTokens,
-  mainnetTwin,
-  twinValues,
   otherForm,
   shortDenom,
   type Token,

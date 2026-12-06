@@ -24,7 +24,7 @@ const LOCK_AFTER: readonly Choice<number>[] = [
 
 const NOTIFY: readonly Choice<NotifyMode>[] = [
   { key: "active", label: "This account", sub: "Tokens in and out, checked each minute, even while locked." },
-  { key: "all", label: "All accounts", sub: "Every account, each minute. Your endpoint sees them together." },
+  { key: "all", label: "All accounts", sub: "Every account, each minute, and each one's balance in Accounts. Your endpoint sees them together." },
   { key: "off", label: "Off", sub: "No checks in the background." },
 ];
 
@@ -184,7 +184,7 @@ export function SettingsView({
       return (
         <ChoiceView
           title="Liquidation alerts"
-          lead="A notification when a perp position nears liquidation, checked every 2 minutes on your own endpoints, for the accounts Notifications follows."
+          lead={settings.notify === "off" ? "Notifications are off, so nothing is checked. Turn them on for these alerts." : "A notification when a perp position nears liquidation, checked every 2 minutes on your own endpoints, for the accounts Notifications follows."}
           choices={LIQ}
           value={settings.liqAlert}
           onPick={(liqAlert) => {
@@ -231,7 +231,7 @@ export function SettingsView({
           <Group title="General">
             <SwitchRow icon={<DollarIcon />} label="Show USD values" checked={settings.prices} onChange={(prices) => change({ prices })} />
             <LinkRow icon={<BellIcon />} label="Notifications" value={NOTIFY.find((n) => n.key === settings.notify)?.label} onClick={() => open("notify")} />
-            <LinkRow icon={<WarningIcon />} label="Liquidation alerts" value={LIQ.find((n) => n.key === settings.liqAlert)?.label.replace("Within ", "")} onClick={() => open("liq")} />
+            <LinkRow icon={<WarningIcon />} label="Liquidation alerts" value={settings.notify === "off" ? "Off" : LIQ.find((n) => n.key === settings.liqAlert)?.label.replace("Within ", "")} onClick={() => open("liq")} />
           </Group>
           {backend.openView && backend.view !== undefined && (
             <Group title="View">
