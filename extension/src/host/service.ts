@@ -13,7 +13,7 @@
 
 import { CHART_RANGES, chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, type Fetch, type NetworkId } from "@choice-wallet/chain";
 import { ALL_CHAINS } from "@choice-wallet/ui/protocol";
-import type { AccountInfo, Balance, ChainHoldings, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
+import type { AccountInfo, AccountPrefs, Balance, ChainHoldings, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
 import { DEFAULT_FILTER } from "@choice-wallet/ui/token-filter";
 
 import { createDapps, type DappReply } from "./dapp";
@@ -40,6 +40,7 @@ import { createSwaps } from "./swap";
 import { createWallets, isWatch, safetyWordsOn } from "./wallets";
 import { settled as cachesSettled } from "./cache";
 import { createSnapshots, type Part } from "./snapshots";
+import { createLiquidationWatch, DEFAULT_LIQ, LIQ_CHOICES } from "./liquidation";
 import { createWatcher, DEFAULT_MODE, type Notice } from "./watch";
 import { addressKey, turns } from "./util";
 
@@ -90,13 +91,13 @@ export const AUTO_LOCK_MINUTES = 15;
 const LOCK_CHOICES = [5, 15, 60, 240];
 /** Local storage that belongs to the wallet, not the device: removing the wallet clears it.
  *  Endpoints, the network and other settings stay. */
-const WALLET_KEYS = ["vault", "wallets", "keystore", "kind", "accounts", "active_account", "connections", "custom_tokens", "custom_nfts", "custom_nft_ids", "rescue", "token_filter", "address_book", "watch", "watch_own", "bridge_transfers", "chain_sent", "votes_cast", "solana_rent", "site_chains", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow"];
+const WALLET_KEYS = ["vault", "wallets", "keystore", "kind", "accounts", "active_account", "connections", "custom_tokens", "custom_nfts", "custom_nft_ids", "rescue", "token_filter", "address_book", "watch", "watch_own", "liq_watch", "account_prefs", "bridge_transfers", "chain_sent", "votes_cast", "solana_rent", "site_chains", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow"];
 
 /** What a reset keeps: the device's settings, and caches of public data (token details,
  *  pairs, prices, the phishing lists). Everything else in local storage goes. The lists' last
  *  copy stands in when a fetch fails, so erasing them would let a listed site connect while
  *  GitHub is out of reach (run-7). */
-const DEVICE_KEYS = new Set(["network", "chain", "endpoints", "evm_endpoints", "evm_index", "solana_endpoints", "chain_endpoints", "chain_history", "added_chains", "auto_lock", "notify", "prices", "dev_reopen", "cache_tokens", "cache_erc20", "cache_pairs", "cache_prices", "cache_solana_tokens", "cache_blocklist_metamask", "cache_blocklist_keplr", "choice_seen", "anti_phishing", "safety_words"]);
+const DEVICE_KEYS = new Set(["network", "chain", "endpoints", "evm_endpoints", "evm_index", "solana_endpoints", "chain_endpoints", "chain_history", "added_chains", "auto_lock", "notify", "liq_alert", "prices", "dev_reopen", "cache_tokens", "cache_erc20", "cache_pairs", "cache_prices", "cache_solana_tokens", "cache_blocklist_metamask", "cache_blocklist_keplr", "choice_seen", "anti_phishing", "safety_words"]);
 /** Solana token descriptions, one item per mint, before they moved into a bounded cache:
  *  removed on the next start (run-2 C12). */
 const OLD_SOLANA_TOKENS = "solana_token:";
@@ -180,6 +181,17 @@ export function createService(d: Deps) {
   async function showPrices(): Promise<boolean> {
     const { prices } = await d.local.get(["prices"]);
     return prices !== false;
+  }
+
+  /** How near liquidation (percent of the mark) a position is said to be; 0: off. */
+  async function liqAlert(): Promise<number> {
+    const { liq_alert } = await d.local.get(["liq_alert"]);
+    return typeof liq_alert === "number" && LIQ_CHOICES.includes(liq_alert) ? liq_alert : DEFAULT_LIQ;
+  }
+  /** Whether the background check runs: only with Notifications on (Off means no checks in
+   *  the background at all). Liquidation alerts ride on it, for the accounts it follows. */
+  async function watchOn(): Promise<boolean> {
+    return (await notifyMode()) !== "off";
   }
 
   async function notifyMode(): Promise<NotifyMode> {
@@ -325,6 +337,18 @@ export function createService(d: Deps) {
     badge: (text) => d.badge?.(text),
     changed: () => d.refresh?.(),
   });
+  const liquidation = createLiquidationWatch({
+    local: d.local,
+    sender,
+    network,
+    accounts: async () => {
+      const s = await wallets.stored();
+      return { accounts: s.accounts, active: s.active };
+    },
+    mode: notifyMode,
+    threshold: liqAlert,
+    show: async (n) => (d.showNotice ? d.showNotice(n) : false),
+  });
 
   /** After accounts went away: forget what was kept for them, in every per-account record,
    *  unless an account still here holds the same address (run-2 C11). */
@@ -341,7 +365,7 @@ export function createService(d: Deps) {
         const gone = solanaMintKeys(before).filter((k) => !kept.has(k));
         if (gone.length > 0) await d.local.remove(gone);
       }
-    const got = (await d.local.get(["votes_cast", "chain_sent", "bridge_transfers", "solana_rent", "rescue", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow"])) as Record<string, unknown>;
+    const got = (await d.local.get(["votes_cast", "chain_sent", "bridge_transfers", "solana_rent", "rescue", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow", "account_prefs", "liq_watch"])) as Record<string, unknown>;
     const only = (o: unknown, keep: (k: string) => boolean) => Object.fromEntries(Object.entries(isObject(o) ? o : {}).filter(([k]) => keep(k)));
     const next: Record<string, unknown> = {};
     // votes_cast[network][inj1]; chain_sent["<network> <chain> <0x>"]; rescue[inj1].
@@ -356,6 +380,11 @@ export function createService(d: Deps) {
     if (isObject(got["seaport_overflow"])) next["seaport_overflow"] = only(got["seaport_overflow"], (k) => has(k.split(" ")[1]));
     if (Array.isArray(got["bridge_transfers"])) next["bridge_transfers"] = got["bridge_transfers"].filter((t: unknown) => isObject(t) && has(t["account"]));
     if (Array.isArray(got["solana_rent"])) next["solana_rent"] = got["solana_rent"].filter((t: unknown) => isObject(t) && has(t["owner"]));
+    // account_prefs {pinned, hidden}: inj1 addresses; liq_watch.alerted["<network> <0x> <nonce> <market>"].
+    const prefs = got["account_prefs"];
+    if (isObject(prefs)) next["account_prefs"] = { pinned: (Array.isArray(prefs["pinned"]) ? prefs["pinned"] : []).filter(has), hidden: (Array.isArray(prefs["hidden"]) ? prefs["hidden"] : []).filter(has) };
+    const liq = got["liq_watch"];
+    if (isObject(liq) && isObject(liq["alerted"])) next["liq_watch"] = { ...liq, alerted: only(liq["alerted"], (k) => has(k.split(" ")[1])) };
     if (Object.keys(next).length > 0) await d.local.set(next);
     });
     await snapshots.keepOnly(left);
@@ -504,6 +533,7 @@ export function createService(d: Deps) {
         prices: await showPrices(),
         autoLock: await lockAfter(),
         notify: await notifyMode(),
+        liqAlert: await liqAlert(),
         words: await wallets.wordsForSettings(),
         safetyWords: safetyWordsOn(await d.local.get(["safety_words", "anti_phishing"])),
       },
@@ -551,8 +581,9 @@ export function createService(d: Deps) {
     return next;
   }
 
-  async function saveSettings(net: unknown, lcd: unknown, evm: unknown, evmIndex: unknown, prices: unknown, autoLock: unknown, notify?: unknown, solana?: unknown, chain?: unknown, safetyWords?: unknown): Promise<UiResponse<Settings>> {
+  async function saveSettings(net: unknown, lcd: unknown, evm: unknown, evmIndex: unknown, prices: unknown, autoLock: unknown, notify?: unknown, solana?: unknown, chain?: unknown, safetyWords?: unknown, liq?: unknown): Promise<UiResponse<Settings>> {
     if (safetyWords !== undefined && typeof safetyWords !== "boolean") return err("bad_request", "safetyWords must be true or false.");
+    if (liq !== undefined && !(typeof liq === "number" && LIQ_CHOICES.includes(liq))) return err("bad_request", `liqAlert must be one of ${LIQ_CHOICES.join(", ")}.`);
     // A switch tapped in Settings names no network: it saves on the one in use now, so a
     // Settings page opened before the network changed elsewhere doesn't switch it back.
     if (net === undefined) net = await network();
@@ -607,11 +638,13 @@ export function createService(d: Deps) {
       ...(prices === undefined ? {} : { prices }),
       ...(autoLock === undefined ? {} : { auto_lock: autoLock }),
       ...(notify === undefined ? {} : { notify }),
+      ...(liq === undefined ? {} : { liq_alert: liq }),
       ...(safetyWords === undefined ? {} : { safety_words: safetyWords }),
     });
     if (autoLock !== undefined && (await unlockKey()) !== undefined) await touch();
+    if (notify !== undefined || liq !== undefined) d.scheduleWatch?.(await watchOn());
+    if (liq === 0) await liquidation.forget();
     if (notify !== undefined) {
-      d.scheduleWatch?.(notify !== "off");
       // Off forgets what was seen, so turning it on later starts from what is there then.
       if (notify === "off") {
         await watcher.forget(null);
@@ -630,6 +663,55 @@ export function createService(d: Deps) {
     if (!u) return err("locked", "Unlock the wallet first.");
     if (!poll) await touch();
     return { account: u.account, net: await network(), key: u.key };
+  }
+
+  /** Each account's Injective tokens in dollars, for the Accounts list: the tokens Choice
+   *  prices (its own list, or one it has priced), so a token anyone can mint at any price
+   *  doesn't count. The first 20 accounts. Every account is read from the same endpoints,
+   *  which see them together, so only once the user chose that (Notifications for all
+   *  accounts); empty otherwise, with USD values off, and on the test networks (nothing there
+   *  has a price). A read that fails leaves its account out. */
+  async function accountTotals(net: NetworkId): Promise<Record<string, number>> {
+    if (net !== "mainnet" || !(await showPrices()) || (await notifyMode()) !== "all") return {};
+    const out: Record<string, number> = {};
+    const { accounts } = await status();
+    await Promise.all(
+      accounts.slice(0, 20).map(async (acc) => {
+        const address = acc.addresses["cosmos:injective-1"];
+        if (!address) return;
+        const r = await sender.balances(net, acc).catch(() => null);
+        if (!r?.ok) return;
+        out[address] = r.result.balances.reduce((t, b) => t + (b.usd !== undefined && (b.known || b.onChoice) ? b.usd : 0), 0);
+      }),
+    );
+    return out;
+  }
+
+  /** Pinned and hidden accounts, as kept. */
+  async function accountPrefs(): Promise<AccountPrefs> {
+    const got = (await d.local.get(["account_prefs"]))["account_prefs"] as Partial<AccountPrefs> | undefined;
+    const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+    return { pinned: list(got?.pinned), hidden: list(got?.hidden) };
+  }
+
+  async function setAccountPref(r: { address: unknown; pinned?: unknown; hidden?: unknown }): Promise<UiResponse<AccountPrefs>> {
+    if (typeof r.address !== "string" || !r.address) return err("bad_request", "address must be an account's address.");
+    if ((r.pinned !== undefined && typeof r.pinned !== "boolean") || (r.hidden !== undefined && typeof r.hidden !== "boolean")) return err("bad_request", "pinned and hidden must be true or false.");
+    const address = r.address;
+    // Only an account in the wallet: the list never fills with addresses it doesn't have.
+    if (!(await status()).accounts.some((a) => a.addresses["cosmos:injective-1"] === address)) return err("bad_request", "address must be an account's address.");
+    // In the records' turn, so it never puts back what an account's removal just pruned.
+    return records(async () => {
+      const p = await accountPrefs();
+      const set = (list: string[], on: boolean | undefined) => (on === undefined ? list : on ? [...list.filter((x) => x !== address), address] : list.filter((x) => x !== address));
+      // A hidden account isn't pinned, and pinning one shows it again.
+      const next: AccountPrefs = {
+        pinned: set(p.pinned, r.hidden === true ? false : (r.pinned as boolean | undefined)),
+        hidden: set(p.hidden, r.pinned === true ? false : (r.hidden as boolean | undefined)),
+      };
+      await d.local.set({ account_prefs: next });
+      return { ok: true as const, result: next };
+    });
   }
 
   /** Storage an older version kept that this one doesn't: removed once per start. */
@@ -769,8 +851,20 @@ export function createService(d: Deps) {
         d.notify();
         return { ok: true, result: await status() };
       }
+      case "account_totals": {
+        const a = await active();
+        if ("ok" in a) return a;
+        return { ok: true, result: await accountTotals(a.net) };
+      }
+      case "account_prefs":
+      case "set_account_pref": {
+        const a = await active();
+        if ("ok" in a) return a;
+        if (r.type === "account_prefs") return { ok: true, result: await accountPrefs() };
+        return setAccountPref(r);
+      }
       case "save_settings":
-        return saveSettings(r.network, r.lcd, r.evm, r.evmIndex, r.prices, r.autoLock, r.notify, r.solana, r.chain, r.safetyWords);
+        return saveSettings(r.network, r.lcd, r.evm, r.evmIndex, r.prices, r.autoLock, r.notify, r.solana, r.chain, r.safetyWords, r.liqAlert);
       case "seen":
         await watcher.seen();
         return { ok: true, result: null };
@@ -827,6 +921,15 @@ export function createService(d: Deps) {
       case "prepare_trading_move":
       case "prepare_perp_order":
       case "prepare_perp_close":
+      case "prepare_perp_limit":
+      case "prepare_perp_cancel":
+      case "prepare_perp_trigger":
+      case "prepare_perp_margin":
+      case "prepare_perp_edit":
+      case "prepare_perp_cancel_all":
+      case "perp_orders":
+      case "perp_all_orders":
+      case "perp_fees":
       case "rescue":
       case "set_rescue":
       case "prepare_rescue_grant":
@@ -839,7 +942,7 @@ export function createService(d: Deps) {
       case "tx_status": {
         const a = await active((r as { poll?: unknown }).poll === true);
         if ("ok" in a) return a;
-        if ((r.type === "prepare_send" || r.type === "prepare_convert" || r.type === "prepare_stake" || r.type === "prepare_vote" || r.type === "prepare_revoke" || r.type === "prepare_revoke_erc20" || r.type === "prepare_revoke_evm" || r.type === "prepare_swap" || r.type === "prepare_bridge" || r.type === "prepare_bridge_receive" || r.type === "prepare_bridge_reclaim" || r.type === "prepare_nft_send" || r.type === "prepare_rescue" || r.type === "prepare_rescue_grant" || r.type === "prepare_subaccount_withdraw" || r.type === "prepare_trading_move" || r.type === "prepare_perp_order" || r.type === "prepare_perp_close") && isWatch(a.account)) {
+        if ((r.type === "prepare_send" || r.type === "prepare_convert" || r.type === "prepare_stake" || r.type === "prepare_vote" || r.type === "prepare_revoke" || r.type === "prepare_revoke_erc20" || r.type === "prepare_revoke_evm" || r.type === "prepare_swap" || r.type === "prepare_bridge" || r.type === "prepare_bridge_receive" || r.type === "prepare_bridge_reclaim" || r.type === "prepare_nft_send" || r.type === "prepare_rescue" || r.type === "prepare_rescue_grant" || r.type === "prepare_subaccount_withdraw" || r.type === "prepare_trading_move" || r.type === "prepare_perp_order" || r.type === "prepare_perp_close" || r.type === "prepare_perp_limit" || r.type === "prepare_perp_cancel" || r.type === "prepare_perp_trigger" || r.type === "prepare_perp_margin" || r.type === "prepare_perp_edit" || r.type === "prepare_perp_cancel_all") && isWatch(a.account)) {
           return err("watch_only", "This account is watch-only. Switch to one that can sign.");
         }
         if (r.type === "snapshot") return { ok: true, result: await snapshot(a.net, a.account) };
@@ -901,6 +1004,15 @@ export function createService(d: Deps) {
         if (r.type === "prepare_trading_move") return inventory.prepareMove(a.net, a.account, r);
         if (r.type === "prepare_perp_order") return perps.prepareOrder(a.net, a.account, r);
         if (r.type === "prepare_perp_close") return perps.prepareClose(a.net, a.account, r);
+        if (r.type === "prepare_perp_limit") return perps.prepareLimit(a.net, a.account, r);
+        if (r.type === "prepare_perp_cancel") return perps.prepareCancel(a.net, a.account, r);
+        if (r.type === "prepare_perp_trigger") return perps.prepareTrigger(a.net, a.account, r);
+        if (r.type === "prepare_perp_margin") return perps.prepareMargin(a.net, a.account, r);
+        if (r.type === "prepare_perp_edit") return perps.prepareEdit(a.net, a.account, r);
+        if (r.type === "prepare_perp_cancel_all") return perps.prepareCancelAll(a.net, a.account, r.market);
+        if (r.type === "perp_orders") return perps.orders(a.net, a.account, r.market);
+        if (r.type === "perp_fees") return perps.fees(a.net, a.account);
+        if (r.type === "perp_all_orders") return perps.allOrders(a.net, a.account);
         if (r.type === "rescue") return rescue.summary(a.net, a.account);
         if (r.type === "set_rescue") return rescue.set(a.account, r.address);
         if (r.type === "prepare_rescue_grant") return rescue.prepareGrant(a.net, a.account);
@@ -953,9 +1065,12 @@ export function createService(d: Deps) {
     /** The background watcher's check (the alarm's), and whether it is on. */
     async watch() {
       await added.load();
-      return watcher.tick();
+      // Each on its own: one failing doesn't keep the other from running.
+      await Promise.all([watcher.tick(), liquidation.tick().catch(() => [])]);
     },
-    watching: async () => (await notifyMode()) !== "off",
+    /** The liquidation check now, whenever the last one ran (tests). */
+    liquidationCheck: () => liquidation.tick(true),
+    watching: watchOn,
     /** Every write the caches and the watcher have started is done (tests). */
     async settled() {
       await watcher.settled();

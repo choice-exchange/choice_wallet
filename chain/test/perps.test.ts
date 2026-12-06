@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Lcd } from "../src/lcd.ts";
-import { closePnl, closePrice, fetchPerpStats, fillPrice, fromE18, fundingEstimate, parseMarket, PERP_STATS, perpBase, perpBook, perpQuote, planClose, planOpen, positionAt, toE18 } from "../src/perps.ts";
+import { cancelRefund, closePnl, closePrice, entryGuardProblem, fetchPerpStats, fillPrice, fromE18, fundingEstimate, leftToFill, liquidationPrice, marginRemovable, openPerpOrders, openPerpTriggers, parseMarket, PERP_STATS, perpBase, perpBook, perpQuote, plainPrice, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, toE18, triggerKind, mostRemovable, fundingOwed, splitQuantity, discountedFees, feeDiscount, marketsWithOrders } from "../src/perps.ts";
 
 // INJ/USDC PERP on mainnet as the chain gave it (2026-12-03), trimmed to what is read.
 const INJ = {
@@ -181,6 +181,51 @@ test("a position an order can't close is named, not sent", () => {
   assert.deepEqual(planClose(m, held("0.1"), 0.01), { problem: "This position is worth less than the market's smallest order (500 USDC), so an order can't close it." });
 });
 
+test("reduce only closes part of a position, on the market's steps, never more than it holds", () => {
+  const m = parseMarket(INJ, 1796270032)!;
+  const held = { long: true, quantity: "12.34", entryPrice: "6", margin: "74.04", cumulativeFundingEntry: "0" };
+  const part = planClose(m, held, 0.01, "5");
+  assert.ok(!("problem" in part));
+  assert.deepEqual([part.side, part.quantity, part.margin, part.price], ["sell", "5", "0", "6.0901"]);
+  assert.deepEqual(planClose(m, held, 0.01, "13"), { problem: "The position is 12.34 INJ: reduce by that much at most." });
+  assert.deepEqual(planClose(m, held, 0.01, "0"), { problem: "Enter a size." });
+  assert.deepEqual(planClose(m, held, 0.01, "1.005"), { problem: "Sizes go in steps of 0.01 INJ." });
+  assert.deepEqual(planClose(m, held, 0.01, "0.1"), { problem: "The smallest order is worth 1 USDC." });
+});
+
+test("a limit order: on the market's ticks, margin for the leverage at its own price, the taker fee held", () => {
+  const m = parseMarket(INJ, 1796270032)!;
+  const plan = planLimit(m, { long: true, quantity: "10", price: "6", leverage: 5 });
+  assert.ok(!("problem" in plan));
+  assert.deepEqual([plan.side, plan.price, plan.quantity, plan.margin], ["buy", "6", "10", "12"]); // 60 / 5
+  assert.equal(plan.spend, 12_000_000n + 30_000n); // and 0.05% of 60, held while it rests
+  assert.deepEqual(planLimit(m, { long: true, quantity: "10", price: "6.00005", leverage: 5 }), { problem: "Prices go in steps of 0.0001." });
+  assert.deepEqual(planLimit(m, { long: true, quantity: "10.005", price: "6", leverage: 5 }), { problem: "Sizes go in steps of 0.01 INJ." });
+  assert.deepEqual(planLimit(m, { long: true, quantity: "0.1", price: "6", leverage: 5 }), { problem: "The smallest order is worth 1 USDC." });
+  assert.deepEqual(planLimit(m, { long: true, quantity: "10", price: "", leverage: 5 }), { problem: "Enter a price." });
+  assert.deepEqual(planLimit(m, { long: true, quantity: "10", price: "6", leverage: 99 }), { problem: "Leverage goes from 1× to 30×." });
+});
+
+test("post only: a limit that would fill at once is named, not sent", () => {
+  const m = parseMarket(INJ, 1796270032)!;
+  assert.match((planLimit(m, { long: true, quantity: "10", price: "6.1594", leverage: 2, postOnly: true }) as { problem: string }).problem, /under the best ask/);
+  assert.ok(!("problem" in planLimit(m, { long: true, quantity: "10", price: "6.1593", leverage: 2, postOnly: true })));
+  assert.match((planLimit(m, { long: false, quantity: "10", price: "6.1517", leverage: 2, postOnly: true }) as { problem: string }).problem, /over the best bid/);
+  // Not post only: it may cross, and fills at once like a market order.
+  assert.ok(!("problem" in planLimit(m, { long: true, quantity: "10", price: "6.2", leverage: 2 })));
+});
+
+test("a reduce-only limit adds no margin, reduces no more than is held, and stays where the chain lets it close", () => {
+  const m = parseMarket(INJ, 1796270032)!;
+  const held = { long: true, quantity: "12.34", entryPrice: "6", margin: "7.404", cumulativeFundingEntry: "0" };
+  const plan = planLimit(m, { long: false, quantity: "5", price: "6.5", leverage: 1 }, held);
+  assert.ok(!("problem" in plan));
+  assert.deepEqual([plan.side, plan.margin, plan.spend], ["sell", "0", 0n]);
+  assert.deepEqual(planLimit(m, { long: false, quantity: "13", price: "6.5", leverage: 1 }, held), { problem: "The position is 12.34 INJ: reduce by that much at most." });
+  // 7.404 of margin on 12.34 at 6 covers a loss of 0.6 a unit: a sell at 1 would lose more.
+  assert.match((planLimit(m, { long: false, quantity: "5", price: "1", leverage: 1 }, held) as { problem: string }).problem, /would lose more than the position's margin/);
+});
+
 test("a market's ticker is cleaned before anything shows it", () => {
   const m = parseMarket(market({ ticker: "ETH/USDC\u202e PERP\u200b" }, "3000.15", "3000.1", "3000.3"), 0)!;
   assert.equal(m.ticker, "ETH/USDC PERP");
@@ -261,4 +306,227 @@ test("closing: the PnL after the taker fee, at a fill walked through the book", 
   assert.equal(closePrice(m, { bids, asks: [{ price: 12, quantity: 5 }] }, false, 2), 12);
   assert.equal(closePrice(m, null, true, 2), 9);
   assert.equal(closePrice({ bid: null, ask: null, markPrice: 11 }, { bids: [], asks: [] }, false, 2), 11);
+});
+
+test("take profit and stop loss: the right side of the mark, the worst price past the trigger, liquidation named", () => {
+  const m = parseMarket(INJ, 1796270032)!; // mark 6.1513…
+  const long = { long: true, quantity: "10", entryPrice: "6", margin: "20", cumulativeFundingEntry: "0" };
+  const tp = planTrigger(m, long, { take: true, trigger: "7", slippage: 0.01 });
+  assert.ok(!("problem" in tp));
+  assert.deepEqual([tp.side, tp.trigger, tp.price, tp.quantity, tp.margin], ["sell", "7", "6.93", "10", "0"]);
+  const sl = planTrigger(m, long, { take: false, trigger: "5", slippage: 0.01 });
+  assert.ok(!("problem" in sl));
+  assert.deepEqual([sl.side, sl.price], ["sell", "4.95"]);
+  assert.deepEqual(planTrigger(m, long, { take: true, trigger: "6", slippage: 0.01 }), { problem: "A take profit on a long goes above the mark price, 6.15132556564531." });
+  assert.deepEqual(planTrigger(m, long, { take: false, trigger: "6.2", slippage: 0.01 }), { problem: "A stop loss on a long goes below the mark price, 6.15132556564531." });
+  assert.deepEqual(planTrigger(m, long, { take: false, trigger: "5.00005", slippage: 0.01 }), { problem: "Prices go in steps of 0.0001." });
+  // 20 of margin on 10 at 6 is liquidated near 4.0609: a stop under it never fires first.
+  assert.match((planTrigger(m, long, { take: false, trigger: "4", slippage: 0.01 }) as { problem: string }).problem, /^Liquidation comes first, near 4\.0609/);
+  // A short the other way round: profit below the mark, the stop above, buying back.
+  const short = { ...long, long: false };
+  const stp = planTrigger(m, short, { take: true, trigger: "5", slippage: 0.01 });
+  assert.ok(!("problem" in stp));
+  assert.deepEqual([stp.side, stp.price], ["buy", "5.05"]);
+  assert.match((planTrigger(m, short, { take: true, trigger: "7", slippage: 0.01 }) as { problem: string }).problem, /goes below the mark price/);
+});
+
+test("a stop's worst price stays where the chain lets the position close", () => {
+  const m = parseMarket(INJ, 1796270032)!;
+  // 10 of margin on 10 at 6: bankrupt near 5, liquidated near 5.076.
+  const thin = { long: true, quantity: "10", entryPrice: "6", margin: "10", cumulativeFundingEntry: "0" };
+  const sl = planTrigger(m, thin, { take: false, trigger: "5.1", slippage: 0.05 });
+  assert.ok(!("problem" in sl));
+  // 5.1 × 0.95 = 4.845 would be past the bound: held at it instead.
+  assert.ok(Number(sl.price) > 5 && Number(sl.price) < 5.1, sl.price);
+});
+
+test("take-profit levels: a limit one rests at its trigger, a level closes its share, the shares split on the size step", () => {
+  const m = parseMarket(INJ, 1796270032)!;
+  const long = { long: true, quantity: "10", entryPrice: "6", margin: "20", cumulativeFundingEntry: "0" };
+  const tp = planTrigger(m, long, { take: true, trigger: "7", slippage: 0.01, quantity: "4", limit: true });
+  assert.ok(!("problem" in tp));
+  assert.deepEqual([tp.side, tp.price, tp.quantity, tp.trigger], ["sell", "7", "4", "7"]);
+  // 10 at a 0.01 step: 33% is 3.3, and the last takes what's left so all of it closes.
+  assert.deepEqual(splitQuantity(m, "10", [33, 33, 34]), ["3.3", "3.3", "3.4"]);
+  assert.deepEqual(splitQuantity(m, "10.07", [50, 50]), ["5.03", "5.04"]);
+  // Under 100%: each rounds down, and some is left for the stop.
+  assert.deepEqual(splitQuantity(m, "10", [25, 25]), ["2.5", "2.5"]);
+  assert.deepEqual(splitQuantity(m, "10", [60, 50]), { problem: "The levels add up to 110%: at most 100%." });
+  assert.deepEqual(splitQuantity(m, "0.02", [10, 90]), { problem: "A level is smaller than the market's size step, 0.01 INJ." });
+  assert.deepEqual(splitQuantity(m, "10", [0, 100]), { problem: "Each level closes 1% to 100% of the position." });
+});
+
+test("the fee discount: the account's tier and rates, on the markets it covers, never on a rebate", async () => {
+  const lcd = {
+    get: async (path: string) =>
+      path.includes("fee_discount_account_info")
+        ? { tier_level: "2", account_info: { maker_discount_rate: "0.2", taker_discount_rate: "0.15", staked_amount: "0", volume: "0" } }
+        : { fee_discount_schedule: { quote_denoms: [INJ.market.quote_denom], disqualified_market_ids: ["0xDEAD"] } },
+  } as unknown as Lcd;
+  const d = await feeDiscount(lcd, "inj1test");
+  assert.deepEqual(d, { tier: 2, maker: 0.2, taker: 0.15, quoteDenoms: [INJ.market.quote_denom], disqualified: ["0xdead"] });
+  const m = parseMarket(INJ, 1796270032)!; // maker -0.005%, taker 0.05%
+  const f = discountedFees(m, d);
+  assert.equal(f.applies, true);
+  assert.equal(f.maker, m.makerFee); // a rebate stays as it is
+  assert.ok(Math.abs(f.taker - 0.0005 * 0.85) < 1e-12);
+  assert.deepEqual(discountedFees({ ...m, quoteDenom: "peggy0xother" }, d), { maker: m.makerFee, taker: m.takerFee, applies: false });
+});
+
+test("the markets with orders, from an account's order counts", async () => {
+  const a = `0x${"aa".repeat(32)}`;
+  const b = `0x${"BB".repeat(32)}`;
+  const zeros = { vanilla_limit_order_count: 0, reduce_only_limit_order_count: 0, vanilla_conditional_order_count: 0, reduce_only_conditional_order_count: 0 };
+  const lcd = {
+    get: async () => ({
+      metadata: [
+        { metadata: { ...zeros, reduce_only_conditional_order_count: 2 }, market_id: a, isBuy: false },
+        { metadata: { ...zeros, vanilla_limit_order_count: "1" }, market_id: b, isBuy: true },
+        { metadata: zeros, market_id: `0x${"cc".repeat(32)}`, isBuy: true },
+        { metadata: { ...zeros, vanilla_limit_order_count: 1 }, market_id: "junk", isBuy: true },
+      ],
+    }),
+  } as unknown as Lcd;
+  assert.deepEqual(await marketsWithOrders(lcd, `0x${"11".repeat(32)}`), [a, b.toLowerCase()]);
+});
+
+test("a waiting order's kind comes from which side of the mark it waits on", () => {
+  assert.equal(triggerKind({ long: false, trigger: 7 }, 6), "take"); // a long's take profit
+  assert.equal(triggerKind({ long: false, trigger: 5 }, 6), "stop");
+  assert.equal(triggerKind({ long: true, trigger: 5 }, 6), "take"); // a short's
+  assert.equal(triggerKind({ long: true, trigger: 7 }, 6), "stop");
+});
+
+test("margin out of a position: no more than the reduce ratio leaves, at entry and at the mark", () => {
+  // INJ: mark 6.1513…, reduce ratio 0.1 (as mainnet's INJ/USDT, 2026-12-05).
+  const m = { ...parseMarket(INJ, 1796270032)!, reduceMarginRatio: 0.1, cumulativeFunding: "0" };
+  const long = { long: true, quantity: "10", entryPrice: "6", margin: "20", cumulativeFundingEntry: "0" };
+  // By entry: 20 − 0.1 × 60 = 14. By the mark (6.1513… × 0.995 = 6.1205…): 20 + 1.205… − 6.1205… = 15.08…
+  assert.equal(mostRemovable(m, long), 14_000_000n - 1n);
+  // A short at a loss: the mark binds. 20 + (6 − 6.1820…) × 10 − 0.1 × 61.820… = 11.99… (mark 0.5% higher).
+  const short = { ...long, long: false };
+  const most = Number(mostRemovable(m, short)) / 1e6;
+  assert.ok(most > 11.9 && most < 12.1, String(most));
+  // Funding owed comes out first: a long owing 0.05 a unit has 0.5 less to take.
+  assert.equal(mostRemovable({ ...m, cumulativeFunding: "0.05" }, long), 13_500_000n - 1n);
+  assert.equal(fundingOwed({ ...m, cumulativeFunding: "0.05" }, long), 0.5);
+  assert.equal(fundingOwed({ ...m, cumulativeFunding: "0.05" }, short), -0.5);
+  // Thin margin: nothing can come out.
+  assert.equal(mostRemovable(m, { ...long, margin: "5" }), 0n);
+});
+
+test("liquidation comes first counts the funding the position owes, as the chain does", () => {
+  // Maintenance 2%: 100 long at 5.30 with 26.5 of margin, owing 8.91 of funding (0.0891 a unit).
+  const m = { ...parseMarket(INJ, 1796270032)!, maintenanceMarginRatio: 0.02, cumulativeFunding: "0.0891" };
+  const long = { long: true, quantity: "100", entryPrice: "5.3", margin: "26.5", cumulativeFundingEntry: "0" };
+  // (26.5 − 8.91 + 100 (p − 5.3)) = 0.02 × 100 p at 5.2287; with the margin alone, 5.1378.
+  assert.ok(Math.abs(liquidationPrice(m, long)! - 5.2287) < 1e-4);
+  assert.ok(Math.abs(liquidationPrice({ ...m, cumulativeFunding: "0" }, long)! - 5.1378) < 1e-4);
+  assert.ok(Math.abs(liquidationPrice(m, long, 30)! - (30 - 8.91 - 530) / -98) < 1e-9, "another margin, less the funding");
+  assert.deepEqual(planTrigger(m, long, { take: false, trigger: "5.18", slippage: 0.01 }), { problem: "Liquidation comes first, near 5.22867: set the stop above it." });
+  assert.ok(!("problem" in planTrigger(m, long, { take: false, trigger: "5.24", slippage: 0.01 })));
+});
+
+test("prices in sentences are plain decimals, never exponents", () => {
+  assert.equal(plainPrice(9.5e-7), "0.00000095");
+  assert.equal(plainPrice(5.228673469387755, 5), "5.2287");
+  assert.equal(plainPrice(64210.5), "64210.5");
+});
+
+test("a stop-limit's margin holds at its trigger with the mark past it: a take's by 1%, a stop's by a quarter", () => {
+  const m = parseMarket(INJ, 1796270032)!; // mark 6.1513…, initial ratio 0.033333
+  // A buy waiting for the mark to fall to 5.1444, then resting there, at 30×.
+  const plan = planStopLimit(m, { long: true, quantity: "10", price: "5.1444", leverage: 30, trigger: "5.1444" });
+  assert.ok(!("problem" in plan));
+  assert.deepEqual([plan.kind, plan.trigger, plan.side, plan.price], ["take", "5.1444", "buy", "5.1444"]);
+  // The chain's check when it fires (`TriggerConditionalDerivativeLimitOrder`), for a buy:
+  // margin ≥ q × (ratio × mark + price − mark).
+  const needs = (mark: number) => 10 * (0.033333 * mark + 5.1444 - mark);
+  assert.ok(Number(plan.margin) >= needs(5.1444 * (1 - 0.0099)), plan.margin);
+  // With a quarter percent, the mark 0.30% past the trigger would drop it.
+  const old = planLimit({ ...m, markPrice: 5.1444, bid: null, ask: null }, { long: true, quantity: "10", price: "5.1444", leverage: 30, markBuffer: 0.0025 });
+  assert.ok(!("problem" in old));
+  assert.ok(Number(old.margin) < needs(5.1444 * (1 - 0.003)), old.margin);
+  // A buy above the mark is a stop: it fires with the mark rising past it, the order's way.
+  const stop = planStopLimit(m, { long: true, quantity: "10", price: "6.3", leverage: 5, trigger: "6.25" });
+  assert.ok(!("problem" in stop));
+  assert.equal(stop.kind, "stop");
+  assert.deepEqual(planStopLimit(m, { long: true, quantity: "10", price: "6", leverage: 5, trigger: "6.00005" }), { problem: "Prices go in steps of 0.0001." });
+  assert.deepEqual(planStopLimit({ ...m, markPrice: 6 }, { long: true, quantity: "10", price: "6", leverage: 5, trigger: "6" }), { problem: "The trigger is the mark price now: place a limit order instead." });
+});
+
+test("post only holds the maker fee, none for a rebate", () => {
+  const m = parseMarket(INJ, 1796270032)!; // maker −0.005%, taker 0.05%
+  const plan = planLimit(m, { long: true, quantity: "10", price: "6", leverage: 5, postOnly: true });
+  assert.ok(!("problem" in plan));
+  assert.deepEqual([plan.margin, plan.spend, plan.fee], ["12", 12_000_000n, 0]);
+  const paid = planLimit({ ...m, makerFee: 0.0002 }, { long: true, quantity: "10", price: "6", leverage: 5, postOnly: true });
+  assert.ok(!("problem" in paid));
+  assert.equal(paid.spend, 12_000_000n + 12_000n); // 0.02% of 60
+});
+
+test("a limit's take profit and stop loss go on the far sides of its price", () => {
+  assert.equal(entryGuardProblem({ long: true, entry: "5.5", take: "6", stop: "5" }), null);
+  assert.equal(entryGuardProblem({ long: true, entry: "5.5", take: "5.4" }), "The take profit goes above the order's price, 5.5.");
+  assert.equal(entryGuardProblem({ long: true, entry: "5.5", stop: "5.5" }), "The stop loss goes below the order's price, 5.5.");
+  assert.equal(entryGuardProblem({ long: false, entry: "5.5", take: "5", stop: "6" }), null);
+  assert.equal(entryGuardProblem({ long: false, entry: "5.50", take: "5.6" }), "The take profit goes below the order's price, 5.5.");
+  assert.equal(entryGuardProblem({ long: false, entry: "5.5", stop: "5.2" }), "The stop loss goes above the order's price, 5.5.");
+});
+
+test("with the mark exactly at a waiting order's trigger, its kind comes from the position's entry", () => {
+  // A long's close (a sell) at 6 with the mark at 6: profit over an entry of 5, a loss under 7.
+  assert.equal(triggerKind({ long: false, trigger: 6 }, 6, 5), "take");
+  assert.equal(triggerKind({ long: false, trigger: 6 }, 6, 7), "stop");
+  // A short's (a buy) the other way.
+  assert.equal(triggerKind({ long: true, trigger: 6 }, 6, 7), "take");
+  assert.equal(triggerKind({ long: true, trigger: 6 }, 6, 5), "stop");
+  // Away from the mark the entry doesn't matter.
+  assert.equal(triggerKind({ long: false, trigger: 5 }, 6, 4), "stop");
+});
+
+test("margin comes out only on markets whose price feed the chain lets it", () => {
+  const withOracle = (t: string | undefined) => parseMarket({ ...INJ, market: { ...INJ.market, ...(t ? { oracle_type: t } : {}) } }, 1796270032)!;
+  assert.equal(withOracle("PythPro").oracleType, "PythPro");
+  assert.equal(marginRemovable(withOracle("PythPro")), true);
+  assert.equal(marginRemovable(withOracle("Provider")), false);
+  assert.equal(marginRemovable(withOracle(undefined)), true, "not said: the chain decides");
+  assert.equal(withOracle("<b>x</b>").oracleType, null);
+});
+
+const ORDER = `0x${"cd".repeat(32)}`;
+const book = (orders: unknown[]) => ({ get: async () => ({ orders }) }) as unknown as Lcd;
+
+test("an order as the chain lists it keeps its exact decimals: what's left to fill, never a float's", async () => {
+  const [a, b] = await openPerpOrders(
+    book([
+      { order_hash: ORDER, isBuy: true, price: "5.200000000000000000", quantity: "1.100000000000000000", fillable: "0.300000000000000000", margin: "1.144000000000000000" },
+      { order_hash: ORDER, isBuy: false, price: "5.2", quantity: "0.23", fillable: "0.01", margin: "0" },
+    ]),
+    "m",
+    "s",
+  );
+  assert.deepEqual(a!.exact, { price: "5.2", quantity: "1.1", fillable: "0.3", margin: "1.144" });
+  assert.equal(leftToFill(a!), "0.3");
+  assert.equal(leftToFill(b!), "0.01");
+  // Without the chain's decimals, the floats are put back on a sensible digit.
+  assert.equal(leftToFill({ quantity: 1.1, filled: 0.8 }), "0.3");
+  assert.equal(leftToFill({ quantity: 0.23, filled: 0.22 }), "0.01");
+  const [t] = await openPerpTriggers(book([{ order_hash: ORDER, isBuy: false, price: "8", quantity: "10", margin: "0", triggerPrice: "8" }]), "m", "s");
+  assert.deepEqual(t!.exact, { price: "8", quantity: "10", fillable: "10", margin: "0" });
+});
+
+test("a cancel's refund is the chain's sum: margin for what's left, and the fee held on it", async () => {
+  const m = parseMarket(INJ, 1796270032)!; // maker −0.005% (holds none), taker 0.05%
+  // 100 at 5.20 with 52 of margin, 60 filled: 40 × 52 / 100 back, no fee held at a rebate.
+  const [partly] = await openPerpOrders(book([{ order_hash: ORDER, isBuy: true, price: "5.2", quantity: "100", fillable: "40", margin: "52" }]), "m", "s");
+  assert.equal(cancelRefund(m, partly!), 20_800_000n);
+  // A maker fee held on the 40 left: 40 × 5.2 × 0.02%.
+  assert.equal(cancelRefund({ ...m, makerFee: 0.0002 }, partly!), 20_841_600n);
+  // A stop-limit still waiting held the taker fee on all of it.
+  const [waiting] = await openPerpTriggers(book([{ order_hash: ORDER, isBuy: true, price: "5.2", quantity: "100", margin: "52", triggerPrice: "5.1" }]), "m", "s");
+  assert.equal(cancelRefund(m, waiting!), 52_260_000n);
+  // One that only reduces held nothing.
+  const [reduce] = await openPerpOrders(book([{ order_hash: ORDER, isBuy: false, price: "5.2", quantity: "10", fillable: "10", margin: "0" }]), "m", "s");
+  assert.equal(cancelRefund(m, reduce!), 0n);
 });

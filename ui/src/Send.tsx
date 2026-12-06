@@ -1,12 +1,15 @@
 // Send: the form (with its token picker), the review, and the sent screen.
 
-import { chainByCaip2, closePnl, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
-import { feeInMax, inputText, parseEntered, sendMax } from "./amount";
+import { chainByCaip2, closePnl, positionAt, plainPrice, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
+import { amountToUsd, feeInMax, inputText, parseEntered, sendMax, usdToAmount } from "./amount";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { useBackend } from "./backend";
 import { RecipientPicker } from "./Contacts";
-import { ArrowDownIcon, ArrowRightIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon } from "./icons";
+import { ArrowDownIcon, ArrowRightIcon, BookIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon } from "./icons";
+import { ChainMark, chainName } from "./Chains";
+import { Dropdown } from "./Dropdown";
+import { HoldingValue } from "./Home";
 import { BackBar, Callout, formatUsd, Screen, shortAddress, tokenSub } from "./kit";
 import { DeviceStep } from "./Ledger";
 import { BridgeCard, MintCard } from "./Bridge";
@@ -37,6 +40,7 @@ export function SendForm({
   accounts,
   denom: initial,
   draft,
+  chain: chainFilter,
   onReview,
   onBack,
 }: {
@@ -50,11 +54,14 @@ export function SendForm({
   denom?: string | undefined;
   /** What was typed before a review that was cancelled. */
   draft?: SendDraft | undefined;
+  /** The network the picker starts on (a chain key), or every network. */
+  chain?: string | undefined;
   onReview: (review: SendReview, entered: string, draft: SendDraft) => void;
   onBack: () => void;
 }) {
   const backend = useBackend();
-  const [denom, setDenom] = useState(draft?.denom ?? initial ?? balances[0]?.denom ?? "");
+  // Without a token named (Home's Send), the picker comes first.
+  const [denom, setDenom] = useState(draft?.denom ?? initial ?? "");
   const [picking, setPicking] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [to, setTo] = useState(draft?.to ?? "");
@@ -65,6 +72,9 @@ export function SendForm({
   const filled = useRef<{ to: string; memo: string } | null>(draft?.filled ?? null);
   const [amount, setAmount] = useState(draft?.amount ?? "");
   const [max, setMax] = useState(draft?.max ?? false);
+  // Typing the amount in dollars: what was typed, beside `amount`, the token amount it buys.
+  const [inUsd, setInUsd] = useState(false);
+  const [usdText, setUsdText] = useState("");
   const [contacts, setContacts] = useState<Contact[] | null>(null);
   const [check, setCheck] = useState<RecipientCheck | null>(null);
   const { run, error, busy } = useRequest();
@@ -127,43 +137,34 @@ export function SendForm({
 
   if (picking || !token) {
     return (
-      <Screen top={<BackBar title="Choose a token" onBack={() => (token ? setPicking(false) : onBack())} />}>
-        {balances.length === 0 && <p className="empty">Nothing to send yet.</p>}
-        <div className="token-list">
-          {balances.map((b) => (
-            <button
-              key={b.denom}
-              className="token"
-              onClick={() => {
-                // Another chain: an address meant for one may be nobody's on the other.
-                if (token && b.chain !== token.chain) {
-                  setTo("");
-                  setMemo("");
-                  filled.current = null;
-                }
-                setDenom(b.denom);
-                setMax(false);
-                setPicking(false);
-              }}
-            >
-              <TokenMark denom={b.denom} symbol={b.symbol} known={b.known} />
-              <span className="name">
-                <span className="symbol">{b.symbol}</span>
-                <span className={b.known ? "sub" : "sub denom"}>{several ? (b.known ? `On ${on(b)}` : `${on(b)} · ${tokenSub(b)}`) : tokenSub(b)}</span>
-              </span>
-              <span className="value">
-                <span className="amount">{formatShort(b.amount, b.decimals)}</span>
-                {prices && b.usd !== undefined && <span className="usd">{formatUsd(b.usd)}</span>}
-              </span>
-            </button>
-          ))}
-        </div>
-      </Screen>
+      <AssetPicker
+        balances={balances}
+        network={network}
+        prices={prices}
+        chain={chainFilter}
+        onBack={() => (token ? setPicking(false) : onBack())}
+        onPick={(b) => {
+          // Another chain: an address meant for one may be nobody's on the other.
+          if (token && b.chain !== token.chain) {
+            setTo("");
+            setMemo("");
+            filled.current = null;
+          }
+          setDenom(b.denom);
+          setMax(false);
+          setAmount("");
+          setUsdText("");
+          if (!(prices && b.priceUsd)) setInUsd(false);
+          setPicking(false);
+        }}
+      />
     );
   }
 
   const { parsed, problem } = parseEntered(amount, max, token);
-  const entry = max ? inputText(sendMax(token), token.decimals) : amount;
+  const price = prices && token.priceUsd && Number(token.priceUsd) > 0 ? token.priceUsd : null;
+  const usdMode = inUsd && price !== null;
+  const entry = max ? (usdMode ? amountToUsd(sendMax(token), token.decimals, price) : inputText(sendMax(token), token.decimals)) : usdMode ? usdText : amount;
   // An EVM-only token moves in an EVM transaction, which has no memo; nor does a send on
   // Solana or another EVM chain.
   const solana = token.chain?.startsWith("solana:") === true;
@@ -195,71 +196,40 @@ export function SendForm({
   return (
     <form onSubmit={(e) => void submit(e)} style={{ height: "100%" }}>
       <Screen
-        top={<BackBar title="Send" onBack={onBack} />}
+        top={<BackBar title="Send" onBack={initial || draft ? onBack : () => setPicking(true)} />}
         foot={
           <>
             {error && <Callout level="amber">{error}</Callout>}
             <button className="btn btn-gold" type="submit" disabled={!parsed || !to.trim() || badAddress || busy}>
-              {busy ? "Checking…" : !parsed ? "Enter an amount" : !entered ? "Choose who it's for" : "Review"}
+              {busy ? "Checking…" : "Continue"}
             </button>
           </>
         }
       >
-        <section className="send-amount" aria-label="How much">
-          <button type="button" className="token-chip" onClick={() => setPicking(true)} aria-label="Choose a token">
-            <TokenMark denom={token.denom} symbol={token.symbol} known={token.known} small />
-            {token.symbol}
-            {several && <span className="meta">on {on(token)}</span>}
-            <ChevronDownIcon size={16} />
-          </button>
-          <input
-            className={entry.length > 12 ? "amount-input long" : "amount-input"}
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="0"
-            aria-label="Amount"
-            value={entry}
-            onChange={(e) => {
-              setMax(false);
-              setAmount(e.target.value);
-            }}
-          />
-          <div className="meta num send-usd">{typedUsd !== undefined ? `≈ ${formatUsd(typedUsd)}` : ""}</div>
-          <div className="send-balance">
-            <span className="meta">
-              Balance {formatUnits(token.amount, token.decimals)} {token.symbol}
-            </span>
-            <button
-              type="button"
-              className={max ? "pill pill-gold" : "pill"}
-              onClick={() => {
-                setMax(!max);
-                setAmount("");
-              }}
-            >
-              {max ? "Clear" : "Max"}
-            </button>
-          </div>
-          {max && feeInMax(token) && <span className="meta">The network fee comes out of this. The review shows the exact amount.</span>}
-          {!token.known && <div className="meta mono">{token.denom}</div>}
-        </section>
-        {problem && <p className="error">{problem}</p>}
+        <button type="button" className="send-asset" onClick={() => setPicking(true)} aria-label={`Sending ${token.symbol}${several || solana || elsewhere ? ` on ${on(token)}` : ""}. Choose another token`}>
+          <OnChain b={token} network={network} big />
+          <span className="send-asset-name">{token.symbol}</span>
+          <span className="meta">
+            {/* Off Injective, always which network it leaves from. */}
+            {several || solana || elsewhere ? `On ${on(token)}` : tokenSub(token)} <ChevronDownIcon size={12} />
+          </span>
+        </button>
         <div className="field">
-          <div className="section-head" style={{ marginTop: 0 }}>
-            <span className="eyebrow">To</span>
-            <button type="button" className="link" onClick={() => setChoosing(true)}>
-              Contacts
+          <span className="eyebrow">To</span>
+          <div className="input-with">
+            <input
+              className="input mono"
+              placeholder={solana ? "Paste a Solana address" : elsewhere ? `Paste an address on ${elsewhere.name}` : "Enter or paste an address"}
+              aria-label="To"
+              autoComplete="off"
+              spellCheck={false}
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+            />
+            <button type="button" className="icon-btn" aria-label="Contacts" onClick={() => setChoosing(true)}>
+              <BookIcon />
             </button>
           </div>
-          <input
-            className="input mono"
-            placeholder={solana ? "Paste a Solana address" : elsewhere ? `Paste an address on ${elsewhere.name}` : "Paste an address"}
-            aria-label="To"
-            autoComplete="off"
-            spellCheck={false}
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-          />
           {badAddress && <span className="error">{solana ? "That isn't a Solana address." : `That isn't an address on ${elsewhere?.name ?? "this chain"}.`}</span>}
           {unlike && <span className="meta warn">That doesn&apos;t look like an Injective address. They start with inj1 or 0x.</span>}
           {entered === "" && quick.length > 0 && (
@@ -283,14 +253,75 @@ export function SendForm({
           {check?.mine && <span className="meta">Your account {check.mine}</span>}
           {check?.contact && <span className="meta">{check.contact.name}, from your address book</span>}
         </div>
+        <div className="field">
+          <span className="eyebrow">Amount</span>
+          <div className="input-with">
+            {usdMode && <span className="input-prefix">$</span>}
+            <input
+              className={usdMode ? "input num with-prefix" : "input num"}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="0"
+              aria-label={usdMode ? "Amount in dollars" : "Amount"}
+              value={entry}
+              onChange={(e) => {
+                setMax(false);
+                if (usdMode) {
+                  setUsdText(e.target.value);
+                  setAmount(usdToAmount(e.target.value, price, token.decimals));
+                } else setAmount(e.target.value);
+              }}
+            />
+            {price ? (
+              <button
+                type="button"
+                className="unit-switch"
+                aria-label={usdMode ? `Type the amount in ${token.symbol}` : "Type the amount in dollars"}
+                onClick={() => {
+                  // The other unit starts from what's typed now; Max stays Max. An amount that
+                  // can't be sent starts over, so no error stays behind an empty field.
+                  if (!usdMode) {
+                    const ok = parsed !== null && parsed !== "max";
+                    setUsdText(ok ? amountToUsd(parsed, token.decimals, price) : "");
+                    if (!ok && !max) setAmount("");
+                  }
+                  setInUsd(!usdMode);
+                }}
+              >
+                {usdMode ? "USD" : token.symbol}
+                <SwitchIcon />
+              </button>
+            ) : (
+              <span className="input-unit">{token.symbol}</span>
+            )}
+          </div>
+          <div className="amount-under">
+            <span className="meta num">{!price ? "" : usdMode ? `≈ ${parsed ? formatShort(parsed === "max" ? sendMax(token) : parsed, token.decimals) : "0"} ${token.symbol}` : formatUsd(typedUsd ?? 0)}</span>
+            <span className="meta">
+              {formatShort(token.amount, token.decimals, 6)} {token.symbol} available
+            </span>
+            <button
+              type="button"
+              className={max ? "link on" : "link"}
+              onClick={() => {
+                setMax(!max);
+                setAmount("");
+                setUsdText("");
+              }}
+            >
+              {max ? "Clear" : "Max"}
+            </button>
+          </div>
+          {problem && <span className="error">{problem}</span>}
+          {max && feeInMax(token) && <span className="meta">The network fee comes out of this. The review shows the exact amount.</span>}
+          {!token.known && <span className="meta mono">{token.denom}</span>}
+        </div>
         {check?.takesMemo && evmOnly && !solana && !elsewhere && (
           <Callout level="red">This address needs a memo, which an EVM-only token&apos;s send can&apos;t carry.</Callout>
         )}
         {check?.takesMemo && !evmOnly && !check.contact?.memo && !memo.trim() && (
           <Callout level="amber">This looks like an exchange: its deposits carry a memo. Add yours below.</Callout>
         )}
-        {solana && <p className="meta">On {token.chain === NETWORKS.mainnet.solana.caip2 ? "Solana" : "Solana Devnet"}, from this account&apos;s Solana address.</p>}
-        {elsewhere && <p className="meta">On {elsewhere.name}, from this account&apos;s 0x address there.</p>}
         {!evmOnly && !memoShown && (
           <button type="button" className="link add-memo" onClick={() => setMemoOpen(true)}>
             Add a memo (exchanges often need one)
@@ -316,6 +347,81 @@ export function SendForm({
         )}
       </Screen>
     </form>
+  );
+}
+
+/** A token's mark with its chain's in the corner. */
+function OnChain({ b, network, big }: { b: Balance; network: NetworkId; big?: boolean }) {
+  const chain = (b.chain ? chainByCaip2(network, b.chain)?.key : undefined) ?? "injective";
+  return (
+    <span className={big ? "on-chain big" : "on-chain"}>
+      <TokenMark denom={b.denom} symbol={b.symbol} known={b.known} />
+      <ChainMark chain={chain} network={network} small />
+    </span>
+  );
+}
+
+/** Send's first step: which token, from which network. A search over the symbol, name and
+ *  denom, and the networks the account holds anything on. */
+function AssetPicker({ balances, network, prices, chain, onPick, onBack }: { balances: Balance[]; network: NetworkId; prices: boolean; chain?: string | undefined; onPick: (b: Balance) => void; onBack: () => void }) {
+  const keyOf = (b: Balance) => (b.chain ? chainByCaip2(network, b.chain)?.key : undefined) ?? "injective";
+  const held = balances.filter((b) => BigInt(b.amount) > 0n);
+  const nets = [...new Set(held.map(keyOf))];
+  const [net, setNet] = useState(chain && nets.includes(chain) ? chain : ALL_NETS);
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const shownList = held.filter((b) => (net === ALL_NETS || keyOf(b) === net) && (!q || b.symbol.toLowerCase().includes(q) || b.name.toLowerCase().includes(q) || b.denom.toLowerCase().includes(q)));
+  return (
+    <Screen top={<BackBar title="Send" onBack={onBack} />}>
+      <label className="search-field">
+        <SearchIcon />
+        <input className="input" placeholder="Search for an asset to send" aria-label="Search for an asset to send" autoComplete="off" spellCheck={false} autoFocus value={query} onChange={(e) => setQuery(e.target.value)} />
+      </label>
+      {nets.length > 1 && (
+        <div>
+          <Dropdown label="Network" value={net} options={[{ key: ALL_NETS, label: "All networks" }, ...nets.map((k) => ({ key: k, label: chainName(k, network) }))]} onChange={setNet} />
+        </div>
+      )}
+      {held.length === 0 ? (
+        <p className="empty">Nothing to send yet.</p>
+      ) : shownList.length === 0 ? (
+        <p className="empty">No tokens match.</p>
+      ) : (
+        <div className="token-list">
+          {shownList.map((b) => (
+            <button key={`${b.chain ?? ""} ${b.denom}`} className="token" title={b.denom} onClick={() => onPick(b)}>
+              <OnChain b={b} network={network} />
+              <span className="name">
+                <span className="symbol">{b.symbol}</span>
+                <span className={b.known ? "sub" : "sub denom"}>{b.known ? b.name : tokenSub(b)}</span>
+              </span>
+              <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} prices={prices} />
+            </button>
+          ))}
+        </div>
+      )}
+    </Screen>
+  );
+}
+
+/** The picker's every-network choice (a chain key can't be this). */
+const ALL_NETS = "*";
+
+/** ⇅: the amount's unit turns over. */
+function SwitchIcon() {
+  return (
+    <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 20V5M4.5 8.5 8 5l3.5 3.5M16 4v15M12.5 15.5 16 19l3.5-3.5" />
+    </svg>
+  );
+}
+
+function SearchIcon() {
+  return (
+    <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m16 16 4 4" />
+    </svg>
   );
 }
 
@@ -401,7 +507,11 @@ export function Review({
   const revoking = view.revokes.length > 0 && view.sends.length === 0 && view.converts.length === 0 && view.stakes.length === 0;
   const voting = view.votes.length > 0 && view.sends.length === 0 && view.converts.length === 0 && view.stakes.length === 0;
   const trades = view.trades ?? [];
-  const trading = trades.length > 0;
+  const cancels = view.cancels ?? [];
+  const margins = view.margins ?? [];
+  const trading = trades.length > 0 || cancels.length > 0 || margins.length > 0;
+  const cancelling = cancels.length > 0 && trades.length === 0 && margins.length === 0;
+  const marginOnly = margins.length > 0 && trades.length === 0 && cancels.length === 0;
   const gasGrant = review.display.kind !== "evm_transaction" && ((review.display as { messages?: { type?: string }[] }).messages ?? []).some((m) => m.type === "fee_grant");
   const symbol = (key: string) => tokens[key]?.symbol ?? shortDenom(key);
   const named = (v: string) => validators[v] || shortAddress(v);
@@ -444,7 +554,7 @@ export function Review({
     <Screen
       top={
         <BackBar
-          title={review.rescue ? "Review rescue" : trading ? "Review order" : gasGrant ? "Review gas" : view.moves.length > 0 ? "Review move" : bridging ? "Review bridge" : swapping ? "Review swap" : approving ? "Review approval" : revoking ? "Review revoke" : voting ? "Review vote" : staking ? "Review staking" : converting ? "Review conversion" : "Review send"}
+          title={review.rescue ? "Review rescue" : cancelling ? "Review cancel" : marginOnly ? "Review margin" : trading ? "Review order" : gasGrant ? "Review gas" : view.moves.length > 0 ? "Review move" : bridging ? "Review bridge" : swapping ? "Review swap" : approving ? "Review approval" : revoking ? "Review revoke" : voting ? "Review vote" : staking ? "Review staking" : converting ? "Review conversion" : "Review send"}
           onBack={onCancel}
         />
       }
@@ -461,10 +571,16 @@ export function Review({
           >
             {trading
               ? busy
-                ? "Placing…"
-                : trades.every((t) => t.reduce)
-                  ? "Confirm close"
-                  : "Confirm order"
+                ? cancelling
+                  ? "Cancelling…"
+                  : "Placing…"
+                : cancelling
+                  ? "Confirm cancel"
+                  : marginOnly
+                  ? "Confirm margin"
+                  : trades.every((t) => t.reduce && !t.limit && !t.trigger)
+                    ? "Confirm close"
+                    : "Confirm order"
               : bridging
               ? busy
                 ? "Sending…"
@@ -553,6 +669,85 @@ export function Review({
       {trades.map((t, i) => (
         <TradeCard key={`t${i}`} trade={t} market={review.perp?.id === t.marketId ? review.perp : null} />
       ))}
+      {margins.map((g, i) => {
+        const m = review.perp?.id === g.marketId ? review.perp : null;
+        const p = m?.position;
+        const before = m?.margin?.before;
+        const after = before === undefined ? undefined : before + (g.add ? 1 : -1) * Number(g.amount);
+        // Where liquidation starts, as the chain counts it: with the funding the position owes.
+        const liq = (margin: number) => (p && m?.margin ? positionAt({ long: p.long, quantity: p.quantity, entryPrice: p.entryPrice, margin: margin - (m.margin.owed ?? 0) }, p.entryPrice, m.margin.maintenance).liquidation : null);
+        return (
+          <div className="surface-hero" key={`g${i}`}>
+            <div className="eyebrow">{g.add ? "You add margin" : "You take margin out"}</div>
+            <div className="hero num" style={{ fontSize: 28 }}>
+              {g.amount} {m?.quote ?? ""}
+            </div>
+            <div className="meta" title={g.marketId}>
+              {m ? `${m.ticker}${p ? `, ${p.long ? "long" : "short"}` : ""}` : shortAddress(g.marketId)}
+            </div>
+            <hr className="divider" style={{ margin: "14px 0 12px" }} />
+            <div className="rows">
+              {before !== undefined && after !== undefined && (
+                <div className="row">
+                  <span>Margin</span>
+                  <span className="num">
+                    {before} → {Number(after.toFixed(m!.quoteDecimals))} {m!.quote}
+                  </span>
+                </div>
+              )}
+              {before !== undefined && after !== undefined && liq(before) !== null && (
+                <div className="row">
+                  <span>Liquidation near</span>
+                  <span className="num">
+                    {plainPrice(liq(before)!, 5)} → {liq(after) === null ? "None" : plainPrice(liq(after)!, 5)}
+                  </span>
+                </div>
+              )}
+              <div className="row">
+                <span>{g.add ? "From" : "Back to"}</span>
+                <span>{g.nonce === 0 ? "Your balance" : `Trading account ${g.nonce}`}</span>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+      {cancels.map((c, i) => {
+        const m = review.perp?.id === c.marketId ? review.perp : null;
+        // The order as the host read it from the chain: what it is, and what it gives back.
+        const note = m?.cancels?.find((n) => n.hash.toLowerCase() === c.hash.toLowerCase());
+        return (
+          <div className="surface-hero" key={`c${i}`}>
+            <div className="eyebrow">{trades.length > 0 ? "It replaces this order" : "You cancel an order"}</div>
+            <div className="hero" style={{ fontSize: 22 }}>
+              {m ? m.ticker : shortAddress(c.marketId)}
+            </div>
+            {note && <div className="meta">{note.what}</div>}
+            <div className="meta mono" title={c.hash}>
+              {shortAddress(c.hash)}
+            </div>
+            <hr className="divider" style={{ margin: "14px 0 12px" }} />
+            <div className="rows">
+              <div className="row">
+                <span>Trading account</span>
+                <span>{c.nonce === 0 ? "Default" : `${c.nonce}`}</span>
+              </div>
+              {note ? (
+                note.back && (
+                  <div className="row">
+                    <span>{c.nonce === 0 ? "Back to your balance" : `Back to trading account ${c.nonce}`}</span>
+                    <span className="num">{note.back}</span>
+                  </div>
+                )
+              ) : (
+                <div className="row">
+                  <span>What it held, if any</span>
+                  <span>Back to the account</span>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
       {movesByRoute(view.moves).map((r) => (
         <div className="surface-hero" key={`${r.from}-${r.to}`}>
           <div className="eyebrow">You move</div>
@@ -865,6 +1060,7 @@ export function SentView({
   onDone,
   onSave,
   onNext,
+  nextLabel = "Next step",
   summary,
   converting = false,
   done,
@@ -878,6 +1074,8 @@ export function SentView({
   onSave?: (() => void) | undefined;
   /** A swap's next step, offered once this one is in a block. */
   onNext?: (() => void) | undefined;
+  /** What the next step's button says. */
+  nextLabel?: string;
   /** A plain send, in words: how much, and to whom. */
   summary?: { amount: string; to: string } | undefined;
   converting?: boolean;
@@ -990,7 +1188,7 @@ export function SentView({
             </button>
           ) : onNext && s === "success" ? (
             <button className="btn btn-gold" onClick={onNext}>
-              Next step
+              {nextLabel}
             </button>
           ) : (
             <button className={onNext ? "btn" : "btn btn-gold"} onClick={onDone}>
@@ -1070,16 +1268,32 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
   const quote = m?.quote ?? "";
   const long = trade.side === "buy" ? !trade.reduce : trade.reduce;
   // The chain takes the taker fee with the margin; the order doesn't carry it, so it is worked
-  // out here from the market's rate: at most, since it is on the worst price.
-  const feeMost = m ? Number(trade.price) * Number(trade.quantity) * m.takerFee : null;
+  // out here from the market's rate: at most, since it is on the worst price. A post-only
+  // order only makes, so the maker rate (none for a rebate).
+  const feeMost = m ? Number(trade.price) * Number(trade.quantity) * (trade.postOnly ? Math.max(0, m.makerFee ?? m.takerFee) : m.takerFee) : null;
   // A close: what it makes or loses after the fee, where the book says it fills and at the
   // worst price the order allows.
   const closing = trade.reduce && m?.close ? m.close : null;
-  const pnlAt = (price: number) => (closing && m ? closePnl({ long, quantity: Number(trade.quantity), entryPrice: closing.entryPrice }, price, m.takerFee) : 0);
+  // A take profit or stop loss: the profit or loss when it fires, from the position's entry.
+  const trig = trade.trigger ?? null;
+  // A stop-limit opens a position when it fires; the others close one.
+  const opening = trig !== null && !trade.reduce;
+  const entry = closing?.entryPrice ?? (trig && !opening ? m?.position?.entryPrice : undefined);
+  const pnlAt = (price: number) => (entry !== undefined && m ? closePnl({ long, quantity: Number(trade.quantity), entryPrice: entry }, price, m.takerFee) : 0);
   const quoteAmount = (v: number) => `${v >= 0 ? "+" : "-"}${String(Number(Math.abs(v).toFixed(Math.min(m?.quoteDecimals ?? 6, 6))))} ${quote}`;
   return (
     <div className="surface-hero">
-      <div className="eyebrow">{trade.reduce ? `You close a ${long ? "long" : "short"}` : `You open a ${long ? "long" : "short"}`}</div>
+      <div className="eyebrow">
+        {opening
+          ? `Stop-limit order: open a ${long ? "long" : "short"}`
+          : trig
+          ? `${trig.kind === "take" ? "Take profit" : "Stop loss"} on a ${long ? "long" : "short"}${trade.limit ? ", at its price" : ""}`
+          : trade.limit
+          ? `${trade.postOnly ? "Post-only limit" : "Limit"} order: ${trade.reduce ? `reduce a ${long ? "long" : "short"}` : `open a ${long ? "long" : "short"}`}`
+          : trade.reduce
+            ? `You close a ${long ? "long" : "short"}`
+            : `You open a ${long ? "long" : "short"}`}
+      </div>
       <div className="hero num" style={{ fontSize: 28 }}>
         {trade.quantity} {base}
       </div>
@@ -1088,8 +1302,16 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
       </div>
       <hr className="divider" style={{ margin: "14px 0 12px" }} />
       <div className="rows">
+        {trig && (
+          <div className="row">
+            <span>Fires when the mark price {trig.rising ? "rises" : "falls"} to</span>
+            <span className="num">
+              {trig.price} {quote}
+            </span>
+          </div>
+        )}
         <div className="row">
-          <span>{trade.side === "buy" ? "Price, at most" : "Price, at least"}</span>
+          <span>{trig ? (trade.limit ? (trade.side === "buy" ? "Then buys at, or under" : "Then sells at, or over") : trade.side === "buy" ? "Then buys at, at most" : "Then sells at, at least") : trade.limit ? (trade.side === "buy" ? "Buys at, or under" : "Sells at, or over") : trade.side === "buy" ? "Price, at most" : "Price, at least"}</span>
           <span className="num">
             {trade.price} {quote}
             {base ? ` per ${base}` : ""}
@@ -1110,6 +1332,20 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
               {String(Number(feeMost.toFixed(Math.min(m!.quoteDecimals, 6))))} {quote}
             </span>
           </div>
+        )}
+        {trig && entry !== undefined && (
+          <>
+            <div className="row">
+              <span>PnL at the trigger, after fee</span>
+              <span className={`num ${pnlAt(Number(trig.price)) >= 0 ? "up" : "down"}`}>{quoteAmount(pnlAt(Number(trig.price)))}</span>
+            </div>
+            {!trade.limit && (
+              <div className="row">
+                <span>PnL at the worst price</span>
+                <span className={`num ${pnlAt(Number(trade.price)) >= 0 ? "up" : "down"}`}>{quoteAmount(pnlAt(Number(trade.price)))}</span>
+              </div>
+            )}
+          </>
         )}
         {closing && (
           <>

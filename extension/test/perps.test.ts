@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { chain, code, INJ, INJ_PERP, ME, ME_EVM, ok, USDC, wallet } from "./fake";
+import { callVault, chain, code, handle, INJ, INJ_PERP, ME, ME_EVM, ok, PASSWORD, PHRASE, THEM, USDC, wallet } from "./fake";
 
 type Review = { digest: string; display: { messages: Record<string, unknown>[] }; risk: { level: string; findings: { rule: string; message: string }[] }; perp?: Record<string, unknown> };
 const DEFAULT = `${ME_EVM.toLowerCase()}${"0".repeat(24)}`;
@@ -88,7 +88,7 @@ test("the review names the market it was graded against, and margin is weighed a
   const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
   const { service } = await wallet(net);
   const review = ok<Review>(await service.handle({ type: "prepare_perp_order", market: INJ_PERP, long: true, quantity: "10", leverage: 5 }));
-  assert.deepEqual(review.perp, { id: INJ_PERP, ticker: "INJ/USDC PERP", base: "INJ", quote: "USDC", quoteDecimals: 6, takerFee: 0.0005 });
+  assert.deepEqual(review.perp, { id: INJ_PERP, ticker: "INJ/USDC PERP", base: "INJ", quote: "USDC", quoteDecimals: 6, takerFee: 0.0005, makerFee: -0.00005 });
   // At 1×, 60.701 of margin and up to 0.03035 of fee: more than half of the 100 USDC.
   const all = ok<Review>(await service.handle({ type: "prepare_perp_order", market: INJ_PERP, long: true, quantity: "10", leverage: 1 }));
   assert.deepEqual(all.risk.findings.map((f) => f.rule), ["most_of_balance", "derivative_order"]);
@@ -110,4 +110,483 @@ test("a close takes the slippage picked, but never past where the chain lets a l
   // Already past it at the 6.01 ask: no close is sent.
   assert.equal(await price("5.9", "0.1", 0.01), "invalid_amount");
   assert.equal(net.state.broadcasts.length, 0);
+});
+
+test("reduce only: part of a position closed, never more than it holds", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  net.state.perpPositions = { 2: [{ market_id: INJ_PERP, isLong: false, quantity: "3.5", entry_price: "6.5", margin: "10" }] };
+  const { service } = await wallet(net);
+  const review = ok<Review>(await service.handle({ type: "prepare_perp_close", market: INJ_PERP, nonce: 2, quantity: "1.5" }));
+  const [m] = review.display.messages;
+  assert.deepEqual([m!["side"], m!["quantity"], m!["margin"]], ["buy", "1.5", "0"]);
+  assert.match(review.risk.findings[0]!.message, /^Reduces a short on INJ\/USDC PERP: buys up to 1\.5/);
+  // More than it holds, nothing, or not a size at all: refused before the vault.
+  assert.equal(code(await service.handle({ type: "prepare_perp_close", market: INJ_PERP, nonce: 2, quantity: "4" })), "invalid_amount");
+  assert.equal(code(await service.handle({ type: "prepare_perp_close", market: INJ_PERP, nonce: 2, quantity: "0" })), "invalid_amount");
+  for (const bad of ["abc", "-1", 2, ""]) assert.equal(code(await service.handle({ type: "prepare_perp_close", market: INJ_PERP, nonce: 2, quantity: bad } as never)), "bad_request", String(bad));
+  assert.equal(net.state.broadcasts.length, 0);
+});
+
+test("leverage to a tenth: 4.4× puts up margin between 4×'s and 5×'s", async () => {
+  const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
+  const { service } = await wallet(net);
+  const margin = async (leverage: number) => Number((ok<Review>(await service.handle({ type: "prepare_perp_order", market: INJ_PERP, long: true, quantity: "10", leverage })).display.messages[0]!["margin"]) as string);
+  const [at4, at44, at5] = [await margin(4), await margin(4.4), await margin(5)];
+  assert.ok(at5 < at44 && at44 < at4, `${at4} ${at44} ${at5}`);
+  // 60.701 / 4.4 = 13.7957, on the quote token's unit.
+  assert.ok(Math.abs(at44 - 60.701 / 4.4) < 0.0001, String(at44));
+});
+
+test("a limit order rests at its own price: margin for the leverage there, post only kept, graded and signed", async () => {
+  const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
+  const { service } = await wallet(net);
+  const review = ok<Review>(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "5.9", leverage: 5, postOnly: true }));
+  const [m] = review.display.messages;
+  assert.deepEqual(
+    [m!["type"], m!["book"], m!["limit"], m!["post_only"], m!["side"], m!["price"], m!["quantity"], m!["margin"], m!["subaccount_id"]],
+    ["exchange_order", "derivative", true, true, "buy", "5.9", "10", "11.8", DEFAULT], // 59 / 5
+  );
+  ok(await service.handle({ type: "confirm_send", digest: review.digest }));
+  assert.equal(net.state.broadcasts.length, 1);
+  assert.ok(Buffer.from(net.state.broadcasts[0]!, "base64").includes(Buffer.from("/injective.exchange.v2.MsgCreateDerivativeLimitOrder")));
+  // Post only across the book, off the tick, or past the balance: refused before the vault.
+  assert.equal(code(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "6.02", leverage: 5, postOnly: true })), "invalid_amount");
+  assert.equal(code(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "5.90005", leverage: 5 })), "invalid_amount");
+  assert.equal(code(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "1000", price: "5.9", leverage: 2 })), "insufficient");
+  assert.equal(code(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "abc", leverage: 2 } as never)), "bad_request");
+  assert.equal(net.state.broadcasts.length, 1);
+});
+
+test("a reduce-only limit puts up no margin and needs a position on the other side", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  net.state.perpPositions = { 2: [{ market_id: INJ_PERP, isLong: false, quantity: "3.5", entry_price: "6.5", margin: "10" }] };
+  const { service } = await wallet(net);
+  const review = ok<Review>(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "2", price: "5.8", reduce: true, nonce: 2 }));
+  const [m] = review.display.messages;
+  assert.deepEqual([m!["side"], m!["price"], m!["quantity"], m!["margin"]], ["buy", "5.8", "2", "0"]);
+  assert.equal(code(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: false, quantity: "2", price: "6.2", reduce: true, nonce: 2 })), "nothing");
+  assert.equal(code(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "4", price: "5.8", reduce: true, nonce: 2 })), "invalid_amount");
+});
+
+test("open orders are listed per trading account, and one listed there can be cancelled", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  const hash = `0x${"5a".repeat(32)}`;
+  net.state.perpOrders = { 1: [{ order_hash: hash, price: "5.5", quantity: "4", fillable: "3", margin: "4.4", isBuy: true }] };
+  const { service } = await wallet(net);
+  assert.deepEqual(ok(await service.handle({ type: "perp_orders", market: INJ_PERP })), [
+    { nonce: 1, orders: [{ hash, long: true, price: 5.5, quantity: 4, filled: 1, margin: 4.4, reduce: false, exact: { price: "5.5", quantity: "4", fillable: "3", margin: "4.4" } }] },
+  ]);
+  const review = ok<Review>(await service.handle({ type: "prepare_perp_cancel", market: INJ_PERP, nonce: 1, hash }));
+  const [m] = review.display.messages;
+  assert.deepEqual([m!["type"], m!["book"], m!["order_hash"], m!["subaccount_id"]], ["cancel_order", "derivative", hash, `${ME_EVM.toLowerCase()}${"1".padStart(24, "0")}`]);
+  // The card names it and what it gives back: 3 of 4 left, so 3 / 4 of its 4.4 of margin.
+  assert.deepEqual(review.perp!["cancels"], [{ hash, what: "Limit buy of 4 INJ at 5.5", back: "3.3 USDC" }]);
+  ok(await service.handle({ type: "confirm_send", digest: review.digest }));
+  assert.ok(Buffer.from(net.state.broadcasts[0]!, "base64").includes(Buffer.from("/injective.exchange.v2.MsgCancelDerivativeOrder")));
+  // Not listed there (another account, or gone): refused.
+  assert.equal(code(await service.handle({ type: "prepare_perp_cancel", market: INJ_PERP, nonce: 0, hash })), "nothing");
+  assert.equal(code(await service.handle({ type: "prepare_perp_cancel", market: INJ_PERP, nonce: 1, hash: "0x12" })), "bad_request");
+});
+
+test("open orders across markets: the markets each account's order counts name, perp markets only", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  const resting = `0x${"5a".repeat(32)}`;
+  const waiting = `0x${"7c".repeat(32)}`;
+  net.state.perpOrders = { 0: [{ order_hash: resting, price: "5.5", quantity: "4", fillable: "4", margin: "4.4", isBuy: true }] };
+  net.state.perpTriggers = { 3: [{ order_hash: waiting, price: "7.92", quantity: "10", margin: "0", triggerPrice: "8", isBuy: false, isLimit: false }] };
+  // The take profit's position, which puts trading account 3 in use.
+  net.state.perpPositions = { 3: [{ market_id: INJ_PERP, isLong: true, quantity: "10", entry_price: "5.5", margin: "20" }] };
+  const { service } = await wallet(net);
+  const all = ok<{ nonce: number; market: string; orders: { hash: string; trigger?: number }[] }[]>(await service.handle({ type: "perp_all_orders" }));
+  assert.deepEqual(all.map((e) => [e.nonce, e.market, e.orders.map((o) => [o.hash, o.trigger])]), [
+    [0, INJ_PERP, [[resting, undefined]]],
+    [3, INJ_PERP, [[waiting, 8]]],
+  ]);
+});
+
+test("take profit and stop loss on a long: one transaction, each fired by the mark, an old one replaced", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  const sub = `${ME_EVM.toLowerCase()}${"1".padStart(24, "0")}`;
+  net.state.perpPositions = { 1: [{ market_id: INJ_PERP, isLong: true, quantity: "10", entry_price: "5.5", margin: "20" }] };
+  // A take profit already waiting at 8 (the mark is 6): the new one replaces it.
+  const old = `0x${"7c".repeat(32)}`;
+  net.state.perpTriggers = { 1: [{ order_hash: old, price: "7.92", quantity: "10", margin: "0", triggerPrice: "8", isBuy: false, isLimit: false }] };
+  const { service } = await wallet(net);
+  const review = ok<Review>(await service.handle({ type: "prepare_perp_trigger", market: INJ_PERP, nonce: 1, take: "7", stop: "5", slippage: 0.01 }));
+  const [cancel, take, stop] = review.display.messages;
+  assert.deepEqual([cancel!["type"], cancel!["order_hash"]], ["cancel_order", old]);
+  assert.deepEqual([take!["type"], take!["side"], take!["price"], take!["quantity"], take!["margin"], take!["subaccount_id"], take!["trigger"]], ["exchange_order", "sell", "6.93", "10", "0", sub, { kind: "take", price: "7", rising: true }]);
+  assert.deepEqual([stop!["side"], stop!["price"], stop!["trigger"]], ["sell", "4.95", { kind: "stop", price: "5", rising: false }]);
+  assert.match(review.risk.findings.find((f) => f.rule === "derivative_order")!.message, /^When the mark price rises to 7, reduces a long/);
+  assert.deepEqual(review.perp!["position"], { entryPrice: 5.5, quantity: 10, long: true });
+  ok(await service.handle({ type: "confirm_send", digest: review.digest }));
+  assert.equal(net.state.broadcasts.length, 1);
+  // Waiting orders are listed beside resting ones.
+  const listed = ok<{ nonce: number; orders: { hash: string; trigger?: number }[] }[]>(await service.handle({ type: "perp_orders", market: INJ_PERP }));
+  assert.deepEqual(listed.map((s) => [s.nonce, s.orders.map((o) => [o.hash, o.trigger])]), [[1, [[old, 8]]]]);
+  // On the wrong side of the mark, with no position, or with nothing asked: refused.
+  assert.equal(code(await service.handle({ type: "prepare_perp_trigger", market: INJ_PERP, nonce: 1, take: "5.5" })), "invalid_amount");
+  assert.equal(code(await service.handle({ type: "prepare_perp_trigger", market: INJ_PERP, nonce: 0, stop: "5" })), "nothing");
+  assert.equal(code(await service.handle({ type: "prepare_perp_trigger", market: INJ_PERP, nonce: 1 })), "bad_request");
+  assert.equal(code(await service.handle({ type: "prepare_perp_trigger", market: INJ_PERP, nonce: 1, take: 7 } as never)), "bad_request");
+  // A waiting order can be cancelled like a resting one.
+  ok(await service.handle({ type: "prepare_perp_cancel", market: INJ_PERP, nonce: 1, hash: old }));
+});
+
+test("a limit order with its take profit and stop loss: one transaction, the triggers on what it opens", async () => {
+  const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
+  const { service } = await wallet(net);
+  const review = ok<Review>(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "5.9", leverage: 5, take: "7", stop: "5", slippage: 0.01 }));
+  const [order, take, stop] = review.display.messages;
+  assert.deepEqual([order!["type"], order!["limit"], order!["side"], order!["price"], order!["margin"]], ["exchange_order", true, "buy", "5.9", "11.8"]);
+  assert.deepEqual([take!["side"], take!["price"], take!["quantity"], take!["margin"], take!["trigger"]], ["sell", "6.93", "10", "0", { kind: "take", price: "7", rising: true }]);
+  assert.deepEqual([stop!["side"], stop!["price"], stop!["trigger"]], ["sell", "4.95", { kind: "stop", price: "5", rising: false }]);
+  assert.deepEqual(review.perp!["position"], { entryPrice: 5.9, quantity: 10, long: true });
+  ok(await service.handle({ type: "confirm_send", digest: review.digest }));
+  assert.equal(net.state.broadcasts.length, 1);
+  // A stop past where the new position would be liquidated, or one on a reduce-only order: refused.
+  assert.equal(code(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "5.9", leverage: 20, stop: "5" })), "invalid_amount");
+  assert.equal(code(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "1", price: "5.9", reduce: true, take: "7" })), "bad_request");
+});
+
+test("take-profit levels: each closes its share and rests at its price, old ones replaced, the stop at market", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  net.state.perpPositions = { 1: [{ market_id: INJ_PERP, isLong: true, quantity: "10", entry_price: "5.5", margin: "20" }] };
+  const old = `0x${"7c".repeat(32)}`;
+  net.state.perpTriggers = { 1: [{ order_hash: old, price: "7.92", quantity: "10", margin: "0", triggerPrice: "8", isBuy: false, isLimit: false }] };
+  const { service } = await wallet(net);
+  const review = ok<Review>(await service.handle({ type: "prepare_perp_trigger", market: INJ_PERP, nonce: 1, takes: [{ price: "7", percent: 60 }, { price: "8", percent: 40 }], stop: "5", slippage: 0.01 }));
+  const [cancel, first, second, stop] = review.display.messages;
+  assert.deepEqual([cancel!["type"], cancel!["order_hash"]], ["cancel_order", old]);
+  assert.deepEqual([first!["limit"], first!["side"], first!["price"], first!["quantity"], first!["margin"], first!["trigger"]], [true, "sell", "7", "6", "0", { kind: "take", price: "7", rising: true }]);
+  assert.deepEqual([second!["limit"], second!["price"], second!["quantity"]], [true, "8", "4"]);
+  assert.deepEqual([stop!["limit"], stop!["price"], stop!["quantity"], stop!["trigger"]], [false, "4.95", "10", { kind: "stop", price: "5", rising: false }]);
+  ok(await service.handle({ type: "confirm_send", digest: review.digest }));
+  // One level of all of it is a market order, as before; more than 100%, or four levels: refused.
+  const one = ok<Review>(await service.handle({ type: "prepare_perp_trigger", market: INJ_PERP, nonce: 1, takes: [{ price: "7", percent: 100 }] }));
+  assert.deepEqual(one.display.messages.slice(-1).map((m) => [m["limit"], m["price"], m["quantity"]]), [[false, "6.93", "10"]]);
+  assert.equal(code(await service.handle({ type: "prepare_perp_trigger", market: INJ_PERP, nonce: 1, takes: [{ price: "7", percent: 60 }, { price: "8", percent: 60 }] })), "invalid_amount");
+  const four = [7, 7.5, 8, 8.5].map((p) => ({ price: String(p), percent: 25 }));
+  assert.equal(code(await service.handle({ type: "prepare_perp_trigger", market: INJ_PERP, nonce: 1, takes: four })), "bad_request");
+});
+
+test("a stop-limit: waits for the mark to reach its trigger, then rests at its price with its margin", async () => {
+  const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
+  const { service } = await wallet(net);
+  // A buy above the mark (6) fires as it rises: a stop. Below it, a take.
+  const up = ok<Review>(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "6.6", trigger: "6.5", leverage: 5 }));
+  const [o] = up.display.messages;
+  assert.deepEqual([o!["type"], o!["limit"], o!["side"], o!["price"], o!["quantity"], o!["trigger"]], ["exchange_order", true, "buy", "6.6", "10", { kind: "stop", price: "6.5", rising: true }]);
+  assert.ok(Number(o!["margin"]) >= 13.2, String(o!["margin"]));
+  ok(await service.handle({ type: "confirm_send", digest: up.digest }));
+  assert.ok(Buffer.from(net.state.broadcasts[0]!, "base64").includes(Buffer.from("/injective.exchange.v2.MsgCreateDerivativeLimitOrder")));
+  const dip = ok<Review>(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "5.5", trigger: "5.5", leverage: 5 }));
+  assert.deepEqual(dip.display.messages[0]!["trigger"], { kind: "take", price: "5.5", rising: false });
+  // Not with reduce only, post only or TP / SL; not at the mark itself.
+  for (const extra of [{ reduce: true }, { postOnly: true }, { take: "7" }]) {
+    assert.equal(code(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "6.6", trigger: "6.5", leverage: 5, ...extra })), "bad_request");
+  }
+  assert.equal(code(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "6.6", trigger: "6", leverage: 5 })), "invalid_amount");
+});
+
+test("margin into a position from its trading account, and out of it no further than the chain allows", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  const sub = `${ME_EVM.toLowerCase()}${"1".padStart(24, "0")}`;
+  net.state.perpPositions = { 1: [{ market_id: INJ_PERP, isLong: true, quantity: "10", entry_price: "5.5", margin: "20" }] };
+  net.state.subDeposits = { 1: { [USDC]: { available: 10_000_000n, total: 10_000_000n } } };
+  const { service } = await wallet(net);
+  const add = ok<Review>(await service.handle({ type: "prepare_perp_margin", market: INJ_PERP, nonce: 1, amount: "5", add: true }));
+  assert.deepEqual(add.display.messages.map((m) => [m["type"], m["add"], m["amount"], m["source_subaccount_id"], m["destination_subaccount_id"]]), [["position_margin", true, "5", sub, sub]]);
+  assert.deepEqual(add.perp!["margin"], { before: 20, maintenance: 0.015, owed: 0 });
+  ok(await service.handle({ type: "confirm_send", digest: add.digest }));
+  assert.ok(Buffer.from(net.state.broadcasts[0]!, "base64").includes(Buffer.from("/injective.exchange.v2.MsgIncreasePositionMargin")));
+  // More than trading account 1 has free.
+  assert.equal(code(await service.handle({ type: "prepare_perp_margin", market: INJ_PERP, nonce: 1, amount: "11", add: true })), "insufficient");
+  // Out: by its entry value, 20 − 0.1 × 55 = 14.5 can (less a unit for rounding); more can't.
+  const out = ok<Review>(await service.handle({ type: "prepare_perp_margin", market: INJ_PERP, nonce: 1, amount: "14", add: false }));
+  assert.deepEqual(out.display.messages.map((m) => [m["add"], m["amount"]]), [[false, "14"]]);
+  const r = await service.handle({ type: "prepare_perp_margin", market: INJ_PERP, nonce: 1, amount: "15", add: false });
+  assert.equal(code(r), "invalid_amount");
+  assert.match(JSON.stringify(r), /At most 14\.499999 USDC can come out now/);
+  assert.equal(code(await service.handle({ type: "prepare_perp_margin", market: INJ_PERP, nonce: 0, amount: "1", add: true })), "nothing");
+  assert.equal(code(await service.handle({ type: "prepare_perp_margin", market: INJ_PERP, nonce: 1, amount: "1.0000001", add: true })), "invalid_amount");
+});
+
+test("an order edited in one transaction: the old one cancelled first, the new one at its own leverage or trigger", async () => {
+  const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
+  const limit = `0x${"5a".repeat(32)}`;
+  const take = `0x${"7c".repeat(32)}`;
+  net.state.perpOrders = { 0: [{ order_hash: limit, price: "5.5", quantity: "4", fillable: "4", margin: "4.4", isBuy: true }] };
+  net.state.perpPositions = { 1: [{ market_id: INJ_PERP, isLong: true, quantity: "10", entry_price: "5.5", margin: "20" }] };
+  net.state.perpTriggers = { 1: [{ order_hash: take, price: "7.92", quantity: "10", margin: "0", triggerPrice: "8", isBuy: false, isLimit: false }] };
+  const { service } = await wallet(net);
+  // The limit buy at 5× (22 / 4.4), moved to 5.6 for 5: margin 28 / 5.
+  const edit = ok<Review>(await service.handle({ type: "prepare_perp_edit", market: INJ_PERP, nonce: 0, hash: limit, price: "5.6", quantity: "5" }));
+  const [cancel, order] = edit.display.messages;
+  assert.deepEqual([cancel!["type"], cancel!["order_hash"]], ["cancel_order", limit]);
+  assert.deepEqual([order!["type"], order!["limit"], order!["price"], order!["quantity"], order!["margin"]], ["exchange_order", true, "5.6", "5", "5.6"]);
+  assert.deepEqual(edit.perp!["cancels"], [{ hash: limit, what: "Limit buy of 4 INJ at 5.5", back: "4.4 USDC" }]);
+  // Post only, picked again in the edit, is kept.
+  const po = ok<Review>(await service.handle({ type: "prepare_perp_edit", market: INJ_PERP, nonce: 0, hash: limit, price: "5.6", quantity: "5", postOnly: true }));
+  assert.equal(po.display.messages[1]!["post_only"], true);
+  // The take profit moved from 8 to 7.5.
+  const moved = ok<Review>(await service.handle({ type: "prepare_perp_edit", market: INJ_PERP, nonce: 1, hash: take, trigger: "7.5", slippage: 0.01 }));
+  assert.deepEqual(moved.display.messages.map((m) => [m["type"], m["order_hash"] ?? m["trigger"]]), [["cancel_order", take], ["exchange_order", { kind: "take", price: "7.5", rising: true }]]);
+  // Gone, or the wrong change for its kind: refused.
+  assert.equal(code(await service.handle({ type: "prepare_perp_edit", market: INJ_PERP, nonce: 1, hash: limit, price: "5.6", quantity: "5" })), "nothing");
+  assert.equal(code(await service.handle({ type: "prepare_perp_edit", market: INJ_PERP, nonce: 1, hash: take, price: "5" })), "bad_request");
+  assert.equal(code(await service.handle({ type: "prepare_perp_edit", market: INJ_PERP, nonce: 1, hash: take, trigger: "5.9" })), "invalid_amount");
+});
+
+test("cancel all: every order on the market, in every trading account, in one transaction", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  const [a, b] = [`0x${"5a".repeat(32)}`, `0x${"7c".repeat(32)}`];
+  net.state.perpOrders = { 0: [{ order_hash: a, price: "5.5", quantity: "4", fillable: "4", margin: "4.4", isBuy: true }] };
+  net.state.perpTriggers = { 2: [{ order_hash: b, price: "7.92", quantity: "10", margin: "0", triggerPrice: "8", isBuy: false, isLimit: false }] };
+  const { service } = await wallet(net);
+  const review = ok<Review>(await service.handle({ type: "prepare_perp_cancel_all", market: INJ_PERP }));
+  assert.deepEqual(review.display.messages.map((m) => [m["type"], m["order_hash"], (m["subaccount_id"] as string).slice(-1)]), [["cancel_order", a, "0"], ["cancel_order", b, "2"]]);
+  net.state.perpOrders = {};
+  net.state.perpTriggers = {};
+  assert.equal(code(await service.handle({ type: "prepare_perp_cancel_all", market: INJ_PERP })), "nothing");
+});
+
+test("liquidation alerts: said on nearing it and again at half, not while the popup is open, again once clear", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  // 10 long at 5.5 with 20 of margin: liquidation starts near 3.553.
+  net.state.perpPositions = { 1: [{ market_id: INJ_PERP, isLong: true, quantity: "10", entry_price: "5.5", margin: "20" }] };
+  const { service, ui } = await wallet(net);
+  const check = () => (service as unknown as { liquidationCheck(): Promise<{ id: string; title: string; message: string }[]> }).liquidationCheck();
+  assert.deepEqual(await check(), []); // the mark at 6 is far from it
+  net.state.perpMark = "3.900000000000000000"; // 8.9% away: within the default 10%
+  ui.popupOpen = true;
+  assert.deepEqual(await check(), []); // the popup shows it itself
+  ui.popupOpen = false;
+  const [near] = await check();
+  assert.equal(near!.title, "INJ long near liquidation");
+  assert.match(near!.message, /^Mark 3\.9, liquidation near 3\.5533: 8\.9% away\. trading account 1\. Add margin or reduce it\.$/);
+  assert.ok(near!.id.startsWith(`liq|mainnet|${INJ_PERP}|1|`), near!.id);
+  assert.deepEqual(await check(), []); // said once
+  net.state.perpMark = "3.700000000000000000"; // 4% away: under half of it
+  assert.match((await check())[0]!.message, /4\.0% away/);
+  net.state.perpMark = "3.800000000000000000"; // back over half, still near: quiet
+  assert.deepEqual(await check(), []);
+  net.state.perpMark = "6.000000000000000000"; // clear: armed again
+  assert.deepEqual(await check(), []);
+  net.state.perpMark = "3.900000000000000000";
+  assert.equal((await check()).length, 1);
+  // Off: no checks, and the alarm stays only for what still needs it.
+  ok(await service.handle({ type: "save_settings", liqAlert: 0 }));
+  net.state.perpMark = "3.600000000000000000";
+  assert.deepEqual(await check(), []);
+  assert.equal(ui.watching, true); // notifications for tokens are still on
+  ok(await service.handle({ type: "save_settings", notify: "off" }));
+  assert.equal(ui.watching, false);
+  assert.equal(code(await service.handle({ type: "save_settings", liqAlert: 7 })), "bad_request");
+});
+
+test("an edit against a position on the other side is refused: the chain would net them", async () => {
+  const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
+  const limit = `0x${"5a".repeat(32)}`;
+  net.state.perpOrders = { 0: [{ order_hash: limit, price: "5.5", quantity: "4", fillable: "4", margin: "4.4", isBuy: true }] };
+  net.state.perpPositions = { 0: [{ market_id: INJ_PERP, isLong: false, quantity: "3.5", entry_price: "6.5", margin: "10" }] };
+  const { service } = await wallet(net);
+  assert.equal(code(await service.handle({ type: "prepare_perp_edit", market: INJ_PERP, nonce: 0, hash: limit, price: "5.6", quantity: "5" })), "opposite");
+  // On the same side it's an edit like any other.
+  net.state.perpPositions = { 0: [{ market_id: INJ_PERP, isLong: true, quantity: "3.5", entry_price: "6.5", margin: "10" }] };
+  ok(await service.handle({ type: "prepare_perp_edit", market: INJ_PERP, nonce: 0, hash: limit, price: "5.6", quantity: "5" }));
+});
+
+test("an edit counts back what the old order gives back once: the chain's sum for what's left of it", async () => {
+  // 100 at 5.20 with 52 of margin (10×), 60 filled: cancelling gives back 40 × 52 / 100 = 20.8
+  // (no fee held at the maker rebate). The new 100 at 5.25 at 10× needs 52.5 and a fee of
+  // 0.2625: 31.9625 more from the balance.
+  const order = `0x${"5a".repeat(32)}`;
+  const edit = async (usdc: bigint) => {
+    const net = chain({ balances: { inj: 5n * INJ, [USDC]: usdc } });
+    net.state.perpOrders = { 0: [{ order_hash: order, price: "5.2", quantity: "100", fillable: "40", margin: "52", isBuy: true }] };
+    const { service } = await wallet(net);
+    return service.handle({ type: "prepare_perp_edit", market: INJ_PERP, nonce: 0, hash: order, price: "5.25", quantity: "100" });
+  };
+  assert.equal(code(await edit(30_000_000n)), "insufficient");
+  const r = ok<Review>(await edit(35_000_000n));
+  assert.deepEqual(r.perp!["cancels"], [{ hash: order, what: "Limit buy of 100 INJ at 5.2", back: "20.8 USDC" }]);
+  // In trading account 1, what it gives back lands there: counted once, not also added to
+  // what's free. 10 at 5 with 10 of margin, nothing else free: 18 at 5 needs 18.045.
+  const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
+  net.state.perpOrders = { 1: [{ order_hash: order, price: "5", quantity: "10", fillable: "10", margin: "10", isBuy: true }] };
+  net.state.subDeposits = { 1: { [USDC]: { available: 0n, total: 10_000_000n } } };
+  const { service } = await wallet(net);
+  assert.equal(code(await service.handle({ type: "prepare_perp_edit", market: INJ_PERP, nonce: 1, hash: order, price: "5", quantity: "18" })), "insufficient");
+  // At 4.9 for 10, it needs less than it gives back.
+  ok(await service.handle({ type: "prepare_perp_edit", market: INJ_PERP, nonce: 1, hash: order, price: "4.9", quantity: "10" }));
+});
+
+test("a limit's TP / SL: not where a position is held already, and on the far sides of its price", async () => {
+  const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
+  net.state.perpPositions = { 0: [{ market_id: INJ_PERP, isLong: true, quantity: "3.5", entry_price: "5.5", margin: "10" }] };
+  const { service } = await wallet(net);
+  const r = await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "5.9", leverage: 5, take: "7", slippage: 0.01 });
+  assert.equal(code(r), "position");
+  assert.match(JSON.stringify(r), /already holds a long here: set its TP \/ SL from the position/);
+  // More of the position without them is an order like any other.
+  ok(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "5.9", leverage: 5 }));
+  // With nothing held: a long's stop under the mark but over its 5.5 would fire before it fills.
+  net.state.perpPositions = {};
+  const wrong = await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "5.5", leverage: 5, stop: "5.7", slippage: 0.01 });
+  assert.equal(code(wrong), "invalid_amount");
+  assert.match(JSON.stringify(wrong), /The stop loss goes below the order's price, 5\.5\./);
+  // A short at 6.5 over the mark: its stop over 6.5, not between.
+  assert.match(JSON.stringify(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: false, quantity: "10", price: "6.5", leverage: 5, stop: "6.3", slippage: 0.01 })), /The stop loss goes above the order's price, 6\.5\./);
+  ok(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: false, quantity: "10", price: "6.5", leverage: 5, stop: "6.8", take: "5", slippage: 0.01 }));
+});
+
+test("cancelling the order a TP / SL was set with takes them too, when nothing else would keep them", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  const [buy, tp, sl, other] = [`0x${"5a".repeat(32)}`, `0x${"7c".repeat(32)}`, `0x${"7d".repeat(32)}`, `0x${"5b".repeat(32)}`];
+  net.state.perpOrders = { 1: [{ order_hash: buy, price: "5.9", quantity: "10", fillable: "10", margin: "11.8", isBuy: true }] };
+  net.state.perpTriggers = {
+    1: [
+      { order_hash: tp, price: "6.93", quantity: "10", margin: "0", triggerPrice: "7", isBuy: false, isLimit: false },
+      { order_hash: sl, price: "4.95", quantity: "10", margin: "0", triggerPrice: "5", isBuy: false, isLimit: false },
+    ],
+  };
+  const { service } = await wallet(net);
+  const review = ok<Review>(await service.handle({ type: "prepare_perp_cancel", market: INJ_PERP, nonce: 1, hash: buy }));
+  assert.deepEqual(review.display.messages.map((m) => [m["type"], m["order_hash"]]), [["cancel_order", buy], ["cancel_order", tp], ["cancel_order", sl]]);
+  assert.deepEqual(review.perp!["cancels"], [
+    { hash: buy, what: "Limit buy of 10 INJ at 5.9", back: "11.8 USDC" },
+    { hash: tp, what: "Take profit: sells 10 INJ when the mark rises to 7" },
+    { hash: sl, what: "Stop loss: sells 10 INJ when the mark falls to 5" },
+  ]);
+  ok(await service.handle({ type: "confirm_send", digest: review.digest }));
+  // With a position here, or another order that opens, they stay.
+  net.state.perpPositions = { 1: [{ market_id: INJ_PERP, isLong: true, quantity: "10", entry_price: "5.5", margin: "20" }] };
+  const kept = ok<Review>(await service.handle({ type: "prepare_perp_cancel", market: INJ_PERP, nonce: 1, hash: buy }));
+  assert.deepEqual(kept.display.messages.map((m) => m["order_hash"]), [buy]);
+  net.state.perpPositions = {};
+  net.state.perpOrders[1]!.push({ order_hash: other, price: "5.8", quantity: "10", fillable: "10", margin: "11.6", isBuy: true });
+  assert.deepEqual(ok<Review>(await service.handle({ type: "prepare_perp_cancel", market: INJ_PERP, nonce: 1, hash: buy })).display.messages.map((m) => m["order_hash"]), [buy]);
+  // Cancelling one of them alone takes nothing else.
+  assert.deepEqual(ok<Review>(await service.handle({ type: "prepare_perp_cancel", market: INJ_PERP, nonce: 1, hash: tp })).display.messages.map((m) => m["order_hash"]), [tp]);
+});
+
+/** Each perp review the host prepares, on the account in use; `net` holds what each needs. */
+function perpSetup() {
+  const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
+  const [limit, take] = [`0x${"5a".repeat(32)}`, `0x${"7c".repeat(32)}`];
+  net.state.perpOrders = { 1: [{ order_hash: limit, price: "5.5", quantity: "4", fillable: "4", margin: "4.4", isBuy: true }] };
+  net.state.perpTriggers = { 1: [{ order_hash: take, price: "7.92", quantity: "10", margin: "0", triggerPrice: "8", isBuy: false, isLimit: false }] };
+  net.state.perpPositions = { 1: [{ market_id: INJ_PERP, isLong: true, quantity: "10", entry_price: "5.5", margin: "20" }] };
+  net.state.subDeposits = { 1: { [USDC]: { available: 50_000_000n, total: 60_000_000n } } };
+  const asks = [
+    { type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "5.9", leverage: 5 },
+    { type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "10", price: "6.6", trigger: "6.5", leverage: 5 },
+    { type: "prepare_perp_trigger", market: INJ_PERP, nonce: 1, take: "7", slippage: 0.01 },
+    { type: "prepare_perp_edit", market: INJ_PERP, nonce: 1, hash: limit, price: "5.6", quantity: "4" },
+    { type: "prepare_perp_cancel", market: INJ_PERP, nonce: 1, hash: limit },
+    { type: "prepare_perp_cancel_all", market: INJ_PERP },
+    { type: "prepare_perp_margin", market: INJ_PERP, nonce: 1, amount: "5", add: true },
+  ] as const;
+  return { net, asks };
+}
+
+test("every perp review stops being signable after 30 seconds", async () => {
+  const { net, asks } = perpSetup();
+  const { service } = await wallet(net);
+  for (const ask of asks) {
+    const review = ok<Review>(await service.handle(ask as never));
+    const realNow = Date.now;
+    Date.now = () => realNow() + 31_000;
+    try {
+      assert.equal(code(await service.handle({ type: "confirm_send", digest: review.digest })), "not_approved", ask.type);
+    } finally {
+      Date.now = realNow;
+    }
+  }
+  assert.equal(net.state.broadcasts.length, 0);
+});
+
+test("no perp review for a watch-only account or a Ledger", async () => {
+  const { net, asks } = perpSetup();
+  const { service } = await wallet(net);
+  ok(await service.handle({ type: "add_watch", address: THEM }));
+  for (const ask of asks) assert.equal(code(await service.handle(ask as never)), "watch_only", ask.type);
+  // A Ledger's key (Ledger Live's account 1 of the same phrase): its Cosmos app doesn't sign orders yet.
+  const v = callVault<{ unlock_key: string }>(handle, "create_vault", { password: PASSWORD });
+  assert.ok(v.ok);
+  const sealed = callVault<{ secret: string }>(handle, "seal_secret", { unlock_key: v.result.unlock_key, wallet: "d", secret: { mnemonic: PHRASE } });
+  assert.ok(sealed.ok);
+  const info = callVault<{ accounts: { public_key: string }[] }>(handle, "accounts", { secret: sealed.result.secret, wallet: "d", unlock_key: v.result.unlock_key, accounts: [{ derivation: "ledger_live", index: 1 }] });
+  assert.ok(info.ok);
+  ok(await service.handle({ type: "add_ledger", accounts: [{ path: "m/44'/60'/1'/0/0", public_key: info.result.accounts[0]!.public_key }] }));
+  for (const ask of asks) assert.equal(code(await service.handle(ask as never)), "ledger", ask.type);
+  assert.equal(net.state.broadcasts.length, 0);
+});
+
+test("orders across markets: the order counts are read once a minute, a market just ordered on at once", async () => {
+  const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
+  const paths: string[] = [];
+  const inner = net.fetch;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    paths.push(new URL(input).pathname);
+    return inner(input, init);
+  };
+  // The host's clock, set before it starts (it keeps the one it's given).
+  const realNow = Date.now;
+  let later = 0;
+  Date.now = () => realNow() + later;
+  try {
+    const { service } = await wallet(net);
+    const counts = () => paths.filter((p) => p.includes("/order_metadata/")).length;
+    const lists = () => paths.filter((p) => p === "/injective/exchange/v2/derivative/markets").length;
+    assert.deepEqual(ok(await service.handle({ type: "perp_all_orders" })), []);
+    // Only the default account is in use: one account's counts, not ten.
+    assert.equal(counts(), 1);
+    const listed = lists();
+    // An order lands from elsewhere: listed once the counts are read again.
+    const resting = `0x${"5a".repeat(32)}`;
+    net.state.perpOrders = { 0: [{ order_hash: resting, price: "5.5", quantity: "4", fillable: "4", margin: "4.4", isBuy: true }] };
+    assert.deepEqual(ok(await service.handle({ type: "perp_all_orders" })), []);
+    assert.equal(counts(), 1);
+    assert.equal(lists(), listed, "the kept market list, not read again");
+    // One prepared here is read at once.
+    ok(await service.handle({ type: "prepare_perp_limit", market: INJ_PERP, long: true, quantity: "4", price: "5.5", leverage: 5 }));
+    const all = ok<{ nonce: number; orders: { hash: string }[] }[]>(await service.handle({ type: "perp_all_orders" }));
+    assert.deepEqual(all.map((e) => [e.nonce, e.orders.map((o) => o.hash)]), [[0, [resting]]]);
+    assert.equal(counts(), 1);
+    later = 61_000;
+    const again = ok<{ nonce: number; orders: { hash: string }[] }[]>(await service.handle({ type: "perp_all_orders" }));
+    assert.equal(counts(), 2);
+    assert.deepEqual(again.map((e) => [e.nonce, e.orders.map((o) => o.hash)]), [[0, [resting]]]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("liquidation checks read positions first, a market only when one is held, nothing with notifications off", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  const paths: string[] = [];
+  const inner = net.fetch;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    paths.push(new URL(input).pathname);
+    return inner(input, init);
+  };
+  const { service } = await wallet(net);
+  const check = () => (service as unknown as { liquidationCheck(): Promise<unknown[]> }).liquidationCheck();
+  const perp = () => paths.filter((p) => p.startsWith("/injective/exchange/v2/derivative/markets"));
+  const positions = () => paths.filter((p) => p.includes("/subaccount_positions/")).length;
+  paths.length = 0;
+  assert.deepEqual(await check(), []);
+  assert.ok(positions() > 0);
+  assert.deepEqual(perp(), [], "nothing held: no market read");
+  net.state.perpPositions = { 1: [{ market_id: INJ_PERP, isLong: true, quantity: "10", entry_price: "5.5", margin: "20" }] };
+  paths.length = 0;
+  assert.deepEqual(await check(), []);
+  assert.deepEqual(perp(), [`/injective/exchange/v2/derivative/markets/${INJ_PERP}`], "the one market held, on its own");
+  ok(await service.handle({ type: "save_settings", notify: "off" }));
+  paths.length = 0;
+  assert.deepEqual(await check(), []);
+  assert.equal(positions(), 0);
+  assert.deepEqual(perp(), []);
 });

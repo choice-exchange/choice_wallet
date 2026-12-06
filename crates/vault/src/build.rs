@@ -94,6 +94,49 @@ pub(crate) enum OwnMsg {
         quantity: String,
         margin: String,
     },
+    /// Injective: a derivative limit order from the signer's own subaccount, resting at
+    /// `price`; `post_only` only rests, never fills on arrival. Margin "0" only reduces.
+    DerivativeLimitOrder {
+        market_id: String,
+        subaccount_id: String,
+        side: String,
+        price: String,
+        quantity: String,
+        margin: String,
+        #[serde(default)]
+        post_only: bool,
+    },
+    /// Injective: a take profit (`kind` "take") or stop loss ("stop") from the signer's own
+    /// subaccount: a market order of `side` at no worse than `price`, fired when the mark
+    /// reaches `trigger_price`. Margin "0" only reduces.
+    DerivativeTriggerOrder {
+        market_id: String,
+        subaccount_id: String,
+        side: String,
+        kind: String,
+        price: String,
+        quantity: String,
+        margin: String,
+        trigger_price: String,
+        /// Once it fires, rest at `price` as a limit order rather than fill as a market one.
+        #[serde(default)]
+        limit: bool,
+    },
+    /// Injective: `amount` of margin into a position (`add`) or out of it, between the signer's
+    /// own subaccounts.
+    PositionMargin {
+        add: bool,
+        market_id: String,
+        source_subaccount_id: String,
+        destination_subaccount_id: String,
+        amount: String,
+    },
+    /// Injective: cancel the derivative order `order_hash` in the signer's own subaccount.
+    CancelDerivativeOrder {
+        market_id: String,
+        subaccount_id: String,
+        order_hash: String,
+    },
     /// A fee allowance for `grantee`: up to `spend_limit`, for `allowed_messages` only.
     FeeGrant {
         grantee: String,
@@ -258,6 +301,87 @@ pub(crate) fn cosmos(p: CosmosParams) -> Result<Value, VaultError> {
                     &margin,
                 )?
             }
+            OwnMsg::DerivativeLimitOrder {
+                market_id,
+                subaccount_id,
+                side,
+                price,
+                quantity,
+                margin,
+                post_only,
+            } => {
+                let buy = match side.as_str() {
+                    "buy" => true,
+                    "sell" => false,
+                    _ => return Err(VaultError::bad("side must be buy or sell")),
+                };
+                builder::derivative_limit_order(
+                    chain,
+                    &from,
+                    &market_id,
+                    &subaccount_id,
+                    buy,
+                    post_only,
+                    &price,
+                    &quantity,
+                    &margin,
+                )?
+            }
+            OwnMsg::DerivativeTriggerOrder {
+                market_id,
+                subaccount_id,
+                side,
+                kind,
+                price,
+                quantity,
+                margin,
+                trigger_price,
+                limit,
+            } => {
+                let buy = match side.as_str() {
+                    "buy" => true,
+                    "sell" => false,
+                    _ => return Err(VaultError::bad("side must be buy or sell")),
+                };
+                let take = match kind.as_str() {
+                    "take" => true,
+                    "stop" => false,
+                    _ => return Err(VaultError::bad("kind must be take or stop")),
+                };
+                builder::derivative_trigger_order(
+                    chain,
+                    &from,
+                    &market_id,
+                    &subaccount_id,
+                    buy,
+                    take,
+                    &price,
+                    &quantity,
+                    &margin,
+                    &trigger_price,
+                    limit,
+                )?
+            }
+            OwnMsg::PositionMargin {
+                add,
+                market_id,
+                source_subaccount_id,
+                destination_subaccount_id,
+                amount,
+            } => builder::position_margin(
+                chain,
+                &from,
+                add,
+                &market_id,
+                &source_subaccount_id,
+                &destination_subaccount_id,
+                &amount,
+            )?,
+            OwnMsg::CancelDerivativeOrder {
+                market_id,
+                subaccount_id,
+                order_hash,
+            } => builder::cancel_derivative_order(chain, &from, &market_id, &subaccount_id, &order_hash)?,
             OwnMsg::FeeGrant {
                 grantee,
                 spend_limit,

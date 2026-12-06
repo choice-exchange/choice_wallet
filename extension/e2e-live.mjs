@@ -424,8 +424,8 @@ try {
     // The second account: found at import if it has history, else added now.
     const rows = await evalIn(`[...document.querySelectorAll(".account-row")].length`);
     if (rows < 2) {
-      await click("Add account");
-      await evalIn(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("New account from")).click()`);
+      // The next account from the phrase, under its wallet.
+      await evalIn(`document.querySelector("button.add-account-row").click()`);
       await waitText("Manage", 20000);
       await evalIn(`document.querySelector(".account-switch").click()`);
       await waitText("Accounts");
@@ -886,8 +886,7 @@ try {
     const name = (await evalIn(`document.querySelector(".account-switch").getAttribute("aria-label")`)).match(/^Account: (.+)\. Switch accounts$/)[1];
     await evalIn(`document.querySelector(".account-switch").click()`);
     await waitText("Accounts");
-    await click("Add account");
-      await evalIn(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("New account from")).click()`);
+    await evalIn(`document.querySelector("button.add-account-row").click()`);
     await waitText("Manage", 20000);
     const rescuer = await evalIn(`document.querySelector("[aria-label='Copy address']").title`);
     const rescuerName = (await evalIn(`document.querySelector(".account-switch").getAttribute("aria-label")`)).match(/^Account: (.+)\. Switch accounts$/)[1];

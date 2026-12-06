@@ -37,8 +37,8 @@ export type LedgerSolana = { path: string; public_key: string };
 
 export type NewSecret = { mnemonic: string } | { private_key: string };
 
-export type { Nft, NftCollection, NftStandard, PerpBook, PerpMarket } from "@choice-wallet/chain";
-import type { AddedChain, ChartRange, NftCollection, NftStandard, PerpBook, PerpMarket, PricePoint, Proposal, VoteCast, VoteOptionName } from "@choice-wallet/chain";
+export type { FeeDiscount, Nft, NftCollection, NftStandard, OpenOrder, PerpBook, PerpMarket } from "@choice-wallet/chain";
+import type { AddedChain, ChartRange, FeeDiscount, NftCollection, NftStandard, OpenOrder, PerpBook, PerpMarket, PricePoint, Proposal, VoteCast, VoteOptionName } from "@choice-wallet/chain";
 /** The account's NFTs by collection; `evmDown`: no EVM endpoint answered, so ERC721s may be
  *  missing. */
 /** `evmDown` or `cwDown`: that side's endpoints didn't answer, so its NFTs may be missing.
@@ -85,6 +85,11 @@ export type UiRequest =
   | { type: "switch_account"; index: number }
   | { type: "rename_account"; index: number; name: string }
   | { type: "remove_account"; index: number }
+  /** Each account's Injective tokens in USD, by its Injective address (with USD values on). */
+  | { type: "account_totals" }
+  /** Accounts pinned to the top of the list, and hidden from it, by Injective address. */
+  | { type: "account_prefs" }
+  | { type: "set_account_pref"; address: string; pinned?: boolean; hidden?: boolean }
   /** Security, each behind the password: show a wallet's recovery phrase (or its imported
    *  key), or account `index`'s private key; a new password; take everything off this
    *  device. */
@@ -120,6 +125,8 @@ export type UiRequest =
       autoLock?: number;
       notify?: NotifyMode;
       safetyWords?: boolean;
+      /** Liquidation alerts: how near (percent of the mark), 0 for off. */
+      liqAlert?: number;
     }
   | { type: "balances"; poll?: boolean; part?: "injective" }
   /** A token's USD price over `range`, for its screen. */
@@ -127,6 +134,12 @@ export type UiRequest =
   /** The INJ orderbook's active perpetual markets, and one market's book. */
   | { type: "perp_markets" }
   | { type: "perp_book"; market: string }
+  /** The account's trading fee tier and discount. */
+  | { type: "perp_fees" }
+  /** The account's orders resting on a market's book, by trading account. */
+  | { type: "perp_orders"; market: string }
+  /** Every order the account has on a perp market, in all its trading accounts. */
+  | { type: "perp_all_orders" }
   /** What the account holds beside Injective (`balances` with `part: "injective"` leaves it
    *  out, so no other chain's endpoints hold Injective's answer up). `chain`: read again now,
    *  not from the minute's copy. */
@@ -216,7 +229,24 @@ export type UiRequest =
   | { type: "prepare_trading_move"; from: number; to: number; denom: string; amount: string }
   /** `nonce`: the trading account it trades from, the default (0) when absent. */
   | { type: "prepare_perp_order"; market: string; long: boolean; quantity: string; leverage: number; slippage?: number; nonce?: number }
-  | { type: "prepare_perp_close"; market: string; nonce: number; slippage?: number }
+  /** A limit order resting at `price`; `reduce`: reduce-only, shrinking the position on the
+   *  other side (no leverage then). */
+  /** `take`, `stop`: trigger prices of a take profit and stop loss on what it opens, placed in
+   *  the same transaction (not with `reduce`); `slippage` is theirs. */
+  | { type: "prepare_perp_limit"; market: string; long: boolean; quantity: string; price: string; leverage?: number; postOnly?: boolean; reduce?: boolean; nonce?: number; take?: string; stop?: string; slippage?: number; trigger?: string }
+  | { type: "prepare_perp_cancel"; market: string; nonce: number; hash: string }
+  /** `amount` of margin into the position in trading account `nonce` (`add`) or out of it. */
+  | { type: "prepare_perp_margin"; market: string; nonce: number; amount: string; add: boolean }
+  /** An order replaced in one transaction: a take profit or stop loss at a new `trigger`; a
+   *  limit order at a new `price` and `quantity`. */
+  | { type: "prepare_perp_edit"; market: string; nonce: number; hash: string; trigger?: string; price?: string; quantity?: string; postOnly?: boolean; slippage?: number }
+  /** Every order on `market`, in every trading account, cancelled. */
+  | { type: "prepare_perp_cancel_all"; market: string }
+  /** A take profit and/or stop loss on the whole position in trading account `nonce`: trigger
+   *  prices; one already waiting of the same kind is replaced. */
+  | { type: "prepare_perp_trigger"; market: string; nonce: number; take?: string; takes?: { price: string; percent: number }[]; stop?: string; slippage?: number }
+  /** `quantity`: that much of it (a reduce-only order); all of it when absent. */
+  | { type: "prepare_perp_close"; market: string; nonce: number; slippage?: number; quantity?: string }
   /** NFTs the account holds; a collection added by its contract; one NFT sent. */
   | { type: "nfts" }
   /** `tokenIds`: for an EVM collection that can't list what is held, the IDs held (whole
@@ -563,8 +593,18 @@ export type PerpReviewMarket = {
   quote: string;
   quoteDecimals: number;
   takerFee: number;
+  /** The maker fee, a fraction (below 0 a rebate): what a post-only order holds. */
+  makerFee?: number;
   /** A close: the position's entry price, and where the book says the close fills now. */
   close?: { entryPrice: number; expectedPrice: number };
+  /** A take profit or stop loss: the position it closes, for the profit or loss at each trigger. */
+  position?: { entryPrice: number; quantity: number; long: boolean };
+  /** Margin moved: the position's margin before, the market's maintenance ratio and the
+   *  funding it owes (taken from the margin first), for its liquidation price before and after. */
+  margin?: { before: number; maintenance: number; owed?: number };
+  /** Each order cancelled, as the chain listed it: what it is, and what it gives back (an
+   *  amount with its token) when it held any. */
+  cancels?: { hash: string; what: string; back?: string }[];
 };
 
 /** One step of a bridge transfer, as its quote said: on the chain the USDC is on (the
@@ -971,6 +1011,9 @@ export type Settings = {
   autoLock: number;
   /** Notifications for tokens in and out, and the wallet's own transactions landing. */
   notify: NotifyMode;
+  /** A notification when a position's mark comes within this percent of its liquidation
+   *  price (0: off); checked in the background on the user's own endpoints. */
+  liqAlert: number;
   /** Show the safety words on the unlock and approval screens (off unless turned on), and
    *  the words. */
   safetyWords: boolean;
@@ -979,6 +1022,9 @@ export type Settings = {
 
 /** What an account holds on one EVM chain (`chain` is its key). */
 export type ChainHoldings = { chain: string; address: string; balances: Balance[]; down?: true };
+
+/** How the Accounts list is laid out: pinned first, hidden folded away. Injective addresses. */
+export type AccountPrefs = { pinned: string[]; hidden: string[] };
 
 /** Who the background watcher follows: nobody, the account in use, or every account. */
 export type NotifyMode = "off" | "active" | "all";
@@ -1067,6 +1113,9 @@ export type Replies = {
   switch_account: Status;
   rename_account: Status;
   remove_account: Status;
+  account_totals: Record<string, number>;
+  account_prefs: AccountPrefs;
+  set_account_pref: AccountPrefs;
   add_wallet: Status;
   rename_wallet: Status;
   reveal_secret: { phrase?: string; private_key?: string };
@@ -1100,6 +1149,9 @@ export type Replies = {
   price_chart: PricePoint[] | null;
   perp_markets: PerpMarket[];
   perp_book: PerpBook;
+  perp_fees: FeeDiscount;
+  perp_orders: { nonce: number; orders: OpenOrder[] }[];
+  perp_all_orders: { nonce: number; market: string; orders: OpenOrder[] }[];
   other_balances: Required<Pick<Replies["balances"], "chains">> & Pick<Replies["balances"], "network" | "solana">;
   solana_activity: { items: ActivityItem[]; tokens: Record<string, TokenInfo>; next: string | null };
   /** `indexed`: an index looked for history; without one, only what the wallet sent there. */
@@ -1140,6 +1192,12 @@ export type Replies = {
   /** The kept logos by denom; `pending` while the host is fetching more. */
   token_logos: { logos: Record<string, string>; pending: boolean };
   prepare_perp_order: SendReview;
+  prepare_perp_limit: SendReview;
+  prepare_perp_cancel: SendReview;
+  prepare_perp_trigger: SendReview;
+  prepare_perp_margin: SendReview;
+  prepare_perp_edit: SendReview;
+  prepare_perp_cancel_all: SendReview;
   prepare_perp_close: SendReview;
   rescue: RescueSummary;
   set_rescue: RescueSummary;

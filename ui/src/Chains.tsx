@@ -4,11 +4,10 @@
 // networks.
 
 import { chainByKey, type NetworkId } from "@choice-wallet/chain";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
-import { useBackend } from "./backend";
 import { CHAIN_LOGOS } from "./chainLogos";
-import { CheckIcon, ChevronDownIcon, CopyIcon, GlobeIcon, PlusIcon } from "./icons";
+import { CheckIcon, ChevronDownIcon, CloseIcon, GlobeIcon, PlusIcon } from "./icons";
 import { Switch } from "./kit";
 import { ALL_CHAINS, type ChainView } from "./protocol";
 import { TokenMark } from "./TokenMark";
@@ -22,12 +21,6 @@ export type ChainRow = { chain: ChainView; address?: string; total: string | nul
 export function chainName(chain: ChainView, network: NetworkId): string {
   if (chain === ALL_CHAINS) return "All networks";
   return chainByKey(network, chain)?.name ?? chain;
-}
-
-/** An address short enough for a row: "inj1npvw…90dz", "HAgk…Kpqk". */
-function compact(a: string): string {
-  const head = a.startsWith("inj1") ? 8 : a.startsWith("0x") ? 6 : 4;
-  return a.length > head + 6 ? `${a.slice(0, head)}…${a.slice(-4)}` : a;
 }
 
 /** A chain's mark: its logo (./chainLogos.ts), or a monogram on its colour for one the wallet
@@ -107,14 +100,16 @@ export function ChainSheet({
     <div className="sheet-backdrop" onClick={onClose}>
       <div ref={sheet} className="sheet" role="dialog" aria-modal="true" aria-label="Chains" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
-          <span className="title">Chains</span>
+          <span className="title">Select network</span>
+          <button type="button" className="icon-btn sheet-close" aria-label="Close" onClick={onClose}>
+            <CloseIcon size={18} />
+          </button>
         </div>
         <div className="token-list">
           <button className="token chain-row" aria-current={chain === ALL_CHAINS ? "true" : undefined} onClick={() => onPick(ALL_CHAINS)}>
-            <ChainMark chain={ALL_CHAINS} />
+            <ChainMark chain={ALL_CHAINS} small />
             <span className="name">
               <span className="symbol">All networks</span>
-              <span className="sub">Everything in one place</span>
             </span>
             <span className="value">{all && <span className="amount">{all}</span>}</span>
             <span className="chain-check">{chain === ALL_CHAINS && <CheckIcon size={16} />}</span>
@@ -125,12 +120,13 @@ export function ChainSheet({
               // The whole row picks the chain, by its name's button; the address is a button of
               // its own, so it can't be inside that one.
               <div key={r.chain} className={off ? "token chain-row pick off" : "token chain-row pick"} aria-current={r.chain === chain ? "true" : undefined} onClick={() => (r.address ? onPick(r.chain) : r.add?.run())}>
-                <ChainMark chain={r.chain} network={network} />
+                <ChainMark chain={r.chain} network={network} small />
                 <span className="name">
                   <button type="button" className="symbol" disabled={off}>
                     {chainName(r.chain, network)}
                   </button>
-                  {r.address ? <RowAddress address={r.address} chain={chainName(r.chain, network)} /> : <span className="sub">{r.add?.label ?? "Not on this account"}</span>}
+                  {/* Its address is in the card under the account's name; a chain it can't use says why. */}
+                  {!r.address && <span className="sub">{r.add?.label ?? "Not on this account"}</span>}
                 </span>
                 <span className="value">
                   {r.address && (r.total === null ? <span className="skeleton" style={{ width: 56, height: 16 }} /> : <span className="amount">{r.total}</span>)}
@@ -140,42 +136,18 @@ export function ChainSheet({
             );
           })}
           <button className="token chain-row add-chain" onClick={onAdd}>
-            <span className="mark chain-mark add" aria-hidden="true">
-              <PlusIcon size={18} />
+            <span className="mark sm chain-mark add" aria-hidden="true">
+              <PlusIcon size={14} />
             </span>
             <span className="name">
               <span className="symbol">Add a chain</span>
-              <span className="sub">Any EVM chain{network === "testnet" ? " or test network" : ""}</span>
             </span>
           </button>
         </div>
         <Switch label="Test networks" checked={network === "testnet"} onChange={onTestnet} />
-        <p className="meta">{network === "testnet" ? "Each chain's test network. Test tokens only." : "Turn on for each chain's test network."}</p>
+        {network === "testnet" && <p className="meta">Each chain's test network. Test tokens only.</p>}
       </div>
     </div>
   );
 }
 
-/** The account's address on a row's chain: copies on a click, which doesn't pick the chain. */
-function RowAddress({ address, chain }: { address: string; chain: string }) {
-  const backend = useBackend();
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className={copied ? "sub row-address copied" : "sub row-address"}
-      title={address}
-      aria-label={`Copy ${chain} address`}
-      onClick={(e) => {
-        e.stopPropagation();
-        void backend.copy(address).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        });
-      }}
-    >
-      <span>{copied ? "Copied" : compact(address)}</span>
-      {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-    </button>
-  );
-}

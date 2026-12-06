@@ -82,7 +82,13 @@ export function movesByRoute(moves: readonly MoveLine[]): { from: number | null;
 
 /** A derivative market order from one of the signer's trading accounts: `buy` opens or adds
  *  to a long (closes a short when `reduce`); prices, quantities and margin as plain decimals. */
-export type TradeLine = { marketId: string; side: "buy" | "sell"; price: string; quantity: string; margin: string; reduce: boolean; nonce: number };
+/** `limit`: resting at `price` (post-only: never filling on arrival), not a market order. */
+export type TradeLine = { marketId: string; side: "buy" | "sell"; price: string; quantity: string; margin: string; reduce: boolean; nonce: number; limit?: boolean; postOnly?: boolean; trigger?: { kind: "take" | "stop"; price: string; rising: boolean } };
+/** Margin into one of the account's positions (`add`) or out of it, from and back to the
+ *  same trading account. */
+export type MarginLine = { marketId: string; add: boolean; amount: string; nonce: number };
+/** An order of the account's taken off a market's book. */
+export type CancelLine = { marketId: string; hash: string; nonce: number };
 
 /** The signer's vote on a governance proposal. */
 export type VoteLine = { proposal: string; option: "yes" | "no" | "abstain" | "no_with_veto" };
@@ -105,6 +111,10 @@ export type Shown = {
   votes: VoteLine[];
   /** Derivative market orders (the wallet's own screens; a site's shows in full). */
   trades?: TradeLine[];
+  /** Orders cancelled (the wallet's own screens). */
+  cancels?: CancelLine[];
+  /** Margin moved in or out of a position (the wallet's own screens). */
+  margins?: MarginLine[];
   /** One line each for anything else. */
   others: string[];
   /** For EVM: gas limit × max fee per gas, which is what Injective charges (no refund of
@@ -292,10 +302,39 @@ export function shown(display: SendReview["display"], network: NetworkId, swap?:
         continue;
       }
     }
+    // Margin into or out of a position, from and back to its own trading account.
+    if (m["type"] === "position_margin" && m["sender"] === c.signer && typeof m["add"] === "boolean" && text(m["market_id"]) && typeof m["amount"] === "string" && /^[0-9]+(\.[0-9]+)?$/.test(m["amount"])) {
+      const from = ownNonce(c.signer, m["source_subaccount_id"]);
+      if (from !== null && from === ownNonce(c.signer, m["destination_subaccount_id"])) {
+        (out.margins ??= []).push({ marketId: text(m["market_id"])!, add: m["add"], amount: m["amount"], nonce: from });
+        continue;
+      }
+    }
     const side = m["side"];
     const dec = (v: unknown) => (typeof v === "string" && /^[0-9]+(\.[0-9]+)?$/.test(v) ? v : null);
     if (m["type"] === "derivative_market_order" && m["sender"] === c.signer && sub && /^0x[0-9a-f]{64}$/.test(sub) && text(m["market_id"]) && (side === "buy" || side === "sell") && dec(m["price"]) && dec(m["quantity"]) && dec(m["margin"])) {
       (out.trades ??= []).push({ marketId: text(m["market_id"])!, side, price: dec(m["price"])!, quantity: dec(m["quantity"])!, margin: dec(m["margin"])!, reduce: m["margin"] === "0", nonce: parseInt(sub.slice(42), 16) });
+      continue;
+    }
+    // A limit order on a perp market, plain or post-only, with no trigger: as the order ticket
+    // builds it. Anything else of this kind shows in full.
+    if (m["type"] === "exchange_order" && m["book"] === "derivative" && m["limit"] === true && m["atomic"] !== true && (m["trigger"] ?? null) === null && m["sender"] === c.signer && sub && /^0x[0-9a-f]{64}$/.test(sub) && text(m["market_id"]) && (side === "buy" || side === "sell") && dec(m["price"]) && dec(m["quantity"]) && dec(m["margin"])) {
+      (out.trades ??= []).push({ marketId: text(m["market_id"])!, side, price: dec(m["price"])!, quantity: dec(m["quantity"])!, margin: dec(m["margin"])!, reduce: m["margin"] === "0", nonce: parseInt(sub.slice(42), 16), limit: true, postOnly: m["post_only"] === true });
+      continue;
+    }
+    // A take profit or stop loss on a position: a reduce-only market order that waits for the
+    // mark to reach its trigger, as the position screen builds it.
+    const trig = obj(m["trigger"]);
+    // Or one resting at its price once it fires (a take-profit level), or a stop-limit that
+    // opens a position, with its margin.
+    if (m["type"] === "exchange_order" && m["book"] === "derivative" && typeof m["limit"] === "boolean" && m["atomic"] !== true && m["post_only"] !== true && dec(m["margin"]) && (m["limit"] === true || m["margin"] === "0") && trig && (trig["kind"] === "take" || trig["kind"] === "stop") && typeof trig["rising"] === "boolean" && dec(trig["price"]) && m["sender"] === c.signer && sub && /^0x[0-9a-f]{64}$/.test(sub) && text(m["market_id"]) && (side === "buy" || side === "sell") && dec(m["price"]) && dec(m["quantity"])) {
+      const margin = dec(m["margin"])!;
+      (out.trades ??= []).push({ marketId: text(m["market_id"])!, side, price: dec(m["price"])!, quantity: dec(m["quantity"])!, margin, reduce: margin === "0", nonce: parseInt(sub.slice(42), 16), ...(m["limit"] === true ? { limit: true } : {}), trigger: { kind: trig["kind"], price: dec(trig["price"])!, rising: trig["rising"] } });
+      continue;
+    }
+    const hash = text(m["order_hash"]);
+    if (m["type"] === "cancel_order" && m["book"] === "derivative" && m["sender"] === c.signer && sub && /^0x[0-9a-f]{64}$/.test(sub) && text(m["market_id"]) && hash && /^0x[0-9a-fA-F]{64}$/.test(hash)) {
+      (out.cancels ??= []).push({ marketId: text(m["market_id"])!, hash, nonce: parseInt(sub.slice(42), 16) });
       continue;
     }
     if (m["type"] === "fee_grant" && m["granter"] === c.signer && text(m["grantee"])) {

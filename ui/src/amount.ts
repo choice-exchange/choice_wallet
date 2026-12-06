@@ -1,7 +1,7 @@
 // Amounts typed into a form, and what "Max" comes to. The host is asked for "max" where the
 // fee comes out of it, since only it knows the fee; the form shows the figure meanwhile.
 
-import { chainByCaip2, formatUnits, parseUnits } from "@choice-wallet/chain";
+import { chainByCaip2, formatUnits, parseUnits, toE18 } from "@choice-wallet/chain";
 
 import type { Balance } from "./protocol";
 
@@ -61,4 +61,26 @@ export function parseEntered(amount: string, max: boolean, token: Pick<Balance, 
   } catch (e) {
     return { parsed: null, problem: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** A dollar figure typed into a form, as the token amount it buys at `priceUsd`: cut (never
+ *  rounded up) to 8 decimals or the token's. Text that isn't a number is passed on as it is,
+ *  for `parseEntered` to say what's wrong with it; empty stays empty. */
+export function usdToAmount(usd: string, priceUsd: string, decimals: number): string {
+  const t = usd.trim().replace(/^\$/, "").replace(/,/g, "");
+  if (!t) return "";
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(t)) return t;
+  // Worked out in whole units, not floats: a float divided and printed to the places kept
+  // rounds up at the last one ($1.2345679999 at $1 would be 1.234568).
+  const dollars = toE18(t.startsWith(".") ? `0${t}` : t);
+  const price = toE18(Number(priceUsd));
+  if (dollars === null || price === null || price === 0n) return t;
+  const places = Math.min(decimals, 8);
+  return formatUnits((dollars * 10n ** BigInt(places)) / price, places);
+}
+
+/** A token amount's value as a dollar figure for an input: two decimals, cut. */
+export function amountToUsd(amount: string, decimals: number, priceUsd: string): string {
+  const v = Number(formatUnits(amount, decimals)) * Number(priceUsd);
+  return Number.isFinite(v) ? (Math.floor(v * 100) / 100).toFixed(2).replace(/\.00$/, "") : "";
 }

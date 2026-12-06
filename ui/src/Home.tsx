@@ -3,7 +3,7 @@
 // NFTs. Positions and Activity are tabs of their own; Swap and Stake open from here.
 
 import { chainCoin, formatShort, NETWORKS, usdValue, type AnyChain } from "@choice-wallet/chain";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 
 import { ChevronRightIcon, EyeOffIcon, GlobeIcon, ReceiveIcon, SendIcon, SwapIcon } from "./icons";
 import { change24h, changeText, type Change } from "./change";
@@ -13,7 +13,9 @@ import { usdPrice } from "./PriceChart";
 import type { Balance, ChainHoldings, NetworkId, Replies, StakingSummary } from "./protocol";
 import { accountValue, total } from "./positions";
 import type { Sorted } from "./tokenFilter";
+import { ChainMark } from "./Chains";
 import { TokenMark } from "./TokenMark";
+import { nextSort, priceOf, sortHoldings, useHoldingSort, type HoldingKey } from "./TokensBar";
 
 /** "just now", "4 min ago", "2 h ago", "3 days ago". */
 export function ago(at: number, now = Date.now()): string {
@@ -42,12 +44,15 @@ export function InjectiveHome({
   evmDown,
   onSend,
   onReceive,
+  fund,
+  network,
   onSwap,
   onBridge,
   onStake,
   onTokens,
   onToken,
   pills,
+  bar,
   pane,
 }: {
   balances: Balance[] | null;
@@ -65,6 +70,9 @@ export function InjectiveHome({
   evmDown: boolean;
   onSend: () => void;
   onReceive: () => void;
+  /** The account holds nothing on any network: a card to fund it in place of the balance. */
+  fund?: boolean;
+  network: NetworkId;
   onSwap: () => void;
   onBridge: () => void;
   onStake: () => void;
@@ -72,50 +80,43 @@ export function InjectiveHome({
   onToken: (denom: string) => void;
   /** The pills, and the pane they picked (null: Tokens, drawn here). */
   pills: ReactNode;
+  /** The bar over the token list: network, sort, manage and refresh. */
+  bar: ReactNode;
   pane: ReactNode | null;
 }) {
   const inj = balances?.find((b) => b.denom === "inj");
-  // Trading accounts are still yours too: their deposits, open margin and PnL count (the same
-  // reads, kept, as Positions).
-  const { value: inv } = useKept({ type: "inventory", part: "trading" });
-  const { value: markets } = useKept({ type: "perp_markets" });
-  const trading = inv && inv.subaccounts.length > 0 ? total(inv.subaccounts.map((s) => accountValue(s, inv.tokens, (id) => markets?.find((m) => m.id === id)))) : null;
-  const shownUsd = totalUsd === undefined ? undefined : totalUsd + (prices && trading ? trading : 0);
-  /** A new wallet: INJ is always listed, so an empty one still has its 0 INJ row. */
-  const nothing = balances !== null && !error && stakedAll === 0n && !balances.some((b) => BigInt(b.amount) > 0n);
+  const { value: trading, any: hasTrading } = useTrading();
+  const shownUsd = withTrading(totalUsd, trading, prices);
   return (
     <>
       {/* Everything the account holds, staking included: in USD when Choice prices
-          something here, otherwise in INJ. */}
-      <section className="balance-head" aria-label="Total balance">
-        {balances === null ? (
-          <div className="skeleton" style={{ width: 168, height: 40, margin: "3px auto" }} />
-        ) : shownUsd === undefined ? (
-          <Figure text={formatShort((BigInt(inj?.amount ?? "0") + stakedAll).toString(), 18, 4)} unit="INJ" />
-        ) : (
-          <Figure text={formatUsd(shownUsd)} />
-        )}
-        {prices && balances !== null && <DayChange change={change24h([...(sorted?.shown ?? []), ...(injPrice ? [{ usd: usdValue(stakedAll.toString(), 18, injPrice), ...(inj?.change24h === undefined ? {} : { change24h: inj.change24h }) }] : [])])} />}
-        <div className="balance-sub">
-          {watch && <span className="flag quiet">Watch-only</span>}
-          {balances !== null && stakedAll > 0n && (
-            <span>Includes {totalUsd !== undefined && injPrice && prices ? formatUsd(usdValue(stakedAll.toString(), 18, injPrice)) : `${formatShort(stakedAll, 18, 4)} INJ`} staked</span>
+          something here, otherwise in INJ. Money in trading accounts isn't "nothing": no card. */}
+      {fund && !hasTrading ? (
+        <EmptyCard onReceive={onReceive} />
+      ) : (
+        <section className="balance-head" aria-label="Total balance">
+          {balances === null ? (
+            <div className="skeleton" style={{ width: 168, height: 40, margin: "3px auto" }} />
+          ) : shownUsd === undefined ? (
+            <Figure text={formatShort((BigInt(inj?.amount ?? "0") + stakedAll).toString(), 18, 4)} unit="INJ" />
+          ) : (
+            <Figure text={formatUsd(shownUsd)} />
           )}
-          {shownUsd !== undefined && prices && trading ? <span>Includes {formatUsd(trading)} in trading accounts</span> : null}
-        </div>
-      </section>
+          {prices && balances !== null && <DayChange change={change24h([...(sorted?.shown ?? []), ...(injPrice ? [{ usd: usdValue(stakedAll.toString(), 18, injPrice), ...(inj?.change24h === undefined ? {} : { change24h: inj.change24h }) }] : [])])} />}
+          <div className="balance-sub">
+            {watch && <span className="flag quiet">Watch-only</span>}
+            {balances !== null && stakedAll > 0n && (
+              <span>Includes {totalUsd !== undefined && injPrice && prices ? formatUsd(usdValue(stakedAll.toString(), 18, injPrice)) : `${formatShort(stakedAll, 18, 4)} INJ`} staked</span>
+            )}
+            {shownUsd !== undefined && prices && trading ? <span>Includes {formatUsd(trading)} in trading accounts</span> : null}
+          </div>
+        </section>
+      )}
       <Actions canSend={!(watch || !sorted?.shown.some((b) => BigInt(b.amount) > 0n))} onSend={() => onSend()} onReceive={onReceive} onSwap={onSwap} onBridge={onBridge} />
       {pills}
       {pane ?? (
         <>
-          <div className="pane-head">
-            <span className="meta">{sorted?.shown.length ? `${sorted.shown.length} ${sorted.shown.length === 1 ? "token" : "tokens"}` : ""}</span>
-            {balances !== null && balances.length > 0 && (
-              <button className="link" onClick={onTokens}>
-                Manage
-              </button>
-            )}
-          </div>
+          {bar}
           {error && balances !== null && readAt !== null ? (
             <p className="meta warn">Couldn&apos;t update. Showing balances from {ago(readAt)}.</p>
           ) : (
@@ -125,10 +126,7 @@ export function InjectiveHome({
             !error && [0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 40 }} />)
           ) : (
             <>
-            {nothing && (
-            <EmptyCard onReceive={onReceive} />
-            )}
-            <HoldingTable list={sorted.shown} prices={prices} volume row={(b) => ({ sub: tokenSub(b), subClass: b.known ? "sub" : "sub denom", onClick: () => onToken(b.denom) })}>
+            <HoldingTable list={sorted.shown} prices={prices} volume on={{ chain: "injective", network }} row={(b) => ({ sub: tokenSub(b), subClass: b.known ? "sub" : "sub denom", onClick: () => onToken(b.denom) })}>
               {sorted.hidden.length > 0 && (
                 <button className="hidden-row" onClick={onTokens}>
                   <EyeOffIcon size={16} />
@@ -162,11 +160,12 @@ export function InjectiveHome({
   );
 }
 
-/** The headline figure: dollars with their cents dimmed, or an amount and its unit. Long
- *  figures step down a size so they stay on one line. */
+/** The headline figure: dollars, or an amount and its unit. One size on every network and for
+ *  every total, so switching networks doesn't change the face; only a figure too long for the
+ *  line (past 16 characters) steps down. */
 export function Figure({ text, unit }: { text: string; unit?: string }) {
   const dot = unit ? -1 : text.lastIndexOf(".");
-  const size = text.length > 13 ? "smaller" : text.length > 10 ? "small" : "";
+  const size = text.length + (unit ? unit.length + 1 : 0) > 16 ? "smaller" : "";
   return (
     <div className={`hero balance-figure ${size}`}>
       {dot < 0 ? text : text.slice(0, dot)}
@@ -176,41 +175,38 @@ export function Figure({ text, unit }: { text: string; unit?: string }) {
   );
 }
 
-type HoldingKey = "token" | "price" | "change" | "volume" | "value";
-
 /** A row of a HoldingTable: the line under the symbol, and what a click does. */
-type HoldingRow = { sub: string; subClass?: string; disabled?: boolean; onClick: () => void };
-
-/** A token's price in dollars, null when nothing prices it. */
-function priceOf(b: Balance): number | null {
-  const p = b.priceUsd === undefined ? NaN : Number(b.priceUsd);
-  return Number.isFinite(p) && p > 0 ? p : null;
-}
+type HoldingRow = { sub: string; subClass?: string; disabled?: boolean; onClick: () => void; mark?: ReactNode };
 
 /** Held tokens, one a row, in the order given until a column head is picked. In a big tab
  *  the price, the day's move, the day's volume (with `volume`) and the value each have a
  *  column; narrow, a row shows the value and amount and the heads still sort. With dollar
  *  values off there are no figures to sort by: the plain list. */
-export function HoldingTable({ list, prices, volume, row, children }: { list: readonly Balance[]; prices: boolean; volume: boolean; row: (b: Balance) => HoldingRow; children?: ReactNode }) {
-  const [sort, setSort] = useState<{ key: HoldingKey; desc: boolean } | null>(null);
-  const shown = useMemo(() => {
-    if (!sort || !prices) return list;
-    const by = (b: Balance): number | null => (sort.key === "price" ? priceOf(b) : sort.key === "change" ? (b.change24h ?? null) : sort.key === "volume" ? (b.volume24hUsd ?? null) : sort.key === "value" ? (b.usd ?? null) : null);
-    // Stable: ties, and tokens without the figure (last either way), keep the order given.
-    return [...list].sort((a, b) => {
-      if (sort.key === "token") return (sort.desc ? -1 : 1) * a.symbol.localeCompare(b.symbol);
-      const x = by(a);
-      const y = by(b);
-      if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
-      return sort.desc ? y - x : x - y;
-    });
-  }, [list, sort, prices]);
+export function HoldingTable({
+  list,
+  prices,
+  volume,
+  on,
+  row,
+  children,
+}: {
+  list: readonly Balance[];
+  prices: boolean;
+  volume: boolean;
+  /** The one chain the list is on: its mark in the corner of each token's (All's rows bring
+   *  their own). */
+  on?: { chain: string; network: NetworkId };
+  row: (b: Balance) => HoldingRow;
+  children?: ReactNode;
+}) {
+  const [sort, setSort] = useHoldingSort();
+  const shown = useMemo(() => sortHoldings(list, sort, prices, (b) => b), [list, sort, prices]);
   const head = (key: HoldingKey, label: string) => (
     <button
       type="button"
       className={`eyebrow sort-head${sort?.key === key ? " on" : ""}`}
       aria-sort={sort?.key === key ? (sort.desc ? "descending" : "ascending") : "none"}
-      onClick={() => setSort(sort?.key === key ? { key, desc: !sort.desc } : { key, desc: key !== "token" })}
+      onClick={() => setSort(nextSort(sort, key))}
     >
       {label}
       {sort?.key === key ? (sort.desc ? " ↓" : " ↑") : ""}
@@ -230,16 +226,27 @@ export function HoldingTable({ list, prices, volume, row, children }: { list: re
           </span>
         </div>
       )}
-      <div className={`token-list${prices ? ` holding-table${wide}` : ""}`}>
+      <div className={`token-list home-list${prices ? ` holding-table${wide}` : ""}`}>
         {shown.map((b) => {
           const r = row(b);
           const price = priceOf(b);
           return (
-            <button key={b.denom} className="token" title={b.denom} disabled={r.disabled} onClick={r.onClick}>
-              <TokenMark denom={b.denom} symbol={b.symbol} known={b.known} />
-              <span className="name">
+            <button key={`${b.chain ?? ""} ${b.denom}`} className="token" title={b.denom} disabled={r.disabled} onClick={r.onClick}>
+              {r.mark ??
+                (on ? (
+                  <span className="on-chain">
+                    <TokenMark denom={b.denom} symbol={b.symbol} known={b.known} />
+                    <ChainMark chain={on.chain} network={on.network} small />
+                  </span>
+                ) : (
+                  <TokenMark denom={b.denom} symbol={b.symbol} known={b.known} />
+                ))}
+              {/* Narrow, the day's move stands under the symbol in place of the name (a big
+                  tab has a column for it, and keeps the name). */}
+              <span className={prices && b.change24h !== undefined ? "name with-change" : "name"}>
                 <span className="symbol">{b.symbol}</span>
                 <span className={r.subClass ?? "sub"}>{r.sub}</span>
+                {prices && b.change24h !== undefined && <span className={`sub row-change ${dayDir(b.change24h)}`}>{dayText(b.change24h)}</span>}
               </span>
               {prices && <span className="col-num">{price === null ? "–" : usdPrice(price)}</span>}
               {prices && <span className={`col-num ${b.change24h === undefined ? "" : dayDir(b.change24h)}`}>{b.change24h === undefined ? "–" : dayText(b.change24h)}</span>}
@@ -286,33 +293,80 @@ export function DayChange({ change }: { change: Change | null }) {
   if (!change) return null;
   const { text, dir } = changeText(change);
   return (
+    // Labelled: without it, a move under a total reads as all-time profit (no hover on touch).
     <div className={`balance-change ${dir}`} title="Price changes over the past 24 hours">
       {text} <span>24h</span>
     </div>
   );
 }
 
-/** A wallet with nothing in it yet. No pointer to the test networks: "turn them on to see
- *  what I sent" is how a payment in test tokens passes for a real one. */
+/** An account with nothing on any network yet, in place of its balance (one with nothing on
+ *  the network shown, but something elsewhere, shows its $0.00 as usual). No pointer to the
+ *  test networks: "turn them on to see what I sent" is how a payment in test tokens passes
+ *  for a real one. */
 export function EmptyCard({ onReceive }: { onReceive: () => void }) {
   return (
-    <div className="empty-card">
-      <span className="empty-icon">
-        <ReceiveIcon size={24} />
-      </span>
-      <strong>Add your first tokens</strong>
-      <span>Send some from an exchange or another wallet.</span>
+    <section className="empty-card fund-card" aria-label="Fund your wallet">
+      <FundArt />
+      <strong>Fund your wallet</strong>
+      <span>Send tokens from an exchange or another wallet to get started.</span>
       <button className="btn btn-gold" onClick={onReceive}>
-        Show my address
+        Add funds
       </button>
-    </div>
+    </section>
+  );
+}
+
+/** A wallet with a gold coin dropping in. */
+/** The account's trading accounts: what they're worth (deposits, open margin and PnL; the
+ *  same reads, kept, as Positions), null when unknown, and whether it has any. */
+export function useTrading(): { value: number | null; any: boolean } {
+  const { value: inv } = useKept({ type: "inventory", part: "trading" });
+  const { value: markets } = useKept({ type: "perp_markets" });
+  if (!inv || inv.subaccounts.length === 0) return { value: null, any: false };
+  return { value: total(inv.subaccounts.map((s) => accountValue(s, inv.tokens, (id) => markets?.find((m) => m.id === id)))), any: true };
+}
+
+/** A total in USD with the trading accounts' value added; their value alone when nothing else
+ *  is priced. Undefined with dollar values off, or nothing priced at all. */
+export function withTrading(usd: number | undefined, trading: number | null, prices: boolean): number | undefined {
+  const t = prices && trading ? trading : 0;
+  return usd === undefined ? (t > 0 ? t : undefined) : usd + t;
+}
+
+function FundArt() {
+  return (
+    <svg className="fund-art" width={112} height={88} viewBox="0 0 112 88" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="fund-body" x1="20" y1="30" x2="92" y2="84" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#3a383e" />
+          <stop offset="1" stopColor="#242226" />
+        </linearGradient>
+        <linearGradient id="fund-coin" x1="44" y1="2" x2="70" y2="30" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#ffe27a" />
+          <stop offset="1" stopColor="#e0a800" />
+        </linearGradient>
+        <radialGradient id="fund-glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(56 50) rotate(90) scale(40 56)">
+          <stop stopColor="#fdc70c" stopOpacity="0.22" />
+          <stop offset="1" stopColor="#fdc70c" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <ellipse cx="56" cy="50" rx="56" ry="38" fill="url(#fund-glow)" />
+      <circle cx="57" cy="16" r="13" fill="url(#fund-coin)" />
+      <circle cx="57" cy="16" r="8.5" stroke="#a87c00" strokeOpacity="0.55" strokeWidth="1.6" />
+      <rect x="18" y="30" width="76" height="52" rx="12" fill="url(#fund-body)" />
+      <rect x="18.5" y="30.5" width="75" height="51" rx="11.5" stroke="#ffffff" strokeOpacity="0.08" />
+      <path d="M30 30c0-6 4-9 10-9h32c6 0 10 3 10 9" stroke="#4a484f" strokeWidth="3" strokeLinecap="round" />
+      <rect x="66" y="47" width="28" height="18" rx="9" fill="#18171a" />
+      <circle cx="76" cy="56" r="3.5" fill="#fdc70c" />
+    </svg>
   );
 }
 
 type SolanaHoldings = NonNullable<Replies["balances"]["solana"]>;
 
 /** What the account holds on Solana, in one figure: the USD of what has a price (as
- *  Injective's total), otherwise its SOL. */
+ *  Injective's total), or its SOL with dollar values off or nothing priced (test networks). */
 export function solanaTotal(balances: Balance[], prices: boolean): { text: string; usd?: number } {
   const priced = balances.filter((b) => b.usd !== undefined);
   if (prices && priced.length > 0) {
@@ -343,9 +397,11 @@ export function SolanaHome({
   watch,
   onSend,
   onReceive,
+  fund,
   onSwap,
   onBridge,
   pills,
+  bar,
   pane,
   prices,
 }: {
@@ -356,10 +412,14 @@ export function SolanaHome({
   watch: boolean;
   onSend: (denom?: string) => void;
   onReceive: () => void;
+  /** The account holds nothing on any network: a card to fund it in place of the balance. */
+  fund?: boolean;
   onSwap: () => void;
   /** The Bridge tab, where that rent is taken back. */
   onBridge: () => void;
   pills: ReactNode;
+  /** The bar over the token list: network, sort, manage and refresh. */
+  bar: ReactNode;
   pane: ReactNode | null;
 }) {
   const cluster = NETWORKS[network].solana;
@@ -370,30 +430,35 @@ export function SolanaHome({
   const list = holdings?.balances.filter((b) => b.denom === "sol" || BigInt(b.amount) > 0n) ?? null;
   return (
     <>
-      <section className="balance-head" aria-label="Total balance">
-        {total === null ? (
-          <div className="skeleton" style={{ width: 168, height: 40, margin: "3px auto" }} />
-        ) : total.usd !== undefined ? (
-          <Figure text={total.text} />
-        ) : (
-          <Figure text={total.text.replace(/ SOL$/, "")} unit="SOL" />
-        )}
-        {prices && <DayChange change={change24h(list ?? [])} />}
-        {watch && (
-          <div className="balance-sub">
-            <span className="flag quiet">Watch-only</span>
-          </div>
-        )}
-      </section>
+      {fund ? (
+        <EmptyCard onReceive={onReceive} />
+      ) : (
+        <section className="balance-head" aria-label="Total balance">
+          {total === null ? (
+            <div className="skeleton" style={{ width: 168, height: 40, margin: "3px auto" }} />
+          ) : total.usd !== undefined ? (
+            <Figure text={total.text} />
+          ) : (
+            <Figure text={total.text.replace(/ SOL$/, "")} unit="SOL" />
+          )}
+          {prices && list !== null && <DayChange change={change24h(list)} />}
+          {watch && (
+            <div className="balance-sub">
+              <span className="flag quiet">Watch-only</span>
+            </div>
+          )}
+        </section>
+      )}
       <Actions canSend={!(watch || !list?.some((b) => BigInt(b.amount) > 0n))} onSend={() => onSend()} onReceive={onReceive} onSwap={onSwap} onBridge={onBridge} />
       {pills}
       {pane ?? (
         <>
+          {bar}
           {holdings?.down && <p className="meta warn">{cluster.name} didn&apos;t answer. Its balances may be missing.</p>}
           {list === null ? (
             [0, 1].map((i) => <div key={i} className="skeleton" style={{ height: 40 }} />)
           ) : (
-            <HoldingTable list={list} prices={prices} volume={false} row={(b) => ({ sub: b.known ? b.name : tokenSub(b), subClass: b.known ? "sub" : "sub denom", disabled: watch || BigInt(b.amount) === 0n, onClick: () => onSend(b.denom) })} />
+            <HoldingTable list={list} prices={prices} volume={false} on={{ chain: "solana", network }} row={(b) => ({ sub: b.known ? b.name : tokenSub(b), subClass: b.known ? "sub" : "sub denom", disabled: watch || BigInt(b.amount) === 0n, onClick: () => onSend(b.denom) })} />
           )}
           {(ready > 0 || waiting > 0) && (
             <button className="token" onClick={onBridge}>
@@ -451,9 +516,12 @@ export function EvmHome({
   watch,
   onSend,
   onReceive,
+  fund,
+  network,
   onSwap,
   onBridge,
   pills,
+  bar,
   pane,
   prices,
 }: {
@@ -464,40 +532,50 @@ export function EvmHome({
   watch: boolean;
   onSend: (denom?: string) => void;
   onReceive: () => void;
+  /** The account holds nothing on any network: a card to fund it in place of the balance. */
+  fund?: boolean;
+  network: NetworkId;
   onSwap: () => void;
   /** Left out on a chain the user added: no bridge goes there. */
   onBridge?: () => void;
   pills: ReactNode;
+  /** The bar over the token list: network, sort, manage and refresh. */
+  bar: ReactNode;
   pane: ReactNode | null;
 }) {
   const list = holdings?.balances ?? null;
   const unit = total?.text.split(" ").pop() ?? "";
   return (
     <>
-      <section className="balance-head" aria-label="Total balance">
-        {total === null ? (
-          <div className="skeleton" style={{ width: 168, height: 40, margin: "3px auto" }} />
-        ) : total.usd !== undefined ? (
-          <Figure text={total.text} />
-        ) : (
-          <Figure text={total.text.slice(0, -unit.length - 1)} unit={unit} />
-        )}
-        {prices && <DayChange change={change24h(list ?? [])} />}
-        {watch && (
-          <div className="balance-sub">
-            <span className="flag quiet">Watch-only</span>
-          </div>
-        )}
-      </section>
+      {fund ? (
+        <EmptyCard onReceive={onReceive} />
+      ) : (
+        <section className="balance-head" aria-label="Total balance">
+          {total === null ? (
+            <div className="skeleton" style={{ width: 168, height: 40, margin: "3px auto" }} />
+          ) : total.usd !== undefined ? (
+            <Figure text={total.text} />
+          ) : (
+            <Figure text={total.text.slice(0, -unit.length - 1)} unit={unit} />
+          )}
+          {prices && list !== null && <DayChange change={change24h(list)} />}
+          {watch && (
+            <div className="balance-sub">
+              <span className="flag quiet">Watch-only</span>
+            </div>
+          )}
+        </section>
+      )}
       <Actions canSend={!(watch || !list?.some((b) => BigInt(b.amount) > 0n))} onSend={() => onSend()} onReceive={onReceive} onSwap={onSwap} {...(onBridge ? { onBridge } : {})} />
       {pills}
       {pane ?? (
         <>
+          {bar}
           {holdings?.down && <p className="meta warn">{chain.name} didn&apos;t answer. Its balances may be missing.</p>}
           {list === null ? (
             [0, 1].map((i) => <div key={i} className="skeleton" style={{ height: 40 }} />)
           ) : (
-            <HoldingTable list={list} prices={prices} volume={false} row={(b) => ({ sub: b.denom === chainCoin(chain.caip2) ? `Pays fees on ${chain.name}` : b.name, disabled: watch || BigInt(b.amount) === 0n, onClick: () => onSend(b.denom) })} />
+            <HoldingTable list={list} prices={prices} volume={false} on={{ chain: chain.key, network }} row={(b) => ({ sub: b.denom === chainCoin(chain.caip2) ? `Pays fees on ${chain.name}` : b.name, disabled: watch || BigInt(b.amount) === 0n, onClick: () => onSend(b.denom) })} />
           )}
           {chain.added && <p className="meta">Added by you. Chain ID {chain.chainId}.</p>}
         </>

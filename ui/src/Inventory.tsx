@@ -5,15 +5,16 @@
 // Liquidity is shown, not managed: adding and removing it happens on Choice. What each card
 // shows is worked out in positions.ts.
 
-import { positionAt, shortDenom } from "@choice-wallet/chain";
-import { useMemo, useState, type ReactNode } from "react";
+import { positionAt, shortDenom, type PerpMarket } from "@choice-wallet/chain";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { useBackend } from "./backend";
 import { MoveIcon } from "./icons";
 import { Callout, formatUsd, shortAddress, signedUsd, tokenSub } from "./kit";
-import { PositionCard, useMarkets } from "./Perps";
+import { OrderSummary, PositionCard, useMarkets } from "./Perps";
 import { useKept } from "./kept";
 import { accountValue, clmmRange, openPnl, poolShare, price, readable, readableOf, total, usdOf, type ClmmRange } from "./positions";
-import type { InventoryView, SendReview, TokenInfo } from "./protocol";
+import type { InventoryView, Replies, SendReview, TokenInfo } from "./protocol";
 import { useRequest } from "./request";
 import { TokenMark } from "./TokenMark";
 
@@ -106,6 +107,60 @@ export type MovePrefill = { from?: number; to?: number; denom?: string };
 
 /** The account's INJ orderbook trading accounts: what each holds, what backs open orders, and
  *  its positions; `active` is the one orders go from. */
+/** How often the orders across markets are read again while the pane is open. */
+const ORDERS_REFRESH_MS = 20_000;
+
+/** Every order the account has waiting on a perp market, in one list: read from each trading
+ *  account's order counts, then the markets that have any. A row opens its market. */
+function AllOrders({ canSign, busy, markets, onMarket, onCancel }: { canSign: boolean; busy: boolean; markets: PerpMarket[] | null | undefined; onMarket?: ((id: string) => void) | undefined; onCancel: (market: string, nonce: number, hash: string) => void }) {
+  const backend = useBackend();
+  const [all, setAll] = useState<Replies["perp_all_orders"] | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () =>
+      void backend.send({ type: "perp_all_orders" }).then((r) => {
+        if (live && r.ok) setAll(r.result);
+      });
+    read();
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") read();
+    }, ORDERS_REFRESH_MS);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [backend]);
+  const rows = (all ?? []).flatMap((s) => {
+    const m = markets?.find((x) => x.id === s.market);
+    return m ? s.orders.map((o) => ({ ...o, nonce: s.nonce, m })) : [];
+  });
+  if (rows.length === 0) return null;
+  rows.sort((a, b) => a.m.base.localeCompare(b.m.base) || (a.trigger === undefined ? 0 : 1) - (b.trigger === undefined ? 0 : 1));
+  return (
+    <>
+      <div className="section-head">
+        <span className="eyebrow">{rows.length === 1 ? "1 open order" : `${rows.length} open orders`}</span>
+      </div>
+      <div className="open-orders">
+        {rows.map((o) => (
+          <div key={o.hash} className="open-order">
+            <button type="button" className="open-order-go" onClick={() => onMarket?.(o.m.id)} disabled={!onMarket} title={o.m.ticker}>
+              <OrderSummary order={o} market={o.m} named />
+            </button>
+            {canSign && (
+              <span className="open-order-tools">
+                <button type="button" className="pill" disabled={busy} onClick={() => onCancel(o.m.id, o.nonce, o.hash)}>
+                  Cancel
+                </button>
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
 export function TradingPane({ canSign, active, onActive, onMove, onReview, onMarket }: { canSign: boolean; active: number; onActive: (n: number) => void; onMove: (p: MovePrefill) => void; onReview: (r: SendReview) => void; onMarket?: (id: string) => void }) {
   const { run, error, busy } = useRequest();
   const { value: inv, error: problem } = useKept({ type: "inventory", part: "trading" });
@@ -188,6 +243,10 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
           </div>
         </>
       )}
+      <AllOrders canSign={canSign} busy={busy} markets={markets} onMarket={onMarket} onCancel={async (market, nonce, hash) => {
+        const r = await run({ type: "prepare_perp_cancel", market, nonce, hash });
+        if (r) onReview(r);
+      }} />
       {inv && inv.subaccounts.length > 0 && (
         <div className="section-head">
           <span className="eyebrow">Trading accounts</span>

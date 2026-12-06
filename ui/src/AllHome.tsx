@@ -2,13 +2,14 @@
 // row says which chain it's on, and the total says what it leaves out.
 
 import { formatShort, type NetworkId } from "@choice-wallet/chain";
+import { useMemo, type ReactNode } from "react";
 
 import { change24h } from "./change";
-import { ChainMark, chainName } from "./Chains";
+import { ChainMark } from "./Chains";
 import { type Everywhere, type Holding, names } from "./everywhere";
-import { Actions, EmptyCard, Figure, DayChange, HoldingValue } from "./Home";
-import { ChartIcon, ChevronRightIcon, EyeOffIcon } from "./icons";
-import { Callout, formatUsd, tokenSub } from "./kit";
+import { Actions, EmptyCard, Figure, DayChange, HoldingTable, HoldingValue, useTrading, withTrading } from "./Home";
+import { ChevronRightIcon, EyeOffIcon } from "./icons";
+import { Callout, dayDir, dayText, formatUsd, tokenSub } from "./kit";
 import { TokenMark } from "./TokenMark";
 
 export function AllHome({
@@ -22,13 +23,14 @@ export function AllHome({
   note,
   onSend,
   onReceive,
+  fund,
   onSwap,
   onBridge,
   onHolding,
   onStake,
   onTokens,
-  onNfts,
-  onTrading,
+  bar,
+  pane,
 }: {
   all: Everywhere;
   network: NetworkId;
@@ -43,39 +45,51 @@ export function AllHome({
   note: string | null;
   onSend: () => void;
   onReceive: () => void;
+  /** The account holds nothing on any network: a card to fund it in place of the balance. */
+  fund?: boolean;
   onSwap: () => void;
   onBridge: () => void;
   onHolding: (h: Holding) => void;
   onStake: () => void;
   onTokens: () => void;
-  onNfts: () => void;
-  onTrading: () => void;
+  /** The bar over the token list: network, sort, manage and refresh. */
+  bar: ReactNode;
+  /** What shows in place of the bar and token list (the NFTs, under their own bar); null: the tokens. */
+  pane?: ReactNode | null;
 }) {
-  const { holdings, usd, missing, unpriced, loading } = all;
+  const { holdings, missing, unpriced, loading } = all;
+  // Trading accounts count, as on Injective's Home (their value isn't a chain's holding).
+  const { value: trading, any: hasTrading } = useTrading();
+  const usd = withTrading(all.usd, trading, prices);
+  const byBalance = useMemo(() => new Map(holdings.map((h) => [h.balance, h])), [holdings]);
   // Staked INJ moves as INJ does, held or not.
   const change = change24h([...holdings.map((h) => h.balance), ...(staked?.usd === undefined ? [] : [{ usd: staked.usd, ...(staked.change24h === undefined ? {} : { change24h: staked.change24h }) }])]);
-  const nothing = !loading && holdings.length === 0 && !staked && missing.length === 0 && !error;
   const partial = missing.length > 0 || unpriced > 0;
   /** What the total needs said about it, if anything. */
   const state = loading ? "Still adding it up…" : usd === undefined ? (prices ? "No prices for these" : "Dollar values are off") : partial ? "At least, across all networks" : null;
   return (
     <>
-      <section className="balance-head" aria-label="Total balance on every network">
-        {usd !== undefined ? (
-          <Figure text={formatUsd(usd)} />
-        ) : loading && holdings.length === 0 ? (
-          <div className="skeleton" style={{ width: 168, height: 40, margin: "3px auto" }} />
-        ) : (
-          <Figure text={String(holdings.length)} unit={holdings.length === 1 ? "token" : "tokens"} />
-        )}
-        {prices && usd !== undefined && !loading && <DayChange change={change} />}
-        {(watch || state) && (
-          <div className="balance-sub">
-            {watch && <span className="flag quiet">Watch-only</span>}
-            {state && <span>{state}</span>}
-          </div>
-        )}
-      </section>
+      {fund && !hasTrading ? (
+        <EmptyCard onReceive={onReceive} />
+      ) : (
+        <section className="balance-head" aria-label="Total balance on every network">
+          {usd !== undefined ? (
+            <Figure text={formatUsd(usd)} />
+          ) : loading && holdings.length === 0 ? (
+            <div className="skeleton" style={{ width: 168, height: 40, margin: "3px auto" }} />
+          ) : (
+            <Figure text={String(holdings.length)} unit={holdings.length === 1 ? "token" : "tokens"} />
+          )}
+          {prices && usd !== undefined && !loading && <DayChange change={change} />}
+          {(watch || state || (usd !== undefined && prices && trading)) && (
+            <div className="balance-sub">
+              {watch && <span className="flag quiet">Watch-only</span>}
+              {state && <span>{state}</span>}
+              {usd !== undefined && prices && trading ? <span>Includes {formatUsd(trading)} in trading accounts</span> : null}
+            </div>
+          )}
+        </section>
+      )}
       <Actions canSend={!watch && holdings.length > 0} onSend={onSend} onReceive={onReceive} onSwap={onSwap} onBridge={onBridge} />
       {note ? <p className="meta warn">{note}</p> : error && <Callout level="amber">{error}</Callout>}
       {missing.length > 0 && <Callout level="amber">Couldn&apos;t check {names(missing)}. Anything there isn&apos;t counted.</Callout>}
@@ -84,47 +98,44 @@ export function AllHome({
           {unpriced} {unpriced === 1 ? "token has" : "tokens have"} no price and {unpriced === 1 ? "isn't" : "aren't"} in the total.
         </p>
       )}
-      {nothing && (
-        <EmptyCard onReceive={onReceive} />
-      )}
-      {holdings.length > 0 && (
-        <div className="pane-head">
-          <span className="meta">
-            {holdings.length} {holdings.length === 1 ? "token" : "tokens"}
-          </span>
-          <button className="link" onClick={onTokens}>
-            Manage
-          </button>
-        </div>
-      )}
-      <div className="token-list">
-        {holdings.length === 0 && loading && [0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 56 }} />)}
-        {holdings.map((h) => {
-          const b = h.balance;
-          const on = chainName(h.chain, network);
-          return (
-            <button key={`${h.chain} ${b.denom}`} className="token" title={b.denom} disabled={watch && h.chain !== "injective"} onClick={() => onHolding(h)}>
+      {pane ?? (
+      <>
+      {bar}
+      {holdings.length === 0 && loading && [0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 56 }} />)}
+      {/* The table each chain's Home has, each token's chain in its mark's corner. */}
+      <HoldingTable
+        list={holdings.map((h) => h.balance)}
+        prices={prices}
+        volume={false}
+        row={(b) => {
+          const h = byBalance.get(b)!;
+          return {
+            sub: b.known ? b.name : tokenSub(b),
+            subClass: b.known ? "sub" : "sub denom",
+            disabled: watch && h.chain !== "injective",
+            onClick: () => onHolding(h),
+            mark: (
               <span className="on-chain">
                 <TokenMark denom={b.denom} symbol={b.symbol} known={b.known} />
                 <ChainMark chain={h.chain} network={network} small />
               </span>
-              <span className="name">
-                <span className="symbol">{b.symbol}</span>
-                <span className={b.known ? "sub" : "sub denom"}>{b.known ? `On ${on}` : `${on} · ${tokenSub(b)}`}</span>
-              </span>
-              <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={prices ? b.usd : undefined} prices={prices} />
-            </button>
-          );
-        })}
+            ),
+          };
+        }}
+      >
         {staked && (
           <button className="token" onClick={onStake}>
             <span className="on-chain">
               <TokenMark denom="inj" symbol="INJ" known />
+              <ChainMark chain="injective" network={network} small />
             </span>
             <span className="name">
               <span className="symbol">Staked INJ</span>
-              <span className="sub">On {chainName("injective", network)}</span>
+              <span className="sub">Earning rewards</span>
             </span>
+            {/* The table's price and 24h columns (shown in a big tab), so the value lines up under Value. */}
+            {prices && <span className="col-num">–</span>}
+            {prices && <span className={`col-num ${staked.change24h === undefined ? "" : dayDir(staked.change24h)}`}>{staked.change24h === undefined ? "–" : dayText(staked.change24h)}</span>}
             <HoldingValue amount={formatShort(staked.amount, 18, 4)} symbol="INJ" usd={staked.usd} prices={prices} />
           </button>
         )}
@@ -135,32 +146,9 @@ export function AllHome({
             <ChevronRightIcon size={16} />
           </button>
         )}
-      </div>
-      <div className="section-head">
-        <span className="eyebrow">More on Injective</span>
-      </div>
-      <div className="token-list">
-        <button className="token" onClick={onNfts}>
-          <span className="nft-tile small" aria-hidden="true">
-            NFT
-          </span>
-          <span className="name">
-            <span className="symbol">NFTs</span>
-            <span className="sub">Your collectibles</span>
-          </span>
-          <ChevronRightIcon size={16} />
-        </button>
-        <button className="token" onClick={onTrading}>
-          <span className="nft-tile small" aria-hidden="true">
-            <ChartIcon size={18} />
-          </span>
-          <span className="name">
-            <span className="symbol">Trading and liquidity</span>
-            <span className="sub">Not counted in your total</span>
-          </span>
-          <ChevronRightIcon size={16} />
-        </button>
-      </div>
+      </HoldingTable>
+      </>
+      )}
     </>
   );
 }
