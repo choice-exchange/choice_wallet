@@ -38,3 +38,15 @@ test("Max asks the host for max, but on Solana for the amount", () => {
   assert.ok(parseEntered("", true, tok("inj", "0")).problem);
   assert.deepEqual(parseEntered("0.5", false, tok("inj", ONE)), { parsed: "500000000000000000", problem: null });
 });
+
+test("a dollar figure becomes the token amount it buys, cut, and back", async () => {
+  const { amountToUsd, usdToAmount } = await import("../src/amount.ts");
+  assert.equal(usdToAmount("10", "4", 18), "2.5");
+  assert.equal(usdToAmount("$1", "3", 18), "0.33333333", "cut to 8 places, never rounded up");
+  assert.equal(usdToAmount("1", "3", 6), "0.333333", "or the token's own");
+  assert.equal(usdToAmount("", "3", 6), "");
+  assert.equal(usdToAmount("abc", "3", 6), "abc", "left for parseEntered to refuse");
+  assert.equal(usdToAmount("1.2.3", "3", 6), "1.2.3");
+  assert.equal(amountToUsd("2500000", 6, "1.999"), "4.99");
+  assert.equal(amountToUsd("1000000000000000000", 18, "5"), "5");
+});

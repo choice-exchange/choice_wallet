@@ -103,3 +103,34 @@ test("accounts: a wallet that is one imported key has no others, but can watch",
   assert.equal(code(await service.handle({ type: "add_account" })), "no_phrase");
   assert.equal(ok<Status>(await service.handle({ type: "add_watch", address: ME })).accounts.length, 2);
 });
+
+type Prefs = { pinned: string[]; hidden: string[] };
+
+test("accounts: pinned and hidden, one or the other, kept by address", async () => {
+  const { service } = await wallet();
+  ok(await service.handle({ type: "add_watch", address: THEM }));
+  assert.deepEqual(ok<Prefs>(await service.handle({ type: "account_prefs" })), { pinned: [], hidden: [] });
+
+  assert.deepEqual(ok<Prefs>(await service.handle({ type: "set_account_pref", address: THEM, pinned: true })), { pinned: [THEM], hidden: [] });
+  // Hiding a pinned one unpins it; pinning a hidden one shows it again.
+  assert.deepEqual(ok<Prefs>(await service.handle({ type: "set_account_pref", address: THEM, hidden: true })), { pinned: [], hidden: [THEM] });
+  assert.deepEqual(ok<Prefs>(await service.handle({ type: "set_account_pref", address: THEM, pinned: true })), { pinned: [THEM], hidden: [] });
+  assert.deepEqual(ok<Prefs>(await service.handle({ type: "set_account_pref", address: THEM, pinned: false })), { pinned: [], hidden: [] });
+  ok(await service.handle({ type: "set_account_pref", address: ME, hidden: true }));
+  assert.deepEqual(ok<Prefs>(await service.handle({ type: "account_prefs" })), { pinned: [], hidden: [ME] });
+
+  // Only an account's own address, and only flags.
+  for (const bad of [{ address: "inj1nothere" }, { address: 5 }, { address: THEM, pinned: "yes" }, {}]) {
+    assert.equal(code(await service.handle({ type: "set_account_pref", ...bad } as never)), "bad_request", JSON.stringify(bad));
+  }
+});
+
+test("accounts: totals per account, none with dollar values off", async () => {
+  const { service } = await wallet();
+  ok(await service.handle({ type: "add_watch", address: THEM }));
+  const totals = ok<Record<string, number>>(await service.handle({ type: "account_totals" }));
+  assert.ok(typeof totals[ME] === "number" && totals[ME]! > 0, "the wallet's own priced tokens add up");
+  assert.ok(THEM in totals);
+  ok(await service.handle({ type: "save_settings", prices: false }));
+  assert.deepEqual(ok(await service.handle({ type: "account_totals" })), {});
+});

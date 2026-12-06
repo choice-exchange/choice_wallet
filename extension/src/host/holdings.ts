@@ -5,6 +5,8 @@
 
 import {
   Busy,
+  boundErc20,
+  mainnetTwin,
   adapterCw20,
   adapterDenom,
   ChainError,
@@ -168,7 +170,21 @@ export function createHoldings(d: HoldingsDeps) {
    *  background watcher, which never asks Choice). */
   async function choiceFor(network: NetworkId, client: Lcd, denoms: Iterable<string>, askChoice = true, evenWithoutUsd = false): Promise<ChoiceView> {
     const out: ChoiceView = { prices: new Map(), onChoice: new Set(), seen: new Set(), priceOf: () => undefined };
-    if (network !== "mainnet") return out;
+    if (network !== "mainnet") {
+      // Testnet: the listed tokens at their mainnet twins' prices, for display only: a swap's
+      // quote (evenWithoutUsd) isn't weighed by them, as testnet pools price nothing like
+      // mainnet. Nothing counts as seen on Choice.
+      if (!askChoice || evenWithoutUsd || !(await d.prices())) return out;
+      const list = await priceList();
+      if (!list) return out;
+      for (const dn of denoms) {
+        const twin = mainnetTwin(network, dn);
+        const a = twin === null ? null : boundErc20("mainnet", twin);
+        const p = a ? list.prices.get(a.toLowerCase()) : undefined;
+        if (p) out.prices.set(dn, p);
+      }
+      return out;
+    }
     const now = Date.now();
     const ask = askChoice && (evenWithoutUsd || (await d.prices()));
     // When Choice last priced each address, kept a week.

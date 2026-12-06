@@ -6,7 +6,7 @@ import { chainByKey } from "@choice-wallet/chain";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
-import { BellIcon, BookIcon, CheckIcon, ChevronRightIcon, ClockIcon, DollarIcon, GlobeIcon, KeyIcon, LifebuoyIcon, LockIcon, PencilIcon, ServerIcon, ShieldIcon, TrashIcon, WalletIcon, WordsIcon } from "./icons";
+import { BellIcon, BookIcon, CheckIcon, ChevronRightIcon, ClockIcon, DollarIcon, ExpandIcon, GlobeIcon, KeyIcon, LifebuoyIcon, LockIcon, PanelIcon, PencilIcon, ServerIcon, ShieldIcon, TrashIcon, WalletIcon, WarningIcon, WordsIcon } from "./icons";
 import { BackBar, Screen } from "./kit";
 import type { Connection, NotifyMode, Settings, Status } from "./protocol";
 import { useRequest } from "./request";
@@ -28,7 +28,15 @@ const NOTIFY: readonly Choice<NotifyMode>[] = [
   { key: "off", label: "Off", sub: "No checks in the background." },
 ];
 
-type Page = "servers" | "sites" | "notify" | "lock" | SecurityView;
+/** How near liquidation a perp position must come for an alert: a share of the mark price. */
+const LIQ: readonly Choice<number>[] = [
+  { key: 5, label: "Within 5%", sub: "Only when it's close: the mark within 5% of where liquidation starts." },
+  { key: 10, label: "Within 10%", sub: "The mark within 10% of liquidation, and again at 5%." },
+  { key: 20, label: "Within 20%", sub: "Early warning: within 20%, and again at 10%." },
+  { key: 0, label: "Off", sub: "No liquidation checks in the background." },
+];
+
+type Page = "servers" | "sites" | "notify" | "liq" | "lock" | SecurityView;
 
 /** How far down the list was when one of its screens was opened, for the way back. */
 let left = 0;
@@ -95,7 +103,7 @@ export function SettingsView({
   };
 
   /** Drawn at once, then kept; put back as the host has it if that fails. */
-  function change(patch: Partial<Pick<Settings, "prices" | "autoLock" | "notify" | "safetyWords">>) {
+  function change(patch: Partial<Pick<Settings, "prices" | "autoLock" | "notify" | "liqAlert" | "safetyWords">>) {
     if (!settings) return;
     setSettings({ ...settings, ...patch });
     saving.current = saving.current.then(async () => {
@@ -171,6 +179,21 @@ export function SettingsView({
           onBack={close}
         />
       );
+    case "liq":
+      if (!settings) break;
+      return (
+        <ChoiceView
+          title="Liquidation alerts"
+          lead="A notification when a perp position nears liquidation, checked every 2 minutes on your own endpoints, for the accounts Notifications follows."
+          choices={LIQ}
+          value={settings.liqAlert}
+          onPick={(liqAlert) => {
+            change({ liqAlert });
+            close();
+          }}
+          onBack={close}
+        />
+      );
     case "lock":
       if (!settings) break;
       return (
@@ -208,7 +231,14 @@ export function SettingsView({
           <Group title="General">
             <SwitchRow icon={<DollarIcon />} label="Show USD values" checked={settings.prices} onChange={(prices) => change({ prices })} />
             <LinkRow icon={<BellIcon />} label="Notifications" value={NOTIFY.find((n) => n.key === settings.notify)?.label} onClick={() => open("notify")} />
+            <LinkRow icon={<WarningIcon />} label="Liquidation alerts" value={LIQ.find((n) => n.key === settings.liqAlert)?.label.replace("Within ", "")} onClick={() => open("liq")} />
           </Group>
+          {backend.openView && backend.view !== undefined && (
+            <Group title="View">
+              {backend.view !== "tab" && <LinkRow icon={<ExpandIcon />} label="Open in tab" onClick={() => backend.openView?.("tab")} />}
+              {backend.view !== "panel" && <LinkRow icon={<PanelIcon />} label="Open in side panel" onClick={() => backend.openView?.("panel")} />}
+            </Group>
+          )}
           <Group title="Connections">
             <LinkRow icon={<GlobeIcon />} label="Connected sites" value={sites ? (sites.length === 0 ? "None" : String(sites.length)) : ""} onClick={() => open("sites")} />
             <LinkRow icon={<BookIcon />} label="Address book" onClick={away(onContacts)} />

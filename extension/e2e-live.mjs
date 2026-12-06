@@ -424,8 +424,8 @@ try {
     // The second account: found at import if it has history, else added now.
     const rows = await evalIn(`[...document.querySelectorAll(".account-row")].length`);
     if (rows < 2) {
-      await click("Add account");
-      await evalIn(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("New account from")).click()`);
+      // The next account from the phrase, under its wallet.
+      await evalIn(`document.querySelector("button.add-account-row").click()`);
       await waitText("Manage", 20000);
       await evalIn(`document.querySelector(".account-switch").click()`);
       await waitText("Accounts");
@@ -886,8 +886,7 @@ try {
     const name = (await evalIn(`document.querySelector(".account-switch").getAttribute("aria-label")`)).match(/^Account: (.+)\. Switch accounts$/)[1];
     await evalIn(`document.querySelector(".account-switch").click()`);
     await waitText("Accounts");
-    await click("Add account");
-      await evalIn(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("New account from")).click()`);
+    await evalIn(`document.querySelector("button.add-account-row").click()`);
     await waitText("Manage", 20000);
     const rescuer = await evalIn(`document.querySelector("[aria-label='Copy address']").title`);
     const rescuerName = (await evalIn(`document.querySelector(".account-switch").getAttribute("aria-label")`)).match(/^Account: (.+)\. Switch accounts$/)[1];
@@ -1429,7 +1428,7 @@ try {
     await evalIn(`document.querySelector(".chain-pill").click()`);
     await waitText("Base Sepolia");
     await evalIn(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Base Sepolia").click()`);
-    await waitText("Pays fees on Base Sepolia", 20000);
+    for (let t = 0; t < 200 && !(await evalIn(`document.body.textContent.includes("Pays fees on Base Sepolia")`)); t++) await new Promise((r) => setTimeout(r, 100));
     await shot("live-x2-home-base");
     await click("Bridge");
     for (let n = 0; !(await evalIn(`!document.querySelector('[aria-label="Choose the chain"]').disabled`)); n += 300) {

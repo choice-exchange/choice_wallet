@@ -3,6 +3,7 @@
 // UI marks it and shows the denom too.
 
 import type { DenomMetadata, Lcd } from "./lcd.ts";
+import { CHAINS } from "./chains.ts";
 import { NETWORKS, type NetworkId } from "./networks.ts";
 import { ChainError } from "./pool.ts";
 
@@ -67,6 +68,46 @@ export function boundErc20(network: NetworkId, denom: string): string | null | u
   if (direct) return direct;
   const pinned = KNOWN_PAIRS[network][denom];
   return pinned === undefined ? undefined : pinned;
+}
+
+// The mainnet token each listed testnet token stands for. Testnet tokens are worth nothing,
+// but the wallet shows them at their mainnet twin's price (and day's move), so a test wallet
+// reads like a real one. Only the hand-checked list: any other testnet token has no price.
+const MAINNET_TWIN: Readonly<Record<string, string>> = {
+  inj: "inj",
+  "erc20:0x0C382e685bbeeFE5d3d9C29e29E341fEE8E84C5d": "erc20:0xa00C59fF5a080D2b954d0c75e46E22a0c371235a",
+  peggy0x87aB3B4C8661e07D6372361211B96ed4Dc36B1B5: "peggy0xdAC17F958D2ee523a2206206994597C13D831ec7",
+};
+
+/** The mainnet denom whose price `denom` is shown at: itself on mainnet, its listed twin on
+ *  testnet, null when it has none. Beside Injective's list: testnet SOL and Solana's test USDC,
+ *  and each built-in test EVM chain's coin and USDC (Sepolia's ETH is shown at Ethereum's). */
+export function mainnetTwin(network: NetworkId, denom: string): string | null {
+  if (network === "mainnet") return denom;
+  const listed = MAINNET_TWIN[denom];
+  if (listed) return listed;
+  if (denom === "sol") return "sol";
+  if (denom === `spl:${NETWORKS.testnet.solana.usdcMint}`) return `spl:${NETWORKS.mainnet.solana.usdcMint}`;
+  const m = /^(native|usdc):(eip155:\d+)$/.exec(denom);
+  if (m) {
+    const test = CHAINS.testnet.find((c) => c.caip2 === m[2]);
+    const main = test && CHAINS.mainnet.find((c) => c.kind === "evm" && c.key === test.key);
+    if (main) return `${m[1]}:${main.caip2}`;
+  }
+  return null;
+}
+
+/** `main` (keyed by mainnet denoms) re-keyed by `denoms` on `network`, each at its mainnet
+ *  twin's value: for showing a test wallet's balances only, never for weighing a transaction. */
+export function twinValues<T>(network: NetworkId, denoms: Iterable<string>, main: ReadonlyMap<string, T>): Map<string, T> {
+  if (network === "mainnet") return new Map(main);
+  const out = new Map<string, T>();
+  for (const d of denoms) {
+    const twin = mainnetTwin(network, d);
+    const v = twin === null ? undefined : main.get(twin);
+    if (v !== undefined) out.set(d, v);
+  }
+  return out;
 }
 
 /** Every token on the wallet's list for a network. */

@@ -45,6 +45,10 @@ export type PerpMarket = {
   ask: number | null;
   initialMarginRatio: number;
   maintenanceMarginRatio: number;
+  /** What a position must keep of margin when some is taken out (`reduce_margin_ratio`): of
+   *  its entry value, and of its value at the mark with its PnL. The initial ratio when the
+   *  chain didn't say. */
+  reduceMarginRatio: number;
   makerFee: number;
   takerFee: number;
   minPriceTick: number;
@@ -133,6 +137,7 @@ export function parseMarket(m: unknown, nowSec: number): PerpMarket | null {
     ask: num(tob["best_sell_price"]),
     initialMarginRatio: imr,
     maintenanceMarginRatio: mmr,
+    reduceMarginRatio: num(k["reduce_margin_ratio"]) ?? imr,
     makerFee: num(k["maker_fee_rate"]) ?? 0,
     takerFee: num(k["taker_fee_rate"]) ?? 0,
     minPriceTick: num(k["min_price_tick_size"]) ?? 0,
@@ -453,26 +458,187 @@ function closingBound(m: PerpMarket, position: ClosingPosition, q: bigint): { bo
   return bankrupt > 0n ? { bound: (bankrupt * E18) / (E18 + fee) } : { problem: LOST };
 }
 
+/** A limit order: `quantity` at `price` exactly, resting on the book until it fills or is
+ *  cancelled. With `reduce` (the position it shrinks, on the other side) it puts up no margin
+ *  and only reduces, as a close does. Otherwise margin as `planOpen` works it out, at the
+ *  limit price, with the mark as it is now (moved a quarter of a percent against the order
+ *  in case it moves while the review is open). Its fee is held at the taker rate: it is a
+ *  taker if it fills on arrival, and the chain gives back the difference if it rests.
+ *  `postOnly`: it must rest, so a buy at or above the best ask (a sell at or below the best
+ *  bid) is refused, as the chain would. */
+export function planLimit(
+  m: PerpMarket,
+  o: { long: boolean; quantity: string; price: string; leverage: number; postOnly?: boolean },
+  reduce?: ClosingPosition,
+): OrderPlan | OrderProblem {
+  const qTick = toE18(m.minQuantityTick) ?? 0n;
+  const tick = toE18(m.minPriceTick) ?? 0n;
+  const p = toE18(o.price.trim());
+  if (p === null || p === 0n) return { problem: "Enter a price." };
+  if (tick > 0n && p % tick !== 0n) return { problem: `Prices go in steps of ${m.minPriceTick}.` };
+  const q = toE18(o.quantity.trim());
+  if (q === null || q === 0n) return { problem: "Enter a size." };
+  if (qTick > 0n && q % qTick !== 0n) return { problem: `Sizes go in steps of ${m.minQuantityTick} ${m.base}.` };
+  const notionalE18 = (p * q) / E18;
+  if (Number(fromE18(notionalE18)) < m.minNotional) return { problem: `The smallest order is worth ${m.minNotional} ${perpQuote(m.ticker)}.` };
+  if (o.postOnly) {
+    const across = o.long ? m.ask : m.bid;
+    const at = across === null ? null : toE18(across);
+    if (at !== null && (o.long ? p >= at : p <= at)) return { problem: `Post-only: the price must be ${o.long ? "under the best ask" : "over the best bid"} (${across}), or it would fill at once.` };
+  }
+  const unit = 10n ** BigInt(Math.max(0, 18 - m.quoteDecimals));
+  const feeE18 = up((notionalE18 * (toE18(Math.max(0, m.takerFee)) ?? 0n)) / E18, unit);
+  const quantity = Number(fromE18(q));
+  const price = Number(fromE18(p));
+  if (reduce) {
+    const full = toE18(reduce.quantity) ?? 0n;
+    if (q > full) return { problem: `The position is ${reduce.quantity} ${m.base}: reduce by that much at most.` };
+    // The chain holds a reducing order's price to what the position's margin allows.
+    const limit = closingBound(m, reduce, full);
+    if ("problem" in limit) return limit;
+    if (limit.bound !== null && (reduce.long ? p < limit.bound : p > limit.bound)) {
+      return { problem: `At that price closing would lose more than the position's margin: ${reduce.long ? "sell at" : "buy at"} ${reduce.long ? "least" : "most"} ${fromE18(reduce.long ? up(limit.bound, tick) : down(limit.bound, tick))}.` };
+    }
+    return { side: reduce.long ? "sell" : "buy", price: fromE18(p), quantity: fromE18(q), margin: "0", spend: 0n, notional: Number(fromE18(notionalE18)), fee: Number(fromE18(feeE18)), leverage: 0, liquidation: null };
+  }
+  const most = maxLeverageOf(m);
+  if (!(o.leverage >= 1 && o.leverage <= most)) return { problem: `Leverage goes from 1× to ${most}×.` };
+  const imr = toE18(m.initialMarginRatio) ?? 0n;
+  const ppm = 2_500n;
+  const markNow = toE18(m.markPrice) ?? 0n;
+  const mark = o.long ? (markNow * (1_000_000n - ppm)) / 1_000_000n : (markNow * (1_000_000n + ppm) + 999_999n) / 1_000_000n;
+  const byLeverage = (notionalE18 * 1000n) / BigInt(Math.round(o.leverage * 1000));
+  const byRatio = (imr * notionalE18 + E18 - 1n) / E18;
+  const past = o.long ? p - mark : mark - p;
+  const byMark = (q * ((imr * mark) / E18 + past) + E18 - 1n) / E18;
+  const need = [byLeverage, byRatio, byMark].reduce((a, b) => (b > a ? b : a));
+  const marginE18 = up(need, unit);
+  const margin = Number(fromE18(marginE18));
+  return {
+    side: o.long ? "buy" : "sell",
+    price: fromE18(p),
+    quantity: fromE18(q),
+    margin: fromE18(marginE18),
+    spend: (marginE18 + feeE18) / unit,
+    notional: Number(fromE18(notionalE18)),
+    fee: Number(fromE18(feeE18)),
+    leverage: (price * quantity) / margin,
+    liquidation: positionAt({ long: o.long, quantity, entryPrice: price, margin }, m.markPrice, m.maintenanceMarginRatio).liquidation,
+  };
+}
+
+/** An order of the account's resting on a market's book, as the chain lists it. */
+export type OpenOrder = {
+  hash: string;
+  long: boolean;
+  price: number;
+  quantity: number;
+  filled: number;
+  margin: number;
+  reduce: boolean;
+  /** A stop or take: the mark price it fires at. Waiting, it fills nothing. */
+  trigger?: number;
+  /** A stop or take that rests at `price` once it fires, rather than filling as a market
+   *  order no worse than it. */
+  limit?: boolean;
+};
+
+/** The orders trading account `subaccountId` has resting on `marketId`'s book. */
+export async function openPerpOrders(lcd: Lcd, marketId: string, subaccountId: string): Promise<OpenOrder[]> {
+  const body = await lcd.get(`/injective/exchange/v2/derivative/orders/${marketId}/${subaccountId}`);
+  const list = isObject(body) && Array.isArray(body["orders"]) ? body["orders"] : [];
+  const out: OpenOrder[] = [];
+  for (const o of list) {
+    if (!isObject(o)) continue;
+    const hash = typeof o["order_hash"] === "string" ? o["order_hash"] : "";
+    const n = (v: unknown) => (typeof v === "string" && /^[0-9]+(\.[0-9]+)?$/.test(v) ? Number(v) : NaN);
+    const price = n(o["price"]);
+    const quantity = n(o["quantity"]);
+    const fillable = n(o["fillable"]);
+    const margin = n(o["margin"]);
+    const buy = o["isBuy"] ?? o["is_buy"];
+    if (!/^0x[0-9a-fA-F]{64}$/.test(hash) || typeof buy !== "boolean" || !(price > 0) || !(quantity > 0) || !(fillable >= 0) || !(margin >= 0)) continue;
+    out.push({ hash, long: buy, price, quantity, filled: Math.max(0, quantity - fillable), margin, reduce: margin === 0 });
+  }
+  return out;
+}
+
+/** The stops and takes trading account `subaccountId` has waiting on `marketId`. */
+export async function openPerpTriggers(lcd: Lcd, marketId: string, subaccountId: string): Promise<OpenOrder[]> {
+  const body = await lcd.get(`/injective/exchange/v2/derivative/orders/conditional/${marketId}/${subaccountId}`);
+  const list = isObject(body) && Array.isArray(body["orders"]) ? body["orders"] : [];
+  const out: OpenOrder[] = [];
+  const n = (v: unknown) => (typeof v === "string" && /^[0-9]+(\.[0-9]+)?$/.test(v) ? Number(v) : NaN);
+  for (const o of list) {
+    if (!isObject(o)) continue;
+    const hash = typeof o["order_hash"] === "string" ? o["order_hash"] : "";
+    const price = n(o["price"]);
+    const quantity = n(o["quantity"]);
+    const margin = n(o["margin"]);
+    const trigger = n(o["triggerPrice"] ?? o["trigger_price"]);
+    const buy = o["isBuy"] ?? o["is_buy"];
+    if (!/^0x[0-9a-fA-F]{64}$/.test(hash) || typeof buy !== "boolean" || !(price > 0) || !(quantity > 0) || !(margin >= 0) || !(trigger > 0)) continue;
+    const limit = o["isLimit"] ?? o["is_limit"];
+    out.push({ hash, long: buy, price, quantity, filled: 0, margin, reduce: margin === 0, trigger, ...(limit === true ? { limit: true } : {}) });
+  }
+  return out;
+}
+
+/** The markets where trading account `subaccountId` has any order, resting or waiting, from
+ *  the chain's per-account order counts: one read instead of one per market. Spot markets
+ *  are in it too; the caller keeps the ones it knows. */
+export async function marketsWithOrders(lcd: Lcd, subaccountId: string): Promise<string[]> {
+  const body = await lcd.get(`/injective/exchange/v2/order_metadata/${subaccountId}`);
+  const list = isObject(body) && Array.isArray(body["metadata"]) ? body["metadata"] : [];
+  const out = new Set<string>();
+  for (const e of list) {
+    if (!isObject(e)) continue;
+    const id = e["market_id"] ?? e["marketId"];
+    const m = e["metadata"];
+    if (typeof id !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(id) || !isObject(m)) continue;
+    const count = (k: string) => {
+      const v = m[k];
+      return typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : 0;
+    };
+    if (["vanilla_limit_order_count", "reduce_only_limit_order_count", "vanilla_conditional_order_count", "reduce_only_conditional_order_count"].some((k) => count(k) > 0)) out.add(id.toLowerCase());
+  }
+  return [...out];
+}
+
+/** A waiting order's kind, from which way it fires: a sell that fires as the mark rises (or
+ *  a buy as it falls) takes profit; the others stop a loss. Untriggered, a rising one's
+ *  trigger is above the mark. */
+export function triggerKind(o: { long: boolean; trigger: number }, mark: number): "take" | "stop" {
+  const rising = o.trigger > mark;
+  return o.long !== rising ? "take" : "stop";
+}
+
 const LOST = "At today's prices this position has lost more than its margin, so an order can't close it. Liquidation will.";
 
 /** What closing needs of a position, as the chain lists it (inventory.ts). */
 export type ClosingPosition = { long: boolean; quantity: string; entryPrice: string; margin: string; cumulativeFundingEntry: string };
 
-/** Closing all of a position: the other side, its whole quantity, no margin (which the chain
- *  takes as reduce-only), the worst price `slippage` past the book but never past what the
- *  chain lets a close name (`closingBound`). */
-export function planClose(m: PerpMarket, position: ClosingPosition, slippage: number): OrderPlan | OrderProblem {
-  const q = toE18(position.quantity);
-  if (q === null || q === 0n) return { problem: "There's no position to close." };
+/** Closing a position, all of it or (`quantity`, reduce-only) part: the other side, no margin
+ *  (which the chain takes as reduce-only), the worst price `slippage` past the book but never
+ *  past what the chain lets a close name (`closingBound`). */
+export function planClose(m: PerpMarket, position: ClosingPosition, slippage: number, quantity?: string): OrderPlan | OrderProblem {
+  const full = toE18(position.quantity);
+  if (full === null || full === 0n) return { problem: "There's no position to close." };
+  const part = quantity !== undefined;
+  const q = part ? toE18(quantity.trim()) : full;
+  if (q === null || q <= 0n) return { problem: "Enter a size." };
+  if (q > full) return { problem: `The position is ${position.quantity} ${m.base}: reduce by that much at most.` };
   // The chain holds a closing order to the market's rules like any other, so a position off
   // today's quantity tick (the tick changed since it opened) or worth less than the smallest
   // order can't be closed with one. Say so rather than send what it refuses.
   const qTick = toE18(m.minQuantityTick) ?? 0n;
-  if (qTick > 0n && q % qTick !== 0n) return { problem: `This position isn't a multiple of the market's size step (${m.minQuantityTick} ${m.base}), so an order can't close it.` };
+  if (qTick > 0n && q % qTick !== 0n)
+    return { problem: part ? `Sizes go in steps of ${m.minQuantityTick} ${m.base}.` : `This position isn't a multiple of the market's size step (${m.minQuantityTick} ${m.base}), so an order can't close it.` };
   const buy = !position.long;
   let p = worstPrice(m, buy, slippage);
   if (p === null) return { problem: "The market has no price." };
-  const limit = closingBound(m, position, q);
+  // The bound is per unit, from the whole position's margin and funding, whatever part closes.
+  const limit = closingBound(m, position, full);
   if ("problem" in limit) return limit;
   if (limit.bound !== null) {
     const tick = toE18(m.minPriceTick) ?? 0n;
@@ -484,7 +650,8 @@ export function planClose(m: PerpMarket, position: ClosingPosition, slippage: nu
     if (buy ? p > edge : p < edge) p = edge;
   }
   const notionalE18 = (p * q) / E18;
-  if (Number(fromE18(notionalE18)) < m.minNotional) return { problem: `This position is worth less than the market's smallest order (${m.minNotional} ${perpQuote(m.ticker)}), so an order can't close it.` };
+  if (Number(fromE18(notionalE18)) < m.minNotional)
+    return { problem: part ? `The smallest order is worth ${m.minNotional} ${perpQuote(m.ticker)}.` : `This position is worth less than the market's smallest order (${m.minNotional} ${perpQuote(m.ticker)}), so an order can't close it.` };
   const unit = 10n ** BigInt(Math.max(0, 18 - m.quoteDecimals));
   const feeE18 = up((notionalE18 * (toE18(Math.max(0, m.takerFee)) ?? 0n)) / E18, unit);
   return {
@@ -498,4 +665,175 @@ export function planClose(m: PerpMarket, position: ClosingPosition, slippage: nu
     leverage: 0,
     liquidation: null,
   };
+}
+
+/** A take profit or stop loss on `position`, all of it or (`quantity`) part: when the mark
+ *  reaches `trigger`, a market order on the other side at no worse than `slippage` past the
+ *  trigger, and never past where the chain lets the position close (`closingBound`). A long
+ *  takes profit above the mark and stops a loss below it; a short the other way. A stop the
+ *  liquidation would beat is named, not sent. */
+export function planTrigger(
+  m: PerpMarket,
+  position: ClosingPosition,
+  o: { take: boolean; trigger: string; slippage: number; quantity?: string; limit?: boolean },
+): (OrderPlan & { trigger: string }) | OrderProblem {
+  const name = o.take ? "take profit" : "stop loss";
+  const tick = toE18(m.minPriceTick) ?? 0n;
+  const t = toE18(o.trigger.trim());
+  if (t === null || t === 0n) return { problem: `Enter a ${name} price.` };
+  if (tick > 0n && t % tick !== 0n) return { problem: `Prices go in steps of ${m.minPriceTick}.` };
+  const mark = toE18(m.markPrice);
+  if (mark === null || mark === 0n) return { problem: "The market has no price." };
+  // A long's take profit fires above the mark, its stop below; a short's the other way.
+  const above = position.long === o.take;
+  if (above ? t <= mark : t >= mark) return { problem: `A ${name} on a ${position.long ? "long" : "short"} goes ${above ? "above" : "below"} the mark price, ${m.markPrice}.` };
+  const full = toE18(position.quantity);
+  if (full === null || full === 0n) return { problem: "There's no position to close." };
+  const q = o.quantity === undefined ? full : toE18(o.quantity.trim());
+  if (q === null || q <= 0n) return { problem: "Enter a size." };
+  if (q > full) return { problem: `The position is ${position.quantity} ${m.base}: ${name} on that much at most.` };
+  const qTick = toE18(m.minQuantityTick) ?? 0n;
+  if (qTick > 0n && q % qTick !== 0n) return { problem: `This position isn't a multiple of the market's size step (${m.minQuantityTick} ${m.base}), so an order can't close it.` };
+  const buy = !position.long;
+  if (!o.take) {
+    const margin = Number(position.margin);
+    const liq = positionAt({ long: position.long, quantity: Number(position.quantity), entryPrice: Number(position.entryPrice), margin }, m.markPrice, m.maintenanceMarginRatio).liquidation;
+    const at = Number(fromE18(t));
+    if (liq !== null && (position.long ? at <= liq : at >= liq)) return { problem: `Liquidation comes first, near ${liq.toPrecision(6).replace(/\.?0+$/, "")}: set the stop ${position.long ? "above" : "below"} it.` };
+  }
+  const ppm = BigInt(Math.round(o.slippage * 1e6));
+  if (ppm < 0n || ppm >= 1_000_000n) return { problem: "The price protection can't be read." };
+  // A limit one rests at its trigger once it fires: never worse, but it may not fill.
+  let p = o.limit ? t : buy ? up((t * (1_000_000n + ppm)) / 1_000_000n, tick) : down((t * (1_000_000n - ppm)) / 1_000_000n, tick);
+  // When it fires it closes like any close: no worse than the position's margin allows.
+  const limit = closingBound(m, position, full);
+  if ("problem" in limit) return limit;
+  if (limit.bound !== null) {
+    const edge = buy ? down(limit.bound, tick) : up(limit.bound, tick);
+    if (buy ? t >= edge : t <= edge) return { problem: `At that price the position has lost its margin: set the ${name} ${buy ? "below" : "above"} ${fromE18(edge)}.` };
+    if (buy ? p > edge : p < edge) p = edge;
+  }
+  if (p <= 0n) return { problem: "The price protection is too wide for that price." };
+  const notionalE18 = (p * q) / E18;
+  if (Number(fromE18(notionalE18)) < m.minNotional) return { problem: `The smallest order is worth ${m.minNotional} ${perpQuote(m.ticker)}.` };
+  const unit = 10n ** BigInt(Math.max(0, 18 - m.quoteDecimals));
+  const feeE18 = up((notionalE18 * (toE18(Math.max(0, m.takerFee)) ?? 0n)) / E18, unit);
+  return {
+    side: buy ? "buy" : "sell",
+    price: fromE18(p),
+    quantity: fromE18(q),
+    margin: "0",
+    spend: 0n,
+    notional: Number(fromE18(notionalE18)),
+    fee: Number(fromE18(feeE18)),
+    leverage: 0,
+    liquidation: null,
+    trigger: fromE18(t),
+  };
+}
+
+/** A position of `quantity` split into parts of `percents` of it, each on the market's size
+ *  step: a part rounds down, and when the percents make 100 the last takes what's left, so
+ *  the parts close all of it. */
+export function splitQuantity(m: Pick<PerpMarket, "minQuantityTick" | "base">, quantity: string, percents: readonly number[]): string[] | OrderProblem {
+  const full = toE18(quantity);
+  if (full === null || full === 0n) return { problem: "There's no position to close." };
+  if (percents.length === 0 || percents.some((p) => !Number.isInteger(p) || p < 1 || p > 100)) return { problem: "Each level closes 1% to 100% of the position." };
+  const sum = percents.reduce((a, b) => a + b, 0);
+  if (sum > 100) return { problem: `The levels add up to ${sum}%: at most 100%.` };
+  const qTick = toE18(m.minQuantityTick) ?? 0n;
+  const parts = percents.map((p) => down((full * BigInt(p)) / 100n, qTick));
+  if (sum === 100) parts[parts.length - 1] = full - parts.slice(0, -1).reduce((a, b) => a + b, 0n);
+  if (parts.some((q) => q <= 0n)) return { problem: `A level is smaller than the market's size step, ${m.minQuantityTick} ${m.base}.` };
+  return parts.map(fromE18);
+}
+
+/** Funding the position owes since it last changed (when the chain settled what it owed
+ *  into its margin), in the quote token: below zero, what it is owed. Null when the market
+ *  didn't give its running total. */
+export function fundingOwed(m: PerpMarket, p: { long: boolean; quantity: string; cumulativeFundingEntry: string }): number | null {
+  if (m.cumulativeFunding === null) return null;
+  const total = signedE18(m.cumulativeFunding);
+  const since = signedE18(p.cumulativeFundingEntry);
+  const q = toE18(p.quantity);
+  if (total === null || since === null || q === null) return null;
+  const owed = (q * (total - since)) / E18;
+  return Number(fromE18(owed < 0n ? -owed : owed)) * (owed < 0n === p.long ? -1 : 1);
+}
+
+/** How near a position is to liquidation: where it starts, with the margin less the funding
+ *  it owes, and how far the mark has to move there, as a fraction of the mark (0 or less:
+ *  it's there). Null when it can't be worked out. */
+export function liquidationDistance(m: PerpMarket, p: ClosingPosition): { liquidation: number; distance: number } | null {
+  const owed = fundingOwed(m, p) ?? 0;
+  const margin = Number(p.margin) - owed;
+  const q = Number(p.quantity);
+  const entry = Number(p.entryPrice);
+  if (!(q > 0) || !(entry > 0) || !(m.markPrice > 0) || !Number.isFinite(margin)) return null;
+  const liquidation = positionAt({ long: p.long, quantity: q, entryPrice: entry, margin }, m.markPrice, m.maintenanceMarginRatio).liquidation;
+  if (liquidation === null) return null;
+  return { liquidation, distance: (p.long ? m.markPrice - liquidation : liquidation - m.markPrice) / m.markPrice };
+}
+
+/** The most margin that can come out of a position, in the quote token's base units, as the
+ *  chain allows it (`DecreasePositionMargin`): after the funding it owes, what's left must be
+ *  at least the reduce ratio of its entry value, and with its PnL at the mark, of its value
+ *  there. The mark is taken half a percent against the position, in case it moves while the
+ *  review is open. Zero when none can. */
+export function mostRemovable(m: PerpMarket, p: ClosingPosition): bigint {
+  const entry = toE18(p.entryPrice);
+  const q = toE18(p.quantity);
+  const margin = signedE18(p.margin);
+  const rmr = toE18(m.reduceMarginRatio);
+  const markNow = toE18(m.markPrice);
+  if (entry === null || q === null || margin === null || rmr === null || markNow === null || q === 0n) return 0n;
+  // Funding per unit since entry, which the chain settles into the margin first: a long pays
+  // the rise, a short is paid it.
+  const total = m.cumulativeFunding === null ? null : signedE18(m.cumulativeFunding);
+  const since = signedE18(p.cumulativeFundingEntry);
+  const rise = total !== null && since !== null ? (q * (total - since)) / E18 : 0n;
+  const left = p.long ? margin - rise : margin + rise;
+  const mark = p.long ? (markNow * 995n) / 1000n : (markNow * 1005n) / 1000n;
+  const byEntry = left - (rmr * ((entry * q) / E18)) / E18;
+  const pnl = p.long ? ((mark - entry) * q) / E18 : ((entry - mark) * q) / E18;
+  const byMark = left + pnl - (rmr * ((mark * q) / E18)) / E18;
+  const most = byEntry < byMark ? byEntry : byMark;
+  const unit = 10n ** BigInt(Math.max(0, 18 - m.quoteDecimals));
+  const units = most / unit - 1n; // a unit short, for rounding on the chain's side
+  return units > 0n ? units : 0n;
+}
+
+/** The account's trading fee discount, as the chain applies it: its tier (0: none), the
+ *  fractions off the maker and taker rates, and which markets they apply on (a market whose
+ *  quote token the schedule lists, and that it doesn't disqualify). */
+export type FeeDiscount = { tier: number; maker: number; taker: number; quoteDenoms: string[]; disqualified: string[] };
+
+export async function feeDiscount(lcd: Lcd, account: string): Promise<FeeDiscount> {
+  const [info, schedule] = await Promise.all([
+    lcd.get(`/injective/exchange/v2/fee_discount_account_info/${account}`),
+    lcd.get("/injective/exchange/v2/fee_discount_schedule"),
+  ]);
+  const a = isObject(info) && isObject(info["account_info"]) ? info["account_info"] : {};
+  const s = isObject(schedule) && isObject(schedule["fee_discount_schedule"]) ? schedule["fee_discount_schedule"] : {};
+  const rate = (v: unknown) => {
+    const n = num(v);
+    return n !== null && n >= 0 && n < 1 ? n : 0;
+  };
+  const tier = isObject(info) ? Number(info["tier_level"]) : 0;
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  return {
+    tier: Number.isInteger(tier) && tier >= 0 ? tier : 0,
+    maker: rate(a["maker_discount_rate"]),
+    taker: rate(a["taker_discount_rate"]),
+    quoteDenoms: strings(s["quote_denoms"]),
+    disqualified: strings(s["disqualified_market_ids"]).map((x) => x.toLowerCase()),
+  };
+}
+
+/** A market's maker and taker rates after the account's discount: none on a market the
+ *  discount doesn't cover, and none on a rebate (a negative rate), as the chain has it. */
+export function discountedFees(m: Pick<PerpMarket, "id" | "quoteDenom" | "makerFee" | "takerFee">, d: FeeDiscount): { maker: number; taker: number; applies: boolean } {
+  const applies = d.quoteDenoms.includes(m.quoteDenom) && !d.disqualified.includes(m.id.toLowerCase());
+  const off = (rate: number, by: number) => (applies && rate > 0 ? rate * (1 - by) : rate);
+  return { maker: off(m.makerFee, d.maker), taker: off(m.takerFee, d.taker), applies };
 }

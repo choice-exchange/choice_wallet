@@ -409,6 +409,81 @@ pub fn derivative_market_order(
     quantity: &str,
     margin: &str,
 ) -> Result<Any, Error> {
+    let kind = if buy { crate::msg::ORDER_BUY } else { crate::msg::ORDER_SELL };
+    derivative_order(chain, from, crate::msg::DERIVATIVE_MARKET_ORDER, market_id, subaccount_id, kind, price, quantity, margin, None)
+}
+
+/// Injective: a derivative limit order (`MsgCreateDerivativeLimitOrder`, v2) from the signer's
+/// own subaccount: `buy` or sell `quantity` at `price`, resting on the book until it fills or
+/// is cancelled, putting up `margin` ("0" only reduces a position). `post_only`: it only
+/// rests, never fills on arrival (the chain refuses it if it would).
+#[allow(clippy::too_many_arguments)]
+pub fn derivative_limit_order(
+    chain: &Chain,
+    from: &str,
+    market_id: &str,
+    subaccount_id: &str,
+    buy: bool,
+    post_only: bool,
+    price: &str,
+    quantity: &str,
+    margin: &str,
+) -> Result<Any, Error> {
+    use crate::msg::{ORDER_BUY, ORDER_BUY_PO, ORDER_SELL, ORDER_SELL_PO};
+    let kind = match (buy, post_only) {
+        (true, false) => ORDER_BUY,
+        (false, false) => ORDER_SELL,
+        (true, true) => ORDER_BUY_PO,
+        (false, true) => ORDER_SELL_PO,
+    };
+    derivative_order(chain, from, crate::msg::DERIVATIVE_LIMIT_ORDER, market_id, subaccount_id, kind, price, quantity, margin, None)
+}
+
+/// Injective: a take profit or stop loss (a conditional `MsgCreateDerivativeMarketOrder`,
+/// v2) from the signer's own subaccount: when the mark price reaches `trigger`, `buy` or sell
+/// `quantity` at no worse than `price`, putting up `margin` ("0" only reduces a position).
+/// `take`: TAKE_BUY / TAKE_SELL, else STOP_BUY / STOP_SELL; the chain fires a stop buy and a
+/// take sell when the mark rises to the trigger, the others when it falls to it.
+#[allow(clippy::too_many_arguments)]
+pub fn derivative_trigger_order(
+    chain: &Chain,
+    from: &str,
+    market_id: &str,
+    subaccount_id: &str,
+    buy: bool,
+    take: bool,
+    price: &str,
+    quantity: &str,
+    margin: &str,
+    trigger: &str,
+    limit: bool,
+) -> Result<Any, Error> {
+    use crate::msg::{ORDER_STOP_BUY, ORDER_STOP_SELL, ORDER_TAKE_BUY, ORDER_TAKE_SELL};
+    let kind = match (buy, take) {
+        (true, false) => ORDER_STOP_BUY,
+        (false, false) => ORDER_STOP_SELL,
+        (true, true) => ORDER_TAKE_BUY,
+        (false, true) => ORDER_TAKE_SELL,
+    };
+    // A limit one rests at `price` once it fires; a market one fills no worse than it.
+    let type_url = if limit { crate::msg::DERIVATIVE_LIMIT_ORDER } else { crate::msg::DERIVATIVE_MARKET_ORDER };
+    derivative_order(chain, from, type_url, market_id, subaccount_id, kind, price, quantity, margin, Some(trigger))
+}
+
+/// The order both of those send: one wire format, told apart by its type URL.
+#[allow(clippy::too_many_arguments)]
+fn derivative_order(
+    chain: &Chain,
+    from: &str,
+    type_url: &str,
+    market_id: &str,
+    subaccount_id: &str,
+    order_type: i32,
+    price: &str,
+    quantity: &str,
+    margin: &str,
+    trigger: Option<&str>,
+) -> Result<Any, Error> {
     use crate::msg::{dec_to_wire, is_market_id};
     chain.check_address(from)?;
     if !is_market_id(market_id) {
@@ -421,8 +496,12 @@ pub fn derivative_market_order(
     let price = positive(price, "price")?;
     let quantity = positive(quantity, "quantity")?;
     let margin = dec_to_wire(margin).ok_or(Error::Decode("margin"))?;
+    let trigger_price = match trigger {
+        Some(t) => Some(positive(t, "trigger_price")?),
+        None => None,
+    };
     Ok(Any {
-        type_url: crate::msg::DERIVATIVE_MARKET_ORDER.into(),
+        type_url: type_url.into(),
         value: crate::msg::ExchangeMsgCreateDerivativeMarketOrder {
             sender: from.into(),
             order: Some(crate::msg::ExchangeDerivativeOrder {
@@ -434,15 +513,77 @@ pub fn derivative_market_order(
                     quantity,
                     cid: String::new(),
                 }),
-                order_type: if buy {
-                    crate::msg::ORDER_BUY
-                } else {
-                    crate::msg::ORDER_SELL
-                },
+                order_type,
                 margin,
-                trigger_price: None,
+                trigger_price,
                 expiration_block: 0,
             }),
+        }
+        .encode_to_vec(),
+    })
+}
+
+/// Injective: cancel the derivative order `order_hash` resting in the signer's own subaccount
+/// (`MsgCancelDerivativeOrder`, v2). The mask is "any": the hash alone names the order.
+pub fn cancel_derivative_order(chain: &Chain, from: &str, market_id: &str, subaccount_id: &str, order_hash: &str) -> Result<Any, Error> {
+    use crate::msg::{is_market_id, is_order_hash};
+    chain.check_address(from)?;
+    if !is_market_id(market_id) {
+        return Err(Error::Decode("market_id"));
+    }
+    if !own_subaccount(chain, from, subaccount_id) {
+        return Err(Error::Decode("subaccount_id"));
+    }
+    if !is_order_hash(order_hash) {
+        return Err(Error::Decode("order_hash"));
+    }
+    Ok(Any {
+        type_url: crate::msg::CANCEL_DERIVATIVE_ORDER.into(),
+        value: crate::msg::ExchangeMsgCancelDerivativeOrder {
+            sender: from.into(),
+            market_id: market_id.into(),
+            subaccount_id: subaccount_id.into(),
+            order_hash: order_hash.into(),
+            order_mask: 1,
+            cid: String::new(),
+        }
+        .encode_to_vec(),
+    })
+}
+
+/// Injective: margin into a derivative position (`add`, `MsgIncreasePositionMargin`) or out of
+/// it (`MsgDecreasePositionMargin`), v2: `amount` of the quote token, a plain decimal, from
+/// `source` to `destination`. Both are the signer's own subaccounts: adding, from a trading
+/// account to the position's; removing, from the position's back to a trading account.
+pub fn position_margin(
+    chain: &Chain,
+    from: &str,
+    add: bool,
+    market_id: &str,
+    source: &str,
+    destination: &str,
+    amount: &str,
+) -> Result<Any, Error> {
+    use crate::msg::{dec_to_wire, is_market_id};
+    chain.check_address(from)?;
+    if !is_market_id(market_id) {
+        return Err(Error::Decode("market_id"));
+    }
+    if !own_subaccount(chain, from, source) {
+        return Err(Error::Decode("source_subaccount_id"));
+    }
+    if !own_subaccount(chain, from, destination) {
+        return Err(Error::Decode("destination_subaccount_id"));
+    }
+    let amount = dec_to_wire(amount).filter(|w| w != "0").ok_or(Error::Decode("amount"))?;
+    Ok(Any {
+        type_url: if add { crate::msg::INCREASE_POSITION_MARGIN } else { crate::msg::DECREASE_POSITION_MARGIN }.into(),
+        value: crate::msg::ExchangeMsgPositionMargin {
+            sender: from.into(),
+            source_subaccount_id: source.into(),
+            destination_subaccount_id: destination.into(),
+            market_id: market_id.into(),
+            amount,
         }
         .encode_to_vec(),
     })

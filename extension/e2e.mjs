@@ -524,6 +524,15 @@ try {
         }
         throw new Error(`timed out waiting for "${text}"; page: ${await page.eval("document.body.innerText")}${problems.length ? `\nproblems so far:\n${problems.join("\n")}` : ""}`);
       },
+      /** As waitText, for words in the page that the stylesheet may hide (a Home row's name,
+       *  under its day's move when narrow). */
+      async waitDom(text, ms = 8000) {
+        for (let t = 0; t < ms; t += 100) {
+          if (await page.eval(`document.body.textContent.includes(${JSON.stringify(text)})`)) return;
+          await sleep(100);
+        }
+        throw new Error(`timed out waiting for "${text}" in the page`);
+      },
       async click(text) {
         // By its text, or by its accessible name for an icon button. A button still disabled
         // while its screen loads (Settings' Save) gets up to 5 s.
@@ -613,15 +622,15 @@ try {
   await p.click("Open my wallet");
   await p.waitText("Account 1");
   // A new wallet opens on every network together. The rest of this is Injective's.
-  await p.waitText("Trading and liquidity");
+  for (let t = 0; t < 150 && !(await p.eval(`!!document.querySelector("[aria-label='Chain: All networks. Change chain']")`)); t++) await sleep(100);
   await p.shot("04c-home-all");
   await p.click("Chain: All networks. Change chain");
-  await p.waitText("Everything in one place");
+  await p.waitText("Select network");
   await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Injective").click()`);
   await p.waitText("Liquidity");
   if (live) {
     // The default mainnet endpoints, from the browser: a fresh account has no tokens.
-    await p.waitText("Add your first tokens", 20000);
+    await p.waitText("Fund your wallet", 20000);
     console.log("live: mainnet endpoints answered (no tokens yet)");
     await p.shot("05-home-empty");
   }
@@ -901,17 +910,16 @@ try {
 
   // 5. Send 1.5 INJ to an EVM address; the review shows the vault's decode.
   const THEM_EVM = "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F";
+  // Send opens on the asset picker; the form follows the pick.
   await p.click("Send");
-  await p.waitText("Balance 5 INJ");
-  await p.fill('input[aria-label="To"]', 0, THEM_EVM);
-  await p.click("Choose a token");
-  await p.waitText("Choose a token");
+  await p.waitText("Search for an asset to send");
   await p.shot("10-token-picker");
-  await p.eval(`document.querySelector(".token-list .token").click()`);
-  await p.waitText("Balance 5 INJ");
+  await p.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
+  await p.waitText("5 INJ available");
+  await p.fill('input[aria-label="To"]', 0, THEM_EVM);
   await p.fill("input[inputmode=decimal]", 0, "1.5");
   await p.shot("11-send");
-  await p.click("Review");
+  await p.click("Continue");
   await p.waitText("Review send");
   await p.waitText("1.5 INJ");
   await p.waitText(`You entered ${THEM_EVM}`);
@@ -922,10 +930,10 @@ try {
   if (!copies) throw new Error("selecting the recipient copies more than the address");
   // Cancelling comes back to what was typed.
   await p.click("Cancel");
-  await p.waitText("Balance 5 INJ");
+  await p.waitText("5 INJ available");
   const keptForm = await p.eval(`[document.querySelector('input[aria-label="To"]').value, document.querySelector("input[inputmode=decimal]").value].join(" ")`);
   if (keptForm !== `${THEM_EVM} 1.5`) throw new Error(`a cancelled review lost the form: ${keptForm}`);
-  await p.click("Review");
+  await p.click("Continue");
   await p.waitText("Review send", 15000);
   // 82,771 gas simulated × 1.3 = 107,603 gas, at 160000000 inj per gas.
   await p.waitText("0.00001721648 INJ");
@@ -948,15 +956,17 @@ try {
 
   // 6. Max: the review shows the risk rules' amber finding. Cancel sends nothing.
   await p.click("Send");
-  await p.waitText("Balance 5 INJ");
+  await p.waitText("Search for an asset to send");
+  await p.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
+  await p.waitText("5 INJ available");
   await p.fill('input[aria-label="To"]', 0, THEM_EVM);
   await p.click("Max");
   await maxShows('input[aria-label="Amount"]', "5");
-  await p.click("Review");
+  await p.click("Continue");
   await p.waitText("Sends more than half of this account's INJ.");
   await p.shot("14-review-max");
   await p.click("Cancel");
-  await p.waitText("Balance 5 INJ");
+  await p.waitText("5 INJ available");
   if (broadcasts.length !== 1) throw new Error("cancel broadcast something");
 
   // 6b. The tabs: Activity shows the send, the receive, the EVM approval and the LUMA that
@@ -1295,7 +1305,9 @@ try {
   await toWallet(p);
   await p.waitText("Manage", 15000);
   await p.click("Send");
-  await p.waitText("Balance");
+  await p.waitText("Search for an asset to send");
+  await p.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
+  await p.waitText("available");
   await p.click("Contacts");
   await p.waitText("Address book");
   await p.shot("16l-send-to");
@@ -1303,24 +1315,24 @@ try {
   await p.waitText("My exchange, from your address book");
   if ((await p.eval(`document.querySelector('input[aria-label="Memo"]').value`)) !== "101234567") throw new Error("the contact's memo didn't come with it");
   await p.fill("input[inputmode=decimal]", 0, "0.5");
-  await p.click("Review");
+  await p.click("Continue");
   await p.waitText("To My exchange from your address book.", 15000);
   await p.waitText("101234567");
   await p.shot("16m-review-contact");
   await p.click("Cancel");
-  await p.waitText("Balance");
+  await p.waitText("available");
   // Pasting a contact's address brings its memo too; clear it.
   await p.fill('input[aria-label="To"]', 0, EXCHANGE);
   await p.waitText("My exchange, from your address book");
   for (let t = 0; t < 3000 && (await p.eval(`document.querySelector('input[aria-label="Memo"]').value`)) !== "101234567"; t += 100) await sleep(100);
   await p.fill('input[aria-label="Memo"]', 0, "");
   await p.fill("input[inputmode=decimal]", 0, "0.5");
-  await p.click("Review");
+  await p.click("Continue");
   await p.waitText("My exchange needs memo 101234567. This send has none.", 15000);
   if (!(await p.eval(`!!document.querySelector(".btn-danger")`))) throw new Error("a send missing its memo isn't red");
   await p.shot("16n-review-no-memo");
   await p.click("Cancel");
-  await p.waitText("Balance");
+  await p.waitText("available");
   // The memo that came with the contact (kept over the cancel) goes with it.
   for (let t = 0; t < 3000 && (await p.eval(`document.querySelector('input[aria-label="Memo"]')?.value`)) !== "101234567"; t += 100) await sleep(100);
   await p.fill('input[aria-label="To"]', 0, "");
@@ -1333,10 +1345,10 @@ try {
   if (quick !== `${EXCHANGE} 101234567`) throw new Error(`the contact offered filled in: ${quick}`);
   // Through a review and back, the wallet's memo still leaves with its recipient.
   await p.fill("input[inputmode=decimal]", 0, "0.5");
-  await p.click("Review");
+  await p.click("Continue");
   await p.waitText("To My exchange from your address book.", 15000);
   await p.click("Cancel");
-  await p.waitText("Balance");
+  await p.waitText("available");
   await p.fill('input[aria-label="To"]', 0, FOUND_EXCHANGE);
   await sleep(100);
   if (await p.eval(`document.querySelector('input[aria-label="Memo"]')?.value`)) throw new Error("a contact's memo survived a cancelled review into another recipient");
@@ -1345,7 +1357,7 @@ try {
   await p.fill('input[aria-label="Memo"]', 0, "555");
   await p.fill("input[inputmode=decimal]", 0, "0.5");
   if (await p.eval(`document.body.innerText.toLowerCase().includes("this looks like an exchange")`)) throw new Error("the memo note stayed after a memo was typed");
-  await p.click("Review");
+  await p.click("Continue");
   await p.waitText("Review send", 15000);
   await p.waitText("555");
   if (await p.eval(`document.querySelectorAll(".callout").length`)) throw new Error("a send with a memo to the exchange still has findings");
@@ -1554,19 +1566,22 @@ try {
 
   // 7h. Another EVM chain: Base, picked in the chain sheet (each chain's total read live from
   // its public endpoints), its own Home, and Settings showing only Base's endpoints.
-  await p.click("Chain: Injective. Change chain");
-  await p.waitText("Arbitrum");
-  for (let t = 0; t < 150 && (await p.eval(`document.querySelectorAll(".chain-row .skeleton").length`)) > 0; t++) await sleep(100);
-  // A row's address copies, and doesn't pick the chain: the sheet stays.
-  const solRow = `[...document.querySelectorAll("button.row-address")].find((b) => b.getAttribute("aria-label") === "Copy Solana address")`;
+  // The card under the account's name (opened by focus as by a hover): Solana's row copies
+  // Solana's address.
+  await p.eval(`document.querySelector("[aria-label='Copy address']").focus()`);
+  const solRow = `document.querySelector("button.address-row[aria-label='Copy Solana address']")`;
+  for (let t = 0; t < 50 && !(await p.eval(`!!${solRow}`)); t++) await sleep(100);
   const rowAddr = await p.eval(`${solRow}.title`);
   await p.eval(`window.__copied = null; navigator.clipboard.writeText = async (t) => { window.__copied = t; }; ${solRow}.click()`);
   await p.waitText("Copied");
   if ((await p.eval(`window.__copied`)) !== rowAddr) throw new Error(`the row copied ${await p.eval(`window.__copied`)}`);
-  if (!(await p.eval(`!!document.querySelector(".sheet")`))) throw new Error("copying an address picked its chain");
+  await p.shot("16z9-addresses");
+  await p.click("Chain: Injective. Change chain");
+  await p.waitText("Arbitrum");
+  for (let t = 0; t < 150 && (await p.eval(`document.querySelectorAll(".chain-row .skeleton").length`)) > 0; t++) await sleep(100);
   await p.shot("16za-chains");
   await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Base").click()`);
-  await p.waitText("Pays fees on Base");
+  await p.waitDom("Pays fees on Base");
   await p.shot("16zb-home-base");
   if (!(await p.eval(`document.querySelector("[aria-label='Copy address']")?.title ?? ""`)).startsWith("0x")) throw new Error("Base's Home doesn't show the 0x address");
   await p.click("Activity");
@@ -1588,18 +1603,20 @@ try {
   {
     const pickRow = async (name) => {
       await p.eval(`document.querySelector(".chain-pill").click()`);
-      await p.waitText("Everything in one place");
+      await p.waitText("Select network");
       await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === ${JSON.stringify(name)}).click()`);
     };
     await pickRow("All networks");
     await p.waitText("Staked INJ", 30000);
-    await p.waitText("On Injective");
+    // Each row's chain is the small mark on its logo, not a line of text.
+    if (await p.eval(`!document.querySelector(".body .token .on-chain .mark.sm")`)) throw new Error("the rows don't mark their chain");
     for (let t = 0; t < 30000 && (await p.eval(`document.body.innerText.toLowerCase().includes("still adding it up")`)); t += 200) await sleep(200);
     await p.shot("16zb2-home-all");
     const total = await p.eval(`document.querySelector(".balance-figure").textContent`);
     const sum = await p.eval(`[...document.querySelectorAll(".body .token")].map((t) => /^\\$[0-9]/.test(t.querySelector(".amount")?.textContent ?? "") ? parseFloat(t.querySelector(".amount").textContent.replace(/[$,]/g, "")) : 0).reduce((a, b) => a + b, 0)`);
     if (Math.abs(parseFloat(total.replace(/[$,]/g, "")) - sum) > 0.05) throw new Error(`the total ${total} isn't the rows' sum ${sum}`);
-    if (await p.eval(`!!document.querySelector("[aria-label='Copy address']")`)) throw new Error("one address offered for every network");
+    // Every network together: the 0x address under the name.
+    if (!(await p.eval(`document.querySelector("[aria-label='Copy address']")?.title ?? ""`)).startsWith("0x")) throw new Error("All networks doesn't offer the 0x address");
     await p.click("Receive");
     await p.waitText("Which network?");
     await p.shot("16zb3-receive-which");
@@ -1609,7 +1626,7 @@ try {
     await p.click("Back");
     await p.waitText("Which network?");
     await p.click("Back");
-    await p.waitText("Trading and liquidity");
+    for (let t = 0; t < 150 && !(await p.eval(`!!document.querySelector("[aria-label='Chain: All networks. Change chain']")`)); t++) await sleep(100);
     // Base answers nothing.
     await p.eval(`chrome.runtime.sendMessage({ type: "save_settings", network: "mainnet", chain: { key: "base", rpc: ["http://127.0.0.1:9"] } })`);
     await pickRow("Base");
@@ -1621,7 +1638,7 @@ try {
     await p.shot("16zb4-home-all-missing");
     await p.eval(`chrome.runtime.sendMessage({ type: "save_settings", network: "mainnet", chain: { key: "base", rpc: null } })`);
     await pickRow("Base");
-    await p.waitText("Pays fees on Base");
+    await p.waitDom("Pays fees on Base");
     for (let t = 0; t < 30000 && (await p.eval(`document.body.innerText.toLowerCase().includes("base didn't answer")`)); t += 200) await sleep(200);
     await pickRow("Injective");
     await p.waitText("Manage", 15000);
@@ -1857,8 +1874,8 @@ try {
   await toWallet(p);
   await p.waitText("Manage", 15000);
   await p.click("Account: Account 1. Switch accounts");
-  await p.click("Add account");
-  await p.click("New account from Wallet 1");
+  // The next account from the phrase, in a tap under its wallet.
+  await p.click("Add account to Wallet 1");
   await p.waitText("Account 2");
   const second = v("accounts", { secret, wallet: "w", unlock_key, accounts: [{ derivation: "default", index: 1 }] }).accounts[0].addresses["cosmos:injective-1"];
   for (let t = 0; t < 5000 && (await pill()) !== second; t += 100) await sleep(100);
@@ -1876,28 +1893,36 @@ try {
   // Names save when the field loses focus; headless Chrome only sends focus events to a
   // page that emulates having it.
   await send("Emulation.setFocusEmulationEnabled", { enabled: true }, p.sessionId);
-  // The pencil edits one row and doesn't switch accounts; Escape drops what was typed.
-  await p.click("Edit Account 2");
+  // A row opens to every address it has, and doesn't switch accounts.
+  await p.click("Show the addresses of Account 2");
+  for (let t = 0; t < 30 && !(await p.eval(`!!document.querySelector(".account-addresses .address-card")`)); t++) await sleep(100);
+  if (!(await p.eval(`document.querySelectorAll(".account-addresses .address-row").length >= 2`))) throw new Error("the account's addresses don't open in a card");
+  await p.shot("20a-account-addresses");
+  await p.click("Hide the addresses of Account 2");
+  // Its ⋮ renames one row and doesn't switch accounts; Escape drops what was typed.
+  await p.click("Options for Account 2");
+  await p.click("Rename");
   await sleep(100);
-  if (!(await p.eval(`document.activeElement.getAttribute("aria-label") === "Name of Account 2"`))) throw new Error("the pencil should open the name to type in");
+  if (!(await p.eval(`document.activeElement.getAttribute("aria-label") === "Name of Account 2"`))) throw new Error("Rename should open the name to type in");
   await p.shot("20b-account-edit");
   await p.fill('input[aria-label="Name of Account 2"]', 0, "Nope");
   await p.press("Escape", "Escape", 27);
   await p.waitText("Add account");
   if (await p.eval(`document.body.innerText.toLowerCase().includes("nope") || !!document.querySelector(".name-edit")`)) throw new Error("Escape should drop the new name");
-  await p.click("Edit Wallet 1");
-  await p.waitText("Show phrase");
-  await p.shot("20c-wallet-edit");
-  await p.click("Save name");
-  await p.click("Edit Account 2");
+  await p.click("Options for Wallet 1");
+  await p.waitText("Show recovery phrase");
+  await p.shot("20c-wallet-menu");
+  await p.press("Escape", "Escape", 27);
+  await p.click("Options for Account 2");
+  await p.click("Rename");
   await p.fill('input[aria-label="Name of Account 2"]', 0, "Trading");
   await p.press("Enter");
   await sleep(300);
   await p.waitText("Trading");
   if (await p.eval(`!!document.querySelector(".name-edit")`)) throw new Error("Enter should save the name and close");
   await p.shot("20d-accounts");
-  await p.click("Add account");
-  await p.shot("20e-add-account");
+  await p.click("Add wallet");
+  await p.shot("20e-add-wallet");
   await p.click("Watch an address");
   await p.fill('input[aria-label="Address to watch"]', 0, SENT_TO);
   await p.click("Watch");
@@ -1980,14 +2005,12 @@ try {
     // A send, signed in the Cosmos app.
     const before = broadcasts.length;
     await lp.click("Send");
-    await lp.waitText("Balance 5 INJ");
+    await lp.waitText("Search for an asset to send");
+    await lp.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
+    await lp.waitText("5 INJ available");
     await lp.fill('input[aria-label="To"]', 0, SENT_TO);
-    await lp.click("Choose a token");
-    await lp.waitText("Choose a token");
-    await lp.eval(`document.querySelector(".token-list .token").click()`);
-    await lp.waitText("Balance 5 INJ");
     await lp.fill("input[inputmode=decimal]", 0, "0.25");
-    await lp.click("Review");
+    await lp.click("Continue");
     await lp.waitText("Review send", 15000);
     await lp.click("Confirm and send");
     await lp.waitText("Check it on your Ledger, then approve it there.", 10000);

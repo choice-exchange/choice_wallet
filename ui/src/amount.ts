@@ -62,3 +62,23 @@ export function parseEntered(amount: string, max: boolean, token: Pick<Balance, 
     return { parsed: null, problem: e instanceof Error ? e.message : String(e) };
   }
 }
+
+/** A dollar figure typed into a form, as the token amount it buys at `priceUsd`: cut (never
+ *  rounded up) to 8 decimals or the token's. Text that isn't a number is passed on as it is,
+ *  for `parseEntered` to say what's wrong with it; empty stays empty. */
+export function usdToAmount(usd: string, priceUsd: string, decimals: number): string {
+  const t = usd.trim().replace(/^\$/, "").replace(/,/g, "");
+  if (!t) return "";
+  const v = Number(t) / Number(priceUsd);
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(t) || !Number.isFinite(v)) return t;
+  const places = Math.min(decimals, 8);
+  const [whole = "0", frac = ""] = v.toFixed(places + 2).split(".");
+  const cut = frac.slice(0, places).replace(/0+$/, "");
+  return cut ? `${whole}.${cut}` : whole;
+}
+
+/** A token amount's value as a dollar figure for an input: two decimals, cut. */
+export function amountToUsd(amount: string, decimals: number, priceUsd: string): string {
+  const v = Number(formatUnits(amount, decimals)) * Number(priceUsd);
+  return Number.isFinite(v) ? (Math.floor(v * 100) / 100).toFixed(2).replace(/\.00$/, "") : "";
+}

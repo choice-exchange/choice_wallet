@@ -21,6 +21,7 @@ import {
   summarizeEvmTx,
   Unreachable,
   siteBudget,
+  twinValues,
   usdValue,
   word,
   type AnyChain,
@@ -154,7 +155,9 @@ export function createEvmChains(d: EvmChainsDeps) {
         return BigInt(v).toString();
       };
       const list = c.added ? [{ ...coin, amount: amount(native) }] : c.gasIsUsdc ? [{ ...usdc, amount: amount(held) }] : [{ ...coin, amount: amount(native) }, { ...usdc, amount: amount(held) }];
-      const p = await prices(network);
+      // On testnet, each at its mainnet twin's price (shown only: `prices` itself, which a
+      // site's review weighs with, stays mainnet's).
+      const p = network === "mainnet" ? await prices(network) : twinValues(network, list.map((b) => b.denom), await prices("mainnet"));
       return { chain: key, address, balances: list.map((b) => priced(b, p)) };
     } catch {
       return { chain: key, address, balances: c.added ? [coin] : c.gasIsUsdc ? [usdc] : [coin, usdc], down: true };

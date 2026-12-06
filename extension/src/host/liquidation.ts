@@ -1,0 +1,166 @@
+// Liquidation alerts: while the popup is closed, the background watcher's alarm also reads
+// the perp positions of the accounts it follows (the account in use, or all of them with
+// "All accounts"), on the user's own LCD endpoints, and notifies when one nears liquidation.
+//
+// - Every 2 minutes at most: each trading account's positions (one read each) and the
+//   markets' mark prices (one read). No server of ours, nothing sent anywhere but there.
+// - "Near" is the mark within the chosen share of its price from where liquidation starts
+//   (with the margin less the funding the position owes, as the chain counts it). It is
+//   said once on crossing that, once more at half of it, and is said again only after the
+//   mark has moved well clear (half as far again), so a mark wobbling at the line doesn't
+//   repeat it.
+// - Not shown while the popup is open (the position card says it there); it's asked again
+//   on the next check.
+
+import { limit, liquidationDistance, NETWORKS, perpMarkets, READS_AT_ONCE, SUBACCOUNTS, subaccountId, subaccountPositions, type NetworkId } from "@choice-wallet/chain";
+import type { AccountInfo, NotifyMode } from "@choice-wallet/ui/protocol";
+
+import type { createSender } from "./send";
+import type { Store } from "./service";
+import type { Notice } from "./watch";
+
+type Sender = ReturnType<typeof createSender>;
+
+/** How near (a share of the mark price) counts as near liquidation: off, or one of these. */
+export const LIQ_CHOICES: readonly number[] = [0, 5, 10, 20];
+export const DEFAULT_LIQ = 10;
+/** Checks at most this often. */
+const EVERY_MS = 2 * 60_000;
+/** Accounts read at once with "all accounts". */
+const MAX_ACCOUNTS = 10;
+/** Past this many times the threshold, an alert is armed again. */
+const REARM = 1.5;
+
+export interface LiquidationDeps {
+  local: Store;
+  sender: Sender;
+  network(): Promise<NetworkId>;
+  accounts(): Promise<{ accounts: AccountInfo[]; active: number }>;
+  mode(): Promise<NotifyMode>;
+  /** The percent that counts as near; 0: off. */
+  threshold(): Promise<number>;
+  show(n: Notice): Promise<boolean>;
+  now?(): number;
+}
+
+/** `alerted`: by `<network> <owner> <nonce> <market>`, 1 once said near, 2 once said at half. */
+type State = { at: number; alerted: Record<string, 1 | 2> };
+const STATE = "liq_watch";
+
+/** "6.1513", "64,210", "0.00041". */
+function price(v: number): string {
+  return v >= 1000 ? Math.round(v).toLocaleString("en-US") : String(Number(v.toPrecision(5)));
+}
+
+export function createLiquidationWatch(d: LiquidationDeps) {
+  const now = d.now ?? Date.now;
+  let running: Promise<Notice[]> | null = null;
+
+  async function state(): Promise<State> {
+    const v = (await d.local.get([STATE]))[STATE] as Partial<State> | undefined;
+    return { at: v?.at ?? 0, alerted: v?.alerted ?? {} };
+  }
+
+  /** The accounts followed: the one in use, or (with "all") every one, the one in use first. */
+  async function followed(mode: NotifyMode, network: NetworkId): Promise<AccountInfo[]> {
+    const { accounts, active } = await d.accounts();
+    const first = accounts[active];
+    const list = mode === "all" ? [...(first ? [first] : []), ...accounts.filter((a) => a !== first)] : first ? [first] : [];
+    const evm = NETWORKS[network].evm;
+    const out: AccountInfo[] = [];
+    for (const a of list) {
+      const owner = a.addresses[evm];
+      if (owner && !out.some((o) => o.addresses[evm] === owner)) out.push(a);
+    }
+    return out.slice(0, MAX_ACCOUNTS);
+  }
+
+  async function check(force: boolean): Promise<Notice[]> {
+    const percent = await d.threshold();
+    if (!(percent > 0)) return [];
+    const s = await state();
+    if (!force && now() - s.at < EVERY_MS - 5_000) return [];
+    const network = await d.network();
+    const accounts = await followed(await d.mode(), network);
+    if (accounts.length === 0) return [];
+    const lcd = await d.sender.lcd(network);
+    const at = limit(READS_AT_ONCE);
+    let markets;
+    try {
+      markets = new Map((await perpMarkets(lcd, now() / 1000)).map((m) => [m.id, m]));
+    } catch {
+      return []; // offline or no endpoint: the next check tries again
+    }
+    const near = percent / 100;
+    const notices: { notice: Notice; key: string }[] = [];
+    const alerted: State["alerted"] = {};
+    const several = accounts.length > 1;
+    let complete = true;
+    for (const account of accounts) {
+      const owner = account.addresses[NETWORKS[network].evm]!;
+      const read = await Promise.all(
+        Array.from({ length: SUBACCOUNTS }, (_, nonce) =>
+          at(() => subaccountPositions(lcd, subaccountId(owner, nonce)))
+            .then((positions) => ({ nonce, positions }))
+            .catch(() => null),
+        ),
+      );
+      for (const r of read) {
+        if (!r) {
+          complete = false;
+          continue;
+        }
+        for (const p of r.positions) {
+          const m = markets.get(p.marketId);
+          if (!m) continue;
+          const key = `${network} ${owner.toLowerCase()} ${r.nonce} ${p.marketId}`;
+          const where = liquidationDistance(m, p);
+          if (!where) continue;
+          const was = s.alerted[key];
+          const level: 0 | 1 | 2 = where.distance <= near / 2 ? 2 : where.distance <= near ? 1 : 0;
+          if (level > (was ?? 0)) {
+            const side = p.long ? "long" : "short";
+            const away = where.distance <= 0 ? "at it now" : `${(where.distance * 100).toFixed(1)}% away`;
+            const extra = [r.nonce === 0 ? "" : `trading account ${r.nonce}`, several ? account.name : ""].filter(Boolean).join(" · ");
+            notices.push({ key, notice: {
+              id: `liq|${network}|${p.marketId}|${r.nonce}|${owner.toLowerCase()}`,
+              title: `${m.base} ${side} near liquidation`,
+              message: `Mark ${price(m.markPrice)}, liquidation near ${price(where.liquidation)}: ${away}.${extra ? ` ${extra}.` : ""} Add margin or reduce it.`,
+            } });
+            alerted[key] = level as 1 | 2;
+          } else if (was !== undefined && where.distance <= near * REARM) {
+            // Not clear yet: still said.
+            alerted[key] = was;
+          }
+        }
+      }
+    }
+    // A read that failed keeps what was said for the positions it would have shown.
+    if (!complete) for (const [k, v] of Object.entries(s.alerted)) alerted[k] ??= v;
+    const shown: Notice[] = [];
+    for (const { notice, key } of notices) {
+      if (await d.show(notice)) shown.push(notice);
+      else {
+        // Not shown (the popup is open): said again on the next check.
+        const before = s.alerted[key];
+        if (before === undefined) delete alerted[key];
+        else alerted[key] = before;
+      }
+    }
+    await d.local.set({ [STATE]: { at: now(), alerted } });
+    return shown;
+  }
+
+  return {
+    /** One check, unless one ran within the last 2 minutes (`force`: run it anyway). What
+     *  was shown. */
+    tick(force = false): Promise<Notice[]> {
+      running ??= check(force).finally(() => (running = null));
+      return running;
+    },
+    /** Forget what was said (alerts turned off). */
+    async forget(): Promise<void> {
+      await d.local.remove([STATE]);
+    },
+  };
+}

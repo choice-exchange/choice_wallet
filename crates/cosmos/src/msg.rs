@@ -1428,7 +1428,7 @@ fn spot_order(m: ExchangeMsgCreateSpotOrder, limit: bool) -> Option<Msg> {
 
 /// An order hash: `0x` and 32 bytes of hex, in either case (the chain reads it either way;
 /// a cancel only takes an order off the book).
-fn is_order_hash(h: &str) -> bool {
+pub fn is_order_hash(h: &str) -> bool {
     h.len() == 66 && h.starts_with("0x") && h[2..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 

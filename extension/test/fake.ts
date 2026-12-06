@@ -60,6 +60,7 @@ export const INJ_PERP_JSON = {
     market_id: INJ_PERP,
     initial_margin_ratio: "0.033333000000000000",
     maintenance_margin_ratio: "0.015000000000000000",
+    reduce_margin_ratio: "0.100000000000000000",
     maker_fee_rate: "-0.000050000000000000",
     taker_fee_rate: "0.000500000000000000",
     isPerpetual: true,
@@ -325,6 +326,10 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     metadataCalls: 0,
     /** ME's derivative positions, by subaccount nonce (chain decimals). */
     perpPositions: {} as Record<number, { market_id: string; isLong: boolean; quantity: string; entry_price: string; margin: string }[]>,
+    /** ME's resting derivative orders, by subaccount nonce, as the chain lists them. */
+    perpOrders: {} as Record<number, { order_hash: string; price: string; quantity: string; fillable: string; margin: string; isBuy: boolean }[]>,
+    /** ME's waiting stops and takes, by subaccount nonce, as the chain lists them. */
+    perpTriggers: {} as Record<number, { order_hash: string; price: string; quantity: string; margin: string; triggerPrice: string; isBuy: boolean; isLimit: boolean }[]>,
     /** ME's trading accounts' deposits, by nonce then denom: free and total, in base units. */
     subDeposits: {} as Record<number, Record<string, { available: bigint; total: bigint }>>,
     /** The one-market reads a site's review made (host/dapp/markets.ts), by path. */
@@ -653,7 +658,7 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       if (p === "/chainapsis/phishing-block-list/main/block-list.txt") return new Response(state.blocklists.keplr.join("\n"));
     }
     // Derivative markets, and ME's trading accounts (`subDeposits`, `perpPositions`).
-    if (p === "/injective/exchange/v2/derivative/markets") return json(200, { markets: [INJ_PERP_JSON] });
+    if (p === "/injective/exchange/v2/derivative/markets") return json(200, { markets: [{ ...INJ_PERP_JSON, mark_price: state.perpMark }] });
     if (p === "/injective/exchange/v2/exchange/subaccountDeposits") {
       const id = url.searchParams.get("subaccount_id") ?? "";
       const nonce = id.slice(2, 42) === ME_EVM.slice(2).toLowerCase() ? parseInt(id.slice(42), 16) : -1;
@@ -665,6 +670,30 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     if (subPositions) {
       const nonce = subPositions.slice(2, 42) === ME_EVM.slice(2).toLowerCase() ? parseInt(subPositions.slice(42), 16) : -1;
       return json(200, { state: (state.perpPositions[nonce] ?? []).map(({ market_id, ...position }) => ({ market_id, subaccount_id: subPositions, position })) });
+    }
+    // Each account's order counts by market, from the orders listed above (a spot market's
+    // too, which the list across markets leaves out).
+    const metadata = /^\/injective\/exchange\/v2\/order_metadata\/(0x[0-9a-f]{64})$/.exec(p);
+    if (metadata) {
+      const sub = metadata[1]!;
+      const nonce = sub.slice(2, 42) === ME_EVM.slice(2).toLowerCase() ? parseInt(sub.slice(42), 16) : -1;
+      const resting = state.perpOrders[nonce]?.length ?? 0;
+      const waiting = state.perpTriggers[nonce]?.length ?? 0;
+      const counts = (limit: number, conditional: number) => ({ vanilla_limit_order_count: limit, reduce_only_limit_order_count: 0, vanilla_conditional_order_count: 0, reduce_only_conditional_order_count: conditional });
+      const list = resting + waiting > 0 ? [{ metadata: counts(resting, waiting), market_id: INJ_PERP, isBuy: true }, { metadata: counts(1, 0), market_id: `0x${"ee".repeat(32)}`, isBuy: false }] : [];
+      return json(200, { metadata: list });
+    }
+    const subTriggers = /^\/injective\/exchange\/v2\/derivative\/orders\/conditional\/(0x[0-9a-f]{64})\/(0x[0-9a-f]{64})$/.exec(p);
+    if (subTriggers) {
+      const [, market, sub] = subTriggers;
+      const nonce = sub!.slice(2, 42) === ME_EVM.slice(2).toLowerCase() ? parseInt(sub!.slice(42), 16) : -1;
+      return json(200, { orders: market === INJ_PERP ? (state.perpTriggers[nonce] ?? []) : [] });
+    }
+    const subOrders = /^\/injective\/exchange\/v2\/derivative\/orders\/(0x[0-9a-f]{64})\/(0x[0-9a-f]{64})$/.exec(p);
+    if (subOrders) {
+      const [, market, sub] = subOrders;
+      const nonce = sub!.slice(2, 42) === ME_EVM.slice(2).toLowerCase() ? parseInt(sub!.slice(42), 16) : -1;
+      return json(200, { orders: market === INJ_PERP ? (state.perpOrders[nonce] ?? []) : [] });
     }
     // One market at a time, as a site's review reads them: INJ/USDC PERP, and INJ/USDT with
     // 5.9 bid and 6.1 ask.

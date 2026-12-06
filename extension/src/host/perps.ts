@@ -9,7 +9,7 @@
 // (`planOpen`, `planClose`), built and graded by the vault with that market's mark price
 // beside it, and reviewed like a send.
 
-import { closePrice, NETWORKS, fetchPerpActivity, fetchPerpStats, PERP_STATS, perpBook, perpMarkets, perpQuote, planClose, planOpen, subaccountId, subaccountPositions, type Fetch, type NetworkId, type OrderPlan, type PerpActivity, type PerpBook, type PerpDay, type PerpMarket } from "@choice-wallet/chain";
+import { closePrice, fromE18, limit, marketsWithOrders, NETWORKS, splitQuantity, toE18, fetchPerpActivity, fetchPerpStats, feeDiscount, formatUnits, maxLeverageOf, mostRemovable, openPerpOrders, openPerpTriggers, parseUnits, PERP_STATS, perpBook, perpMarkets, perpQuote, planClose, planLimit, planOpen, planTrigger, READS_AT_ONCE, triggerKind, SUBACCOUNTS, subaccountId, subaccountPositions, type FeeDiscount, type OpenOrder, type Fetch, type NetworkId, type OrderPlan, type PerpActivity, type PerpBook, type PerpDay, type PerpMarket } from "@choice-wallet/chain";
 import type { AccountInfo, Result, SendReview } from "@choice-wallet/ui/protocol";
 
 import { freeIn, isTradingNonce } from "./inventory";
@@ -38,6 +38,8 @@ const SLIPPAGE_MAX = 0.05;
 /** An order's review is signable this long: it was planned and graded against the mark price
  *  of that moment, and the chain checks its margin against the mark when it lands. */
 const ORDER_TTL_MS = 30_000;
+/** The most take-profit levels a position gets at once. */
+const MAX_TAKES = 3;
 
 export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise<boolean>; now?: () => number; session?: Store }) {
   const now = d.now ?? Date.now;
@@ -135,6 +137,17 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
     }
   }
 
+  /** The account's fee tier and discount, and where it applies. */
+  async function fees(network: NetworkId, account: AccountInfo): Promise<Result<FeeDiscount>> {
+    const address = account.addresses[NETWORKS[network].cosmos];
+    if (!address) return fail("nothing", "This account has no Injective address.");
+    try {
+      return { ok: true, result: await feeDiscount(await d.sender.lcd(network), address) };
+    } catch (e) {
+      return d.sender.chainFailure(e);
+    }
+  }
+
   /** The market as the chain gives it now (not the list kept for the screens). */
   async function fresh(network: NetworkId, market: unknown): Promise<Result<PerpMarket>> {
     if (typeof market !== "string" || !/^0x[0-9a-f]{64}$/.test(market)) return fail("bad_request", "Which market?");
@@ -145,9 +158,26 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
   /** The order through the vault: built, simulated, graded with the market's mark price and
    *  its margin and fee weighed against the balance. The review names the market as read
    *  here, the read the order was graded against, not the screen's list. */
-  async function prepare(network: NetworkId, account: AccountInfo, m: PerpMarket, plan: OrderPlan, nonce: number, free?: bigint, close?: { entryPrice: number; expectedPrice: number }): Promise<Result<SendReview>> {
+  async function prepare(
+    network: NetworkId,
+    account: AccountInfo,
+    m: PerpMarket,
+    plan: OrderPlan,
+    nonce: number,
+    free?: bigint,
+    close?: { entryPrice: number; expectedPrice: number },
+    /** A limit order (resting at its price), post-only or not; a market order when absent. */
+    resting?: { postOnly: boolean; trigger?: { kind: "take" | "stop"; price: string } },
+    /** In the same transaction: `before` it (the order an edit replaces), and after it (its
+     *  take profit and stop loss), with the position they're on. */
+    extra?: { before?: Record<string, unknown>[]; messages?: Record<string, unknown>[]; position?: { entryPrice: number; quantity: number; long: boolean } },
+  ): Promise<Result<SendReview>> {
     const sub = subaccountId(account.addresses[NETWORKS[network].evm] ?? "", nonce);
-    const order = { type: "derivative_market_order", market_id: m.id, subaccount_id: sub, side: plan.side, price: plan.price, quantity: plan.quantity, margin: plan.margin };
+    const order = resting?.trigger
+      ? { type: "derivative_trigger_order", market_id: m.id, subaccount_id: sub, side: plan.side, kind: resting.trigger.kind, price: plan.price, quantity: plan.quantity, margin: plan.margin, trigger_price: resting.trigger.price, limit: true }
+      : resting
+      ? { type: "derivative_limit_order", market_id: m.id, subaccount_id: sub, side: plan.side, price: plan.price, quantity: plan.quantity, margin: plan.margin, post_only: resting.postOnly }
+      : { type: "derivative_market_order", market_id: m.id, subaccount_id: sub, side: plan.side, price: plan.price, quantity: plan.quantity, margin: plan.margin };
     const quote = perpQuote(m.ticker);
     const context = {
       perp_markets: {
@@ -162,12 +192,12 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
             // From a trading account but the default, margin and fee come from what it has
             // free there, not from the balance (which pays only the network fee).
             ...(nonce > 0 && free !== undefined ? { source: { available: free, short: `trading account ${nonce} has free` } } : {}),
-            messages: () => [order],
+            messages: () => [...(extra?.before ?? []), order, ...(extra?.messages ?? [])],
             context,
             expiresMs: ORDER_TTL_MS,
           })
-        : await d.sender.prepareCosmos(network, account, { denom: NETWORKS[network].feeDenom, amount: "0", noAmount: true, messages: () => [order], context, expiresMs: ORDER_TTL_MS });
-    return r.ok ? { ok: true, result: { ...r.result, perp: { id: m.id, ticker: m.ticker, base: m.base, quote, quoteDecimals: m.quoteDecimals, takerFee: Math.max(0, m.takerFee), ...(close ? { close } : {}) } } } : r;
+        : await d.sender.prepareCosmos(network, account, { denom: NETWORKS[network].feeDenom, amount: "0", noAmount: true, messages: () => [...(extra?.before ?? []), order, ...(extra?.messages ?? [])], context, expiresMs: ORDER_TTL_MS });
+    return r.ok ? { ok: true, result: { ...r.result, perp: { id: m.id, ticker: m.ticker, base: m.base, quote, quoteDecimals: m.quoteDecimals, takerFee: Math.max(0, m.takerFee), ...(close ? { close } : {}), ...(extra?.position ? { position: extra.position } : {}) } } } : r;
   }
 
   function checks(account: AccountInfo, slippage: unknown): Result<number> {
@@ -204,10 +234,12 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
     }
   }
 
-  /** All of the position in `market` held in trading account `nonce`, closed at the market. */
-  async function prepareClose(network: NetworkId, account: AccountInfo, r: { market?: unknown; nonce?: unknown; slippage?: unknown }): Promise<Result<SendReview>> {
+  /** The position in `market` held in trading account `nonce`, closed at the market: all of
+   *  it, or (`quantity`, a reduce-only order) that much of it. */
+  async function prepareClose(network: NetworkId, account: AccountInfo, r: { market?: unknown; nonce?: unknown; slippage?: unknown; quantity?: unknown }): Promise<Result<SendReview>> {
     const s = checks(account, r.slippage);
     if (!s.ok) return s;
+    if (r.quantity !== undefined && (typeof r.quantity !== "string" || !/^\s*\d{1,30}(\.\d{1,18})?\s*$/.test(r.quantity))) return fail("bad_request", "How much of the position?");
     const nonce = r.nonce;
     if (typeof nonce !== "number" || !Number.isInteger(nonce) || nonce < 0 || nonce > 255) return fail("bad_request", "Which trading account?");
     try {
@@ -219,14 +251,370 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
       const [held, book] = await Promise.all([subaccountPositions(lcd, subaccountId(owner, nonce)), perpBook(lcd, m.result.id).catch(() => null)]);
       const position = held.find((p) => p.marketId === m.result.id);
       if (!position) return fail("nothing", "There's no position here to close.");
-      const plan = planClose(m.result, position, s.result);
+      const plan = planClose(m.result, position, s.result, r.quantity as string | undefined);
       if ("problem" in plan) return fail("invalid_amount", plan.problem);
-      const close = { entryPrice: Number(position.entryPrice), expectedPrice: closePrice(m.result, book, position.long, Number(position.quantity)) };
+      const close = { entryPrice: Number(position.entryPrice), expectedPrice: closePrice(m.result, book, position.long, Number(plan.quantity)) };
       return await prepare(network, account, m.result, plan, nonce, undefined, close);
     } catch (e) {
       return d.sender.chainFailure(e);
     }
   }
 
-  return { markets, book, prepareOrder, prepareClose };
+  /** A take profit (`take`) and/or stop loss (`stop`), each a trigger price, on the whole
+   *  position in trading account `nonce`, firing as market orders no worse than `slippage`
+   *  past the trigger. One already waiting of the same kind is replaced in the same
+   *  transaction: the chain takes one of each per position. */
+  async function prepareTrigger(network: NetworkId, account: AccountInfo, r: { market?: unknown; nonce?: unknown; take?: unknown; takes?: unknown; stop?: unknown; slippage?: unknown }): Promise<Result<SendReview>> {
+    const s = checks(account, r.slippage);
+    if (!s.ok) return s;
+    const price = (v: unknown) => v === undefined || (typeof v === "string" && /^\s*\d{1,30}(\.\d{1,18})?\s*$/.test(v));
+    // Several take-profit levels, each closing a share of the position: at most three.
+    const levels = r.takes;
+    const isLevels = (v: unknown): v is { price: string; percent: number }[] =>
+      Array.isArray(v) && v.length >= 1 && v.length <= MAX_TAKES && v.every((l) => typeof l === "object" && l !== null && price((l as { price?: unknown }).price) && typeof (l as { price?: unknown }).price === "string" && typeof (l as { percent?: unknown }).percent === "number");
+    if (levels !== undefined && (!isLevels(levels) || r.take !== undefined)) return fail("bad_request", "Which take-profit levels?");
+    if (!price(r.take) || !price(r.stop) || (r.take === undefined && levels === undefined && r.stop === undefined)) return fail("bad_request", "Which prices?");
+    const nonce = r.nonce;
+    if (!isTradingNonce(nonce ?? -1)) return fail("bad_request", "Which trading account?");
+    try {
+      const m = await fresh(network, r.market);
+      if (!m.ok) return m;
+      const sub = subaccountId(account.addresses[NETWORKS[network].evm] ?? "", nonce as number);
+      const lcd = await d.sender.lcd(network);
+      const [held, waiting] = await Promise.all([subaccountPositions(lcd, sub), openPerpTriggers(lcd, m.result.id, sub)]);
+      const position = held.find((p) => p.marketId === m.result.id);
+      if (!position) return fail("nothing", "There's no position here to protect.");
+      // Each order to place: one take profit closing all of it (a market order when it fires),
+      // or several levels, each a share. The chain keeps one waiting market order per
+      // direction, so the levels rest at their own prices once they fire.
+      const asked: { take: boolean; trigger: string; quantity?: string; limit?: boolean }[] = [];
+      const many = isLevels(levels) && !(levels.length === 1 && levels[0]!.percent === 100);
+      if (isLevels(levels) && many) {
+        const parts = splitQuantity(m.result, position.quantity, levels.map((l) => l.percent));
+        if ("problem" in parts) return fail("invalid_amount", parts.problem);
+        levels.forEach((l, i) => asked.push({ take: true, trigger: l.price, quantity: parts[i]!, limit: true }));
+      } else if (isLevels(levels) || r.take !== undefined) asked.push({ take: true, trigger: isLevels(levels) ? levels[0]!.price : (r.take as string) });
+      if (r.stop !== undefined) asked.push({ take: false, trigger: r.stop as string });
+      const messages: Record<string, unknown>[] = [];
+      for (const kind of ["take", "stop"] as const) {
+        if (!asked.some((a) => a.take === (kind === "take"))) continue;
+        // Those of this kind already waiting go first, so the new ones take their place.
+        for (const o of waiting) {
+          if (o.trigger !== undefined && o.reduce && triggerKind({ long: o.long, trigger: o.trigger }, m.result.markPrice) === kind) messages.push({ type: "cancel_derivative_order", market_id: m.result.id, subaccount_id: sub, order_hash: o.hash });
+        }
+      }
+      for (const a of asked) {
+        const plan = planTrigger(m.result, position, { take: a.take, trigger: a.trigger, slippage: s.result, ...(a.quantity ? { quantity: a.quantity } : {}), ...(a.limit ? { limit: true } : {}) });
+        if ("problem" in plan) return fail("invalid_amount", plan.problem);
+        messages.push({ type: "derivative_trigger_order", market_id: m.result.id, subaccount_id: sub, side: plan.side, kind: a.take ? "take" : "stop", price: plan.price, quantity: plan.quantity, margin: "0", trigger_price: plan.trigger, ...(a.limit ? { limit: true } : {}) });
+      }
+      const quote = perpQuote(m.result.ticker);
+      const context = { perp_markets: { [m.result.id]: { ticker: m.result.ticker, mark: String(m.result.markPrice), quote, maintenance_margin_ratio: String(m.result.maintenanceMarginRatio), quote_denom: m.result.quoteDenom, quote_decimals: m.result.quoteDecimals, taker_fee: String(Math.max(0, m.result.takerFee)) } } };
+      const r2 = await d.sender.prepareCosmos(network, account, { denom: NETWORKS[network].feeDenom, amount: "0", noAmount: true, messages: () => messages, context, expiresMs: ORDER_TTL_MS });
+      const entry = { entryPrice: Number(position.entryPrice), quantity: Number(position.quantity), long: position.long };
+      return r2.ok ? { ok: true, result: { ...r2.result, perp: { id: m.result.id, ticker: m.result.ticker, base: m.result.base, quote, quoteDecimals: m.result.quoteDecimals, takerFee: Math.max(0, m.result.takerFee), position: entry } } } : r2;
+    } catch (e) {
+      return d.sender.chainFailure(e);
+    }
+  }
+
+  /** A limit order at `price`, from trading account `nonce`: a new position (or more of one)
+   *  at `leverage`, or with `reduce` a reduce-only order shrinking the position on the other
+   *  side by `quantity`. */
+  async function prepareLimit(
+    network: NetworkId,
+    account: AccountInfo,
+    r: { market?: unknown; long?: unknown; quantity?: unknown; price?: unknown; leverage?: unknown; postOnly?: unknown; reduce?: unknown; nonce?: unknown; take?: unknown; stop?: unknown; slippage?: unknown; trigger?: unknown },
+  ): Promise<Result<SendReview>> {
+    const s = checks(account, r.slippage);
+    if (!s.ok) return s;
+    const decimal = (v: unknown) => typeof v === "string" && /^\s*\d{1,30}(\.\d{1,18})?\s*$/.test(v);
+    // A stop-limit waits for the mark to reach `trigger`, then rests at its price. It opens a
+    // position, so it's neither post-only nor reduce-only, and carries no take profit or stop
+    // loss (the chain wants a position or an order on the book for those).
+    if (r.trigger !== undefined && (!decimal(r.trigger) || r.postOnly === true || r.reduce === true || r.take !== undefined || r.stop !== undefined)) return fail("bad_request", "Which stop order?");
+    // A take profit and stop loss go with an order that opens, not one that only reduces.
+    if ((r.take !== undefined && !decimal(r.take)) || (r.stop !== undefined && !decimal(r.stop)) || (r.reduce === true && (r.take !== undefined || r.stop !== undefined))) return fail("bad_request", "Which take profit or stop loss?");
+    if (typeof r.long !== "boolean" || !decimal(r.quantity) || !decimal(r.price) || (r.postOnly !== undefined && typeof r.postOnly !== "boolean") || (r.reduce !== undefined && typeof r.reduce !== "boolean")) return fail("bad_request", "Which order?");
+    const reduce = r.reduce === true;
+    if (!reduce && typeof r.leverage !== "number") return fail("bad_request", "Which order?");
+    const nonce = r.nonce ?? 0;
+    if (!isTradingNonce(nonce)) return fail("bad_request", "Which trading account?");
+    try {
+      const m = await fresh(network, r.market);
+      if (!m.ok) return m;
+      const owner = account.addresses[NETWORKS[network].evm] ?? "";
+      const lcd = await d.sender.lcd(network);
+      const held = (await subaccountPositions(lcd, subaccountId(owner, nonce))).find((p) => p.marketId === m.result.id);
+      const order = { long: r.long, quantity: r.quantity as string, price: r.price as string, leverage: reduce ? 1 : (r.leverage as number), postOnly: r.postOnly === true };
+      let trigger: { kind: "take" | "stop"; price: string } | null = null;
+      if (typeof r.trigger === "string") {
+        const t = toE18(r.trigger.trim());
+        const tick = toE18(m.result.minPriceTick) ?? 0n;
+        if (t === null || t === 0n) return fail("invalid_amount", "Enter a trigger price.");
+        if (tick > 0n && t % tick !== 0n) return fail("invalid_amount", `Prices go in steps of ${m.result.minPriceTick}.`);
+        const at = Number(fromE18(t));
+        if (at === m.result.markPrice) return fail("invalid_amount", `The trigger is the mark price now: place a limit order instead.`);
+        // Which way the mark must move decides its type: a buy above the mark is a stop, below
+        // it a take; a sell the other way.
+        trigger = { kind: triggerKind({ long: r.long, trigger: at }, m.result.markPrice), price: fromE18(t) };
+      }
+      let plan;
+      if (reduce) {
+        // Reduce only shrinks the position on the other side: a long by selling.
+        if (!held || held.long === r.long) return fail("nothing", `There's no ${r.long ? "short" : "long"} here to reduce.`);
+        plan = planLimit(m.result, order, held);
+      } else {
+        // As a market order: against a position here the chain would net them.
+        if (held && held.long !== r.long) return fail("opposite", `You hold a ${held.long ? "long" : "short"} here. Close it first, or reduce it.`);
+        // A stop-limit's margin is worked out where it fires: at its trigger.
+        const at = trigger === null ? null : Number(trigger.price);
+        plan = planLimit(at === null ? m.result : { ...m.result, markPrice: at, bid: null, ask: null }, order);
+      }
+      if ("problem" in plan) return fail("invalid_amount", plan.problem);
+      // Its take profit and stop loss, on the position it opens at its price. The chain takes
+      // them in the same transaction: the order holds margin on the book before they're read,
+      // and if it's cancelled unfilled the chain cancels them too.
+      let extra: Parameters<typeof prepare>[8];
+      if (r.take !== undefined || r.stop !== undefined) {
+        const opened = { long: r.long, quantity: plan.quantity, entryPrice: plan.price, margin: plan.margin, cumulativeFundingEntry: m.result.cumulativeFunding ?? "0" };
+        const sub = subaccountId(owner, nonce);
+        const messages: Record<string, unknown>[] = [];
+        for (const [take, at] of [[true, r.take as string | undefined], [false, r.stop as string | undefined]] as const) {
+          if (at === undefined) continue;
+          const t = planTrigger(m.result, opened, { take, trigger: at, slippage: s.result });
+          if ("problem" in t) return fail("invalid_amount", t.problem);
+          messages.push({ type: "derivative_trigger_order", market_id: m.result.id, subaccount_id: sub, side: t.side, kind: take ? "take" : "stop", price: t.price, quantity: t.quantity, margin: "0", trigger_price: t.trigger });
+        }
+        extra = { messages, position: { entryPrice: Number(plan.price), quantity: Number(plan.quantity), long: r.long } };
+      }
+      const free = nonce > 0 && !reduce ? await freeIn(lcd, owner, nonce, m.result.quoteDenom) : undefined;
+      return await prepare(network, account, m.result, plan, nonce, free, undefined, { postOnly: order.postOnly, ...(trigger ? { trigger } : {}) }, extra);
+    } catch (e) {
+      return d.sender.chainFailure(e);
+    }
+  }
+
+  /** The account's orders resting on `market`'s book, in each of its trading accounts that
+   *  has any. */
+  async function orders(network: NetworkId, account: AccountInfo, market: unknown): Promise<Result<{ nonce: number; orders: OpenOrder[] }[]>> {
+    if (typeof market !== "string" || !/^0x[0-9a-f]{64}$/.test(market)) return fail("bad_request", "Which market?");
+    try {
+      const owner = account.addresses[NETWORKS[network].evm] ?? "";
+      const lcd = await d.sender.lcd(network);
+      const at = limit(READS_AT_ONCE);
+      const each = await Promise.all(Array.from({ length: SUBACCOUNTS }, (_, nonce) => at(async () => {
+            const sub = subaccountId(owner, nonce);
+            const [resting, waiting] = await Promise.all([openPerpOrders(lcd, market, sub), openPerpTriggers(lcd, market, sub)]);
+            return { nonce, orders: [...resting, ...waiting] };
+          })));
+      return { ok: true, result: each.filter((e) => e.orders.length > 0) };
+    } catch (e) {
+      return d.sender.chainFailure(e);
+    }
+  }
+
+  /** Every order the account has on a perp market, resting or waiting, in all its trading
+   *  accounts: each account's order counts say which markets to read. */
+  async function allOrders(network: NetworkId, account: AccountInfo): Promise<Result<{ nonce: number; market: string; orders: OpenOrder[] }[]>> {
+    try {
+      const owner = account.addresses[NETWORKS[network].evm] ?? "";
+      const lcd = await d.sender.lcd(network);
+      const perp = new Set((await perpMarkets(lcd, now() / 1000)).map((m) => m.id));
+      const at = limit(READS_AT_ONCE);
+      const where = await Promise.all(Array.from({ length: SUBACCOUNTS }, (_, nonce) => at(async () => ({ nonce, markets: (await marketsWithOrders(lcd, subaccountId(owner, nonce))).filter((id) => perp.has(id)) }))));
+      const each = await Promise.all(
+        where.flatMap(({ nonce, markets }) =>
+          markets.map((market) =>
+            at(async () => {
+              const sub = subaccountId(owner, nonce);
+              const [resting, waiting] = await Promise.all([openPerpOrders(lcd, market, sub), openPerpTriggers(lcd, market, sub)]);
+              return { nonce, market, orders: [...resting, ...waiting] };
+            }),
+          ),
+        ),
+      );
+      return { ok: true, result: each.filter((e) => e.orders.length > 0) };
+    } catch (e) {
+      return d.sender.chainFailure(e);
+    }
+  }
+
+  /** What a perp review names of its market, and what the vault grades it with. */
+  function marketFacts(m: PerpMarket) {
+    const quote = perpQuote(m.ticker);
+    return {
+      context: { perp_markets: { [m.id]: { ticker: m.ticker, mark: String(m.markPrice), quote, maintenance_margin_ratio: String(m.maintenanceMarginRatio), quote_denom: m.quoteDenom, quote_decimals: m.quoteDecimals, taker_fee: String(Math.max(0, m.takerFee)) } } },
+      perp: { id: m.id, ticker: m.ticker, base: m.base, quote, quoteDecimals: m.quoteDecimals, takerFee: Math.max(0, m.takerFee) },
+    };
+  }
+
+  /** `amount` of margin into the position in trading account `nonce` (`add`: from that
+   *  account, the default's from the balance) or out of it, back to the same account. Out:
+   *  no more than the chain lets go (`mostRemovable`). */
+  async function prepareMargin(network: NetworkId, account: AccountInfo, r: { market?: unknown; nonce?: unknown; amount?: unknown; add?: unknown }): Promise<Result<SendReview>> {
+    const s = checks(account, undefined);
+    if (!s.ok) return s;
+    if (typeof r.add !== "boolean" || typeof r.amount !== "string" || !/^\s*\d{1,30}(\.\d{1,18})?\s*$/.test(r.amount)) return fail("bad_request", "How much margin?");
+    if (!isTradingNonce(r.nonce ?? -1)) return fail("bad_request", "Which trading account?");
+    const nonce = r.nonce as number;
+    try {
+      const m = await fresh(network, r.market);
+      if (!m.ok) return m;
+      let units: bigint;
+      try {
+        units = parseUnits(r.amount.trim(), m.result.quoteDecimals);
+      } catch {
+        return fail("invalid_amount", `Amounts go to ${m.result.quoteDecimals} decimal places.`);
+      }
+      if (units <= 0n) return fail("invalid_amount", "Enter an amount.");
+      const owner = account.addresses[NETWORKS[network].evm] ?? "";
+      const sub = subaccountId(owner, nonce);
+      const lcd = await d.sender.lcd(network);
+      const position = (await subaccountPositions(lcd, sub)).find((p) => p.marketId === m.result.id);
+      if (!position) return fail("nothing", "There's no position here.");
+      const quote = perpQuote(m.result.ticker);
+      if (!r.add) {
+        const most = mostRemovable(m.result, position);
+        if (units > most) return fail("invalid_amount", most === 0n ? "No margin can come out of this position now: it needs what it has." : `At most ${formatUnits(most.toString(), m.result.quoteDecimals)} ${quote} can come out now.`);
+      }
+      const amount = formatUnits(units.toString(), m.result.quoteDecimals);
+      const message = { type: "position_margin", add: r.add, market_id: m.result.id, source_subaccount_id: sub, destination_subaccount_id: sub, amount };
+      const { context, perp } = marketFacts(m.result);
+      const free = r.add && nonce > 0 ? await freeIn(lcd, owner, nonce, m.result.quoteDenom) : undefined;
+      const r2 = r.add
+        ? await d.sender.prepareCosmos(network, account, {
+            denom: m.result.quoteDenom,
+            amount: units.toString(),
+            ...(free !== undefined ? { source: { available: free, short: `trading account ${nonce} has free` } } : {}),
+            messages: () => [message],
+            context,
+            expiresMs: ORDER_TTL_MS,
+          })
+        : await d.sender.prepareCosmos(network, account, { denom: NETWORKS[network].feeDenom, amount: "0", noAmount: true, messages: () => [message], context, expiresMs: ORDER_TTL_MS });
+      const entry = { entryPrice: Number(position.entryPrice), quantity: Number(position.quantity), long: position.long };
+      return r2.ok ? { ok: true, result: { ...r2.result, perp: { ...perp, position: entry, margin: { before: Number(position.margin), maintenance: m.result.maintenanceMarginRatio } } } } : r2;
+    } catch (e) {
+      return d.sender.chainFailure(e);
+    }
+  }
+
+  /** A waiting or resting order of trading account `nonce`, replaced in one transaction: a
+   *  take profit or stop loss at a new `trigger`; a limit order at a new `price` and
+   *  `quantity`, at the leverage it had (or still only reducing). The order must be listed
+   *  there now. */
+  async function prepareEdit(
+    network: NetworkId,
+    account: AccountInfo,
+    r: { market?: unknown; nonce?: unknown; hash?: unknown; price?: unknown; quantity?: unknown; trigger?: unknown; postOnly?: unknown; slippage?: unknown },
+  ): Promise<Result<SendReview>> {
+    const s = checks(account, r.slippage);
+    if (!s.ok) return s;
+    const decimal = (v: unknown) => typeof v === "string" && /^\s*\d{1,30}(\.\d{1,18})?\s*$/.test(v);
+    if (!isTradingNonce(r.nonce ?? -1) || typeof r.hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(r.hash)) return fail("bad_request", "Which order?");
+    if ((r.trigger !== undefined && !decimal(r.trigger)) || (r.price !== undefined && !decimal(r.price)) || (r.quantity !== undefined && !decimal(r.quantity)) || (r.postOnly !== undefined && typeof r.postOnly !== "boolean")) return fail("bad_request", "Which change?");
+    const nonce = r.nonce as number;
+    try {
+      const m = await fresh(network, r.market);
+      if (!m.ok) return m;
+      const owner = account.addresses[NETWORKS[network].evm] ?? "";
+      const sub = subaccountId(owner, nonce);
+      const lcd = await d.sender.lcd(network);
+      const [resting, waiting, held] = await Promise.all([openPerpOrders(lcd, m.result.id, sub), openPerpTriggers(lcd, m.result.id, sub), subaccountPositions(lcd, sub)]);
+      const hash = r.hash.toLowerCase();
+      const old = [...resting, ...waiting].find((o) => o.hash.toLowerCase() === hash);
+      if (!old) return fail("nothing", "That order isn't on the book any more: it filled or was cancelled.");
+      const cancel = { type: "cancel_derivative_order", market_id: m.result.id, subaccount_id: sub, order_hash: old.hash };
+      const position = held.find((p) => p.marketId === m.result.id);
+      if (old.trigger !== undefined) {
+        if (typeof r.trigger !== "string") return fail("bad_request", "Which trigger price?");
+        // One that opens a position holds margin worked out at its trigger: placed again, not edited.
+        if (!old.reduce) return fail("bad_request", "Cancel this order and place it again.");
+        if (!position) return fail("nothing", "There's no position here to protect.");
+        const take = triggerKind({ long: old.long, trigger: old.trigger }, m.result.markPrice) === "take";
+        // A level of several keeps its size (what's left of the position at most).
+        const part = old.quantity < Number(position.quantity) ? { quantity: String(old.quantity) } : {};
+        const plan = planTrigger(m.result, position, { take, trigger: r.trigger, slippage: s.result, ...part, ...(old.limit ? { limit: true } : {}) });
+        if ("problem" in plan) return fail("invalid_amount", plan.problem);
+        const order = { type: "derivative_trigger_order", market_id: m.result.id, subaccount_id: sub, side: plan.side, kind: take ? "take" : "stop", price: plan.price, quantity: plan.quantity, margin: "0", trigger_price: plan.trigger, ...(old.limit ? { limit: true } : {}) };
+        const { context, perp } = marketFacts(m.result);
+        const r2 = await d.sender.prepareCosmos(network, account, { denom: NETWORKS[network].feeDenom, amount: "0", noAmount: true, messages: () => [cancel, order], context, expiresMs: ORDER_TTL_MS });
+        return r2.ok ? { ok: true, result: { ...r2.result, perp: { ...perp, position: { entryPrice: Number(position.entryPrice), quantity: Number(position.quantity), long: position.long } } } } : r2;
+      }
+      if (typeof r.price !== "string" || typeof r.quantity !== "string") return fail("bad_request", "Which price and size?");
+      const postOnly = r.postOnly === true;
+      let plan;
+      if (old.reduce) {
+        if (!position || position.long === old.long) return fail("nothing", `There's no ${old.long ? "short" : "long"} here to reduce.`);
+        plan = planLimit(m.result, { long: old.long, quantity: r.quantity, price: r.price, leverage: 1, postOnly }, position);
+      } else {
+        // The leverage it was placed at, from its own margin.
+        const leverage = Math.min(maxLeverageOf(m.result), Math.max(1, Math.round(((old.price * old.quantity) / old.margin) * 10) / 10));
+        plan = planLimit(m.result, { long: old.long, quantity: r.quantity, price: r.price, leverage, postOnly });
+      }
+      if ("problem" in plan) return fail("invalid_amount", plan.problem);
+      // What the old order holds comes back in the same transaction, before the new one.
+      const unit = 10 ** m.result.quoteDecimals;
+      const held0 = BigInt(Math.floor((old.margin + old.price * (old.quantity - old.filled) * Math.max(0, m.result.takerFee)) * unit));
+      const adjusted = { ...plan, spend: plan.spend > held0 ? plan.spend - held0 : 0n };
+      const free = nonce > 0 && !old.reduce ? (await freeIn(lcd, owner, nonce, m.result.quoteDenom)) + held0 : undefined;
+      return await prepare(network, account, m.result, adjusted, nonce, free, undefined, { postOnly }, { before: [cancel] });
+    } catch (e) {
+      return d.sender.chainFailure(e);
+    }
+  }
+
+  /** Every order resting or waiting on `market`, in every trading account: cancelled in one
+   *  transaction. */
+  async function prepareCancelAll(network: NetworkId, account: AccountInfo, market: unknown): Promise<Result<SendReview>> {
+    const s = checks(account, undefined);
+    if (!s.ok) return s;
+    try {
+      const m = await fresh(network, market);
+      if (!m.ok) return m;
+      const listed = await orders(network, account, m.result.id);
+      if (!listed.ok) return listed;
+      const owner = account.addresses[NETWORKS[network].evm] ?? "";
+      const messages = listed.result.flatMap((x) => x.orders.map((o) => ({ type: "cancel_derivative_order", market_id: m.result.id, subaccount_id: subaccountId(owner, x.nonce), order_hash: o.hash })));
+      if (messages.length === 0) return fail("nothing", "There are no orders here to cancel.");
+      if (messages.length > 50) return fail("too_many", "That's more orders than one transaction cancels: cancel some one at a time first.");
+      const { context, perp } = marketFacts(m.result);
+      const r2 = await d.sender.prepareCosmos(network, account, { denom: NETWORKS[network].feeDenom, amount: "0", noAmount: true, messages: () => messages, context, expiresMs: ORDER_TTL_MS });
+      return r2.ok ? { ok: true, result: { ...r2.result, perp } } : r2;
+    } catch (e) {
+      return d.sender.chainFailure(e);
+    }
+  }
+
+  /** Cancel the order `hash` resting on `market` in trading account `nonce`. It must be one the
+   *  chain lists there now. */
+  async function prepareCancel(network: NetworkId, account: AccountInfo, r: { market?: unknown; nonce?: unknown; hash?: unknown }): Promise<Result<SendReview>> {
+    if (isLedger(account)) return fail("ledger", "Trading from a Ledger account isn't supported yet.");
+    if (!isTradingNonce(r.nonce ?? -1) || typeof r.hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(r.hash)) return fail("bad_request", "Which order?");
+    try {
+      const m = await fresh(network, r.market);
+      if (!m.ok) return m;
+      const nonce = r.nonce as number;
+      const sub = subaccountId(account.addresses[NETWORKS[network].evm] ?? "", nonce);
+      const lcd = await d.sender.lcd(network);
+      const hash = r.hash.toLowerCase();
+      const [resting, waiting] = await Promise.all([openPerpOrders(lcd, m.result.id, sub), openPerpTriggers(lcd, m.result.id, sub)]);
+      if (![...resting, ...waiting].some((o) => o.hash.toLowerCase() === hash)) return fail("nothing", "That order isn't on the book any more: it filled or was cancelled.");
+      const quote = perpQuote(m.result.ticker);
+      const context = { perp_markets: { [m.result.id]: { ticker: m.result.ticker, mark: String(m.result.markPrice), quote, maintenance_margin_ratio: String(m.result.maintenanceMarginRatio), quote_denom: m.result.quoteDenom, quote_decimals: m.result.quoteDecimals, taker_fee: String(Math.max(0, m.result.takerFee)) } } };
+      const r2 = await d.sender.prepareCosmos(network, account, {
+        denom: NETWORKS[network].feeDenom,
+        amount: "0",
+        noAmount: true,
+        messages: () => [{ type: "cancel_derivative_order", market_id: m.result.id, subaccount_id: sub, order_hash: r.hash as string }],
+        context,
+        expiresMs: ORDER_TTL_MS,
+      });
+      return r2.ok ? { ok: true, result: { ...r2.result, perp: { id: m.result.id, ticker: m.result.ticker, base: m.result.base, quote, quoteDecimals: m.result.quoteDecimals, takerFee: Math.max(0, m.result.takerFee) } } } : r2;
+    } catch (e) {
+      return d.sender.chainFailure(e);
+    }
+  }
+
+  return { markets, book, fees, prepareOrder, prepareClose, prepareLimit, prepareTrigger, prepareMargin, prepareEdit, prepareCancelAll, orders, allOrders, prepareCancel };
 }
