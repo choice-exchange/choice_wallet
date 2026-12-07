@@ -99,7 +99,7 @@ export function createHoldings(d: HoldingsDeps) {
   // In memory only (run-3): its keys are transaction hashes from the account's history, which
   // Reset and account removal must not leave on disk, and a worker's copy outlived Reset.
   const unindexed = diskCache<true>(d.local, "cache_unindexed", { fresh: 6 * HOUR, stale: 6 * HOUR, max: 2000, memoryOnly: true });
-  const pricesDisk = diskCache<{ observedAt: string; prices: [string, string][] }>(d.local, "cache_prices", { fresh: PRICE_TTL_MS, stale: 15 * MINUTE, fallback: 15 * MINUTE, max: 1 });
+  const pricesDisk = diskCache<{ observedAt: string; prices: [string, string][]; pooled?: string[] }>(d.local, "cache_prices", { fresh: PRICE_TTL_MS, stale: 15 * MINUTE, fallback: 15 * MINUTE, max: 1 });
 
   async function lcd(network: NetworkId): Promise<Lcd> {
     const urls = await d.endpoints(network);
@@ -121,9 +121,11 @@ export function createHoldings(d: HoldingsDeps) {
     try {
       const raw = await pricesDisk.get("mainnet", async () => {
         const l = await fetchPrices(d.fetch);
-        return { observedAt: l.observedAt, prices: [...l.prices] };
+        return { observedAt: l.observedAt, prices: [...l.prices], pooled: [...l.pooled] };
       });
-      if (priceMemo?.from !== raw) priceMemo = { from: raw, list: { observedAt: raw.observedAt, prices: new Map(raw.prices) } };
+      // A list kept before `pooled` was (or a garbled one): no token counts as pooled.
+      const pooled = Array.isArray(raw.pooled) ? raw.pooled.filter((a): a is string => typeof a === "string") : [];
+      if (priceMemo?.from !== raw) priceMemo = { from: raw, list: { observedAt: raw.observedAt, prices: new Map(raw.prices), pooled: new Set(pooled) } };
       return priceMemo.list;
     } catch {
       return null;
@@ -199,6 +201,16 @@ export function createHoldings(d: HoldingsDeps) {
     out.seen = new Set(Object.keys(seen));
     out.priceOf = (a) => list?.prices.get(a.toLowerCase());
     return out;
+  }
+
+  /** The addresses Choice prices now, lowercase (mainnet only), and those it prices from an
+   *  EVM pool, which its EVM swap routes (`PriceList.pooled`). Asked with USD values off too,
+   *  as the swap screen asks Choice anyway (its quotes are weighed by these prices); the whole
+   *  list, so Choice learns nothing of what this account holds. Empty when it can't be read. */
+  async function choiceTokens(network: NetworkId): Promise<{ priced: Set<string>; pooled: Set<string> }> {
+    if (network !== "mainnet") return { priced: new Set(), pooled: new Set() };
+    const list = await priceList();
+    return { priced: new Set(list ? list.prices.keys() : []), pooled: new Set(list ? list.pooled : []) };
   }
 
   const solanaPriceCache = { at: 0, prices: Promise.resolve(new Map<string, string>()) };
@@ -410,15 +422,18 @@ export function createHoldings(d: HoldingsDeps) {
   /** How to show each denom, with Choice's price where it has one. An `evm:` key is read
    *  from its contract (and left out if it isn't an ERC20). */
   /** `evenWithoutUsd`: priced while USD values are off too (a swap's quote is weighed by
-   *  them; the list is the same for everyone, and the swap asks Choice anyway). */
-  async function tokensFor(network: NetworkId, denoms: Iterable<string>, evenWithoutUsd = false): Promise<Record<string, TokenInfo>> {
+   *  them; the list is the same for everyone, and the swap asks Choice anyway). `bestEffort`:
+   *  a token that can't be read is left out rather than failing the rest (a list to pick
+   *  from, never a review). */
+  async function tokensFor(network: NetworkId, denoms: Iterable<string>, evenWithoutUsd = false, bestEffort = false): Promise<Record<string, TokenInfo>> {
     const client = await lcd(network);
     const list = [...new Set(denoms)];
     const px = (await choiceFor(network, client, list, true, evenWithoutUsd)).prices;
     const described = await Promise.all(
       list.map(async (dn) => {
         const a = evmAddress(dn);
-        const t = a ? await erc20Token(network, await evm(network), a) : await token(network, client, dn);
+        const read = async () => (a ? erc20Token(network, await evm(network), a) : token(network, client, dn));
+        const t = bestEffort ? await read().catch(() => null) : await read();
         const p = px.get(dn);
         return t ? ([dn, p ? { ...t, priceUsd: p } : t] as const) : null;
       }),
@@ -574,7 +589,7 @@ export function createHoldings(d: HoldingsDeps) {
     }
   }
 
-  return { lcd, evm, sourceRpc, evmIndex, erc20Token, token, tokensFor, labels, pairsEntry, pairsFor, choiceFor, solanaPrices, inspectToken, chainFailure, balances, activity };
+  return { lcd, evm, sourceRpc, evmIndex, erc20Token, token, tokensFor, labels, choiceTokens, pairsEntry, pairsFor, choiceFor, solanaPrices, inspectToken, chainFailure, balances, activity };
 }
 
 /** The account's address on the network's Cosmos side. */

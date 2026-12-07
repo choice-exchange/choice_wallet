@@ -11,7 +11,7 @@
 //    INJ in needs no approval: it is sent with the swap.
 // After each step lands, the UI asks for the next one.
 
-import { boundErc20, cw20Address, evmDenom, fetchRoute, isContractAddress, knownTokens, NATIVE, NETWORKS, RouteError, valueLost, type Fetch, type NetworkId, type Route } from "@choice-wallet/chain";
+import { boundErc20, cw20Address, evmDenom, fetchRoute, isContractAddress, knownTokens, NATIVE, NETWORKS, onChoiceRule, RouteError, valueLost, type Fetch, type ListTrust, type NetworkId, type Route } from "@choice-wallet/chain";
 import { INJ_RESERVE } from "@choice-wallet/ui/amount";
 import type { AccountInfo, Result, SendReview, SwapQuote, SwapStep, SwapStepInfo, SwapToken } from "@choice-wallet/ui/protocol";
 
@@ -24,6 +24,9 @@ type Sender = ReturnType<typeof createSender>;
 
 /** A quote older than this is asked for again: prices move. */
 export const QUOTE_TTL_MS = 120_000;
+/** The most of Choice's other tokens (not held, not listed) offered, each read from its own
+ *  contract once and then kept a week: Choice's list decides how many there are. */
+export const CHOICE_OTHERS_MAX = 40;
 /** How long a Permit2 allowance for one swap lasts. */
 const PERMIT2_FOR_S = 30 * 60;
 /** INJ kept back on "max", for this swap's fee and later ones. */
@@ -46,8 +49,9 @@ interface Stored {
 }
 
 /** `shown`: the tokens the user chose to show on a network (the token filter), which
- *  includes tokens added by contract. */
-export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown: (network: NetworkId) => Promise<string[]>, now: () => number = Date.now, permit2?: Permit2Records) {
+ *  includes tokens added by contract. `trustOf`: what Choice's lists say of tokens beyond
+ *  their logos (host/logos.ts), null when they haven't been read whole lately. */
+export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown: (network: NetworkId) => Promise<string[]>, now: () => number = Date.now, permit2?: Permit2Records, trustOf?: (network: NetworkId) => Promise<ListTrust | null>) {
   /** The EVM token a wallet key trades as on Choice: native INJ, an ERC20 (an EVM-only
    *  token, a bank-backed `erc20:` denom, or a bank denom's ERC20 pair). */
   async function evmToken(network: NetworkId, denom: string): Promise<string | null> {
@@ -58,33 +62,95 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
     return (await sender.pairs(network)).get(denom) ?? null;
   }
 
-  /** Tokens the swap screen offers: what this account holds that Choice can trade, then the
-   *  wallet's list, then tokens the user added or chose to show. */
+  /** Tokens the swap screen offers: what this account holds that has an EVM side, the
+   *  wallet's list, tokens the user added or chose to show (`shown`), then other tokens
+   *  Choice's EVM swap routes (priced from an EVM pool), as their contracts. One entry per
+   *  contract, the wallet's listed tokens' pinned contracts claiming theirs first. `onChoice`:
+   *  Choice prices it from an EVM pool now, and its lists neither flag it nor name it like
+   *  another token (`onChoiceRule`). A token off the wallet's list joins from Choice's only so,
+   *  or untagged when only its name is shared on Choice's lists (nothing there tells the real
+   *  one): a shared name takes the tag, never the token. The screen orders and groups them. A
+   *  token that can't be read is left out, never the list. */
   async function tokens(network: NetworkId, account: AccountInfo): Promise<Result<SwapToken[]>> {
-    const held = await sender.balances(network, account);
+    const none = { priced: new Set<string>(), pooled: new Set<string>() };
+    const [held, choice, trust, chosenList] = await Promise.all([
+      sender.balances(network, account),
+      sender.choiceTokens(network).catch(() => none),
+      (trustOf ? trustOf(network) : Promise.resolve(null)).catch(() => null),
+      shown(network).catch(() => [] as string[]),
+    ]);
     if (!held.ok) return held;
-    const out: SwapToken[] = [];
-    const seen = new Set<string>();
-    for (const b of held.result.balances) {
-      if ((await evmToken(network, b.denom)) === null) continue;
-      out.push(b);
-      seen.add(b.denom);
-    }
-    const listed: SwapToken[] = [];
+    const rule = onChoiceRule(network, trust);
+    const userShown = new Set(chosenList);
+    // Each listed token's pinned contract: a held denom that only an LCD pairs with one of
+    // them doesn't claim it (and hide the listed entry).
+    const pinned = new Map<string, string>();
     for (const t of knownTokens(network)) {
-      if (seen.has(t.denom) || (await evmToken(network, t.denom)) === null) continue;
-      listed.push(t);
-      seen.add(t.denom);
+      const a = boundErc20(network, t.denom);
+      if (a) pinned.set(a.toLowerCase(), t.denom);
     }
-    const chosen: string[] = [];
-    for (const dn of await shown(network)) if (!seen.has(dn) && (await evmToken(network, dn)) !== null) chosen.push(dn);
+    const seen = new Set<string>();
+    /** Contracts already offered, lowercase: a token held as a bank denom isn't offered again by its contract. */
+    const contracts = new Set<string>();
+    const take = async (denom: string): Promise<string | null> => {
+      if (seen.has(denom)) return null;
+      const a = (await evmToken(network, denom))?.toLowerCase() ?? null;
+      if (a === null || contracts.has(a)) return null;
+      const owner = pinned.get(a);
+      if (owner !== undefined && owner !== denom && boundErc20(network, denom) === undefined) return null;
+      seen.add(denom);
+      contracts.add(a);
+      return a;
+    };
+    /** A token with its flags: on Choice (routed from an EVM pool, and by the rule), shown by
+     *  the user's choice. A balance comes with the token filter's `onChoice` (priced this week
+     *  over any venue, whatever its name): replaced. `alike`: refused only for a name shared on
+     *  Choice's lists. */
+    const alike = new Set<string>();
+    const tag = <T extends SwapToken>(token: T, a: string): T => {
+      const { onChoice: _was, shown: _too, ...t } = token;
+      const r = !choice.pooled.has(a) ? { ok: false, alike: false } : t.known ? { ok: true, alike: false } : rule([t.denom, a], t.symbol);
+      if (r.alike) alike.add(t.denom);
+      return { ...t, ...(r.ok ? { onChoice: true } : {}), ...(userShown.has(t.denom) ? { shown: true } : {}) } as T;
+    };
+    const out: SwapToken[] = [];
+    for (const b of held.result.balances) {
+      const a = await take(b.denom);
+      if (a !== null) out.push(tag(b, a));
+    }
+    const listed: [SwapToken, string][] = [];
+    for (const t of knownTokens(network)) {
+      const a = await take(t.denom);
+      if (a !== null) listed.push([t, a]);
+    }
+    const chosen: [string, string][] = [];
+    for (const dn of chosenList) {
+      const a = await take(dn);
+      if (a !== null) chosen.push([dn, a]);
+    }
+    // Choice's other tokens, by their contracts: only those its EVM swap routes, and only with
+    // its lists' flags to weigh them by (one flagged is never read). Read from the contract
+    // itself, never named by an LCD's token pair; at most CHOICE_OTHERS_MAX.
+    const others: [string, string][] = [];
+    if (trust) {
+      for (const a of choice.pooled) {
+        if (others.length >= CHOICE_OTHERS_MAX) break;
+        if (contracts.has(a) || !/^0x[0-9a-f]{40}$/.test(a) || a === NATIVE || !choice.priced.has(a) || !rule([a], null).ok) continue;
+        contracts.add(a);
+        others.push([evmDenom(a), a]);
+      }
+    }
     // Listed tokens not held get their price too: the swap screen weighs a quote by them.
-    const described = await sender.tokensFor(network, [...listed.map((t) => t.denom), ...chosen]);
-    for (const t of listed) {
+    const described = await sender.tokensFor(network, [...listed.map(([t]) => t.denom), ...chosen.map(([dn]) => dn), ...others.map(([dn]) => dn)], false, true);
+    for (const [t, a] of listed) {
       const p = described[t.denom]?.priceUsd;
-      out.push(p ? { ...t, priceUsd: p } : t);
+      out.push(tag(p ? { ...t, priceUsd: p } : t, a));
     }
-    for (const dn of chosen) if (described[dn]) out.push(described[dn]);
+    for (const [dn, a] of chosen) if (described[dn]) out.push(tag(described[dn], a));
+    for (const [dn, a] of others) {
+      const t = described[dn] ? tag<SwapToken>(described[dn], a) : null;
+      if (t && (t.onChoice || alike.has(dn))) out.push(t);
+    }
     return { ok: true, result: out };
   }
 

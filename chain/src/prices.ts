@@ -18,6 +18,10 @@ export interface PriceList {
   observedAt: string;
   /** USD per whole token, by lowercase EVM address. A token Choice can't price is absent. */
   prices: Map<string, string>;
+  /** The addresses priced from an EVM pool (`source: "pool"`): Choice counts a pool only where
+   *  1 INJ fills both ways, so its EVM swap routes these. One priced over CosmWasm or by an
+   *  oracle may have no EVM pool at all (2026-12-08: 16 of 34 had none). */
+  pooled: Set<string>;
 }
 
 export async function fetchPrices(fetch: Fetch, url = CHOICE_PRICES): Promise<PriceList> {
@@ -26,12 +30,14 @@ export async function fetchPrices(fetch: Fetch, url = CHOICE_PRICES): Promise<Pr
   const body: unknown = await r.json();
   if (!isObject(body) || !Array.isArray(body["prices"])) throw new Error("prices: unexpected response");
   const prices = new Map<string, string>();
+  const pooled = new Set<string>();
   for (const p of body["prices"]) {
     if (isObject(p) && typeof p["address"] === "string" && typeof p["priceUsd"] === "string" && /^[0-9]+(\.[0-9]+)?$/.test(p["priceUsd"])) {
       prices.set(p["address"].toLowerCase(), p["priceUsd"]);
+      if (p["source"] === "pool") pooled.add(p["address"].toLowerCase());
     }
   }
-  return { observedAt: String(body["observedAt"] ?? ""), prices };
+  return { observedAt: String(body["observedAt"] ?? ""), prices, pooled };
 }
 
 const NATIVE = "0x0000000000000000000000000000000000000000";
