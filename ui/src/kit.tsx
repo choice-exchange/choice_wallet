@@ -126,14 +126,18 @@ export function tokenWhere(t: { denom: string; name: string; known: boolean }): 
   return shortDenom(d);
 }
 
-/** An amount for a list or beside a button: the whole part grouped, and fewer decimals the
- *  bigger it is, so it fits. */
+/** An amount for a list or beside a button, short: 46.48M, 77.94K, 21.5831, 0.007289. Cut,
+ *  never rounded up, like every amount the wallet shows. */
 export function compactAmount(amount: string, decimals: number): string {
-  const whole = formatUnits(amount, decimals).split(".")[0] ?? "0";
-  const short = formatShort(amount, decimals, whole.length > 6 ? 0 : whole.length > 3 ? 2 : 6);
-  const [w = "0", f] = short.split(".");
-  return `${w.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${f ? `.${f}` : ""}`;
+  const whole = (formatUnits(amount, decimals).split(".")[0] ?? "0").replace(/^0+(?=\d)/, "");
+  if (whole.length < 4) return formatShort(amount, decimals, whole === "0" ? 6 : 4);
+  const unit = Math.min(Math.floor((whole.length - 1) / 3), UNITS.length - 1);
+  const cut = whole.length - unit * 3;
+  const head = whole.slice(0, cut).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const frac = whole.slice(cut, cut + 2).replace(/0+$/, "");
+  return `${head}${frac ? `.${frac}` : ""}${UNITS[unit]}`;
 }
+const UNITS = ["", "K", "M", "B", "T"];
 
 /** The install's safety words, when turned on in Settings, on the wallet's own screens: a page drawing a
  *  look-alike can't know it. */

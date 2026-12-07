@@ -423,12 +423,9 @@ function AssetPicker({ balances, network, prices, chain, onPick, onBack }: { bal
                 </span>
                 <span className="pick-value num">
                   {/* No price: the amount is the figure, not a dash. */}
-                  <span className="pick-main">{usd !== undefined ? formatUsd(usd) : `${amount} ${b.symbol}`}</span>
-                  {usd !== undefined && (
-                    <span className="pick-sub">
-                      {amount} {b.symbol}
-                    </span>
-                  )}
+                  {/* The symbol is on the left already. */}
+                  <span className="pick-main" title={`${formatUnits(b.amount, b.decimals)} ${b.symbol}`}>{usd !== undefined ? formatUsd(usd) : amount}</span>
+                  {usd !== undefined && <span className="pick-sub">{amount}</span>}
                 </span>
               </button>
             );
