@@ -2,13 +2,13 @@
 // (receive, send, swap, bridge) as tiles, then its tokens. Injective's adds a pill for its
 // NFTs. Positions and Activity are tabs of their own; Swap and Stake open from here.
 
-import { chainCoin, formatShort, NETWORKS, usdValue, type AnyChain } from "@choice-wallet/chain";
+import { chainCoin, formatShort, formatUnits, NETWORKS, usdValue, type AnyChain } from "@choice-wallet/chain";
 import { useMemo, type ReactNode } from "react";
 
 import { ChevronRightIcon, EyeOffIcon, GlobeIcon, ReceiveIcon, SendIcon, SwapIcon } from "./icons";
 import { change24h, changeText, type Change } from "./change";
 import { useKept } from "./kept";
-import { Callout, compactUsd, dayDir, dayText, formatUsd, tokenSub } from "./kit";
+import { Callout, compactAmount, compactUsd, dayDir, dayText, formatUsd } from "./kit";
 import { usdPrice } from "./PriceChart";
 import type { Balance, ChainHoldings, NetworkId, Replies, StakingSummary } from "./protocol";
 import { accountValue, total } from "./positions";
@@ -126,7 +126,7 @@ export function InjectiveHome({
             !error && [0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 40 }} />)
           ) : (
             <>
-            <HoldingTable list={sorted.shown} prices={prices} volume on={{ chain: "injective", network }} row={(b) => ({ sub: tokenSub(b), subClass: b.known ? "sub" : "sub denom", onClick: () => onToken(b.denom) })}>
+            <HoldingTable list={sorted.shown} prices={prices} volume on={{ chain: "injective", network }} row={(b) => ({ sub: b.known ? b.name : "", onClick: () => onToken(b.denom) })}>
               {sorted.hidden.length > 0 && (
                 <button className="hidden-row" onClick={onTokens}>
                   <EyeOffIcon size={16} />
@@ -149,7 +149,7 @@ export function InjectiveHome({
                   <span className="symbol">Staked INJ</span>
                   <span className="sub">{BigInt(staking.rewards) > 0n ? `Rewards ${formatShort(staking.rewards, 18, 4)} INJ` : "Earning rewards"}</span>
                 </span>
-                <HoldingValue amount={formatShort(stakedAll, 18, 4)} symbol="INJ" usd={injPrice && prices ? usdValue(stakedAll.toString(), 18, injPrice) : undefined} prices={prices} />
+                <HoldingValue amount={compactAmount(stakedAll.toString(), 18)} symbol="INJ" usd={injPrice && prices ? usdValue(stakedAll.toString(), 18, injPrice) : undefined} prices={prices} />
               </button>
         </>
       )}
@@ -244,14 +244,18 @@ export function HoldingTable({
               {/* Narrow, the day's move stands under the symbol in place of the name (a big
                   tab has a column for it, and keeps the name). */}
               <span className={prices && b.change24h !== undefined ? "name with-change" : "name"}>
-                <span className="symbol">{b.symbol}</span>
-                <span className={r.subClass ?? "sub"}>{r.sub}</span>
+                <span className="symbol">
+                  {b.symbol}
+                  {/* Not on the wallet's list: its symbol and name are whatever its maker chose. */}
+                  {!b.known && <span className="flag">Unlisted</span>}
+                </span>
+                {r.sub && <span className={r.subClass ?? "sub"}>{r.sub}</span>}
                 {prices && b.change24h !== undefined && <span className={`sub row-change ${dayDir(b.change24h)}`}>{dayText(b.change24h)}</span>}
               </span>
               {prices && <span className="col-num">{price === null ? "–" : usdPrice(price)}</span>}
               {prices && <span className={`col-num ${b.change24h === undefined ? "" : dayDir(b.change24h)}`}>{b.change24h === undefined ? "–" : dayText(b.change24h)}</span>}
               {prices && volume && <span className="col-num">{b.volume24hUsd === undefined ? "–" : compactUsd(b.volume24hUsd)}</span>}
-              <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} prices={prices} />
+              <HoldingValue amount={compactAmount(b.amount, b.decimals)} exact={`${formatUnits(b.amount, b.decimals)} ${b.symbol}`} symbol={b.symbol} usd={b.usd} prices={prices} />
             </button>
           );
         })}
@@ -263,27 +267,23 @@ export function HoldingTable({
 
 /** A holding's value column: its USD value first, the amount under it; the amount alone
  *  when nothing prices it. */
-export function HoldingValue({ amount, symbol, usd, prices }: { amount: string; symbol: string; usd: number | undefined; prices: boolean }) {
-  // With dollar values off there is no price to miss: the amount is the figure.
-  if (!prices) {
+/** A holding's figures: its dollar value over its amount, or with no price (or prices off) the
+ *  amount alone. Short (46.48M): the symbol is on the row's left already, the exact amount on
+ *  hover. */
+export function HoldingValue({ amount, exact, symbol, usd, prices }: { amount: string; exact?: string; symbol: string; usd: number | undefined; prices: boolean }) {
+  const title = exact ?? `${amount} ${symbol}`;
+  if (!prices || usd === undefined) {
     return (
-      <span className="value">
+      <span className="value" title={title}>
         <span className="amount">{amount}</span>
+        {prices && <span className="usd">No price</span>}
       </span>
     );
   }
   return (
-    <span className="value">
-      {usd === undefined ? (
-        <span className="amount unpriced" role="img" aria-label="No price" title="No price for this token">
-          —
-        </span>
-      ) : (
-        <span className="amount">{formatUsd(usd)}</span>
-      )}
-      <span className="usd">
-        {amount} {symbol}
-      </span>
+    <span className="value" title={title}>
+      <span className="amount">{formatUsd(usd)}</span>
+      <span className="usd">{amount}</span>
     </span>
   );
 }
@@ -458,7 +458,7 @@ export function SolanaHome({
           {list === null ? (
             [0, 1].map((i) => <div key={i} className="skeleton" style={{ height: 40 }} />)
           ) : (
-            <HoldingTable list={list} prices={prices} volume={false} on={{ chain: "solana", network }} row={(b) => ({ sub: b.known ? b.name : tokenSub(b), subClass: b.known ? "sub" : "sub denom", disabled: watch || BigInt(b.amount) === 0n, onClick: () => onSend(b.denom) })} />
+            <HoldingTable list={list} prices={prices} volume={false} on={{ chain: "solana", network }} row={(b) => ({ sub: b.known ? b.name : "", disabled: watch || BigInt(b.amount) === 0n, onClick: () => onSend(b.denom) })} />
           )}
           {(ready > 0 || waiting > 0) && (
             <button className="token" onClick={onBridge}>

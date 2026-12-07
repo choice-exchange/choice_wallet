@@ -9,7 +9,7 @@ import { RecipientPicker } from "./Contacts";
 import { ArrowDownIcon, ArrowRightIcon, BookIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon, PlusIcon, SearchIcon } from "./icons";
 import { ChainMark, chainName } from "./Chains";
 import { Dropdown } from "./Dropdown";
-import { BackBar, Callout, compactAmount, formatUsd, Screen, shortAddress, tokenWhere } from "./kit";
+import { BackBar, Callout, compactAmount, formatUsd, Screen, shortAddress } from "./kit";
 import { DeviceStep } from "./Ledger";
 import { BridgeCard, MintCard } from "./Bridge";
 import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, PerpReviewMarket, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState, WalletInfo } from "./protocol";
@@ -213,7 +213,7 @@ export function SendForm({
           {(several || solana || elsewhere || token.known) && <span className="meta">{several || solana || elsewhere ? `On ${on(token)}` : token.name}</span>}
           {!token.known && (
             <span className="meta send-unlisted" title={token.denom}>
-              Unlisted · {tokenWhere(token)}
+              Unlisted token
             </span>
           )}
         </button>
@@ -388,8 +388,11 @@ function AssetPicker({ balances, network, prices, chain, onPick, onBack }: { bal
               <button key={`${b.chain ?? ""} ${b.denom}`} className="token pick-row" title={b.denom} onClick={() => onPick(b)}>
                 <OnChain b={b} network={network} />
                 <span className="pick-name">
-                  <span className="symbol pick-symbol">{b.symbol}</span>
-                  <span className={b.known ? "pick-sub" : "pick-sub unlisted"}>{tokenWhere(b)}</span>
+                  <span className="symbol pick-symbol">
+                    {b.symbol}
+                    {!b.known && <span className="flag">Unlisted</span>}
+                  </span>
+                  {b.known && <span className="pick-sub">{b.name}</span>}
                 </span>
                 <span className="pick-value num">
                   {/* No price: the amount is the figure, not a dash. */}
