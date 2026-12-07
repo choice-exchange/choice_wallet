@@ -13,7 +13,7 @@
 
 import { CHART_RANGES, chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, twinValues, type Fetch, type NetworkId } from "@choice-wallet/chain";
 import { ALL_CHAINS } from "@choice-wallet/ui/protocol";
-import type { AccountInfo, AccountPrefs, Balance, ChainHoldings, NftCollection, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
+import type { AccountInfo, AccountPrefs, Balance, ChainHoldings, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
 import { DEFAULT_FILTER } from "@choice-wallet/ui/token-filter";
 
 import { createDapps, type DappReply } from "./dapp";
@@ -1032,12 +1032,7 @@ export function createService(d: Deps) {
         if (r.type === "set_rescue") return rescue.set(a.account, r.address);
         if (r.type === "prepare_rescue_grant") return rescue.prepareGrant(a.net, a.account);
         if (r.type === "prepare_rescue") return rescue.prepare(a.net, a.account);
-        if (r.type === "nfts") {
-          const listed = await nfts.list(a.net, a.account);
-          // Dev builds list made-up collections first (../dev/nfts.ts); a release build has none.
-          const samples = (globalThis as { __choiceSampleNfts?: NftCollection[] }).__choiceSampleNfts;
-          return samples && listed.ok ? { ok: true, result: { ...listed.result, collections: [...samples, ...listed.result.collections] } } : listed;
-        }
+        if (r.type === "nfts") return nfts.list(a.net, a.account);
         if (r.type === "add_nft_collection") return nfts.add(a.net, a.account, r.address, r.tokenIds);
         if (r.type === "prepare_nft_send") return nfts.prepare(a.net, a.account, r);
         if (r.type === "confirm_send") return sender.confirm(a.key, wallets.signer, r);
