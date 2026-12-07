@@ -5,6 +5,7 @@
 
 import {
   cw721Collections,
+  cw721Holding,
   cw721Info,
   erc1155Collections,
   erc721Collections,
@@ -14,6 +15,8 @@ import {
   isTokenId,
   NETWORKS,
   notHeld,
+  talisCollection,
+  talisCw721,
   type AddedIds,
   type NetworkId,
   type NftCollection,
@@ -33,6 +36,8 @@ const MAX_ADDED = 50;
 const MAX_IDS = 100;
 const CONTRACT = /^inj1[02-9ac-hj-np-z]{38,58}$/;
 const EVM = /^0x[0-9a-fA-F]{40}$/;
+/** How long a scan of Talis's CW721s stands for an account. */
+const TALIS_SCAN_MS = 60 * 60 * 1000;
 
 /** Token IDs added by hand: per network, by lowercase collection address. */
 type AddedTokens = Record<string, { standard: "erc721" | "erc1155"; ids: string[] }>;
@@ -66,6 +71,29 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
     return out;
   }
 
+  /** Which of Talis's CW721s hold one of `owner`'s, as last asked: all of them at most once an
+   *  hour per account (about 200 queries, some 5 s), and in between only the index and the
+   *  collections found then. */
+  const talisScans = new Map<string, { at: number; held: Promise<string[]> }>();
+  async function talisHeld(lcd: Awaited<ReturnType<Sender["lcd"]>>, network: NetworkId, owner: string): Promise<string[]> {
+    if (!owner) return [];
+    const key = `${network} ${owner}`;
+    const kept = talisScans.get(key);
+    if (kept && Date.now() - kept.at < TALIS_SCAN_MS) return kept.held;
+    const held = cw721Holding(lcd, talisCw721(network), owner);
+    const entry = { at: Date.now(), held };
+    talisScans.set(key, entry);
+    // A scan that failed is asked again next time.
+    held.catch(() => talisScans.get(key) === entry && talisScans.delete(key));
+    return held.catch(() => []);
+  }
+
+  /** A collection marked as Talis lists it, named by Talis when its contract gives no name. */
+  function onTalis(network: NetworkId, c: NftCollection): NftCollection {
+    const t = talisCollection(network, c.address);
+    return t ? { ...c, name: c.name || t.name, talis: t.verified ? "verified" : "listed" } : c;
+  }
+
   /** Every collection the account holds an NFT in. Either side failing leaves the other to
    *  show, with a note; only both failing fails the list. */
   async function list(network: NetworkId, account: AccountInfo): Promise<Result<NftList>> {
@@ -81,7 +109,9 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
       try {
         const [rpc, index, owner] = [await d.sender.evm(network), await d.sender.evmIndex(network), account.addresses[net.evm] ?? ""];
         const [erc721, erc1155] = await Promise.all([erc721Collections(rpc, index, owner, mine, seen, idsOf("erc721")), erc1155Collections(rpc, index, owner, seen, idsOf("erc1155"))]);
-        return { evm: [...erc721, ...erc1155], evmDown: false };
+        // Choice's liquidity positions are ERC721s: they show, valued, under Positions.
+        const positions = net.choice.clPositionManager?.toLowerCase();
+        return { evm: [...erc721.filter((c) => c.address.toLowerCase() !== positions), ...erc1155], evmDown: false };
       } catch {
         return { evm: [], evmDown: true };
       }
@@ -89,7 +119,9 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
     let cw: NftCollection[] = [];
     let cwFailure: unknown;
     try {
-      cw = await cw721Collections(await d.sender.lcd(network), account.addresses[net.cosmos] ?? "", mine, seen);
+      const lcd = await d.sender.lcd(network);
+      const owner = account.addresses[net.cosmos] ?? "";
+      cw = await cw721Collections(lcd, owner, mine, seen, await talisHeld(lcd, network, owner));
     } catch (e) {
       // One side's failure doesn't take the other's collections with it (run-5).
       cwFailure = e;
@@ -98,7 +130,7 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
     if (cwFailure !== undefined && evmDown) return d.sender.chainFailure(cwFailure);
     return {
       ok: true,
-      result: { collections: [...cw, ...evm], ...(seen.incomplete ? { incomplete: true as const } : {}), ...(evmDown ? { evmDown: true as const } : {}), ...(cwFailure !== undefined ? { cwDown: true as const } : {}) },
+      result: { collections: [...cw, ...evm].map((c) => onTalis(network, c)), ...(seen.incomplete ? { incomplete: true as const } : {}), ...(evmDown ? { evmDown: true as const } : {}), ...(cwFailure !== undefined ? { cwDown: true as const } : {}) },
     };
   }
 

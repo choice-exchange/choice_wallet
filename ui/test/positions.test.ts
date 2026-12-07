@@ -75,6 +75,17 @@ test("a CLMM range is quoted in the pair's dollar token, and the price now is pl
   assert.equal(clmmRange(c, { usdc: tokens.usdc }), null);
 });
 
+test("a full-range position: 0 to ∞, the price now mid-bar", () => {
+  // Choice's EVM WINJ/USDC #77: ticks ±887270 (spacing 10), about 5.35 USDC per WINJ.
+  const tokens = { winj: token("winj", "WINJ", 18), usdc: token("usdc", "USDC", 6, "1") };
+  const r = clmmRange({ token0: "winj", token1: "usdc", tickLower: -887270, tickUpper: 887270, sqrtPrice: "183209372818817701453509" }, tokens)!;
+  assert.equal(r.full, true);
+  assert.deepEqual([r.base, r.quote, r.marker], ["WINJ", "USDC", 50]);
+  assert.ok(Math.abs(r.now! - 5.347) < 0.001, String(r.now));
+  // Wide but not whole: a range like any other.
+  assert.equal(clmmRange({ token0: "winj", token1: "usdc", tickLower: -800000, tickUpper: 887270 }, tokens)!.full, undefined);
+});
+
 test("pool prices keep 4 significant digits", () => {
   assert.equal(price(0.10523), "0.1052");
   assert.equal(price(12345.6), "12,350");

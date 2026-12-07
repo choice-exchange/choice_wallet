@@ -22,6 +22,8 @@ import weth from "./assets/tokens/weth.png";
 const LOGOS: Record<string, string> = {
   inj,
   "erc20:0xa00C59fF5a080D2b954d0c75e46E22a0c371235a": usdc,
+  // Wrapped INJ, on mainnet and testnet alike.
+  "erc20:0x0000000088827d2d103ee2d9A6b781773AE03FfB": inj,
   "ibc/2CBC2EA121AE42563B08028466F37B600F2D7D4282342DE938283CC3FB2BC00E": usdc,
   peggy0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48: usdc,
   peggy0xdAC17F958D2ee523a2206206994597C13D831ec7: usdt,

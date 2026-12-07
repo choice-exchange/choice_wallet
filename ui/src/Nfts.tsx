@@ -8,7 +8,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useBackend } from "./backend";
 import { useKept } from "./kept";
 import { RecipientPicker } from "./Contacts";
-import { BackBar, Callout, Screen, shortAddress } from "./kit";
+import { BackBar, Callout, ListedCheck, Screen, shortAddress } from "./kit";
 import type { AccountInfo, Contact, Nft, NftCollection, SendReview, WalletInfo } from "./protocol";
 import { useRequest } from "./request";
 import { visible } from "./review";
@@ -66,11 +66,13 @@ export function NftsPane({ canSign, onOpen }: { canSign: boolean; onOpen: (c: Nf
       {list?.collections.map((c) => (
         <div key={c.address} className="wallet-group">
           <div className="section-head">
-            <span className="eyebrow" title={c.address}>
+            {/* One line: a long name ends in "…", the whole of it on hover. */}
+            <span className="eyebrow collection-name" title={`${c.name}${c.symbol ? ` · ${c.symbol}` : ""}\n${c.address}`}>
               {c.name || shortAddress(c.address)}
               {c.symbol ? ` · ${c.symbol}` : ""}
             </span>
-            <span className="meta">{standardName[c.standard]}</span>
+            {c.talis === "verified" && <ListedCheck label="Verified on Talis" />}
+            <span className="meta">{c.talis ? `Talis · ${standardName[c.standard]}` : standardName[c.standard]}</span>
           </div>
           <div className="token-list">
             {c.items.map((n) => (
@@ -132,7 +134,7 @@ export function NftsPane({ canSign, onOpen }: { canSign: boolean; onOpen: (c: Nf
           </button>
         )
       )}
-      <p className="footnote">{canSign ? "Found from your history and checked with each collection." : "Watch-only: this account can't send them."}</p>
+      <p className="footnote">{canSign ? "Found from your history and Talis's collections, and checked with each collection." : "Watch-only: this account can't send them."}</p>
     </>
   );
 }

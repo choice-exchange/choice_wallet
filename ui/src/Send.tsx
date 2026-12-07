@@ -4,14 +4,13 @@ import { chainByCaip2, closePnl, positionAt, plainPrice, cw20Address, evmAddress
 import { amountToUsd, feeInMax, inputText, parseEntered, sendMax, usdToAmount } from "./amount";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
-import { AccountMark, SeedMark } from "./Accounts";
 import { useBackend } from "./backend";
 import { RecipientPicker } from "./Contacts";
 import { chainKey, keepsRecipient, UNKNOWN_CHAIN } from "./sendChain";
 import { ArrowDownIcon, ArrowRightIcon, BookIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon, PlusIcon, SearchIcon } from "./icons";
 import { ChainMark, chainName } from "./Chains";
 import { Dropdown } from "./Dropdown";
-import { BackBar, Callout, compactAmount, formatUsd, Screen, shortAddress, tokenWhere } from "./kit";
+import { BackBar, Callout, compactAmount, formatUsd, ListedCheck, Screen, shortAddress, tokenWhere } from "./kit";
 import { DeviceStep } from "./Ledger";
 import { BridgeCard, MintCard } from "./Bridge";
 import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, PerpReviewMarket, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState, WalletInfo } from "./protocol";
@@ -28,8 +27,6 @@ export type SendDraft = { denom: string; to: string; memo: string; amount: strin
 
 /** Shaped like an Injective address: an account's, a contract's, or a 0x one. */
 const INJECTIVE_LIKE = /^(inj1([02-9ac-hj-np-z]{38}|[02-9ac-hj-np-z]{58})|0x[0-9a-f]{40})$/i;
-/** People offered under an empty To. */
-const MAX_QUICK = 4;
 
 /** An address worth asking the host about. */
 const ADDRESS = /^(inj1[02-9ac-hj-np-z]{38}|0x[0-9a-fA-F]{40})$/;
@@ -173,14 +170,6 @@ export function SendForm({
   const unlike = entered !== "" && !solana && !elsewhere && !INJECTIVE_LIKE.test(entered);
   const typedUsd = prices && parsed && token.priceUsd ? usdValue(max ? sendMax(token) : parsed, token.decimals, token.priceUsd) : undefined;
   const memoShown = !evmOnly && (memoOpen || memo !== "" || check?.takesMemo === true || Boolean(check?.contact?.memo));
-  // The user's own accounts, then contacts. A contact is an Injective address (an exchange's,
-  // often): its 0x form on another chain may be nobody's, so it's offered on Injective only.
-  const quick = [
-    ...accounts.map((a) => ({ key: `a${a.name}`, name: a.name, address: a.addresses[token.chain ?? "cosmos:injective-1"] ?? "", memo: "", account: a as AccountInfo | undefined })),
-    ...(token.chain ? [] : (contacts ?? []).map((c) => ({ key: c.id, name: c.name, address: c.address, memo: c.memo, account: undefined }))),
-  ]
-    .filter((q) => q.address)
-    .slice(0, MAX_QUICK);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -229,10 +218,11 @@ export function SendForm({
           <OnChain b={token} network={network} big />
           <span className="send-asset-name">
             {token.symbol}
+            {token.known && <ListedCheck />}
             <ChevronDownIcon size={14} />
           </span>
-          {/* Off Injective, always which network it leaves from. An unlisted token: where it
-              lives, since its symbol proves nothing. */}
+          {/* Off Injective, always which network it leaves from. An unlisted token: said, with
+              where it lives (its denom in full on hover), since its symbol proves nothing. */}
           {(several || solana || elsewhere || token.known) && <span className="meta">{several || solana || elsewhere ? `On ${on(token)}` : token.name}</span>}
           {!token.known && (
             <span className="meta send-unlisted" title={token.denom}>
@@ -261,27 +251,6 @@ export function SendForm({
           </div>
           {badAddress && <span className="error">{solana ? "That isn't a Solana address." : `That isn't an address on ${elsewhere?.name ?? "this chain"}.`}</span>}
           {unlike && <span className="meta warn">That doesn&apos;t look like an Injective address. They start with inj1 or 0x.</span>}
-          {entered === "" && quick.length > 0 && (
-            <div className="quick-people">
-              {quick.map((q) => (
-                <button
-                  key={q.key}
-                  type="button"
-                  className="pill"
-                  title={q.account ? (q.account.wallet === "watch" ? "Watched" : "Your account") : "From your address book"}
-                  onClick={() => {
-                    setTo(q.address);
-                    noteEntered();
-                    setMemo(q.memo);
-                    filled.current = q.memo ? { to: q.address, memo: q.memo } : null;
-                  }}
-                >
-                  {q.account ? <AccountMark a={q.account} index={0} /> : <SeedMark seed={q.address} />}
-                  {q.name}
-                </button>
-              ))}
-            </div>
-          )}
           {check?.mine && (
             <span className="meta send-known">
               <CheckIcon size={14} /> Your account {check.mine}
@@ -436,17 +405,17 @@ function AssetPicker({ balances, network, prices, chain, onPick, onBack }: { bal
               <button key={`${b.chain ?? ""} ${b.denom}`} className="token pick-row" title={b.denom} onClick={() => onPick(b)}>
                 <OnChain b={b} network={network} />
                 <span className="pick-name">
-                  <span className="symbol pick-symbol">{b.symbol}</span>
-                  <span className={b.known ? "pick-sub" : "pick-sub unlisted"}>{b.known ? tokenWhere(b) : `Unlisted · ${tokenWhere(b)}`}</span>
+                  <span className="symbol pick-symbol">
+                    {b.symbol}
+                    {b.known && <ListedCheck />}
+                  </span>
+                  {/* Unlisted: said, in the warning colour, with where it lives, since its symbol proves nothing. */}
+                  <span className={b.known ? "pick-sub" : "pick-sub unlisted"}>{b.known ? b.name : `Unlisted · ${tokenWhere(b)}`}</span>
                 </span>
                 <span className="pick-value num">
-                  {/* No price: the amount is the figure, not a dash. */}
-                  <span className="pick-main">{usd !== undefined ? formatUsd(usd) : `${amount} ${b.symbol}`}</span>
-                  {usd !== undefined && (
-                    <span className="pick-sub">
-                      {amount} {b.symbol}
-                    </span>
-                  )}
+                  {/* The symbol is on the left already. */}
+                  <span className="pick-main" title={`${formatUnits(b.amount, b.decimals)} ${b.symbol}`}>{usd !== undefined ? formatUsd(usd) : amount}</span>
+                  {usd !== undefined && <span className="pick-sub">{amount}</span>}
                 </span>
               </button>
             );

@@ -777,10 +777,10 @@ try {
   await p.waitText("Hidden tokens stay in your account.");
   if (await p.eval(`document.body.innerText.toLowerCase().includes("unlisted")`)) throw new Error("the token is still hidden");
   await p.click("Back");
-  await p.waitText("factory/inj1");
+  await p.waitSel(`.token-list .token[title="${SCAM}"]`);
   await p.close();
   p = await openPopup();
-  await p.waitText("factory/inj1");
+  await p.waitSel(`.token-list .token[title="${SCAM}"]`);
   if ((await homeTokens()).length !== 3) throw new Error("the shown token didn't stay shown");
   await p.click("More");
   await p.click("Manage tokens");

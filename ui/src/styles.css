@@ -543,8 +543,6 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .send-amount .amount-input.long { font-size: 28px; }
 .send-usd { min-height: 18px; font-size: 14px; line-height: 18px; color: var(--muted); }
 .send-balance { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
-.quick-people { display: flex; flex-wrap: wrap; gap: 8px; }
-.quick-people .pill { height: 32px; padding: 0 14px; color: var(--text); background: var(--control); max-width: 100%; }
 .link.add-memo { align-self: flex-start; padding-left: 0; }
 /* An address in full, in fours. */
 .recipient:has(> span) { display: block; margin-top: 8px; font-size: 14px; line-height: 23px; }
@@ -994,7 +992,17 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .inv-summary > span > :first-child { font-size: 10.5px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
 .inv-summary > span > :last-child { font-size: 17px; line-height: 22px; font-weight: 600; font-family: var(--mono); letter-spacing: -0.02em; white-space: nowrap; }
 .pair-marks { display: inline-flex; flex-shrink: 0; }
-.pair-marks .mark + .mark { margin-left: -8px; box-shadow: 0 0 0 2px var(--card); }
+/* The second mark overlaps the first, which is cut away around it: a gap that shows whatever
+   is behind, so no ring of a colour that may not match the card. */
+.pair-marks .mark + .mark { margin-left: -8px; }
+.pair-marks .mark:has(+ .mark) {
+  -webkit-mask: radial-gradient(circle at 28px 50%, transparent 13.5px, #000 14px);
+  mask: radial-gradient(circle at 28px 50%, transparent 13.5px, #000 14px);
+}
+/* A liquidity summary: the card itself opens the position. */
+.inv-open { width: 100%; text-align: left; color: inherit; font: inherit; border: 0; cursor: pointer; }
+.inv-open:hover { background: var(--raised); }
+.inv-owed { margin-top: -4px; padding-left: 50px; }
 .side.out { color: var(--warning); background: rgba(251, 191, 36, 0.12); }
 .range { display: flex; flex-direction: column; gap: 8px; }
 .range-track { position: relative; height: 6px; margin: 4px 0 2px; border-radius: 3px; background: rgba(255, 255, 255, 0.06); }
@@ -1195,9 +1203,6 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .send-available { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .amount-under .link { margin-right: 0; color: var(--gold); font-weight: 650; }
 .link.add-memo { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 2px; }
-.quick-people { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(90deg, #000 85%, transparent); }
-.quick-people .pill { flex-shrink: 0; gap: 7px; height: 32px; padding: 0 12px 0 5px; font-size: 13px; }
-.quick-people .pill .mark { width: 22px; height: 22px; border: 0; }
 .send-known { display: inline-flex; align-items: center; gap: 6px; color: var(--positive); }
 .input-with { position: relative; display: flex; align-items: center; }
 .input-with .input { flex: 1; min-width: 0; padding-right: 56px; }
@@ -1470,3 +1475,12 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .recipient-row .symbol { font-size: 15px; line-height: 20px; }
 .recipient-row .sub { font-size: 12.5px; line-height: 17px; }
 .recipient-empty { padding: 2px; }
+
+/* A token on the wallet's list: a small gold seal beside its symbol. */
+.listed-check { display: inline-flex; flex-shrink: 0; color: var(--gold); }
+.listed-check svg { display: block; }
+
+/* An NFT collection's name over its list: one line, beside its standard. */
+.collection-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.collection-name ~ .meta { flex-shrink: 0; margin-left: auto; padding-left: 12px; }
+.collection-name + .listed-check { margin-left: 6px; }

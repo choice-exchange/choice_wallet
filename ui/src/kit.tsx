@@ -98,6 +98,19 @@ export function Callout({ level, children }: { level: Level; children: ReactNode
   );
 }
 
+/** Beside a token on the wallet's own list: a token anyone could have named the same way gets
+ *  none, so the mark is what tells the real USDT from another "USDT". */
+export function ListedCheck({ label = "On the wallet's list" }: { label?: string }) {
+  return (
+    <span className="listed-check" role="img" aria-label={label} title={label}>
+      <svg width={14} height={14} viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 .8l1.9 1.4 2.3-.1.7 2.2 1.9 1.4-.7 2.3.7 2.3-1.9 1.4-.7 2.2-2.3-.1L8 15.2l-1.9-1.4-2.3.1-.7-2.2L1.2 10.3 1.9 8 1.2 5.7l1.9-1.4.7-2.2 2.3.1z" fill="currentColor" />
+        <path d="m5.2 8.2 1.9 1.9 3.8-3.9" fill="none" stroke="#1a1400" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
+}
+
 /** The line under a token's symbol: its name if the wallet lists it; otherwise where it
  *  lives (its denom, or "EVM" and its contract), since an unlisted symbol proves nothing. */
 export function tokenSub(t: { denom: string; name: string; known: boolean }): string {
@@ -127,14 +140,18 @@ export function tokenWhere(t: { denom: string; name: string; known: boolean }): 
   return shortDenom(d);
 }
 
-/** An amount for a list or beside a button: the whole part grouped, and fewer decimals the
- *  bigger it is, so it fits. */
+/** An amount for a list or beside a button, short: 46.48M, 77.94K, 21.5831, 0.007289. Cut,
+ *  never rounded up, like every amount the wallet shows. */
 export function compactAmount(amount: string, decimals: number): string {
-  const whole = formatUnits(amount, decimals).split(".")[0] ?? "0";
-  const short = formatShort(amount, decimals, whole.length > 6 ? 0 : whole.length > 3 ? 2 : 6);
-  const [w = "0", f] = short.split(".");
-  return `${w.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${f ? `.${f}` : ""}`;
+  const whole = (formatUnits(amount, decimals).split(".")[0] ?? "0").replace(/^0+(?=\d)/, "");
+  if (whole.length < 4) return formatShort(amount, decimals, whole === "0" ? 6 : 4);
+  const unit = Math.min(Math.floor((whole.length - 1) / 3), UNITS.length - 1);
+  const cut = whole.length - unit * 3;
+  const head = whole.slice(0, cut).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const frac = whole.slice(cut, cut + 2).replace(/0+$/, "");
+  return `${head}${frac ? `.${frac}` : ""}${UNITS[unit]}`;
 }
+const UNITS = ["", "K", "M", "B", "T"];
 
 /** The install's safety words, when turned on in Settings, on the wallet's own screens: a page drawing a
  *  look-alike can't know it. */

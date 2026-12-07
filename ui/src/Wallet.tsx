@@ -25,7 +25,7 @@ import { formatUsd, PillTabs, Screen } from "./kit";
 import { due, Latest, WAITING_MS } from "./latest";
 import { NftsPane, NftsView, NftView } from "./Nfts";
 import { PerpMarketView, PerpOrderView, PerpsView } from "./Perps";
-import { LiquidityPane, TradingPane } from "./Inventory";
+import { LiquidityPane, LiquidityView, TradingPane, type LiquidityKey } from "./Inventory";
 import { MoveView, useTradingAccount } from "./Trading";
 import { RescueView } from "./Rescue";
 import { ALL_CHAINS } from "./protocol";
@@ -70,6 +70,7 @@ type View =
   | { name: "rescue" }
   | { name: "contacts"; prefill?: Draft }
   | { name: "nfts" }
+  | { name: "liquidity"; which: LiquidityKey }
   /** A perpetual market, from the Perps tab or a position. */
   /** `note`: why a step sent here didn't happen (a TP / SL with no position to set it on). */
   | { name: "perp"; market: string; note?: string }
@@ -773,6 +774,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
           />
         );
       }
+      case "liquidity":
+        return <LiquidityView which={view.which} onBack={home} />;
       case "nfts":
         return <NftsView canSign={!watch} onOpen={(collection, nft) => setView({ name: "nft", collection, nft, fromList: true })} onBack={home} />;
       case "nft":
@@ -936,7 +939,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                   onMarket={(market) => setView({ name: "perp", market })}
                 />
               ) : (
-                <LiquidityPane />
+                <LiquidityPane onOpen={(which) => setView({ name: "liquidity", which })} />
               )}
             </Screen>
           );
