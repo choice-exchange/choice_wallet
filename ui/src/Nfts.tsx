@@ -37,13 +37,13 @@ const countText = (c: NftCollection) => `${c.items.length}${c.more ? "+" : ""}`;
 function NftCard({ c, n, onOpen }: { c: NftCollection; n: Nft; onOpen: () => void }) {
   const held = heldText(n);
   return (
-    <button type="button" className="nft-card" onClick={onOpen} title={`${c.address} #${n.tokenId}`}>
+    <button type="button" className="nft-card" onClick={onOpen} title={`${c.address} #${visible(n.tokenId)}`}>
       <span className="nft-art">
         <Tile text={n.name || c.name || "?"} seed={`${c.address}#${n.tokenId}`} big />
         {held && <span className="nft-badge">{held}</span>}
       </span>
       <span className="nft-card-name">{nftLabel(n)}</span>
-      <span className="nft-card-sub">{n.name ? `#${n.tokenId}` : collectionName(c)}</span>
+      <span className="nft-card-sub">{n.name ? `#${visible(n.tokenId)}` : collectionName(c)}</span>
     </button>
   );
 }
@@ -62,7 +62,8 @@ function CollectionCard({ c, onOpen }: { c: NftCollection; onOpen: () => void })
   );
 }
 
-export const nftLabel = (n: Nft) => n.name || `#${n.tokenId}`;
+/** Its name, else its ID (a CW721 ID is the creator's text: shown with visible()). */
+export const nftLabel = (n: Nft) => n.name || `#${visible(n.tokenId)}`;
 const standardName = { cw721: "CW721", erc721: "ERC721", erc1155: "ERC1155" } as const;
 
 /** The NFTs screen, opened from the every-chain Home. */
@@ -97,7 +98,6 @@ export function NftsPane({ canSign, onOpen, onCollection }: { canSign: boolean; 
     }
   }
 
-  const count = list?.collections.reduce((n, c) => n + c.items.length, 0) ?? 0;
   return (
     <>
       {problem && <Callout level="amber">{problem}</Callout>}
@@ -109,7 +109,7 @@ export function NftsPane({ canSign, onOpen, onCollection }: { canSign: boolean; 
         </div>
       )}
       {/* Nothing found: one card, and adding a collection right there. */}
-      {list && count === 0 && !adding && (
+      {list && list.collections.length === 0 && !adding && (
         <div className="empty-card nft-empty">
           <span className="empty-icon">
             <ImageIcon size={24} />
@@ -120,11 +120,10 @@ export function NftsPane({ canSign, onOpen, onCollection }: { canSign: boolean; 
           </button>
         </div>
       )}
-      {list && count > 0 && (
+      {/* A collection added by hand stays when none of it is held (nfts.ts keeps it), with 0. */}
+      {list && list.collections.length > 0 && (
         <div className="nft-grid">
-          {list.collections
-            .filter((c) => c.items.length > 0)
-            .map((c) =>
+          {list.collections.map((c) =>
               c.items.length === 1 && !c.more ? (
                 <NftCard key={c.address} c={c} n={c.items[0]!} onOpen={() => onOpen(c, c.items[0]!)} />
               ) : (
@@ -170,7 +169,7 @@ export function NftsPane({ canSign, onOpen, onCollection }: { canSign: boolean; 
         </form>
       ) : (
         list &&
-        count > 0 && (
+        list.collections.length > 0 && (
           <button type="button" className="btn btn-quiet nft-add" onClick={() => setAdding(true)}>
             <PlusIcon size={16} /> Add collection
           </button>
@@ -214,11 +213,15 @@ export function NftCollectionView({ collection: c, onOpen, onBack }: { collectio
         </span>
         <CopyAddress address={c.address} />
       </div>
-      <div className="nft-grid">
-        {c.items.map((n) => (
-          <NftCard key={n.tokenId} c={c} n={n} onOpen={() => onOpen(n)} />
-        ))}
-      </div>
+      {c.items.length === 0 ? (
+        <p className="empty">None held by this account.</p>
+      ) : (
+        <div className="nft-grid">
+          {c.items.map((n) => (
+            <NftCard key={n.tokenId} c={c} n={n} onOpen={() => onOpen(n)} />
+          ))}
+        </div>
+      )}
     </Screen>
   );
 }

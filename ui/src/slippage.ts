@@ -19,10 +19,12 @@ export function slippageText(bps: number): string {
 /** A typed percentage ("1.5", "0.25") as basis points, or what's wrong with it. */
 export function parseSlippage(text: string): { bps: number } | { problem: string } {
   const t = text.trim().replace(/%$/, "").trim();
-  if (!/^\d{0,2}(\.\d{0,2})?$/.test(t) || !(Number(t) > 0)) return { problem: "Enter a percentage." };
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(t) || !(Number(t) > 0)) return { problem: "Enter a percentage." };
+  if (Number(t) * 100 > SLIPPAGE_MAX) return { problem: `At most ${slippageText(SLIPPAGE_MAX)}.` };
+  // Basis points: a third decimal would be rounded to something not typed.
+  if (/\.\d{3,}$/.test(t)) return { problem: "Two decimals at most." };
   const bps = Math.round(Number(t) * 100);
   if (bps < SLIPPAGE_MIN) return { problem: `At least ${slippageText(SLIPPAGE_MIN)}: less rarely fills.` };
-  if (bps > SLIPPAGE_MAX) return { problem: `At most ${slippageText(SLIPPAGE_MAX)}.` };
   return { bps };
 }
 

@@ -21,7 +21,6 @@ import {
   summarizeEvmTx,
   Unreachable,
   siteBudget,
-  twinValues,
   usdValue,
   word,
   type AnyChain,
@@ -42,8 +41,6 @@ export interface EvmChainsDeps {
   local: Store;
   /** Whether to show USD values. */
   prices(): Promise<boolean>;
-  /** "Show conversion on test networks": test coins at their mainnet twins' prices. */
-  testnetPrices?(): Promise<boolean>;
   now?: () => number;
   /** Whether an account on the list still holds an address (run-2 C14). */
   owned?(address: string): Promise<boolean>;
@@ -157,9 +154,7 @@ export function createEvmChains(d: EvmChainsDeps) {
         return BigInt(v).toString();
       };
       const list = c.added ? [{ ...coin, amount: amount(native) }] : c.gasIsUsdc ? [{ ...usdc, amount: amount(held) }] : [{ ...coin, amount: amount(native) }, { ...usdc, amount: amount(held) }];
-      // On a test network with its conversion on, each at its mainnet twin's price (shown only:
-      // `prices` itself, which a site's review weighs with, stays mainnet's).
-      const p = network !== "mainnet" && (await d.testnetPrices?.()) ? twinValues(network, list.map((b) => b.denom), await prices("mainnet")) : await prices(network);
+      const p = await prices(network);
       return { chain: key, address, balances: list.map((b) => priced(b, p)) };
     } catch {
       return { chain: key, address, balances: c.added ? [coin] : c.gasIsUsdc ? [usdc] : [coin, usdc], down: true };

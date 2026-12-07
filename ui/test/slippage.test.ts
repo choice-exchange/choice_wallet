@@ -11,6 +11,10 @@ test("a typed price protection: a percentage from 0.1% to 5%, as basis points", 
   assert.deepEqual(parseSlippage("5"), { bps: 500 });
   assert.deepEqual(parseSlippage("0.05"), { problem: "At least 0.1%: less rarely fills." });
   assert.deepEqual(parseSlippage("5.01"), { problem: "At most 5%." });
+  assert.deepEqual(parseSlippage("5.0001"), { problem: "At most 5%." });
+  assert.deepEqual(parseSlippage("1.234"), { problem: "Two decimals at most." });
+  assert.deepEqual(parseSlippage(".5"), { bps: 50 });
+  for (const bad of ["0.", ".", "1e-9", "1,5", "Infinity"]) assert.ok("problem" in parseSlippage(bad), bad);
   for (const bad of ["", "0", "abc", "1.234", "-1"]) assert.ok("problem" in parseSlippage(bad), bad);
   assert.equal(slippageText(150), "1.5%");
   assert.equal(slippageText(100), "1%");

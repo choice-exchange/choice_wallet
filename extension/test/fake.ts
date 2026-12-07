@@ -336,8 +336,6 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     marketReads: [] as string[],
     /** INJ/USDC PERP's mark price as the single-market read gives it. */
     perpMark: "6.000000000000000000",
-    /** The chain ID the node says it serves: testnet's ("injective-888") to read as testnet. */
-    chainId: "injective-1",
     /** Other accounts (inj1…) that exist and hold 5 INJ. */
     funded: new Set<string>(),
     /** ME's stakes, unbonding entries and rewards (chain decimals) by validator. */
@@ -743,7 +741,7 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       const body = JSON.parse(String(init.body)) as Rpc | Rpc[];
       return json(200, Array.isArray(body) ? body.map(rpc) : rpc(body));
     }
-    if (p.endsWith("/node_info")) return json(200, { default_node_info: { network: state.chainId } });
+    if (p.endsWith("/node_info")) return json(200, { default_node_info: { network: "injective-1" } });
     const other = /^\/cosmos\/auth\/v1beta1\/accounts\/(inj1[a-z0-9]+)$/.exec(p)?.[1];
     if (other && other !== ME && state.funded.has(other)) {
       return json(200, { account: { "@type": "/injective.types.v1beta1.EthAccount", base_account: { address: other, pub_key: null, account_number: "7", sequence: "0" } } });

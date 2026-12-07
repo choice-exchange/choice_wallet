@@ -64,12 +64,17 @@ function maxLeverage(m: PerpMarket): string {
 }
 
 /** The price protection picker: 1%, 2%, 5% or a value of your own (0.1% to 5%), in basis
- *  points, kept per market (slippage.ts). */
-function PriceProtection({ value, onChange, note }: { value: number; onChange: (bps: number) => void; note: string }) {
+ *  points, kept per market (slippage.ts). While a value of one's own isn't one, `onBad` says
+ *  so: what's sent would be the last good value, not what's on screen, so nothing is sent. */
+function PriceProtection({ value, onChange, onBad, note }: { value: number; onChange: (bps: number) => void; onBad: (bad: boolean) => void; note: string }) {
   const preset = SLIPPAGE_PRESETS.includes(value);
   const [custom, setCustom] = useState(!preset);
   const [text, setText] = useState(preset ? "" : String(value / 100));
-  const typed = custom && text.trim() ? parseSlippage(text) : null;
+  const typed = custom ? parseSlippage(text) : null;
+  const bad = typed !== null && "problem" in typed;
+  useEffect(() => onBad(bad), [bad]);
+  // Gone (a limit order has none): nothing of its own is waiting.
+  useEffect(() => () => onBad(false), []);
   const options = [...SLIPPAGE_PRESETS.map((b) => [String(b), slippageText(b)] as const), ["custom", "Custom"] as const];
   return (
     <details className="advanced">
@@ -298,6 +303,8 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
     setSlippageNow(bps);
     storeSlippage(id, bps);
   };
+  /** The price protection typed isn't one: closes, TP / SL and edits wait for it. */
+  const [slippageBad, setSlippageBad] = useState(false);
   /** The trading account whose position's TP / SL panel is open. */
   const [panel, setPanel] = useState<{ nonce: number; kind: "tpsl" | "margin" } | null>(null);
   const open = (nonce: number, kind: "tpsl" | "margin") => setPanel(panel?.nonce === nonce && panel.kind === kind ? null : { nonce, kind });
@@ -425,7 +432,7 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                   <CloseEstimate position={p} market={market} book={book} />
                   {canSign && (
                     <div className="position-actions">
-                      <button type="button" className="btn" disabled={busy} onClick={() => void close(p.nonce)}>
+                      <button type="button" className="btn" disabled={busy || slippageBad} onClick={() => void close(p.nonce)}>
                         {busy ? "Checking…" : `Close ${p.long ? "long" : "short"}${p.nonce === 0 ? "" : ` (${p.nonce})`}`}
                       </button>
                       <button type="button" className={isOpen(p.nonce, "tpsl") ? "btn btn-tpsl on" : "btn btn-tpsl"} aria-expanded={isOpen(p.nonce, "tpsl")} onClick={() => open(p.nonce, "tpsl")}>
@@ -454,7 +461,7 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                       position={p}
                       waiting={resting.filter((o) => o.nonce === p.nonce && o.trigger !== undefined)}
                       slippage={Number(slippage) / 10_000}
-                      busy={busy}
+                      busy={busy || slippageBad}
                       onSubmit={async (takes, stop) => {
                         const r = await run({ type: "prepare_perp_trigger", market: id, nonce: p.nonce, slippage: Number(slippage) / 10_000, ...(takes ? { takes } : {}), ...(stop ? { stop } : {}) });
                         if (r) onReview(r);
@@ -467,6 +474,7 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                 <PriceProtection
                   value={slippage}
                   onChange={setSlippage}
+                  onBad={setSlippageBad}
                   note="Closes, take profits and stop losses fill no worse than this past the price, or not at all."
                 />
               )}
@@ -515,7 +523,7 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                     <EditOrder
                       market={market}
                       order={o}
-                      busy={busy}
+                      busy={busy || slippageBad}
                       onSubmit={async (change) => {
                         const r = await run({ type: "prepare_perp_edit", market: id, nonce: o.nonce, hash: o.hash, slippage: Number(slippage) / 10_000, ...change });
                         if (r) onReview(r);
@@ -1059,6 +1067,8 @@ export function PerpOrderView({
     setProtectionNow(bps);
     storeSlippage(id, bps);
   };
+  /** The price protection typed isn't one: Review waits for it. */
+  const [protectionBad, setProtectionBad] = useState(false);
   /** A limit order rests on the book at `price` until it fills or is cancelled; a stop-limit
    *  waits for the mark to reach `trigger` first. */
   const [kind, setKind] = useState<"market" | "limit" | "stop">("market");
@@ -1181,7 +1191,7 @@ export function PerpOrderView({
         foot={
           <>
             {error && <Callout level="amber">{error}</Callout>}
-            <button className={long ? "btn btn-long" : "btn btn-short"} type="submit" disabled={busy || !ready || short || guardProblem !== null}>
+            <button className={long ? "btn btn-long" : "btn btn-short"} type="submit" disabled={busy || !ready || short || guardProblem !== null || protectionBad}>
               {busy ? "Checking…" : reduce && !against ? `No ${long ? "short" : "long"} to reduce` : !size.trim() ? "Enter a size" : stopping && !trigger.trim() ? "Enter a trigger" : limit && !price.trim() ? "Enter a price" : short ? `Not enough ${quote}` : ready ? (stopping ? `Review stop ${long ? "buy" : "sell"}` : limit ? `Review limit ${long ? "buy" : "sell"}` : reduce ? `Review ${long ? "buy" : "sell"} to reduce` : `Review ${long ? "long" : "short"}`) : "Check the order"}
             </button>
           </>
@@ -1462,6 +1472,7 @@ export function PerpOrderView({
             <PriceProtection
               value={protection}
               onChange={setProtection}
+              onBad={setProtectionBad}
               note={`Fills no worse than ${slippageText(protection)} past the best ${long ? "ask" : "bid"}, or not at all.${guarding ? " TP / SL are set once it fills." : ""}`}
             />
             )}
