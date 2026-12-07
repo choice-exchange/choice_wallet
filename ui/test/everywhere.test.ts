@@ -37,6 +37,11 @@ test("what has no price is counted apart, never as nothing", () => {
   assert.equal(everywhere([part("injective", [bal("ODD", "7")])], true, none).usd, undefined);
 });
 
+test("what has no price comes after the priced, the most of it first", () => {
+  const e = everywhere([part("injective", [bal("AAPLs", "7289"), bal("INJ", "5", 30), bal("SWEEP", "46481506000000"), bal("SPCXs", "1")])], true, none);
+  assert.deepEqual(e.holdings.map((h) => h.balance.symbol), ["INJ", "SWEEP", "AAPLs", "SPCXs"]);
+});
+
 test("prices off: no total at all", () => {
   const e = everywhere([part("injective", [bal("INJ", "5", 30)])], false, { held: true, usd: 12 });
   assert.deepEqual([e.usd, e.unpriced, e.holdings.length], [undefined, 0, 1]);

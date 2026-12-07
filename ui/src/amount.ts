@@ -5,6 +5,13 @@ import { chainByCaip2, formatUnits, parseUnits, toE18 } from "@choice-wallet/cha
 
 import type { Balance } from "./protocol";
 
+/** How many whole tokens a balance is, for ordering tokens that have no price: 46M of one
+ *  above 0.007 of another. Approximate past 15 digits, which ordering doesn't mind. */
+export function wholeUnits(b: Pick<Balance, "amount" | "decimals">): number {
+  const n = Number(formatUnits(b.amount, b.decimals));
+  return Number.isFinite(n) ? n : 0;
+}
+
 /** INJ kept back by Max on a swap or a stake, for that fee and later ones. */
 export const INJ_RESERVE = 10n ** 16n;
 /** SOL kept back by Max: the fee, with room for a priority fee. */

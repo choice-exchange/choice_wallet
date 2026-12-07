@@ -4,7 +4,6 @@ import { chainByCaip2, closePnl, positionAt, plainPrice, cw20Address, evmAddress
 import { amountToUsd, feeInMax, inputText, parseEntered, sendMax, usdToAmount } from "./amount";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { AccountMark, SeedMark } from "./Accounts";
 import { useBackend } from "./backend";
 import { RecipientPicker } from "./Contacts";
 import { ArrowDownIcon, ArrowRightIcon, BookIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon, PlusIcon, SearchIcon } from "./icons";
@@ -27,8 +26,6 @@ export type SendDraft = { denom: string; to: string; memo: string; amount: strin
 
 /** Shaped like an Injective address: an account's, a contract's, or a 0x one. */
 const INJECTIVE_LIKE = /^(inj1([02-9ac-hj-np-z]{38}|[02-9ac-hj-np-z]{58})|0x[0-9a-f]{40})$/i;
-/** People offered under an empty To. */
-const MAX_QUICK = 4;
 
 /** An address worth asking the host about. */
 const ADDRESS = /^(inj1[02-9ac-hj-np-z]{38}|0x[0-9a-fA-F]{40})$/;
@@ -164,14 +161,6 @@ export function SendForm({
   const unlike = entered !== "" && !solana && !elsewhere && !INJECTIVE_LIKE.test(entered);
   const typedUsd = prices && parsed && token.priceUsd ? usdValue(max ? sendMax(token) : parsed, token.decimals, token.priceUsd) : undefined;
   const memoShown = !evmOnly && (memoOpen || memo !== "" || check?.takesMemo === true || Boolean(check?.contact?.memo));
-  // The user's own accounts, then contacts. A contact is an Injective address (an exchange's,
-  // often): its 0x form on another chain may be nobody's, so it's offered on Injective only.
-  const quick = [
-    ...accounts.map((a) => ({ key: `a${a.name}`, name: a.name, address: a.addresses[token.chain ?? "cosmos:injective-1"] ?? "", memo: "", account: a as AccountInfo | undefined })),
-    ...(token.chain ? [] : (contacts ?? []).map((c) => ({ key: c.id, name: c.name, address: c.address, memo: c.memo, account: undefined }))),
-  ]
-    .filter((q) => q.address)
-    .slice(0, MAX_QUICK);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -246,25 +235,6 @@ export function SendForm({
           </div>
           {badAddress && <span className="error">{solana ? "That isn't a Solana address." : `That isn't an address on ${elsewhere?.name ?? "this chain"}.`}</span>}
           {unlike && <span className="meta warn">That doesn&apos;t look like an Injective address. They start with inj1 or 0x.</span>}
-          {entered === "" && quick.length > 0 && (
-            <div className="quick-people">
-              {quick.map((q) => (
-                <button
-                  key={q.key}
-                  type="button"
-                  className="pill"
-                  onClick={() => {
-                    setTo(q.address);
-                    setMemo(q.memo);
-                    filled.current = q.memo ? { to: q.address, memo: q.memo } : null;
-                  }}
-                >
-                  {q.account ? <AccountMark a={q.account} index={0} /> : <SeedMark seed={q.address} />}
-                  {q.name}
-                </button>
-              ))}
-            </div>
-          )}
           {check?.mine && (
             <span className="meta send-known">
               <CheckIcon size={14} /> Your account {check.mine}
