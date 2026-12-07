@@ -8,7 +8,7 @@
 // again from the chain before the vault builds and grades it.
 
 import { closePnl, closePrice, discountedFees, entryGuardProblem, formatUnits, leftToFill, liquidationPrice, marginRemovable, maxLeverageOf, parseUnits, perpQuote, fundingOwed, mostRemovable, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, splitQuantity, triggerKind, type OpenOrder, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
 import { BackIcon, CheckIcon } from "./icons";
@@ -73,12 +73,17 @@ function PriceProtection({ value, onChange, onBad, note }: { value: number; onCh
   const typed = custom ? parseSlippage(text) : null;
   const bad = typed !== null && "problem" in typed;
   useEffect(() => onBad(bad), [bad]);
-  // Gone (a limit order has none): nothing of its own is waiting.
+  // Gone: nothing of its own is waiting.
   useEffect(() => () => onBad(false), []);
+  // A value that isn't one is said where it's seen: the panel opens.
+  const box = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (bad && box.current) box.current.open = true;
+  }, [bad]);
   const options = [...SLIPPAGE_PRESETS.map((b) => [String(b), slippageText(b)] as const), ["custom", "Custom"] as const];
   return (
-    <details className="advanced">
-      <summary>Price protection: {slippageText(value)}</summary>
+    <details className="advanced" ref={box}>
+      <summary>Price protection: {bad ? "enter a value" : slippageText(value)}</summary>
       <div className="advanced-body">
         <Segmented
           label="Price protection"
@@ -461,7 +466,8 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                       position={p}
                       waiting={resting.filter((o) => o.nonce === p.nonce && o.trigger !== undefined)}
                       slippage={Number(slippage) / 10_000}
-                      busy={busy || slippageBad}
+                      busy={busy}
+                      held={slippageBad}
                       onSubmit={async (takes, stop) => {
                         const r = await run({ type: "prepare_perp_trigger", market: id, nonce: p.nonce, slippage: Number(slippage) / 10_000, ...(takes ? { takes } : {}), ...(stop ? { stop } : {}) });
                         if (r) onReview(r);
@@ -475,7 +481,7 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                   value={slippage}
                   onChange={setSlippage}
                   onBad={setSlippageBad}
-                  note="Closes, take profits and stop losses fill no worse than this past the price, or not at all."
+                  note="Closes, take profits, stop losses and edits fill no worse than this past the price, or not at all."
                 />
               )}
             </>
@@ -523,7 +529,8 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                     <EditOrder
                       market={market}
                       order={o}
-                      busy={busy || slippageBad}
+                      busy={busy}
+                      held={slippageBad}
                       onSubmit={async (change) => {
                         const r = await run({ type: "prepare_perp_edit", market: id, nonce: o.nonce, hash: o.hash, slippage: Number(slippage) / 10_000, ...change });
                         if (r) onReview(r);
@@ -533,6 +540,15 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                   </div>
                 ))}
               </div>
+              {/* No position: the orders' edits still carry it, so it is here. */}
+              {canSign && mine.length === 0 && (
+                <PriceProtection
+                  value={slippage}
+                  onChange={setSlippage}
+                  onBad={setSlippageBad}
+                  note="Edits fill no worse than this past the price, or not at all."
+                />
+              )}
             </>
           )}
 
@@ -646,7 +662,8 @@ function MarginPanel({
 /** An order changed in place: a waiting one's trigger, a resting one's price, size and
  *  post-only. The host cancels it and places the new one in one transaction. The chain
  *  doesn't list whether an order was post-only, so that's picked again here. */
-function EditOrder({ market: m, order: o, busy, onSubmit }: { market: PerpMarket; order: OpenOrder; busy: boolean; onSubmit: (change: { trigger?: string; price?: string; quantity?: string; postOnly?: boolean }) => void }) {
+/** `held`: the price protection typed isn't one, so Review waits (without "Checking…"). */
+function EditOrder({ market: m, order: o, busy, held, onSubmit }: { market: PerpMarket; order: OpenOrder; busy: boolean; held?: boolean; onSubmit: (change: { trigger?: string; price?: string; quantity?: string; postOnly?: boolean }) => void }) {
   const waiting = o.trigger !== undefined;
   const [trigger, setTrigger] = useState(waiting ? atTick(o.trigger!, m.minPriceTick) : "");
   const startPrice = o.exact?.price ?? atTick(o.price, m.minPriceTick);
@@ -678,7 +695,7 @@ function EditOrder({ market: m, order: o, busy, onSubmit }: { market: PerpMarket
           </label>
         </>
       )}
-      <button type="button" className="btn btn-gold" disabled={busy || !ready} onClick={() => onSubmit(waiting ? { trigger: trigger.trim() } : { price: price.trim(), quantity: size.trim(), ...(postOnly ? { postOnly: true } : {}) })}>
+      <button type="button" className="btn btn-gold" disabled={busy || held || !ready} onClick={() => onSubmit(waiting ? { trigger: trigger.trim() } : { price: price.trim(), quantity: size.trim(), ...(postOnly ? { postOnly: true } : {}) })}>
         {busy ? "Checking…" : "Review"}
       </button>
     </div>
@@ -693,6 +710,7 @@ function TriggerPanel({
   waiting,
   slippage,
   busy,
+  held,
   onSubmit,
 }: {
   market: PerpMarket;
@@ -700,6 +718,8 @@ function TriggerPanel({
   waiting: OpenOrder[];
   slippage: number;
   busy: boolean;
+  /** The price protection typed isn't one: Review waits (without "Checking…"). */
+  held?: boolean;
   onSubmit: (takes: TakeLevel[] | null, stop: string | null) => void;
 }) {
   const kindOf = (o: OpenOrder) => triggerKind({ long: o.long, trigger: o.trigger! }, m.markPrice, Number(p.entryPrice));
@@ -831,7 +851,7 @@ function TriggerPanel({
           ? `Once the mark reaches a level, it rests at its own price to close its share, and may not fill if the price turns back. The stop closes the rest at market. The +% buttons price a level to make that share of the ${QTY.format(margin)} ${quote} margin.`
           : `When the mark reaches one, it closes the whole ${p.long ? "long" : "short"} at market. The chain then cancels the other, unless another order of yours still waits here. The percentages are of the ${QTY.format(margin)} ${quote} margin.`}
       </p>
-      <button type="button" className="btn btn-gold" disabled={busy || !ready} onClick={() => onSubmit(changedTake ? takes.map((t) => ({ price: t.price.trim(), percent: several ? t.percent : 100 })) : null, changedStop ? stop.trim() : null)}>
+      <button type="button" className="btn btn-gold" disabled={busy || held || !ready} onClick={() => onSubmit(changedTake ? takes.map((t) => ({ price: t.price.trim(), percent: several ? t.percent : 100 })) : null, changedStop ? stop.trim() : null)}>
         {busy ? "Checking…" : !changedTake && !changedStop ? "Set a price" : "Review TP / SL"}
       </button>
     </div>
@@ -1468,7 +1488,17 @@ export function PerpOrderView({
                     ? "When the mark reaches the trigger, it rests at its price until it fills or you cancel it. Its margin and fee are held from now, with room for the mark to pass the trigger."
                     : `Rests on the book until it fills or you cancel it.${reduce ? "" : " Its margin and fee are held meanwhile."}`}
               </p>
-            ) : (
+            ) : null}
+            {/* A limit order's TP / SL carry it too. */}
+            {limit && guarding && (
+              <PriceProtection
+                value={protection}
+                onChange={setProtection}
+                onBad={setProtectionBad}
+                note={`The TP / SL fill no worse than ${slippageText(protection)} past their trigger, or not at all.`}
+              />
+            )}
+            {limit ? null : (
             <PriceProtection
               value={protection}
               onChange={setProtection}
