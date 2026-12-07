@@ -297,6 +297,15 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     /** Jupiter and DefiLlama requests, as sent. */
     priceAsks: [] as string[],
     pricesDown: opts.pricesDown ?? false,
+    /** More rows on Choice's price list, and more ERC20s the EVM side answers for. */
+    choiceExtra: [] as { address: string; symbol: string; priceUsd: string; source: string }[],
+    erc20Extra: {} as Record<string, { symbol: string; name: string; decimals: number }>,
+    /** ERC20s whose reads the EVM endpoint refuses (a rate limit, say), lowercase. */
+    erc20Refused: new Set<string>(),
+    /** More token pairs the LCD claims. */
+    pairsExtra: [] as { bank_denom: string; erc20_address: string }[],
+    /** The testnet LCDs answer as testnet (by default every LCD says it is mainnet's). */
+    testnetLcd: false,
     hosts: new Set<string>(),
     /** More of what ME signed (EVM transactions), and what the LCD finds by EVM hash. */
     signedEvm: [] as unknown[],
@@ -617,7 +626,7 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       const v = { "0x2806f1c2": g.wei, "0xba3c944e": g.fee, "0xa424e452": g.paused ? 1n : 0n }[data];
       if (v !== undefined) return answer(word(v));
     }
-    const t = ERC20[to.toLowerCase()];
+    const t = ERC20[to.toLowerCase()] ?? state.erc20Extra[to.toLowerCase()];
     if (r.method !== "eth_call" || !t) return { jsonrpc: "2.0", id: r.id, error: { code: 3, message: "execution reverted" } };
     if (data.startsWith("0xdd62ed3e")) {
       // allowance(owner, spender): ME's, by token and spender.
@@ -739,9 +748,11 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       // EVM JSON-RPC.
       if (state.evmDown) return new Response("down", { status: 503 });
       const body = JSON.parse(String(init.body)) as Rpc | Rpc[];
+      const calls = Array.isArray(body) ? body : [body];
+      if (calls.some((c) => state.erc20Refused.has(String(c.params?.[0]?.to ?? "").toLowerCase()))) return new Response("rate limited", { status: 429 });
       return json(200, Array.isArray(body) ? body.map(rpc) : rpc(body));
     }
-    if (p.endsWith("/node_info")) return json(200, { default_node_info: { network: "injective-1" } });
+    if (p.endsWith("/node_info")) return json(200, { default_node_info: { network: state.testnetLcd && url.host.includes("testnet") ? "injective-888" : "injective-1" } });
     const other = /^\/cosmos\/auth\/v1beta1\/accounts\/(inj1[a-z0-9]+)$/.exec(p)?.[1];
     if (other && other !== ME && state.funded.has(other)) {
       return json(200, { account: { "@type": "/injective.types.v1beta1.EthAccount", base_account: { address: other, pub_key: null, account_number: "7", sequence: "0" } } });
@@ -768,6 +779,7 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
         token_pairs: [
           { bank_denom: USDT, erc20_address: "0x88f7F2b685F9692caf8c478f5BADF09eE9B1Cc13" },
           { bank_denom: CW_BANK, erc20_address: CW_PAIR },
+          ...state.pairsExtra,
         ],
         pagination: null,
       });
@@ -962,10 +974,11 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       return json(200, {
         observedAt: "2026-11-08T11:30:00.000Z",
         prices: [
-          { address: "0x0000000000000000000000000000000000000000", symbol: "INJ", priceUsd: "8" },
-          { address: "0x88f7f2b685f9692caf8c478f5badf09ee9b1cc13", symbol: "USDT", priceUsd: "1" },
-          { address: LUMA, symbol: "LUMA", priceUsd: "0.002" },
-          { address: CW_PAIR, symbol: "SHROOM", priceUsd: "0.5" },
+          { address: "0x0000000000000000000000000000000000000000", symbol: "INJ", priceUsd: "8", source: "oracle" },
+          { address: "0x88f7f2b685f9692caf8c478f5badf09ee9b1cc13", symbol: "USDT", priceUsd: "1", source: "oracle" },
+          { address: LUMA, symbol: "LUMA", priceUsd: "0.002", source: "pool" },
+          { address: CW_PAIR, symbol: "SHROOM", priceUsd: "0.5", source: "wasm" },
+          ...state.choiceExtra,
         ],
       });
     }

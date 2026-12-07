@@ -13,6 +13,7 @@ import { useKept } from "./kept";
 import { BackBar, Callout, formatUsd, Screen, Segmented, tokenSub } from "./kit";
 import type { NetworkId, SendReview, SwapQuote, SwapToken } from "./protocol";
 import { errorText, useRequest } from "./request";
+import { byWorth, groupOf, GROUPS, isHeld, rowAmount, worth } from "./swapList";
 import { LOST_WARN, ValueLost } from "./valueLost";
 import { TokenMark } from "./TokenMark";
 
@@ -288,44 +289,6 @@ function Chip({ token, placeholder, label, onClick }: { token: SwapToken | undef
   );
 }
 
-/** Where a token sits in the picker: what you hold that trades, the wallet's own list,
- *  Choice's other tokens, then the rest (unlisted and unpriced), folded away. */
-type Group = "held" | "listed" | "choice" | "other";
-const GROUPS: readonly (readonly [Group, string])[] = [
-  ["held", "Your tokens"],
-  ["listed", "Verified"],
-  ["choice", "On Choice"],
-];
-const isHeld = (t: SwapToken) => BigInt(t.amount ?? "0") > 0n;
-/** A held amount's dollar value, when priced. */
-const worth = (t: SwapToken) => t.usd ?? (isHeld(t) && t.priceUsd ? usdValue(t.amount!, t.decimals, t.priceUsd) : undefined);
-function groupOf(t: SwapToken): Group {
-  if (!t.known && !t.onChoice) return "other";
-  if (isHeld(t)) return "held";
-  return t.known ? "listed" : "choice";
-}
-/** Held first by dollar value, then the wallet's list, then by symbol. */
-function byWorth(a: SwapToken, b: SwapToken): number {
-  const d = (worth(b) ?? -1) - (worth(a) ?? -1);
-  if (d !== 0) return d;
-  if (isHeld(a) !== isHeld(b)) return isHeld(a) ? -1 : 1;
-  if (a.known !== b.known) return a.known ? -1 : 1;
-  return a.symbol.localeCompare(b.symbol);
-}
-
-const BIG = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
-const MID = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
-const SMALL = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4 });
-/** An amount short enough for a row: 15.15M, 77,945.6216, 0.007289, <0.000001. Display only. */
-export function rowAmount(amount: string, decimals: number): string {
-  const exact = formatShort(amount, decimals);
-  if (exact.startsWith("<")) return exact;
-  const n = Number(formatUnits(amount, decimals));
-  if (n >= 1e6) return BIG.format(n);
-  if (n >= 1) return MID.format(n);
-  return SMALL.format(n);
-}
-
 function TokenPicker({ title, prices, tokens, onPick, onBack }: { title: string; prices: boolean; tokens: SwapToken[]; onPick: (denom: string) => void; onBack: () => void }) {
   const [text, setText] = useState("");
   const [all, setAll] = useState(false);
@@ -341,7 +304,8 @@ function TokenPicker({ title, prices, tokens, onPick, onBack }: { title: string;
       <span className="name">
         <span className="symbol">
           {t.symbol}
-          {!t.known && (t.onChoice ? <span className="flag quiet">On Choice</span> : <span className="flag">Unlisted</span>)}
+          {!t.known && <span className="flag">Unlisted</span>}
+          {!t.known && t.onChoice && <span className="flag quiet">On Choice</span>}
         </span>
         <span className={t.known ? "sub" : "sub denom"}>{tokenSub(t)}</span>
       </span>

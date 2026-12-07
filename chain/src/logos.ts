@@ -12,7 +12,7 @@
 // a verified one or like a token on the wallet's own list: those keep their letters.
 
 import { isObject } from "./pool.ts";
-import { cleanText, knownTokens, otherForm } from "./tokens.ts";
+import { boundErc20, cleanText, knownTokens, otherForm } from "./tokens.ts";
 import type { NetworkId } from "./networks.ts";
 
 /** injective-lists' shared placeholder image: it says nothing about the token. */
@@ -118,7 +118,7 @@ export function symbolKey(s: string): string {
 }
 
 /** Latin letters beside another script's: how a lookalike spells USDT with a Cyrillic T. */
-function mixedScript(s: string): boolean {
+export function mixedScript(s: string): boolean {
   const t = cleanText(s, 64).normalize("NFKC");
   return /\p{Script=Latin}/u.test(t) && /(?!\p{Script=Latin})\p{L}/u.test(t);
 }
@@ -184,4 +184,78 @@ function accepted(network: NetworkId, lists: readonly (readonly ListedLogo[])[])
     out.push({ keys, l });
   }
   return { entries: out, barred };
+}
+
+/** One token as a list names it, with a logo or without: what the swap picker weighs. */
+export type ListedToken = { denom: string | null; address: string | null; symbol: string; verified: boolean; suspect: boolean };
+
+/** Every token a list names (`/registry`'s entries, `/tokens`' and `/route/tokens`' tokens):
+ *  suspect when Choice hides it, calls it an impersonator or flags it. */
+export function listedTokens(body: unknown, field: "entries" | "tokens"): ListedToken[] {
+  return entries(body, field).map((e) => ({
+    denom: text(e["denom"]) ?? text(e["bankDenom"]),
+    address: address(e["address"]),
+    symbol: text(e["symbol"]) ?? "",
+    verified: e["verification"] === "verified",
+    suspect: e["hidden"] === true || e["impersonates"] != null || e["verification"] === "flagged",
+  }));
+}
+
+/** What Choice's lists say of tokens beyond their logos, kept for the swap picker (by
+ *  `logoKey`, the CW20 and adapter forms, and address): the keys of tokens Choice hides, calls
+ *  an impersonator or flags, and the keys and folded symbols of tokens it verifies. */
+export type ListTrust = { flagged: string[]; verifiedKeys: string[]; verifiedSymbols: string[] };
+
+/** The most of each kind kept: Choice's lists name a few thousand tokens. */
+export const MAX_TRUST = 20_000;
+
+export function listTrust(network: NetworkId, lists: readonly (readonly ListedToken[])[]): ListTrust {
+  const keysOf = (l: ListedToken) => [l.denom ? logoKey(l.denom) : null, l.denom ? otherForm(network, l.denom) : null, l.address].filter((k): k is string => k !== null);
+  const flagged = new Set<string>();
+  const verifiedKeys = new Set<string>();
+  const verifiedSymbols = new Set<string>();
+  for (const l of lists.flat()) {
+    if (l.suspect) for (const k of keysOf(l)) flagged.add(k);
+  }
+  for (const l of lists.flat()) {
+    const keys = keysOf(l);
+    // Flagged by any list: verified by none.
+    if (!l.verified || l.suspect || keys.some((k) => flagged.has(k))) continue;
+    for (const k of keys) verifiedKeys.add(k);
+    const s = symbolKey(l.symbol);
+    if (s) verifiedSymbols.add(s);
+  }
+  const cap = (s: Set<string>) => [...s].slice(0, MAX_TRUST);
+  return { flagged: cap(flagged), verifiedKeys: cap(verifiedKeys), verifiedSymbols: cap(verifiedSymbols) };
+}
+
+/** Whether a token off the wallet's list may be named as one Choice trades ("On Choice" in
+ *  the swap picker): by the rules a logo is taken by (`accepted`), never one Choice hides,
+ *  calls an impersonator or flags, one named like a token on the wallet's list, one named like
+ *  a verified token that Choice doesn't verify itself, or one mixing Latin with another
+ *  script. Without Choice's lists (never read, or over a week old) nothing is: the flags are
+ *  what tell an impersonator from the real token. The rule answers for a token's `keys` (its
+ *  denom and, when it has one, its ERC20 address) and symbol, or with a null symbol for the
+ *  flags alone (before a token is read); `verified`: Choice verifies this very token. */
+export function onChoiceRule(network: NetworkId, trust: ListTrust | null): (keys: readonly string[], symbol: string | null) => { ok: boolean; verified: boolean } {
+  const no = { ok: false, verified: false };
+  if (!trust) return () => no;
+  const flagged = new Set(trust.flagged);
+  const verifiedKeys = new Set(trust.verifiedKeys);
+  const verifiedSymbols = new Set(trust.verifiedSymbols);
+  const own = new Set(knownTokens(network).flatMap((t) => [logoKey(t.denom), boundErc20(network, t.denom)?.toLowerCase() ?? null].filter((k): k is string => k !== null)));
+  const listed = new Set(knownTokens(network).map((t) => symbolKey(t.symbol)));
+  return (keys, symbol) => {
+    const ks = keys.map((k) => logoKey(k));
+    if (ks.some((k) => flagged.has(k))) return no;
+    const verified = ks.some((k) => verifiedKeys.has(k));
+    if (symbol === null) return { ok: true, verified };
+    const s = symbolKey(symbol);
+    if (!s) return no;
+    // The wallet's own token in another form (USDT's ERC20 for its bank denom).
+    if (ks.some((k) => own.has(k))) return { ok: true, verified };
+    if (listed.has(s)) return no;
+    if (!verified && (verifiedSymbols.has(s) || mixedScript(symbol))) return no;
+    return { ok: true, verified };
+  };
 }

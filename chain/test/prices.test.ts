@@ -11,9 +11,11 @@ test("prices: parsed by lowercase address, junk dropped, our client named", asyn
       JSON.stringify({
         observedAt: "2026-11-08T11:30:00.000Z",
         prices: [
-          { address: "0x0000000000000000000000000000000000000000", symbol: "INJ", priceUsd: "8.17964427" },
-          { address: "0x88F7F2B685F9692CAF8C478F5BADF09EE9B1CC13", symbol: "USDT", priceUsd: "0.99864219" },
-          { address: "0x1111111111111111111111111111111111111111", symbol: "BAD", priceUsd: "-1" },
+          { address: "0x0000000000000000000000000000000000000000", symbol: "INJ", priceUsd: "8.17964427", source: "oracle" },
+          { address: "0x88F7F2B685F9692CAF8C478F5BADF09EE9B1CC13", symbol: "USDT", priceUsd: "0.99864219", source: "oracle" },
+          { address: "0x3856AB1462EF49A6CD2A861179A2F7F9F201C01A", symbol: "PIP", priceUsd: "0.001", source: "pool" },
+          { address: "0x5965aeae85f895403020fb92b845edc51757f940", symbol: "stINJ", priceUsd: "6", source: "wasm" },
+          { address: "0x1111111111111111111111111111111111111111", symbol: "BAD", priceUsd: "-1", source: "pool" },
           { address: "0x2222222222222222222222222222222222222222", symbol: "NUL", priceUsd: null },
         ],
       }),
@@ -24,7 +26,11 @@ test("prices: parsed by lowercase address, junk dropped, our client named", asyn
   assert.deepEqual([...list.prices], [
     ["0x0000000000000000000000000000000000000000", "8.17964427"],
     ["0x88f7f2b685f9692caf8c478f5badf09ee9b1cc13", "0.99864219"],
+    ["0x3856ab1462ef49a6cd2a861179a2f7f9f201c01a", "0.001"],
+    ["0x5965aeae85f895403020fb92b845edc51757f940", "6"],
   ]);
+  // Only an EVM pool's price says Choice's EVM swap routes it; a junk row is never counted.
+  assert.deepEqual([...list.pooled], ["0x3856ab1462ef49a6cd2a861179a2f7f9f201c01a"]);
   await assert.rejects(fetchPrices(async () => new Response("down", { status: 503 })), /HTTP 503/);
 });
 

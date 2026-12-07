@@ -9,7 +9,7 @@
 // size, never an SVG (as an added chain's logo, run-2 NV1), and kept only as the small WebP the
 // wallet draws of it.
 
-import { bytesToBase64, choiceLogos, choiceNames, cleanText, imageSize, isTokenLogo, logoKey, MAX_IMAGE_SIDE, NETWORKS, registryLogos, routeLogos, tokenLogos, type Fetch, type ListedLogo, type NetworkId } from "@choice-wallet/chain";
+import { bytesToBase64, choiceLogos, choiceNames, cleanText, imageSize, isTokenLogo, listedTokens, listTrust, logoKey, MAX_IMAGE_SIDE, MAX_TRUST, NETWORKS, registryLogos, routeLogos, tokenLogos, type Fetch, type ListTrust, type NetworkId } from "@choice-wallet/chain";
 
 import { capped } from "./addedchains";
 import type { Store } from "./service";
@@ -32,13 +32,18 @@ const WIDTH = 64;
 
 /** What is kept per network: the lists' logo URLs by `logoKey`, and each URL's image (the
  *  wallet's WebP data URL). */
-/** `names`: launchpad tokens' symbols and names, by bank denom (`choiceNames`). */
+/** `names`: launchpad tokens' symbols and names, by bank denom (`choiceNames`). `trust`: what
+ *  the lists say of each token beyond its logo (`listTrust`), for the swap picker. */
 type Named = { symbol: string; name: string };
-type Kept = { at: number; keys: Record<string, string>; images: Record<string, string>; names?: Record<string, Named>; rules?: number };
+type Kept = { at: number; keys: Record<string, string>; images: Record<string, string>; names?: Record<string, Named>; trust?: ListTrust; trustAt?: number; rules?: number };
 
 /** How `choiceLogos` matches logos to tokens. A list kept under other rules is read again at
- *  once rather than after its day (2: a CW20 by its adapter denom, #43; 3: launch names). */
-const LOGO_RULES = 3;
+ *  once rather than after its day (2: a CW20 by its adapter denom, #43; 3: launch names; 4:
+ *  the lists' flags kept for the swap picker). */
+const LOGO_RULES = 4;
+/** The lists' flags count for the swap picker this long after they were read (with USD values
+ *  off they aren't read again). */
+const TRUST_TTL_MS = 7 * 24 * HOUR;
 
 export interface LogosDeps {
   fetch: Fetch;
@@ -81,15 +86,23 @@ export function createLogos(d: LogosDeps) {
       const v = n as Partial<Named> | null;
       if (typeof v?.symbol === "string" && typeof v.name === "string" && cleanText(v.symbol, 12)) out.names[dn] = { symbol: cleanText(v.symbol, 12), name: cleanText(v.name, 40) };
     }
+    const t = o["trust"] as Partial<Record<keyof ListTrust, unknown>> | undefined;
+    const strings = (v: unknown) => (Array.isArray(v) && v.length <= MAX_TRUST && v.every((x) => typeof x === "string") ? (v as string[]) : null);
+    const [flagged, verifiedKeys, verifiedSymbols] = [strings(t?.flagged), strings(t?.verifiedKeys), strings(t?.verifiedSymbols)];
+    if (out.at > 0 && typeof o["trustAt"] === "number" && flagged && verifiedKeys && verifiedSymbols) {
+      out.trust = { flagged, verifiedKeys, verifiedSymbols };
+      out.trustAt = o["trustAt"];
+    }
     return out;
   }
 
   async function save(network: NetworkId, k: Kept) {
     memory.set(network, Promise.resolve(k));
-    await d.local.set({ [item(network)]: { at: k.at, keys: k.keys, images: k.images, names: k.names ?? {}, rules: LOGO_RULES } });
+    await d.local.set({ [item(network)]: { at: k.at, keys: k.keys, images: k.images, names: k.names ?? {}, ...(k.trust ? { trust: k.trust, trustAt: k.trustAt ?? 0 } : {}), rules: LOGO_RULES } });
   }
 
-  async function list(url: string, parse: (body: unknown, api: string) => ListedLogo[], api: string): Promise<ListedLogo[]> {
+  /** A list's body. */
+  async function list(url: string): Promise<unknown> {
     const res = await d.fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
     if (!res.ok) {
       void res.body?.cancel().catch(() => {});
@@ -97,7 +110,7 @@ export function createLogos(d: LogosDeps) {
     }
     const bytes = await capped(res, MAX_LIST);
     if (!bytes) throw new Error("logos: list too large");
-    return parse(JSON.parse(new TextDecoder().decode(bytes)) as unknown, api);
+    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
   }
 
   /** One logo, as the wallet keeps it, or null. */
@@ -124,19 +137,25 @@ export function createLogos(d: LogosDeps) {
     const q = `logoWidth=${WIDTH}`;
     // Choice's markets' tokens first (its own app's order), then every token pair, then
     // the launch curves'. A list that doesn't answer leaves the others.
-    const lists = await Promise.all([
-      list(`${api}/tokens?exclude=dormant&${q}`, tokenLogos, api).catch(() => null),
-      list(`${api}/registry?${q}`, registryLogos, api).catch(() => null),
-      list(`${api}/route/tokens?${q}`, routeLogos, api).catch(() => null),
+    const bodies = await Promise.all([
+      list(`${api}/tokens?exclude=dormant&${q}`).catch(() => null),
+      list(`${api}/registry?${q}`).catch(() => null),
+      list(`${api}/route/tokens?${q}`).catch(() => null),
     ]);
-    if (lists.every((l) => l === null)) throw new Error("logos: no list answered");
+    const [tokens, registry, route] = bodies;
+    if (bodies.every((b) => b === null)) throw new Error("logos: no list answered");
     const before = await kept(network);
-    const answered = lists.filter((l) => l !== null);
+    const answered = [tokens !== null ? tokenLogos(tokens, api) : null, registry !== null ? registryLogos(registry, api) : null, route !== null ? routeLogos(route, api) : null].filter((l) => l !== null);
     const keys = Object.fromEntries([...choiceLogos(network, answered)].slice(0, MAX_LOGOS));
     const names = Object.fromEntries([...choiceNames(network, answered)].slice(0, MAX_LOGOS));
+    // The flags count only when every list answered: an impersonator flagged on the one that
+    // didn't would pass. Else the last whole reading is kept.
+    const whole = bodies.every((b) => b !== null);
+    const trust = whole ? listTrust(network, [listedTokens(tokens, "tokens"), listedTokens(registry, "entries"), listedTokens(route, "tokens")]) : before.trust;
+    const trustAt = whole ? now() : before.trustAt;
     const wanted = new Set(Object.values(keys));
     const images = Object.fromEntries(Object.entries(before.images).filter(([u]) => wanted.has(u)));
-    const k: Kept = { at: now(), keys, images, names, rules: LOGO_RULES };
+    const k: Kept = { at: now(), keys, images, names, ...(trust && trustAt !== undefined ? { trust, trustAt } : {}), rules: LOGO_RULES };
     await save(network, k);
     const todo = [...wanted].filter((u) => !images[u]);
     let since = 0;
@@ -193,5 +212,13 @@ export function createLogos(d: LogosDeps) {
     return k.names ?? {};
   }
 
-  return { logos, names, refresh, settled };
+  /** What Choice's lists say of tokens beyond their logos, for the swap picker; null when they
+   *  haven't been read whole in the past week (read again in the background when a day old). */
+  async function trust(network: NetworkId): Promise<ListTrust | null> {
+    const k = await kept(network);
+    void freshen(network, k);
+    return k.trust && k.trustAt !== undefined && now() - k.trustAt < TRUST_TTL_MS ? k.trust : null;
+  }
+
+  return { logos, names, trust, refresh, settled };
 }

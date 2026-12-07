@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { isTokenLogo } from "../src/image.ts";
-import { choiceImage, choiceLogos, choiceNames, logoKey, registryLogos, routeLogos, tokenLogos } from "../src/logos.ts";
+import { choiceImage, choiceLogos, choiceNames, listedTokens, listTrust, logoKey, onChoiceRule, registryLogos, routeLogos, tokenLogos } from "../src/logos.ts";
 
 const API = "https://evm-api.choice.exchange";
 const img = (id: string) => `${API}/img?url=https%3A%2F%2Fimagedelivery.net%2F${id}&w=64&sig=abc`;
@@ -149,4 +149,41 @@ test("a launchpad token's symbol and name come with its logo, under the same rul
     ],
   );
   assert.deepEqual(Object.fromEntries(names), { [berb]: { symbol: "BERB", name: "canary in a coal mine" } });
+});
+
+// Review of #50: the swap picker's "On Choice" follows the rules a logo is taken by, with or
+// without a logo on the list, and nothing passes without the lists.
+test("lists' flags: On Choice never for a flagged, look-alike or mixed-script token, nor without the lists", () => {
+  const PIP = "0x3856ab1462ef49a6cd2a861179a2f7f9f201c01a";
+  const PIP_TWIN = "0x1111111111111111111111111111111111111111";
+  const NINJA_FAKE = "0x2222222222222222222222222222222222222222";
+  const KIWI = "0x3333333333333333333333333333333333333333";
+  const trust = listTrust("mainnet", [
+    listedTokens({ tokens: [{ address: PIP, symbol: "PIP", verification: "verified" }, { address: PIP_TWIN, symbol: "PIP", verification: "unverified" }] }, "tokens"),
+    // No logo: still read for its flags. A hidden registry entry is flagged too.
+    listedTokens({ entries: [{ denom: "factory/inj1x/hid", symbol: "HID", hidden: true }] }, "entries"),
+    listedTokens({ tokens: [{ address: NINJA_FAKE, symbol: "NINJA", verification: "flagged", impersonates: "factory/inj1xtel/ninja" }, { address: KIWI, symbol: "KIWI", verification: "internal", impersonates: null }] }, "tokens"),
+  ]);
+  const rule = onChoiceRule("mainnet", trust);
+  assert.deepEqual(rule([`evm:${PIP}`, PIP], "PIP"), { ok: true, verified: true });
+  // Named like a verified token it isn't.
+  assert.equal(rule([`evm:${PIP_TWIN}`, PIP_TWIN], "PIP").ok, false);
+  assert.equal(rule([NINJA_FAKE], "NINJA").ok, false);
+  assert.equal(rule(["factory/inj1x/hid"], "HID").ok, false);
+  // Flags alone (before a read): the impersonator is turned away unread.
+  assert.equal(rule([NINJA_FAKE], null).ok, false);
+  assert.equal(rule([KIWI], null).ok, true);
+  assert.deepEqual(rule([KIWI], "KIWI"), { ok: true, verified: false });
+  // Named like a token on the wallet's list, invisible tricks folded away; or mixing scripts.
+  assert.equal(rule([KIWI], "usd\u200bt").ok, false);
+  assert.equal(rule([KIWI], "K\u0406WI").ok, false);
+  assert.equal(rule([KIWI], "").ok, false);
+  // The wallet's own token in another form keeps its name (USDT's ERC20 for its bank denom).
+  assert.equal(rule(["0x88f7f2b685f9692caf8c478f5badf09ee9b1cc13"], "USDT").ok, true);
+  // Without the lists, nothing.
+  assert.equal(onChoiceRule("mainnet", null)([KIWI], "KIWI").ok, false);
+  // Verified by one list and flagged by another: flagged.
+  const both = listTrust("mainnet", [listedTokens({ tokens: [{ address: KIWI, symbol: "KIWI", verification: "verified" }] }, "tokens"), listedTokens({ tokens: [{ address: KIWI, symbol: "KIWI", verification: "flagged" }] }, "tokens")]);
+  assert.equal(onChoiceRule("mainnet", both)([KIWI], "KIWI").ok, false);
+  assert.deepEqual(both.verifiedSymbols, []);
 });
