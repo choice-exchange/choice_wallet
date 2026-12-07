@@ -1463,3 +1463,7 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 /* A token on the wallet's list: a small gold seal beside its symbol. */
 .listed-check { display: inline-flex; flex-shrink: 0; color: var(--gold); }
 .listed-check svg { display: block; }
+
+/* An NFT collection's name over its list: one line, beside its standard. */
+.collection-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.collection-name + .meta { flex-shrink: 0; margin-left: 12px; }

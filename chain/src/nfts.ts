@@ -340,7 +340,7 @@ export async function erc721Collections(rpc: EvmRpc, index: EvmIndex | null, own
       address,
       standard: "erc721",
       name: position ? POSITIONS_NAME : abiText(name, 40),
-      symbol: abiText(symbol, 12),
+      symbol: position ? "" : abiText(symbol, 12),
       items: held.map((tokenId, i) => ({ tokenId, name: pairs[i] ?? "", uri: i < uris.length ? safeUri(abiText(uris[i], 2048)) : null })),
       more: count > BigInt(held.length) && count > BigInt(MAX_PER_COLLECTION),
     };
