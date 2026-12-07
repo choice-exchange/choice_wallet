@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { accountValue, clmmRange, openPnl, poolShare, price, readable, total } from "../src/positions.ts";
+import { accountValue, clmmRange, lastTick, openPnl, poolShare, price, readable, total } from "../src/positions.ts";
 import type { TokenInfo } from "../src/protocol.ts";
 
 const token = (denom: string, symbol: string, decimals: number, priceUsd?: string, known = true): TokenInfo => ({ denom, symbol, name: symbol, decimals, known, ...(priceUsd ? { priceUsd } : {}) });
@@ -84,6 +84,12 @@ test("a full-range position: 0 to ∞, the price now mid-bar", () => {
   assert.ok(Math.abs(r.now! - 5.347) < 0.001, String(r.now));
   // Wide but not whole: a range like any other.
   assert.equal(clmmRange({ token0: "winj", token1: "usdc", tickLower: -800000, tickUpper: 887270 }, tokens)!.full, undefined);
+  // The pool's spacing says where its range ends: ±887200 is whole at 200, not at 10.
+  const at = (edge: number, tickSpacing?: number) => clmmRange({ token0: "winj", token1: "usdc", tickLower: -edge, tickUpper: edge, ...(tickSpacing === undefined ? {} : { tickSpacing }) }, tokens)!.full;
+  assert.deepEqual([at(887200, 200), at(887200, 10), at(887270, 10), at(887272, 1), at(887271, 1)], [true, undefined, true, true, undefined]);
+  assert.deepEqual([lastTick(10), lastTick(60), lastTick(200), lastTick(1)], [887270, 887220, 887200, 887272]);
+  // Unknown (Choice's CosmWasm CLMM): past 887000, as any spacing up to 272 ends.
+  assert.deepEqual([at(887200), at(886000)], [true, undefined]);
 });
 
 test("pool prices keep 4 significant digits", () => {

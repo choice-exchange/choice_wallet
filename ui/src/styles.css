@@ -343,6 +343,25 @@ button.pill:disabled { opacity: 0.4; cursor: default; }
   user-select: none;
 }
 .mark img { width: 100%; height: 100%; display: block; }
+/* A listed token drawn with another's logo (WINJ with INJ's): a letter on it, inside the
+   circle at any size. */
+.mark.badged { position: relative; container-type: size; }
+.mark-badge {
+  position: absolute;
+  right: 10%;
+  bottom: 10%;
+  width: 38%;
+  height: 38%;
+  border-radius: 99px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ground);
+  color: var(--text);
+  font-size: 28cqw;
+  font-weight: 800;
+  line-height: 1;
+}
 .mark.sm { width: 24px; height: 24px; font-size: 8px; }
 .token-list { display: flex; flex-direction: column; gap: 6px; }
 .token {
@@ -1479,8 +1498,10 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 /* A token on the wallet's list: a small gold seal beside its symbol. */
 .listed-check { display: inline-flex; flex-shrink: 0; color: var(--gold); }
 .listed-check svg { display: block; }
+/* In a pair's title (a liquidity card): beside each listed symbol, on the text's line. */
+.pair-symbol { white-space: nowrap; }
+.pair-symbol .listed-check { margin-left: 3px; vertical-align: -2px; }
 
 /* An NFT collection's name over its list: one line, beside its standard. */
 .collection-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .collection-name ~ .meta { flex-shrink: 0; margin-left: auto; padding-left: 12px; }
-.collection-name + .listed-check { margin-left: 6px; }

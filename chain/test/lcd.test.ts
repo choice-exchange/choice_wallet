@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { Lcd } from "../src/lcd.ts";
 import { NETWORKS } from "../src/networks.ts";
 import { ChainError, Unreachable, type Fetch } from "../src/pool.ts";
-import { adapterCw20, adapterDenom, boundErc20, cw20Address, cw20Denom, describeToken, knownToken, otherForm, shortDenom } from "../src/tokens.ts";
+import { adapterCw20, adapterDenom, boundErc20, cw20Address, cw20Denom, describeToken, knownToken, listedDenomAt, otherForm, sameCoin, shortDenom } from "../src/tokens.ts";
 import { ethMessage, rawTx, resultData, transferCall, transferLog } from "./evm-fixture.ts";
 
 const ADDR = "inj1npvwllfr9dqr8erajqqr6s0vxnk2ak55re90dz";
@@ -331,4 +331,31 @@ test("testnet's USDT and USDC are on the list, with the ERC20s they are", () => 
   assert.equal(boundErc20("testnet", usdt), "0xaDC7bcB5d8fe053Ef19b4E0C861c262Af6e0db60");
   assert.equal(boundErc20("testnet", usdc), NETWORKS.testnet.cctp.usdc);
   assert.equal(knownToken("mainnet", usdt), null);
+});
+
+test("an ERC20 address names its listed denom in any case: WINJ, USDC, a pinned bank pair", () => {
+  // As the EVM reads them, lowercase: the list's own (checksummed) key, so it shows as listed.
+  const winj = listedDenomAt("mainnet", "0x0000000088827d2d103ee2d9a6b781773ae03ffb");
+  const usdc = listedDenomAt("mainnet", "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a");
+  assert.equal(winj, "erc20:0x0000000088827d2d103ee2d9A6b781773AE03FfB");
+  assert.equal(usdc, "erc20:0xa00C59fF5a080D2b954d0c75e46E22a0c371235a");
+  assert.equal(knownToken("mainnet", winj!)?.symbol, "WINJ");
+  assert.equal(knownToken("mainnet", usdc!)?.symbol, "USDC");
+  // Noble USDC's ERC20 is its bank denom; Peggy USDC has no ERC20, so nothing names it.
+  assert.equal(listedDenomAt("mainnet", "0x2A25FBD67B3AE485E461FE55D9DBEF302B7D3989"), "ibc/2CBC2EA121AE42563B08028466F37B600F2D7D4282342DE938283CC3FB2BC00E");
+  assert.equal(listedDenomAt("mainnet", "0x1111111111111111111111111111111111111111"), undefined);
+  assert.equal(listedDenomAt("testnet", "0xadc7bcb5d8fe053ef19b4e0c861c262af6e0db60"), "peggy0x87aB3B4C8661e07D6372361211B96ed4Dc36B1B5");
+});
+
+// Choice's /route (2026-12-08) answers INJ against WINJ with 400 "tokenIn and tokenOut are
+// both INJ: wrapping or unwrapping is not a swap", either way round.
+test("INJ and WINJ are one coin to trade; WINJ and USDC aren't", () => {
+  const winj = "erc20:0x0000000088827d2d103ee2d9A6b781773AE03FfB";
+  for (const network of ["mainnet", "testnet"] as const) {
+    assert.equal(sameCoin(network, "inj", winj), true);
+    assert.equal(sameCoin(network, winj.toLowerCase(), "inj"), true);
+    assert.equal(sameCoin(network, winj, winj), true);
+  }
+  assert.equal(sameCoin("mainnet", winj, "erc20:0xa00C59fF5a080D2b954d0c75e46E22a0c371235a"), false);
+  assert.equal(sameCoin("mainnet", "inj", "erc20:0xa00C59fF5a080D2b954d0c75e46E22a0c371235a"), false);
 });

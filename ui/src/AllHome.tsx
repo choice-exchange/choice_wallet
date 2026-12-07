@@ -1,7 +1,7 @@
 // Home with every chain together: one total, and what the account holds wherever it is. Each
 // row says which chain it's on, and the total says what it leaves out.
 
-import { type NetworkId } from "@choice-wallet/chain";
+import { formatUnits, type NetworkId } from "@choice-wallet/chain";
 import { useMemo, type ReactNode } from "react";
 
 import { change24h } from "./change";
@@ -135,7 +135,7 @@ export function AllHome({
             {/* The table's price and 24h columns (shown in a big tab), so the value lines up under Value. */}
             {prices && <span className="col-num">–</span>}
             {prices && <span className={`col-num ${staked.change24h === undefined ? "" : dayDir(staked.change24h)}`}>{staked.change24h === undefined ? "–" : dayText(staked.change24h)}</span>}
-            <HoldingValue amount={compactAmount(staked.amount, 18)} symbol="INJ" usd={staked.usd} prices={prices} />
+            <HoldingValue amount={compactAmount(staked.amount, 18)} exact={`${formatUnits(staked.amount, 18)} INJ`} symbol="INJ" usd={staked.usd} prices={prices} />
           </button>
         )}
         {hidden > 0 && (

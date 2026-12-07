@@ -6,7 +6,7 @@
 // shows is worked out in positions.ts.
 
 import { positionAt, shortDenom, type PerpMarket } from "@choice-wallet/chain";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
 import { MoveIcon } from "./icons";
@@ -68,7 +68,7 @@ function PairMarks({ tokens, a, b }: { tokens: Tokens; a: string; b: string | un
 }
 
 /** A card's head: a title with a line under it, and its value on the right. */
-function CardHead({ marks, title, sub, subTitle, value, tag }: { marks?: ReactNode; title: string; sub: string; subTitle?: string; value: number | null; tag?: ReactNode }) {
+function CardHead({ marks, title, sub, subTitle, value, tag }: { marks?: ReactNode; title: ReactNode; sub: string; subTitle?: string; value: number | null; tag?: ReactNode }) {
   return (
     <div className="inv-head">
       <span className="inv-name">
@@ -377,12 +377,29 @@ const clmmValue = (t: Tokens, c: Clmm) => total([usdOf(t, c.token0, c.amount0), 
 const clmmFees = (t: Tokens, c: Clmm) => total([usdOf(t, c.token0, c.owed0), usdOf(t, c.token1, c.owed1)]);
 const owes = (c: Clmm) => BigInt(c.owed0) > 0n || BigInt(c.owed1) > 0n;
 
+/** A pair's symbols: one on the wallet's list is checked, as on Home, its denom on hover. */
+function PairTitle({ t, denoms }: { t: Tokens; denoms: string[] }) {
+  return (
+    <>
+      {denoms.map((d, i) => (
+        <Fragment key={`${i} ${d}`}>
+          {i > 0 && " / "}
+          <span className="pair-symbol" title={d}>
+            {symbolOf(t, d)}
+            {t[d]?.known && <ListedCheck />}
+          </span>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
 /** An XYK share's head: its pair, its part of the pool, its worth. */
 function XykHead({ t, x }: { t: Tokens; x: Xyk }) {
   return (
     <CardHead
       marks={<PairMarks tokens={t} a={x.assets[0]?.denom ?? x.share} b={x.assets[1]?.denom} />}
-      title={x.assets.map((a) => symbolOf(t, a.denom)).join(" / ")}
+      title={<PairTitle t={t} denoms={x.assets.map((a) => a.denom)} />}
       sub={`XYK · ${poolShare(x.amount, x.totalShare)} of pool`}
       subTitle={x.pool}
       value={xykValue(t, x)}
@@ -395,7 +412,7 @@ function ClmmHead({ t, c }: { t: Tokens; c: Clmm }) {
   return (
     <CardHead
       marks={<PairMarks tokens={t} a={c.token0} b={c.token1} />}
-      title={`${symbolOf(t, c.token0)} / ${symbolOf(t, c.token1)}`}
+      title={<PairTitle t={t} denoms={[c.token0, c.token1]} />}
       sub={c.fee === undefined ? `CLMM #${c.id}` : `CL #${c.id} · ${feeTier(c.fee)}${c.dynamicFee ? " now" : ""}`}
       subTitle={c.pool}
       value={clmmValue(t, c)}
@@ -422,7 +439,8 @@ export function LiquidityPane({ onOpen }: { onOpen: (key: LiquidityKey) => void 
           ]}
         />
       )}
-      {inv?.evmDown && <Callout level="amber">Positions in Choice's EVM pools may be missing: no EVM endpoint answered.</Callout>}
+      {inv?.evmDown && <Callout level="amber">Positions in Choice's EVM pools may be missing: they couldn't be read.</Callout>}
+      {inv?.evmIncomplete && <Callout level="amber">Some positions in Choice's EVM pools may be missing.</Callout>}
       {inv && inv.xyk.length === 0 && inv.clmm.length === 0 && (
         <div className="empty-card">
           <strong>No liquidity on Choice</strong>

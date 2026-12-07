@@ -149,7 +149,7 @@ export function InjectiveHome({
                   <span className="symbol">Staked INJ</span>
                   <span className="sub">{BigInt(staking.rewards) > 0n ? `Rewards ${formatShort(staking.rewards, 18, 4)} INJ` : "Earning rewards"}</span>
                 </span>
-                <HoldingValue amount={compactAmount(stakedAll.toString(), 18)} symbol="INJ" usd={injPrice && prices ? usdValue(stakedAll.toString(), 18, injPrice) : undefined} prices={prices} />
+                <HoldingValue amount={compactAmount(stakedAll.toString(), 18)} exact={`${formatUnits(stakedAll.toString(), 18)} INJ`} symbol="INJ" usd={injPrice && prices ? usdValue(stakedAll.toString(), 18, injPrice) : undefined} prices={prices} />
               </button>
         </>
       )}

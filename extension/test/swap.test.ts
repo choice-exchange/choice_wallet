@@ -246,6 +246,10 @@ test("refusals: no route, an answer for another pair, an old quote, more than he
   assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: "7" })), "no_route");
   assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: (5n * INJ).toString() })), "insufficient");
   assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: "inj", amount: "1" })), "bad_request");
+  // INJ against WINJ isn't asked of Choice, which refuses it (wrapping isn't a swap).
+  const asked = net.state.routeAsks.length;
+  assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: "erc20:0x0000000088827d2d103ee2d9A6b781773AE03FfB", amount: "1" })), "bad_request");
+  assert.equal(net.state.routeAsks.length, asked);
   assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: INJ.toString(), slippageBps: 9000 })), "bad_request");
   // Choice answers with another output token than asked.
   const key = `0x0000000000000000000000000000000000000000 ${USDT_ERC20} ${INJ}`;

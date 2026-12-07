@@ -72,6 +72,27 @@ export function boundErc20(network: NetworkId, denom: string): string | null | u
   return pinned === undefined ? undefined : pinned;
 }
 
+/** The listed denom for the ERC20 at `address` (any case), from the wallet's own list: an
+ *  `erc20:` entry for that contract, or a listed bank denom pinned to it. Undefined when the
+ *  list has none, and only an LCD's pair can name it. */
+export function listedDenomAt(network: NetworkId, address: string): string | undefined {
+  const a = address.toLowerCase();
+  const own = Object.keys(KNOWN[network]).find((d) => d.startsWith("erc20:") && d.slice(6).toLowerCase() === a);
+  if (own) return own;
+  return Object.entries(KNOWN_PAIRS[network]).find(([d, pair]) => pair?.toLowerCase() === a && KNOWN[network][d])?.[0];
+}
+
+/** Whether two denoms are one coin to trade: the same denom, or the chain's coin and its
+ *  wrapped ERC20 (INJ and WINJ), which Choice won't quote against each other (wrapping isn't
+ *  a swap). */
+export function sameCoin(network: NetworkId, a: string, b: string): boolean {
+  if (a === b) return true;
+  const net = NETWORKS[network];
+  const wrapped = `erc20:${net.choice.wrappedInj}`.toLowerCase();
+  const pair = [a.toLowerCase(), b.toLowerCase()].sort();
+  return pair[0] === wrapped && pair[1] === net.feeDenom;
+}
+
 /** Every token on the wallet's list for a network. */
 export function knownTokens(network: NetworkId): Token[] {
   return Object.keys(KNOWN[network]).map((d) => knownToken(network, d)!);

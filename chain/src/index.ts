@@ -114,7 +114,9 @@ export {
   isContractAddress,
   knownToken,
   knownTokens,
+  listedDenomAt,
   otherForm,
+  sameCoin,
   shortDenom,
   type Token,
 } from "./tokens.ts";

@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { keccak_256 } from "@noble/hashes/sha3.js";
 
-import { clPositions, feeGrowthInside, feesOwed } from "../src/clpositions.ts";
+import { clPositions, feeGrowthInside, feesOwed, MAX_CL_POSITIONS } from "../src/clpositions.ts";
 import { EvmRpc } from "../src/evm.ts";
 import { EvmIndex } from "../src/evmindex.ts";
 import { NETWORKS } from "../src/networks.ts";
@@ -28,16 +28,21 @@ const SLOT0 = ["26cbcccce5db17b11ec5", neg(-259558), "0", "1f4"].map(w).join("")
 const GROWTH = ["f7cef57a4c706fe49877e4fa88d16b4e695", "77ade68bfad24a2e4ebb6054fb"].map(w).join("");
 const TICK = (net: string) => ["3e82fad563aa3", net, "0", "0"].map(w).join("");
 
+const EMPTY_77 = POSITION_77.slice(0, 64 * 8) + w("0") + POSITION_77.slice(64 * 9);
+const minted = (tokenID: string, contractAddress = PM) => ({ contractAddress, tokenID, to: ME, from: "0x0000000000000000000000000000000000000000" });
+
 type Req = { id: number; method: string; params: [{ to: string; data: string }] };
-function chain(calls: string[]) {
+type Answer = { result: string } | { error: { code: number; message: string } };
+/** The chain as it answered for #77; `o` changes which transfers the index gives, each ID's
+ *  `ownerOf` and `positions` answers, and whether the index answers at all. */
+function chain(calls: string[], o: { transfers?: unknown[]; indexDown?: boolean; ownerOf?: (id: bigint) => Answer; position?: (id: bigint) => string } = {}) {
+  const ownerOf = o.ownerOf ?? ((id) => ({ result: `0x${w(id === 77n ? ME : "0x2222222222222222222222222222222222222222")}` }));
+  const position = o.position ?? ((id) => (id === 77n ? `0x${POSITION_77}` : "0x"));
   const fetch: Fetch = async (input, init) => {
     const url = new URL(String(input));
     if (url.host === "index.example") {
-      return json({ status: "1", result: [
-        { contractAddress: PM, tokenID: "77", to: ME, from: "0x0000000000000000000000000000000000000000" },
-        { contractAddress: PM, tokenID: "90", to: ME, from: "0x0000000000000000000000000000000000000000" },
-        { contractAddress: "0x1111111111111111111111111111111111111111", tokenID: "77", to: ME, from: "0x0000000000000000000000000000000000000000" },
-      ] });
+      if (o.indexDown) return new Response("busy", { status: 503 });
+      return json({ status: "1", result: o.transfers ?? [minted("77"), minted("90"), minted("77", "0x1111111111111111111111111111111111111111")] });
     }
     const body = JSON.parse(String(init?.body)) as Req | Req[];
     const answer = (r: Req) => {
@@ -46,8 +51,8 @@ function chain(calls: string[]) {
       calls.push(`${to.toLowerCase()} ${d.slice(0, 10)}`);
       const id = d.length >= 74 ? BigInt(`0x${d.slice(10, 74)}`) : -1n;
       let result = "0x";
-      if (d.startsWith("0x6352211e")) result = `0x${w(id === 77n ? ME : "0x2222222222222222222222222222222222222222")}`;
-      else if (d.startsWith("0x99fbab88") && id === 77n) result = `0x${POSITION_77}`;
+      if (d.startsWith("0x6352211e")) return { jsonrpc: "2.0", id: r.id, ...ownerOf(id) };
+      else if (d.startsWith("0x99fbab88")) result = position(id);
       else if (to.toLowerCase() === POOLS && d.slice(10, 74) === POOL_ID) {
         if (d.startsWith("0xc815641c")) result = `0x${SLOT0}`;
         else if (d.startsWith("0x9ec538c8")) result = `0x${GROWTH}`;
@@ -64,7 +69,8 @@ test("a held position in Choice's EVM pools: its pool, amounts and fees owed", a
   const calls: string[] = [];
   const { rpc, index } = chain(calls);
   const named = (a: string) => (a === "0x0000000000000000000000000000000000000000" ? "inj" : `erc20:${a}`);
-  const found = await clPositions(rpc, index, PM, ME, keccak_256, named);
+  const seen: { incomplete?: boolean } = {};
+  const found = await clPositions(rpc, index, PM, ME, keccak_256, named, seen);
   assert.deepEqual(found, [
     {
       id: "77",
@@ -81,11 +87,75 @@ test("a held position in Choice's EVM pools: its pool, amounts and fees owed", a
       amount1: 1328811n,
       inRange: true,
       fee: 500,
+      tickSpacing: 10,
     },
   ]);
   // #90 isn't held any more, and the other contract's #77 isn't a position: neither is read.
   assert.equal(calls.filter((c) => c.endsWith("0x99fbab88")).length, 1);
   assert.ok(!calls.some((c) => c.startsWith("0x1111")));
+  // Everything was read: nothing is said to be missing.
+  assert.equal(seen.incomplete, undefined);
+});
+
+test("an index that doesn't answer: no positions, said to be incomplete", async () => {
+  const calls: string[] = [];
+  const { rpc, index } = chain(calls, { indexDown: true });
+  const seen: { incomplete?: boolean } = {};
+  assert.deepEqual(await clPositions(rpc, index, PM, ME, keccak_256, String, seen), []);
+  assert.equal(seen.incomplete, true);
+  assert.deepEqual(calls, []);
+});
+
+test("a token ID written two ways is asked about once", async () => {
+  const calls: string[] = [];
+  const { rpc, index } = chain(calls, { transfers: [minted("77"), minted("077"), minted("0077")] });
+  const found = await clPositions(rpc, index, PM, ME, keccak_256, String);
+  assert.deepEqual(found.map((p) => p.id), ["77"]);
+  assert.equal(calls.filter((c) => c.endsWith("0x6352211e")).length, 1);
+});
+
+test("a burned position isn't missing; a position or pool the chain won't describe is", async () => {
+  const seen: { incomplete?: boolean } = {};
+  // #90's NFT is burned (`ownerOf` reverts): not held, and nothing is missing.
+  const burned = chain([], { ownerOf: (id) => (id === 77n ? { result: `0x${w(ME)}` } : { error: { code: 3, message: "execution reverted" } }) });
+  assert.deepEqual((await clPositions(burned.rpc, burned.index, PM, ME, keccak_256, String, seen)).map((p) => p.id), ["77"]);
+  assert.equal(seen.incomplete, undefined);
+  // `ownerOf` refused for another reason: unknown, so possibly missing.
+  const refused = chain([], { ownerOf: (id) => (id === 77n ? { result: `0x${w(ME)}` } : { error: { code: -32000, message: "out of gas" } }) });
+  const s2: { incomplete?: boolean } = {};
+  assert.deepEqual((await clPositions(refused.rpc, refused.index, PM, ME, keccak_256, String, s2)).map((p) => p.id), ["77"]);
+  assert.equal(s2.incomplete, true);
+  // Held, but `positions` gives nothing.
+  const blank = chain([], { position: () => "0x" });
+  const s3: { incomplete?: boolean } = {};
+  assert.deepEqual(await clPositions(blank.rpc, blank.index, PM, ME, keccak_256, String, s3), []);
+  assert.equal(s3.incomplete, true);
+  // Described, but its pool gives no price.
+  const unpriced = chain([], { position: (id) => (id === 77n ? `0x${POSITION_77.slice(0, 64 * 3)}${w("0x4444444444444444444444444444444444444444")}${POSITION_77.slice(64 * 4)}` : "0x") });
+  const s4: { incomplete?: boolean } = {};
+  assert.deepEqual(await clPositions(unpriced.rpc, unpriced.index, PM, ME, keccak_256, String, s4), []);
+  assert.equal(s4.incomplete, true);
+});
+
+test("the cap counts positions with liquidity: empty ones don't crowd them out", async () => {
+  // Newest first: ten emptied positions, then 60 with liquidity, all held.
+  const ids = Array.from({ length: 70 }, (_, i) => 1000 - i);
+  const { rpc, index } = chain([], {
+    transfers: ids.map((id) => minted(String(id))),
+    ownerOf: () => ({ result: `0x${w(ME)}` }),
+    position: (id) => `0x${id > 990n ? EMPTY_77 : POSITION_77}`,
+  });
+  const seen: { incomplete?: boolean } = {};
+  const found = await clPositions(rpc, index, PM, ME, keccak_256, String, seen);
+  assert.equal(found.length, MAX_CL_POSITIONS);
+  assert.deepEqual(found.map((p) => p.id), ids.slice(10, 10 + MAX_CL_POSITIONS).map(String));
+  // Ten more have liquidity: they're left out, and that's said.
+  assert.equal(seen.incomplete, true);
+  // Emptied ones alone: none, and nothing missing.
+  const empty = chain([], { position: (id) => (id === 77n ? `0x${EMPTY_77}` : "0x") });
+  const s2: { incomplete?: boolean } = {};
+  assert.deepEqual(await clPositions(empty.rpc, empty.index, PM, ME, keccak_256, String, s2), []);
+  assert.equal(s2.incomplete, undefined);
 });
 
 test("no index, or nothing from the manager: no positions, no reads", async () => {

@@ -782,6 +782,9 @@ try {
   p = await openPopup();
   await p.waitSel(`.token-list .token[title="${SCAM}"]`);
   if ((await homeTokens()).length !== 3) throw new Error("the shown token didn't stay shown");
+  // Both say USDT: the real one, on the wallet's list, has the check; the look-alike doesn't.
+  const checked = await p.eval(`[${JSON.stringify(USDT)}, ${JSON.stringify(SCAM)}].map((d) => !!document.querySelector('.token-list .token[title="' + d + '"] .listed-check'))`);
+  if (JSON.stringify(checked) !== "[true,false]") throw new Error(`the listed check: real USDT, look-alike: ${JSON.stringify(checked)}`);
   await p.click("More");
   await p.click("Manage tokens");
   await p.waitText("Hidden tokens stay in your account.");
@@ -1366,13 +1369,17 @@ try {
   // The memo that came with the contact (kept over the cancel) goes with it.
   for (let t = 0; t < 3000 && (await p.eval(`document.querySelector('input[aria-label="Memo"]')?.value`)) !== "101234567"; t += 100) await sleep(100);
   await p.fill('input[aria-label="To"]', 0, "");
-  await p.waitText("My exchange");
-  await p.shot("16n2-send-quick");
+  await sleep(100);
   if (await p.eval(`document.querySelector('input[aria-label="Memo"]')?.value`)) throw new Error("a contact's memo stayed for another recipient");
-  // Offered under an empty To: a tap brings the address and its memo.
-  await p.click("My exchange");
+  // Picked again from the address book sheet: the address and its memo come together.
+  await p.click("Contacts");
+  await p.waitSel('[role="dialog"][aria-label="Select recipient"]');
+  await p.waitText("My exchange");
+  await p.shot("16n2-send-contacts");
+  await p.eval(`[...document.querySelectorAll(".recipient-row")].find((b) => b.querySelector(".symbol")?.textContent === "My exchange").click()`);
+  await p.waitText("My exchange, from your address book");
   const quick = await p.eval(`[document.querySelector('input[aria-label="To"]').value, document.querySelector('input[aria-label="Memo"]').value].join(" ")`);
-  if (quick !== `${EXCHANGE} 101234567`) throw new Error(`the contact offered filled in: ${quick}`);
+  if (quick !== `${EXCHANGE} 101234567`) throw new Error(`the contact picked filled in: ${quick}`);
   // Through a review and back, the wallet's memo still leaves with its recipient.
   await p.fill("input[inputmode=decimal]", 0, "0.5");
   await p.click("Continue");

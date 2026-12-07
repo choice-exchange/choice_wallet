@@ -469,8 +469,9 @@ test("CW721: Talis's collections, found by asking each, their `ids` read as toke
     return json(500, { code: 2, message: "unknown variant" });
   };
   const lcd = new Lcd(NETWORKS.mainnet, ["https://a.example"], fetch, 1000);
-  // Each asked once, for one token; a contract that fails is taken as holding none.
-  assert.deepEqual(await cw721Holding(lcd, [EMPTY, TALIS, BROKEN, "not-a-contract"], ME), [TALIS]);
+  // Each asked once, for one token; a contract that fails is said to have failed, not taken
+  // as holding none.
+  assert.deepEqual(await cw721Holding(lcd, [EMPTY, TALIS, BROKEN, "not-a-contract"], ME), { held: [TALIS], failed: [BROKEN] });
   assert.equal(asked.filter((a) => a.endsWith(" tokens")).length, 3);
   // Not in the index: found only through the scan, every page of its `ids` read.
   assert.deepEqual(await cw721Collections(lcd, ME, []), []);

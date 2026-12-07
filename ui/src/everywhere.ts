@@ -33,11 +33,14 @@ export function everywhere(parts: readonly Part[], prices: boolean, staked: { he
     for (const b of p.balances) if (BigInt(b.amount) > 0n) holdings.push({ chain: p.chain, balance: b });
   }
   const value = (h: Holding) => (prices ? h.balance.usd : undefined);
-  // The most valuable first; what has no price after, the most of it first.
+  // Without a price, a chain's coin (it pays the fees), then the wallet's listed tokens, then
+  // the rest: anyone can send a token of billions, which would otherwise lead the list.
+  const rank = (b: Balance) => (b.denom === "inj" || b.denom === "sol" || b.denom.startsWith("native:") ? 0 : b.known ? 1 : 2);
+  // The most valuable first; what has no price after, by rank, the most of it first.
   holdings.sort((a, b) => {
     const x = value(a);
     const y = value(b);
-    if (x === undefined && y === undefined) return wholeUnits(b.balance) - wholeUnits(a.balance);
+    if (x === undefined && y === undefined) return rank(a.balance) - rank(b.balance) || wholeUnits(b.balance) - wholeUnits(a.balance);
     return (y ?? -1) - (x ?? -1);
   });
   const priced = holdings.map(value).filter((v): v is number => v !== undefined);

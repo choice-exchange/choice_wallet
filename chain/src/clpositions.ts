@@ -2,7 +2,9 @@
 // position manager holds every position in the pools and issues the owner an ERC721 for each.
 //
 // - **Which.** The manager doesn't enumerate an owner's tokens, so Blockscout's ERC721
-//   transfers to the owner name the candidates and `ownerOf` says which are held now.
+//   transfers to the owner name the candidates and `ownerOf` says which are held now. Of
+//   those, the ones with liquidity count (fees settle whenever liquidity changes, so one with
+//   none owes nothing), newest first, up to `MAX_CL_POSITIONS`.
 // - **What.** `positions(id)` gives the pool key (currency0, currency1, hooks, pool manager,
 //   fee, parameters), the range, the liquidity and the fee growth inside the range when the
 //   position last settled. The pool's ID is the key's keccak256, which the caller supplies
@@ -18,9 +20,12 @@
 import type { EvmRpc } from "./evm.ts";
 import type { EvmIndex } from "./evmindex.ts";
 import { clmmAmounts, type ClmmPosition } from "./inventory.ts";
+import { ChainError } from "./pool.ts";
 
-/** Positions read per account: the rest are left out. */
+/** Positions shown per account, of those with liquidity: the rest are left out, said to be. */
 export const MAX_CL_POSITIONS = 50;
+/** Position NFTs asked about per account (`ownerOf`, then `positions` for those held). */
+const MAX_CANDIDATES = 200;
 
 const POSITIONS = "0x99fbab88"; // positions(uint256)
 const OWNER_OF = "0x6352211e"; // ownerOf(uint256)
@@ -37,6 +42,8 @@ export type ClPosition = ClmmPosition & {
   fee: number;
   /** The fee is the pool hook's to set, and changes. */
   dynamicFee?: true;
+  /** The pool's tick spacing (from its key's parameters): where its whole range ends. */
+  tickSpacing?: number;
 };
 
 const call = (to: string, data: string) => ({ method: "eth_call", params: [{ to, data }, "latest"] });
@@ -66,7 +73,9 @@ export function feeGrowthInside(tick: number, lower: number, upper: number, glob
 
 /** `owner`'s positions at `manager`, held now, each valued at its pool's price with its fees
  *  owed. `keccak256` names a pool by its key; `denomOf` names a currency (an ERC20 address,
- *  lowercase) by the wallet's denom. A position the chain won't describe is left out. */
+ *  lowercase) by the wallet's denom. `seen.incomplete` is set when some may be missing: the
+ *  index didn't give every transfer, there were more than the wallet reads, or the chain
+ *  wouldn't describe one (a position or its pool). An endpoint that's down is thrown. */
 export async function clPositions(
   rpc: EvmRpc,
   index: EvmIndex | null,
@@ -74,33 +83,52 @@ export async function clPositions(
   owner: string,
   keccak256: (bytes: Uint8Array) => Uint8Array,
   denomOf: (address: string) => string,
+  seen: { incomplete?: boolean } = {},
 ): Promise<ClPosition[]> {
   if (!index) return [];
   const pm = manager.toLowerCase();
   const me = owner.toLowerCase();
-  const named = [...new Set((await index.nftTransfers(owner)).filter((t) => t.contract.toLowerCase() === pm).map((t) => t.tokenId))]
-    .filter((id) => /^[0-9]{1,78}$/.test(id))
-    .slice(0, MAX_CL_POSITIONS);
+  const missing = () => void (seen.incomplete = true);
+  // Each token ID once, by value ("077" is #77).
+  const ids = new Set<string>();
+  for (const t of await index.nftTransfers(owner, undefined, seen)) {
+    if (t.contract.toLowerCase() !== pm || !/^[0-9]{1,78}$/.test(t.tokenId)) continue;
+    const n = BigInt(t.tokenId);
+    if (n <= M256) ids.add(n.toString());
+  }
+  if (ids.size > MAX_CANDIDATES) missing();
+  const named = [...ids].slice(0, MAX_CANDIDATES);
   if (named.length === 0) return [];
   const owners = await rpc.batch(named.map((id) => call(pm, `${OWNER_OF}${u256(BigInt(id))}`)));
   const held = named.filter((_, i) => {
-    const w = words(owners[i], 1);
+    const r = owners[i];
+    // A burned position's NFT is gone: `ownerOf` reverts. Any other refusal leaves it unknown.
+    if (r instanceof ChainError) {
+      if (!/revert/i.test(r.message)) missing();
+      return false;
+    }
+    const w = words(r, 1);
+    if (w === null) missing();
     return w !== null && address(w[0]!) === me;
   });
   if (held.length === 0) return [];
 
   const answers = await rpc.batch(held.map((id) => call(pm, `${POSITIONS}${u256(BigInt(id))}`)));
-  const read = held.flatMap((id, i) => {
+  const described = held.flatMap((id, i) => {
     const w = words(answers[i], 11);
-    if (!w) return [];
-    const [c0, c1, poolManager] = [address(w[0]!), address(w[1]!), address(w[3]!)];
-    if (!c0 || !c1 || !poolManager) return [];
+    const [c0, c1, poolManager] = w ? [address(w[0]!), address(w[1]!), address(w[3]!)] : [];
+    if (!w || !c0 || !c1 || !poolManager) return (missing(), []);
+    const liquidity = uint(w[8]!);
+    if (liquidity === 0n) return [];
     const key = Uint8Array.from(w.slice(0, 6).join("").match(/../g)!, (h) => parseInt(h, 16));
     const poolId = Array.from(keccak256(key), (b) => b.toString(16).padStart(2, "0")).join("");
-    return [{ id, c0, c1, poolManager, poolId, fee: Number(uint(w[4]!) & 0xffffffn), lower: Number(int(w[6]!)), upper: Number(int(w[7]!)), liquidity: uint(w[8]!), last0: uint(w[9]!), last1: uint(w[10]!) }];
+    // The key's parameters: the hooks' bitmap in the low 16 bits, the tick spacing (int24) next.
+    const spacing = Number(BigInt.asIntN(24, uint(w[5]!) >> 16n));
+    return [{ id, c0, c1, poolManager, poolId, fee: Number(uint(w[4]!) & 0xffffffn), spacing, lower: Number(int(w[6]!)), upper: Number(int(w[7]!)), liquidity, last0: uint(w[9]!), last1: uint(w[10]!) }];
   });
+  if (described.length > MAX_CL_POSITIONS) missing();
+  const read = described.slice(0, MAX_CL_POSITIONS);
   if (read.length === 0) return [];
-
   // Each pool once: its price and fee growth, and every tick a position here is bounded by.
   type Pool = { manager: string; id: string; ticks: Set<number> };
   const pools = new Map<string, Pool>();
@@ -135,12 +163,12 @@ export async function clPositions(
 
   return read.flatMap((p): ClPosition[] => {
     const s = state.get(`${p.poolManager}:${p.poolId}`);
-    if (!s || s.sqrt === 0n) return [];
+    // A pool with liquidity in it has a price: none is a read that went wrong.
+    if (!s || s.sqrt === 0n) return (missing(), []);
     const [lo0, lo1] = s.outside.get(p.lower)!;
     const [hi0, hi1] = s.outside.get(p.upper)!;
     const owed0 = feesOwed(p.liquidity, feeGrowthInside(s.tick, p.lower, p.upper, s.global0, lo0, hi0), p.last0);
     const owed1 = feesOwed(p.liquidity, feeGrowthInside(s.tick, p.lower, p.upper, s.global1, lo1, hi1), p.last1);
-    if (p.liquidity === 0n && owed0 === 0n && owed1 === 0n) return [];
     const dynamic = (p.fee & DYNAMIC_FEE) !== 0;
     return [
       {
@@ -157,6 +185,7 @@ export async function clPositions(
         ...clmmAmounts(p.liquidity, p.lower, p.upper, s.sqrt),
         fee: dynamic ? s.lpFee : p.fee,
         ...(dynamic ? { dynamicFee: true as const } : {}),
+        ...(p.spacing > 0 ? { tickSpacing: p.spacing } : {}),
       },
     ];
   });

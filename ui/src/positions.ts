@@ -110,12 +110,18 @@ export type ClmmRange = {
   marker: number | null;
 };
 
+/** Uniswap v3's ticks end at ±887272: a pool's whole range ends at the last tick its spacing
+ *  allows (±887270 at 10, ±887200 at 200). */
+const MAX_TICK = 887_272;
+/** Where the pool's spacing isn't known (Choice's CosmWasm CLMM gives none): a range past
+ *  this tick is whole, as it is for any spacing up to 272. */
+const FULL_TICK = 887_000;
+/** The highest tick a pool with `spacing` allows (its lowest is the same, negative). */
+export const lastTick = (spacing?: number): number => (spacing !== undefined && Number.isInteger(spacing) && spacing > 0 ? Math.floor(MAX_TICK / spacing) * spacing : FULL_TICK);
+
 /** A CLMM position's range and the pool's price in whole tokens, quoted in the pair's dollar
  *  token or INJ when it has one, else in token1. Null when either token is undescribed. */
-/** The tick past which a range is taken as the pool's whole range. */
-const FULL_TICK = 887_000;
-
-export function clmmRange(c: Pick<Clmm, "token0" | "token1" | "tickLower" | "tickUpper"> & { sqrtPrice?: string }, tokens: Tokens): ClmmRange | null {
+export function clmmRange(c: Pick<Clmm, "token0" | "token1" | "tickLower" | "tickUpper" | "tickSpacing"> & { sqrtPrice?: string }, tokens: Tokens): ClmmRange | null {
   const t0 = tokens[c.token0];
   const t1 = tokens[c.token1];
   if (!t0 || !t1) return null;
@@ -136,9 +142,9 @@ export function clmmRange(c: Pick<Clmm, "token0" | "token1" | "tickLower" | "tic
     [base, quote] = [quote, base];
   }
   if (![low, high].every((v) => Number.isFinite(v) && v > 0) || !(high > low)) return null;
-  // Uniswap v3's ticks end at ±887272; a full-range position sits on the last tick its pool's
-  // spacing allows (±887270 at 10, ±887200 at 200).
-  const full = c.tickLower <= -FULL_TICK && c.tickUpper >= FULL_TICK;
+  // A full-range position sits on the first and last ticks its pool's spacing allows.
+  const edge = lastTick(c.tickSpacing);
+  const full = c.tickLower <= -edge && c.tickUpper >= edge;
   let marker: number | null = null;
   if (full) {
     if (now === null || !Number.isFinite(now) || !(now > 0)) now = null;

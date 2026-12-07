@@ -177,19 +177,22 @@ function tokenList(r: unknown): unknown[] | null {
   return null;
 }
 
-/** Which of `contracts` (CW721s) say `owner` holds one of theirs, asked `parallel` at a
- *  time. A contract that doesn't answer is taken as holding none. */
-export async function cw721Holding(lcd: Lcd, contracts: readonly string[], owner: string, parallel = 8): Promise<string[]> {
+/** Which of `contracts` (CW721s) say `owner` holds one of theirs (`held`), asked `parallel`
+ *  at a time, and which didn't answer (`failed`): those may hold one, unsaid. */
+export async function cw721Holding(lcd: Lcd, contracts: readonly string[], owner: string, parallel = 8): Promise<{ held: string[]; failed: string[] }> {
   const held = new Set<string>();
+  const failed = new Set<string>();
   await mapLimited(contracts.filter((c) => CONTRACT.test(c)), parallel, async (c) => {
     try {
       const page = tokenList(await lcd.smart(c, { tokens: { owner, limit: 1 } }));
-      if (page && page.some(isTokenId)) held.add(c);
+      if (page === null) failed.add(c);
+      else if (page.some(isTokenId)) held.add(c);
     } catch (e) {
       if (!(e instanceof ChainError || e instanceof Down || e instanceof Unreachable)) throw e;
+      failed.add(c);
     }
   });
-  return contracts.filter((c) => held.has(c));
+  return { held: contracts.filter((c) => held.has(c)), failed: contracts.filter((c) => failed.has(c)) };
 }
 
 /** The token IDs `owner` holds in a CW721, every page; `more` when the cap cut it short.

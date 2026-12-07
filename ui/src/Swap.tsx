@@ -3,7 +3,7 @@
 // in it is the only guarantee. A token that isn't INJ needs two approvals first, each for
 // this swap's amount only; the flow walks through them.
 
-import { formatShort, formatUnits, parseUnits, usdValue } from "@choice-wallet/chain";
+import { formatShort, formatUnits, parseUnits, sameCoin, usdValue } from "@choice-wallet/chain";
 import { inputText, swapMax } from "./amount";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -124,14 +124,15 @@ export function SwapView({
     if (r) onReview(r, q);
   }
 
+  // To: never the token swapped from, nor INJ against WINJ (Choice won't quote a wrap).
   if (picking) {
     return (
       <TokenPicker
         title={picking === "from" ? "Swap from" : "Swap to"}
         prices={prices}
-        tokens={(list ?? []).filter((t) => (picking === "from" ? BigInt(t.amount ?? "0") > 0n : t.denom !== draft.from))}
+        tokens={(list ?? []).filter((t) => (picking === "from" ? BigInt(t.amount ?? "0") > 0n : !sameCoin(network, t.denom, draft.from)))}
         onPick={(d) => {
-          if (picking === "from") set({ from: d, to: d === draft.to ? "" : draft.to, max: false, amount: "" });
+          if (picking === "from") set({ from: d, to: sameCoin(network, d, draft.to) ? "" : draft.to, max: false, amount: "" });
           else set({ to: d });
           setPicking(null);
         }}
