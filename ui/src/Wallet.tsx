@@ -23,7 +23,7 @@ import { ago, chainTotal, EvmHome, InjectiveHome, SolanaHome, solanaTotal } from
 import { ChartIcon, TrendIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CopyIcon, SettingsIcon, WalletIcon } from "./icons";
 import { BackBar, formatUsd, PillTabs, Screen } from "./kit";
 import { due, Latest, WAITING_MS } from "./latest";
-import { NftsPane, NftsView, NftView } from "./Nfts";
+import { NftCollectionView, NftsPane, NftsView, NftView } from "./Nfts";
 import { PerpMarketView, PerpOrderView, PerpsView } from "./Perps";
 import { LiquidityPane, TradingPane } from "./Inventory";
 import { MoveView, useTradingAccount } from "./Trading";
@@ -76,9 +76,10 @@ type View =
   | { name: "perp_order"; market: string; long: boolean }
   /** Coins between the balance and a trading account, or two of them (0 is the balance). */
   | { name: "move"; from?: number; to?: number; denom?: string; back: View }
-  /** `fromList`: opened from the NFTs screen (every-chain Home), which Back returns to; else
-   *  from Home's NFTs pane. */
-  | { name: "nft"; collection: NftCollection; nft: Nft; fromList?: true }
+  /** `back`: the screen it was opened from (the NFTs screen or a collection), which Back
+   *  returns to; else Home. */
+  | { name: "nft_collection"; collection: NftCollection; back?: View }
+  | { name: "nft"; collection: NftCollection; nft: Nft; back?: View }
   | { name: "tokens" }
   | { name: "add_chain" };
 
@@ -782,7 +783,16 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
         );
       }
       case "nfts":
-        return <NftsView canSign={!watch} onOpen={(collection, nft) => setView({ name: "nft", collection, nft, fromList: true })} onBack={home} />;
+        return (
+          <NftsView
+            canSign={!watch}
+            onOpen={(collection, nft) => setView({ name: "nft", collection, nft, back: view })}
+            onCollection={(collection) => setView({ name: "nft_collection", collection, back: view })}
+            onBack={home}
+          />
+        );
+      case "nft_collection":
+        return <NftCollectionView collection={view.collection} onOpen={(nft) => setView({ name: "nft", collection: view.collection, nft, back: view })} onBack={() => (view.back ? setView(view.back) : home())} />;
       case "nft":
         return (
           <NftView
@@ -790,8 +800,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             nft={view.nft}
             canSign={!watch}
             accounts={status.accounts}
-            onReview={(review, entered) => setView({ name: "review", review, entered, back: { name: "nft", collection: view.collection, nft: view.nft, ...(view.fromList ? { fromList: true as const } : {}) } })}
-            onBack={() => (view.fromList ? setView({ name: "nfts" }) : home())}
+            onReview={(review, entered) => setView({ name: "review", review, entered, back: view })}
+            onBack={() => (view.back ? setView(view.back) : home())}
           />
         );
       case "home": {
@@ -1002,7 +1012,12 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               {bar}
               {/* Read again on Refresh only: keyed by the poll's counter, a list slower to read
                   than a poll (many NFTs, a slow index) would start over each time and never show. */}
-              <NftsPane key={nftsRead} canSign={!watch} onOpen={(collection, nft) => setView({ name: "nft", collection, nft })} />
+              <NftsPane
+                key={nftsRead}
+                canSign={!watch}
+                onOpen={(collection, nft) => setView({ name: "nft", collection, nft })}
+                onCollection={(collection) => setView({ name: "nft_collection", collection })}
+              />
             </>
           ) : null;
         return (
