@@ -418,7 +418,40 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .activity .amount.dim { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--dim); }
 
 /* ── Receive ── */
-.qr-frame { display: flex; justify-content: center; margin: 12px 0; }
+/* ── Receive: the code on a lit white tile, the chain's mark on its edge, the address below ── */
+.receive-card { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18px 14px 14px; text-align: center; }
+.receive-qr { position: relative; margin-bottom: 8px; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px rgba(253, 199, 12, 0.35), 0 0 0 7px rgba(253, 199, 12, 0.06), 0 18px 48px -12px rgba(253, 199, 12, 0.28), 0 10px 30px -10px rgba(0, 0, 0, 0.8); animation: receive-in 220ms ease-out both; }
+.receive-qr .qr { display: block; border-radius: 14px; }
+/* On the tile's bottom edge, over the code's quiet zone: never a module. */
+.receive-badge { position: absolute; left: 50%; bottom: -15px; transform: translateX(-50%); width: 30px; height: 30px; border-radius: 99px; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; background: var(--raised); color: var(--text); font-size: 12px; font-weight: 700; box-shadow: 0 0 0 3px #fff, 0 4px 10px rgba(0, 0, 0, 0.35); }
+.receive-badge img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.receive-badge .mark { width: 100%; height: 100%; border: 0; }
+.receive-list { display: flex; flex-direction: column; gap: 6px; }
+.receive-row { display: flex; align-items: center; gap: 2px; padding-right: 6px; border-radius: var(--radius-card); background: var(--card); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); transition: background-color 150ms ease; }
+.receive-row:hover { background: var(--control); }
+.receive-row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 6px 10px 12px; border: 0; background: transparent; color: var(--text); text-align: left; }
+.receive-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.receive-row-name { display: flex; align-items: center; gap: 6px; font-size: 14.5px; line-height: 19px; font-weight: 600; }
+.receive-tag { padding: 1px 6px; border-radius: var(--radius-tag); background: var(--raised); color: var(--muted); font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: 0.02em; }
+.receive-row-address { font-size: 12.5px; line-height: 16px; color: var(--dim); word-break: normal; white-space: nowrap; }
+.receive-row-address.copied { color: var(--gold); font-family: inherit; font-weight: 600; }
+.receive-row .icon-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+.receive-row .icon-btn.copied { color: var(--gold); }
+.receive-name { display: flex; flex-direction: column; gap: 2px; align-items: center; }
+.receive-title { font-size: 15px; line-height: 20px; font-weight: 600; }
+.receive-address { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 12px; border-radius: var(--radius-panel); border: 1px dashed rgba(255, 255, 255, 0.1); background: var(--inner); transition: border-color 150ms ease, background-color 150ms ease; }
+.receive-address:hover { border-color: rgba(253, 199, 12, 0.4); background: #27262a; }
+.receive-address.copied { border-color: rgba(253, 199, 12, 0.55); border-style: solid; }
+.receive-text { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 7px; font-family: var(--mono); font-size: 14.5px; line-height: 21px; font-weight: 450; color: var(--dim); letter-spacing: 0.01em; }
+.receive-text .hi { color: var(--text); font-weight: 600; }
+.receive-text .prefix { color: var(--gold); }
+.receive-bridge { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: var(--radius-card); border: 1px solid rgba(255, 255, 255, 0.06); background: var(--card); color: var(--text); text-align: left; transition: background-color 150ms ease; }
+.receive-bridge:hover { background: var(--inner); }
+.receive-bridge img { border-radius: 99px; flex-shrink: 0; }
+.receive-bridge-text { flex: 1; display: flex; flex-direction: column; gap: 1px; font-size: 13.5px; line-height: 18px; font-weight: 600; }
+.receive-bridge > svg { color: var(--dim); flex-shrink: 0; }
+@keyframes receive-in { from { opacity: 0; transform: scale(0.97); } }
+@media (prefers-reduced-motion: reduce) { .receive-qr { animation: none; } }
 .qr { display: block; border-radius: var(--radius-panel); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 16px 40px -18px rgba(0, 0, 0, 0.9); }
 
 /* ── Switch ── */
@@ -1131,10 +1164,36 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .search-field .input { padding-left: 42px; border-radius: 999px; }
 .on-chain.big .mark:not(.sm) { width: 64px; height: 64px; }
 .on-chain.big .mark.sm { width: 24px; height: 24px; right: -4px; bottom: -2px; box-shadow: 0 0 0 2px var(--ground); }
-.send-asset { display: flex; flex-direction: column; align-items: center; gap: 4px; align-self: center; border: 0; background: transparent; padding: 6px 12px 4px; border-radius: var(--radius-card); color: var(--text); }
+/* ── Send's token list: one card, rows split by hairlines ── */
+.pick-list { display: flex; flex-direction: column; padding: 4px; border-radius: var(--radius-card); background: var(--card); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
+.pick-list > .token.pick-row { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; margin: 0; padding: 10px; border-radius: var(--radius-panel); background: transparent; color: var(--text); }
+.pick-list > .token.pick-row + .token.pick-row::before { content: ""; position: absolute; top: 0; left: 58px; right: 10px; height: 1px; background: var(--rule); }
+.pick-list > .token.pick-row:hover { background: rgba(255, 255, 255, 0.04); }
+.pick-list > .token.pick-row:hover::before, .pick-list > .token.pick-row:hover + .pick-row::before { opacity: 0; }
+.pick-row .on-chain .mark:not(.sm) { width: 36px; height: 36px; }
+.pick-row .on-chain .mark.sm { width: 16px; height: 16px; right: -4px; bottom: -2px; box-shadow: 0 0 0 2px var(--card); }
+.pick-name { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pick-symbol { font-size: 14.5px; line-height: 19px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-sub { font-size: 12px; line-height: 16px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-value { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; text-align: right; }
+.pick-main { font-size: 14px; line-height: 19px; font-weight: 600; white-space: nowrap; }
+.pick-value .pick-sub { overflow: visible; }
+/* ── Send: the token at the top, then To and Amount, plain and roomy ── */
+.send-asset { display: flex; flex-direction: column; align-items: center; gap: 3px; align-self: center; max-width: 100%; margin: 4px 0 8px; padding: 8px 16px 6px; border: 0; border-radius: var(--radius-card); background: transparent; color: var(--text); transition: background-color 150ms ease; }
 .send-asset:hover { background: rgba(255, 255, 255, 0.04); }
-.send-asset-name { margin-top: 6px; font-size: 17px; line-height: 22px; font-weight: 600; }
-.send-asset .meta { display: inline-flex; align-items: center; gap: 4px; }
+.send-asset .on-chain { margin-bottom: 8px; }
+.send-asset-name { display: inline-flex; align-items: center; gap: 4px; font-size: 18px; line-height: 24px; font-weight: 650; }
+.send-asset-name svg { color: var(--dim); }
+.send-asset .meta { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.send-unlisted { color: var(--warning); }
+.field-label { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--muted); }
+.send-available { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.amount-under .link { margin-right: 0; color: var(--gold); font-weight: 650; }
+.link.add-memo { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 2px; }
+.quick-people { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(90deg, #000 85%, transparent); }
+.quick-people .pill { flex-shrink: 0; gap: 7px; height: 32px; padding: 0 12px 0 5px; font-size: 13px; }
+.quick-people .pill .mark { width: 22px; height: 22px; border: 0; }
+.send-known { display: inline-flex; align-items: center; gap: 6px; color: var(--positive); }
 .input-with { position: relative; display: flex; align-items: center; }
 .input-with .input { flex: 1; min-width: 0; padding-right: 56px; }
 .input-with > .icon-btn { position: absolute; right: 4px; }
@@ -1392,3 +1451,17 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .trigger-remove { flex-shrink: 0; width: 28px; height: 36px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; }
 .trigger-remove:hover { color: var(--text); }
 .trigger-field > .trigger-picks { align-self: flex-end; }
+
+/* ── Recipient sheet: the user's accounts by wallet, then the address book ── */
+.recipient-sheet { height: 88%; padding-bottom: 8px; }
+.recipient-sheet .search-field { flex-shrink: 0; }
+.recipient-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; margin: 0 calc(-1 * var(--gutter)); padding: 0 var(--gutter) 8px; display: flex; flex-direction: column; gap: 14px; }
+.recipient-scroll::-webkit-scrollbar { display: none; }
+.recipient-group { display: flex; flex-direction: column; gap: 2px; }
+.recipient-head { padding: 4px 2px 6px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dim); }
+.sheet .recipient-row.token { grid-template-columns: auto minmax(0, 1fr); gap: 12px; margin: 0 -8px; width: calc(100% + 16px); padding: 8px; border-radius: var(--radius-panel); background: transparent; color: var(--text); }
+.sheet .recipient-row.token:hover { background: rgba(255, 255, 255, 0.05); }
+.recipient-row .mark { width: 40px; height: 40px; border-radius: 12px; border: 0; }
+.recipient-row .symbol { font-size: 15px; line-height: 20px; }
+.recipient-row .sub { font-size: 12.5px; line-height: 17px; }
+.recipient-empty { padding: 2px; }

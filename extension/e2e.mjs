@@ -671,13 +671,22 @@ try {
     console.log("QR decodes to", read);
   }
   async function addresses() {
+    // Receive lists every network's address; Injective's two forms come first, each a QR code.
     await p.click("Receive");
-    await p.waitText("Both addresses are the same account.");
+    await p.waitSel(".receive-row");
+    await p.shot("06-receive-list");
+    await p.eval(`document.querySelectorAll(".receive-row")[0].querySelector("[aria-label^='Show QR code for']").click()`);
+    await p.waitText("The same account as your EVM (0x) address.");
     const a = [await p.eval(`document.querySelector(".address").textContent`)];
     await checkQr(await p.shot("06-receive"), a[0]);
-    await p.click("EVM (0x)");
+    await p.click("Back");
+    await p.waitSel(".receive-row");
+    await p.eval(`document.querySelectorAll(".receive-row")[1].querySelector("[aria-label^='Show QR code for']").click()`);
+    await p.waitText("The same account as your inj address.");
     a.push(await p.eval(`document.querySelector(".address").textContent`));
     await checkQr(await p.shot("06b-receive-evm"), a[1]);
+    await p.click("Back");
+    await p.waitSel(".receive-row");
     await p.click("Back");
     await p.waitText("Account 1");
     return a;
@@ -927,7 +936,7 @@ try {
   await p.click("Send");
   await p.waitSel('input[aria-label="Search for an asset to send"]');
   await p.shot("10-token-picker");
-  await p.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
+  await p.eval(`[...document.querySelectorAll(".pick-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
   await p.waitText("5 INJ available");
   await p.fill('input[aria-label="To"]', 0, THEM_EVM);
   await p.fill("input[inputmode=decimal]", 0, "1.5");
@@ -970,7 +979,7 @@ try {
   // 6. Max: the review shows the risk rules' amber finding. Cancel sends nothing.
   await p.click("Send");
   await p.waitSel('input[aria-label="Search for an asset to send"]');
-  await p.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
+  await p.eval(`[...document.querySelectorAll(".pick-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
   await p.waitText("5 INJ available");
   await p.fill('input[aria-label="To"]', 0, THEM_EVM);
   await p.click("Max");
@@ -1319,7 +1328,7 @@ try {
   await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   await p.click("Send");
   await p.waitSel('input[aria-label="Search for an asset to send"]');
-  await p.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
+  await p.eval(`[...document.querySelectorAll(".pick-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
   await p.waitText("available");
   await p.click("Contacts");
   await p.waitText("Address book");
@@ -1635,13 +1644,13 @@ try {
     if (await p.eval(`!!document.querySelector("[aria-label='Copy address']")`)) throw new Error("one address offered for every network");
     await p.waitText("My addresses");
     await p.click("Receive");
-    await p.waitText("Which network?");
+    await p.waitSel(".receive-row");
     await p.shot("16zb3-receive-which");
-    await p.eval(`[...document.querySelectorAll(".token")].find((b) => b.textContent === "Base").click()`);
+    await p.click("Show QR code for Base");
     await p.waitText("Base address");
     if (!(await p.eval(`document.querySelector(".address").textContent`)).startsWith("0x")) throw new Error("Receive on Base doesn't show the 0x address");
     await p.click("Back");
-    await p.waitText("Which network?");
+    await p.waitSel(".receive-row");
     await p.click("Back");
     await p.waitSel("[aria-label='Chain: All networks. Change chain']", 15000);
     // Base answers nothing.
@@ -2023,7 +2032,7 @@ try {
     const before = broadcasts.length;
     await lp.click("Send");
     await lp.waitSel('input[aria-label="Search for an asset to send"]');
-    await lp.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
+    await lp.eval(`[...document.querySelectorAll(".pick-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
     await lp.waitText("5 INJ available");
     await lp.fill('input[aria-label="To"]', 0, SENT_TO);
     await lp.fill("input[inputmode=decimal]", 0, "0.25");

@@ -1,6 +1,6 @@
 // Layout and small controls every screen uses.
 
-import { cw20Address, evmAddress, shortDenom } from "@choice-wallet/chain";
+import { cw20Address, evmAddress, formatShort, formatUnits, shortDenom } from "@choice-wallet/chain";
 import type { ReactNode } from "react";
 
 import { BackIcon, InfoIcon, WarningIcon } from "./icons";
@@ -105,6 +105,34 @@ export function tokenSub(t: { denom: string; name: string; known: boolean }): st
   if (evmAddress(t.denom)) return `EVM · ${shortDenom(t.denom)}`;
   if (cw20Address(t.denom)) return `CW20 · ${shortDenom(t.denom)}`;
   return shortDenom(t.denom);
+}
+
+/** An unlisted token's line in Send's lists: its kind and what makes it this one (the
+ *  contract, the creator, the IBC hash), short. The approval window keeps tokenSub's denom. */
+export function tokenWhere(t: { denom: string; name: string; known: boolean }): string {
+  if (t.known || evmAddress(t.denom) || cw20Address(t.denom)) return tokenSub(t);
+  const d = t.denom;
+  const ends = (a: string, head: number) => (a.length > head + 6 ? `${a.slice(0, head)}…${a.slice(-4)}` : a);
+  // A bank denom by its kind and what makes it this one: the contract, the creator (a
+  // factory's subdenom is whatever its creator chose), the IBC hash.
+  const erc20 = /^erc20:(0x[0-9a-fA-F]{40})$/.exec(d)?.[1];
+  if (erc20) return `ERC20 · ${ends(erc20, 6)}`;
+  const peggy = /^peggy(0x[0-9a-fA-F]{40})$/.exec(d)?.[1];
+  if (peggy) return `Peggy · ${ends(peggy, 6)}`;
+  const factory = /^factory\/(inj1[0-9a-z]+)\/(.+)$/.exec(d);
+  if (factory) return `Factory · ${ends(factory[1]!, 8)}`;
+  const ibc = /^ibc\/([0-9A-F]{64})$/.exec(d)?.[1];
+  if (ibc) return `IBC · ${ibc.slice(0, 6)}…${ibc.slice(-4)}`;
+  return shortDenom(d);
+}
+
+/** An amount for a list or beside a button: the whole part grouped, and fewer decimals the
+ *  bigger it is, so it fits. */
+export function compactAmount(amount: string, decimals: number): string {
+  const whole = formatUnits(amount, decimals).split(".")[0] ?? "0";
+  const short = formatShort(amount, decimals, whole.length > 6 ? 0 : whole.length > 3 ? 2 : 6);
+  const [w = "0", f] = short.split(".");
+  return `${w.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${f ? `.${f}` : ""}`;
 }
 
 /** The install's safety words, when turned on in Settings, on the wallet's own screens: a page drawing a

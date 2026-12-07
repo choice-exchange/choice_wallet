@@ -2,11 +2,13 @@
 // to a saved address is named in its review, one that only looks like a saved address is
 // flagged, and a saved memo has to be on the send.
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { ChevronRightIcon } from "./icons";
+import { AccountMark, SeedMark } from "./Accounts";
+
+import { ChevronRightIcon, CloseIcon, SearchIcon } from "./icons";
 import { BackBar, Callout, Screen, shortAddress } from "./kit";
-import type { AccountInfo, Contact } from "./protocol";
+import type { AccountInfo, Contact, WalletInfo } from "./protocol";
 import { useRequest } from "./request";
 
 /** A contact not saved yet, from a send. */
@@ -127,55 +129,85 @@ function ContactEditor({ initial, onDone }: { initial: Contact | Draft; onDone: 
 /** Pick a recipient: the user's other accounts, then the address book. */
 export function RecipientPicker({
   accounts,
+  wallets = [],
   contacts,
+  chain,
   onPick,
   onBack,
 }: {
   accounts: AccountInfo[];
+  /** The wallets the accounts come from, for their names. */
+  wallets?: WalletInfo[] | undefined;
   contacts: Contact[] | null;
+  /** The chain the send is on (CAIP-2): each account shows its address there. Injective's by default. */
+  chain?: string | undefined;
   onPick: (address: string, memo: string) => void;
   onBack: () => void;
 }) {
-  const own = accounts.filter((a) => a.addresses[COSMOS]);
+  const sheet = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    sheet.current?.querySelector("input")?.focus({ preventScroll: true });
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onBack();
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, []);
+  const q = query.trim().toLowerCase();
+  const hit = (name: string, address: string) => !q || name.toLowerCase().includes(q) || address.toLowerCase().includes(q);
+  const where = (a: AccountInfo) => (chain ? a.addresses[chain] : undefined) ?? a.addresses[COSMOS];
+  // The user's accounts by wallet, in the wallets' order, watched addresses last; then the address book.
+  const own = accounts.filter((a) => where(a) && hit(a.name, where(a)!));
+  const ids = [...new Set(own.map((a) => a.wallet))].sort((x, y) => (x === "watch" ? 1 : y === "watch" ? -1 : wallets.findIndex((w) => w.id === x) - wallets.findIndex((w) => w.id === y)));
+  const groups = ids.map((id) => ({ id, title: id === "watch" ? "Watched" : (wallets.find((w) => w.id === id)?.name ?? "Your accounts"), list: own.filter((a) => a.wallet === id) }));
+  const book = (contacts ?? []).filter((c) => hit(c.name, c.address));
   return (
-    <Screen top={<BackBar title="Send to" onBack={onBack} />}>
-      {own.length > 0 && (
-        <>
-          <div className="section-head">
-            <span className="eyebrow">Your accounts</span>
-          </div>
-          <div className="token-list">
-            {own.map((a) => (
-              <button key={a.addresses[COSMOS]} className="token" title={a.addresses[COSMOS]} onClick={() => onPick(a.addresses[COSMOS]!, "")}>
+    <div className="sheet-backdrop" onClick={onBack}>
+      <div ref={sheet} className="sheet recipient-sheet" role="dialog" aria-modal="true" aria-label="Select recipient" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-head">
+          <span className="title">Select recipient</span>
+          <button type="button" className="icon-btn sheet-close" aria-label="Close" onClick={onBack}>
+            <CloseIcon size={18} />
+          </button>
+        </div>
+        <label className="search-field">
+          <SearchIcon />
+          <input className="input" placeholder="Search an account or contact" aria-label="Search an account or contact" autoComplete="off" spellCheck={false} value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+        <div className="recipient-scroll">
+          {groups.map((g) => (
+            <section key={g.id} className="recipient-group">
+              <span className="recipient-head">{g.title}</span>
+              {g.list.map((a, i) => (
+                <button key={where(a)} type="button" className="token recipient-row" title={where(a)} onClick={() => onPick(where(a)!, "")}>
+                  <AccountMark a={a} index={i} />
+                  <span className="name">
+                    <span className="symbol">{a.name}</span>
+                    <span className="sub mono">{shortAddress(where(a)!)}</span>
+                  </span>
+                </button>
+              ))}
+            </section>
+          ))}
+          <section className="recipient-group">
+            <span className="recipient-head">Address book</span>
+            {contacts === null && <div className="skeleton" style={{ height: 44 }} />}
+            {contacts?.length === 0 && <p className="meta recipient-empty">No contacts yet. Add them in Settings.</p>}
+            {book.map((c) => (
+              <button key={c.id} type="button" className="token recipient-row" title={c.address} onClick={() => onPick(c.address, c.memo)}>
+                <SeedMark seed={c.address} />
                 <span className="name">
-                  <span className="symbol">{a.name}</span>
-                  <span className="sub mono">{shortAddress(a.addresses[COSMOS]!)}</span>
+                  <span className="symbol">{c.name}</span>
+                  <span className="sub mono">
+                    {shortAddress(c.address)}
+                    {c.memo ? ` · memo ${c.memo}` : ""}
+                  </span>
                 </span>
               </button>
             ))}
-          </div>
-        </>
-      )}
-      <div className="section-head">
-        <span className="eyebrow">Address book</span>
-      </div>
-      {contacts === null && <div className="skeleton" style={{ height: 44 }} />}
-      {contacts?.length === 0 && <p className="empty">No contacts yet. Add them in Settings.</p>}
-      {contacts && contacts.length > 0 && (
-        <div className="token-list">
-          {contacts.map((c) => (
-            <button key={c.id} className="token" title={c.address} onClick={() => onPick(c.address, c.memo)}>
-              <span className="name">
-                <span className="symbol">{c.name}</span>
-                <span className="sub mono">
-                  {shortAddress(c.address)}
-                  {c.memo ? ` · memo ${c.memo}` : ""}
-                </span>
-              </span>
-            </button>
-          ))}
+          </section>
+          {q && groups.length === 0 && book.length === 0 && contacts !== null && <p className="empty">No one matches.</p>}
         </div>
-      )}
-    </Screen>
+      </div>
+    </div>
   );
 }

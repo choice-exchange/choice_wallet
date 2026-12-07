@@ -9,7 +9,7 @@ import { useBackend } from "./backend";
 import { useKept } from "./kept";
 import { RecipientPicker } from "./Contacts";
 import { BackBar, Callout, Screen, shortAddress } from "./kit";
-import type { AccountInfo, Contact, Nft, NftCollection, SendReview } from "./protocol";
+import type { AccountInfo, Contact, Nft, NftCollection, SendReview, WalletInfo } from "./protocol";
 import { useRequest } from "./request";
 import { visible } from "./review";
 
@@ -143,6 +143,7 @@ export function NftView({
   nft,
   canSign,
   accounts,
+  wallets,
   onReview,
   onBack,
 }: {
@@ -150,6 +151,7 @@ export function NftView({
   nft: Nft;
   canSign: boolean;
   accounts: AccountInfo[];
+  wallets?: WalletInfo[] | undefined;
   onReview: (review: SendReview, entered: string) => void;
   onBack: () => void;
 }) {
@@ -167,19 +169,6 @@ export function NftView({
     void backend.send({ type: "contacts" }).then((r) => r.ok && setContacts(r.result));
   }, []);
 
-  if (choosing) {
-    return (
-      <RecipientPicker
-        accounts={accounts}
-        contacts={contacts}
-        onBack={() => setChoosing(false)}
-        onPick={(address) => {
-          setTo(address);
-          setChoosing(false);
-        }}
-      />
-    );
-  }
 
   async function review(e: FormEvent) {
     e.preventDefault();
@@ -188,7 +177,23 @@ export function NftView({
   }
 
   return (
-    <Screen top={<BackBar title={nftLabel(nft)} onBack={onBack} />}>
+    <Screen
+      top={<BackBar title={nftLabel(nft)} onBack={onBack} />}
+      overlay={
+        choosing && (
+          <RecipientPicker
+            accounts={accounts}
+            wallets={wallets}
+            contacts={contacts}
+            onBack={() => setChoosing(false)}
+            onPick={(address) => {
+              setTo(address);
+              setChoosing(false);
+            }}
+          />
+        )
+      }
+    >
       <div className="surface-hero nft-hero">
         <Tile text={nftLabel(nft)} />
         <div className="name">

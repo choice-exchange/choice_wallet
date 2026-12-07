@@ -12,7 +12,7 @@ import { BridgeView, newBridgeDraft, type BridgeDraft } from "./Bridge";
 import { AllHome } from "./AllHome";
 import { DEFAULT_SORT, TokensBar, HoldingSortContext, type HoldingSort } from "./TokensBar";
 import { AddressMenu } from "./AddressMenu";
-import { ChainMark, ChainPill, ChainSheet, chainName, type ChainRow } from "./Chains";
+import { ChainPill, ChainSheet, chainName, type ChainRow } from "./Chains";
 import { everywhere, type Part } from "./everywhere";
 import { ContactsView, type Draft } from "./Contacts";
 import { ActivityPane } from "./Activity";
@@ -21,7 +21,7 @@ import { Kept, KeptContext } from "./kept";
 import { useBackend } from "./backend";
 import { ago, chainTotal, EvmHome, InjectiveHome, SolanaHome, solanaTotal } from "./Home";
 import { ChartIcon, TrendIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, CopyIcon, SettingsIcon, WalletIcon } from "./icons";
-import { BackBar, formatUsd, PillTabs, Screen } from "./kit";
+import { formatUsd, PillTabs, Screen } from "./kit";
 import { due, Latest, WAITING_MS } from "./latest";
 import { NftsPane, NftsView, NftView } from "./Nfts";
 import { PerpMarketView, PerpOrderView, PerpsView } from "./Perps";
@@ -31,7 +31,7 @@ import { RescueView } from "./Rescue";
 import { ALL_CHAINS } from "./protocol";
 import type { ActivityPage, Balance, ChainHoldings, Coin, TokenInfo, ChainView, NetworkId, Nft, NftCollection, Replies, Result, SendReview, Sent, StakingSummary, Status, TokenFilter } from "./protocol";
 import { newDraft, SwapView, type SwapDraft } from "./Swap";
-import { Receive } from "./Receive";
+import { Receive, type ReceiveOpen } from "./Receive";
 import { useRequest } from "./request";
 import { Review, SendForm, SentView, type SendDraft } from "./Send";
 import { SettingsView } from "./Settings";
@@ -59,7 +59,7 @@ type View =
   | { name: "home" }
   | { name: "accounts" }
   /** `chain`: whose address, once chosen (Home showing every chain asks first). */
-  | { name: "receive"; chain?: ChainView }
+  | { name: "receive"; open?: ReceiveOpen }
   | { name: "token"; denom: string }
   | { name: "send"; denom?: string; draft?: SendDraft }
   | { name: "convert"; denom: string }
@@ -275,7 +275,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
 
   // Receive is open: funds may be on their way, so Home reads more often for a while. Kept
   // past the popup, which closes when the user goes to send them.
-  const receiving = view.name === "receive" ? (view.chain ?? chain) : null;
+  const receiving = view.name === "receive" ? (view.open?.chain ?? chain) : null;
   useEffect(() => {
     if (receiving === null) return;
     const mark = () => setWaiting({ at: Date.now(), chain: receiving });
@@ -541,35 +541,15 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       case "accounts":
         return <AccountsView status={status} onStatus={(s) => onStatus(s)} onBack={home} />;
       case "receive":
-        // Funds sent on the wrong chain can be lost: which one is the first question.
-        if (showAll && !view.chain) {
-          return (
-            <Screen top={<BackBar title="Receive" onBack={home} />}>
-              <h1 className="page-title">Which network?</h1>
-              <p className="lead">Pick the one you&apos;re sending from. Tokens sent on a different network can be lost.</p>
-              <div className="token-list">
-                {chainRows
-                  .filter((r) => r.address)
-                  .map((r) => (
-                    <button key={r.chain} className="token" onClick={() => setView({ name: "receive", chain: r.chain })}>
-                      <ChainMark chain={r.chain} network={status.network} />
-                      <span className="name">
-                        <span className="symbol">{chainName(r.chain, status.network)}</span>
-                      </span>
-                      <ChevronRightIcon size={16} />
-                    </button>
-                  ))}
-              </div>
-            </Screen>
-          );
-        }
         return (
           <Receive
             addresses={account?.addresses ?? {}}
             network={status.network}
-            chain={view.chain ?? chain}
+            chain={chain}
+            open={view.open}
             ledger={account?.account.derivation === "ledger"}
-            onBack={() => (showAll ? setView({ name: "receive" }) : home())}
+            onOpen={(open) => setView(open ? { name: "receive", open } : { name: "receive" })}
+            onBack={home}
             onBridgeIn={() => openBridge("")}
           />
         );
@@ -625,6 +605,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             network={status.network}
             prices={prices}
             accounts={status.accounts.filter((_, i) => i !== status.active)}
+            wallets={status.wallets}
             denom={view.denom}
             draft={view.draft}
             onReview={(review, entered, draft) => setView({ name: "review", review, entered, back: { name: "send", denom: draft.denom, draft } })}
@@ -790,6 +771,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             nft={view.nft}
             canSign={!watch}
             accounts={status.accounts}
+            wallets={status.wallets}
             onReview={(review, entered) => setView({ name: "review", review, entered, back: { name: "nft", collection: view.collection, nft: view.nft, ...(view.fromList ? { fromList: true as const } : {}) } })}
             onBack={() => (view.fromList ? setView({ name: "nfts" }) : home())}
           />
