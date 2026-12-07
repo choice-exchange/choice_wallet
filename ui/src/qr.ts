@@ -322,3 +322,24 @@ export function qrPath(q: QrMatrix, quiet = 4): string {
   }
   return d;
 }
+
+/** The standard's quiet zone, in modules. */
+export const QUIET = 4;
+
+/** How a code of `size` modules is drawn near `target` px wide: a whole number of pixels a
+ *  module (at least 3, so every module comes out the same), the whole tile, and its quiet
+ *  zone, in px. */
+export function qrPixels(size: number, target = 184): { module: number; px: number; quietPx: number } {
+  const n = size + QUIET * 2;
+  const module = Math.max(3, Math.round(target / n));
+  return { module, px: n * module, quietPx: QUIET * module };
+}
+
+/** How far below a code's bottom edge to set a mark that reaches `reach` px up from its own
+ *  bottom (a ring included), so that it covers the quiet zone only, one module of it left
+ *  clear: a mark over the code's modules would be read as part of it. Smaller modules (a
+ *  longer address, as Solana's) mean a thinner quiet zone, so the mark sits lower. */
+export function badgeDrop(size: number, reach: number, target = 184): number {
+  const { module, quietPx } = qrPixels(size, target);
+  return Math.max(0, reach - (quietPx - module));
+}

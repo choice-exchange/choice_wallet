@@ -2,11 +2,12 @@
 
 import { chainByCaip2, closePnl, positionAt, plainPrice, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
 import { amountToUsd, feeInMax, inputText, parseEntered, sendMax, usdToAmount } from "./amount";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { AccountMark, SeedMark } from "./Accounts";
 import { useBackend } from "./backend";
 import { RecipientPicker } from "./Contacts";
+import { keepsRecipient } from "./sendChain";
 import { ArrowDownIcon, ArrowRightIcon, BookIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon, PlusIcon, SearchIcon } from "./icons";
 import { ChainMark, chainName } from "./Chains";
 import { Dropdown } from "./Dropdown";
@@ -80,6 +81,10 @@ export function SendForm({
   const [usdText, setUsdText] = useState("");
   const [contacts, setContacts] = useState<Contact[] | null>(null);
   const [check, setCheck] = useState<RecipientCheck | null>(null);
+  // The token the form had when Back went to the token list: the next pick keeps the
+  // recipient only on its chain.
+  const left = useRef<Balance | null>(null);
+  const formId = useId();
   const { run, error, busy } = useRequest();
   const token = balances.find((b) => b.denom === denom);
   /** Which chain a token is on: said wherever the same symbol could be on another. */
@@ -132,7 +137,9 @@ export function SendForm({
         onBack={() => (picking && token ? setPicking(false) : onBack())}
         onPick={(b) => {
           // Another chain: an address meant for one may be nobody's on the other.
-          if (token && b.chain !== token.chain) {
+          const was = token ?? left.current;
+          left.current = null;
+          if (!keepsRecipient(was, b)) {
             setTo("");
             setMemo("");
             filled.current = null;
@@ -180,39 +187,53 @@ export function SendForm({
     if (review) onReview(review, entered, { denom: token.denom, to, memo, amount, max, filled: filled.current });
   }
 
+  // The form holds the body only: the recipient sheet sits outside it, so Enter in its search
+  // can't send the form. Continue, in the foot, belongs to it by its id.
   return (
-    <form onSubmit={(e) => void submit(e)} style={{ height: "100%" }}>
-      <Screen
-        overlay={
-          choosing && (
-            <RecipientPicker
-              accounts={accounts}
-              wallets={wallets}
-              contacts={contacts}
-              chain={token.chain}
-              onBack={() => setChoosing(false)}
-              onPick={(address, m) => {
-                // One of the user's accounts, for a Solana token: its Solana address.
-                const own = token.chain ? accounts.find((a) => Object.values(a.addresses).includes(address))?.addresses[token.chain] : undefined;
-                setTo(own ?? address);
-                setMemo(token.chain ? "" : m);
-                filled.current = !token.chain && m ? { to: own ?? address, memo: m } : null;
-                setChoosing(false);
-              }}
-            />
-          )
-        }
-        // Reached through the picker: back to it, and from there to Home.
-        top={<BackBar title="Send" onBack={initial || draft ? onBack : () => setDenom("")} />}
-        foot={
-          <>
-            {error && <Callout level="amber">{error}</Callout>}
-            <button className="btn btn-gold" type="submit" disabled={!parsed || !to.trim() || badAddress || busy}>
-              {busy ? "Checking…" : "Continue"}
-            </button>
-          </>
-        }
-      >
+    <Screen
+      overlay={
+        choosing && (
+          <RecipientPicker
+            accounts={accounts}
+            wallets={wallets}
+            contacts={contacts}
+            chain={token.chain}
+            onBack={() => setChoosing(false)}
+            onPick={(address, m) => {
+              // One of the user's accounts, for a Solana token: its Solana address.
+              const own = token.chain ? accounts.find((a) => Object.values(a.addresses).includes(address))?.addresses[token.chain] : undefined;
+              setTo(own ?? address);
+              setMemo(token.chain ? "" : m);
+              filled.current = !token.chain && m ? { to: own ?? address, memo: m } : null;
+              setChoosing(false);
+            }}
+          />
+        )
+      }
+      // Reached through the picker: back to it, and from there to Home.
+      top={
+        <BackBar
+          title="Send"
+          onBack={
+            initial || draft
+              ? onBack
+              : () => {
+                  left.current = token;
+                  setDenom("");
+                }
+          }
+        />
+      }
+      foot={
+        <>
+          {error && <Callout level="amber">{error}</Callout>}
+          <button className="btn btn-gold" type="submit" form={formId} disabled={!parsed || !to.trim() || badAddress || busy}>
+            {busy ? "Checking…" : "Continue"}
+          </button>
+        </>
+      }
+    >
+      <form id={formId} className="contents" onSubmit={(e) => void submit(e)}>
         <button type="button" className="send-asset" onClick={() => setPicking(true)} aria-label={`Sending ${token.symbol}${several || solana || elsewhere ? ` on ${on(token)}` : ""}. Choose another token`}>
           <OnChain b={token} network={network} big />
           <span className="send-asset-name">
@@ -253,6 +274,7 @@ export function SendForm({
                   key={q.key}
                   type="button"
                   className="pill"
+                  title={q.account ? (q.account.wallet === "watch" ? "Watched" : "Your account") : "From your address book"}
                   onClick={() => {
                     setTo(q.address);
                     setMemo(q.memo);
@@ -368,8 +390,8 @@ export function SendForm({
             {check?.contact?.memo && memo.trim() === check.contact.memo && <span className="meta">The memo saved for {check.contact.name}.</span>}
           </label>
         )}
-      </Screen>
-    </form>
+      </form>
+    </Screen>
   );
 }
 
@@ -419,7 +441,7 @@ function AssetPicker({ balances, network, prices, chain, onPick, onBack }: { bal
                 <OnChain b={b} network={network} />
                 <span className="pick-name">
                   <span className="symbol pick-symbol">{b.symbol}</span>
-                  <span className={b.known ? "pick-sub" : "pick-sub unlisted"}>{tokenWhere(b)}</span>
+                  <span className={b.known ? "pick-sub" : "pick-sub unlisted"}>{b.known ? tokenWhere(b) : `Unlisted · ${tokenWhere(b)}`}</span>
                 </span>
                 <span className="pick-value num">
                   {/* No price: the amount is the figure, not a dash. */}

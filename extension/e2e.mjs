@@ -674,7 +674,14 @@ try {
     // Receive lists every network's address; Injective's two forms come first, each a QR code.
     await p.click("Receive");
     await p.waitSel(".receive-row");
+    // Before any address is taken: the wrong network can lose what's sent.
+    await p.waitText("Tokens sent on another network can be lost.");
     await p.shot("06-receive-list");
+    // Copied from its row, an address says which one chain it is for.
+    await p.eval(`document.querySelectorAll(".receive-row")[0].querySelector("[aria-label^='Copy ']").click()`);
+    await p.waitText("Copied · ");
+    const copiedRow = await p.eval(`document.querySelectorAll(".receive-row")[0].querySelector(".receive-row-address").textContent`);
+    if (!/^Copied · .+ only$/.test(copiedRow)) throw new Error(`a row's copy doesn't name its chain: ${copiedRow}`);
     await p.eval(`document.querySelectorAll(".receive-row")[0].querySelector("[aria-label^='Show QR code for']").click()`);
     await p.waitText("The same account as your EVM (0x) address.");
     const a = [await p.eval(`document.querySelector(".address").textContent`)];
@@ -1653,6 +1660,31 @@ try {
     await p.waitSel(".receive-row");
     await p.click("Back");
     await p.waitSel("[aria-label='Chain: All networks. Change chain']", 15000);
+    // Send's Back goes to the token list. A recipient typed there for one chain's token stays
+    // for another on that chain, never for one on another chain (an exchange's Injective 0x
+    // deposit address may be nobody's on an EVM chain).
+    {
+      const pick = async (symbol) => {
+        await p.waitSel('input[aria-label="Search for an asset to send"]');
+        const found = await p.eval(`(() => { const rows = [...document.querySelectorAll(".pick-list .token")].filter((b) => b.querySelector(".symbol")?.textContent === ${JSON.stringify(symbol)}); if (rows[0]) rows[0].click(); return rows.length; })()`);
+        if (!found) throw new Error(`no ${symbol} in Send's token list`);
+      };
+      const to = () => p.eval(`document.querySelector('input[aria-label="To"]').value`);
+      await p.click("Send");
+      await pick("INJ");
+      await p.fill('input[aria-label="To"]', 0, "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F");
+      await p.click("Back");
+      await pick("INJ");
+      if ((await to()) !== "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F") throw new Error("Back and the same chain's token lost the recipient");
+      await p.click("Back");
+      await pick("ETH");
+      if ((await to()) !== "") throw new Error("a recipient typed for an Injective token stayed for an EVM chain's coin");
+      await p.shot("16zb3b-send-other-chain");
+      await p.click("Back");
+      await p.waitSel('input[aria-label="Search for an asset to send"]');
+      await p.click("Back");
+      await p.waitSel("[aria-label='Chain: All networks. Change chain']", 15000);
+    }
     // Base answers nothing.
     await p.eval(`chrome.runtime.sendMessage({ type: "save_settings", network: "mainnet", chain: { key: "base", rpc: ["http://127.0.0.1:9"] } })`);
     await pickRow("Base");

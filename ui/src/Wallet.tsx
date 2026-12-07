@@ -275,7 +275,9 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
 
   // Receive is open: funds may be on their way, so Home reads more often for a while. Kept
   // past the popup, which closes when the user goes to send them.
-  const receiving = view.name === "receive" ? (view.open?.chain ?? chain) : null;
+  // The chain read is the one whose address was last shown or copied from the list.
+  const [receivedOn, setReceivedOn] = useState<ChainView | null>(null);
+  const receiving = view.name === "receive" ? (view.open?.chain ?? receivedOn ?? chain) : null;
   useEffect(() => {
     if (receiving === null) return;
     const mark = () => setWaiting({ at: Date.now(), chain: receiving });
@@ -548,8 +550,16 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             chain={chain}
             open={view.open}
             ledger={account?.account.derivation === "ledger"}
-            onOpen={(open) => setView(open ? { name: "receive", open } : { name: "receive" })}
-            onBack={home}
+            watched={watch}
+            onOpen={(open) => {
+              if (open) setReceivedOn(open.chain);
+              setView(open ? { name: "receive", open } : { name: "receive" });
+            }}
+            onCopied={setReceivedOn}
+            onBack={() => {
+              setReceivedOn(null);
+              home();
+            }}
             onBridgeIn={() => openBridge("")}
           />
         );
@@ -770,7 +780,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             collection={view.collection}
             nft={view.nft}
             canSign={!watch}
-            accounts={status.accounts}
+            accounts={status.accounts.filter((_, i) => i !== status.active)}
             wallets={status.wallets}
             onReview={(review, entered) => setView({ name: "review", review, entered, back: { name: "nft", collection: view.collection, nft: view.nft, ...(view.fromList ? { fromList: true as const } : {}) } })}
             onBack={() => (view.fromList ? setView({ name: "nfts" }) : home())}

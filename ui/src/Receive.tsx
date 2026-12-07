@@ -2,7 +2,7 @@
 // and the QR code of the one picked.
 
 import { chainByKey, chainList, NETWORKS } from "@choice-wallet/chain";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import usdc from "./assets/tokens/usdc.png";
 import { useBackend } from "./backend";
@@ -10,7 +10,12 @@ import { ChainMark, chainName } from "./Chains";
 import { CheckIcon, ChevronRightIcon, CopyIcon, QrIcon, SearchIcon } from "./icons";
 import { BackBar, Screen, shortAddress } from "./kit";
 import type { ChainView, NetworkId } from "./protocol";
+import { badgeDrop, encodeQr } from "./qr";
 import { QrCode } from "./QrCode";
+
+/** How far the chain mark on the code's edge reaches up from its bottom: 30 px, and its 3 px
+ *  white ring above that (styles.css, .receive-badge). */
+const BADGE_REACH = 30 + 3;
 
 /** Which address is open: a chain, and for Injective which of its two forms. */
 export type ReceiveOpen = { chain: ChainView; evm?: boolean };
@@ -40,7 +45,9 @@ export function Receive({
   chain,
   open,
   ledger,
+  watched,
   onOpen,
+  onCopied,
   onBack,
   onBridgeIn,
 }: {
@@ -52,7 +59,11 @@ export function Receive({
   open: ReceiveOpen | undefined;
   /** The account is on a Ledger: its Solana key comes from the device, not a phrase. */
   ledger: boolean;
+  /** A watched address: the user holds no key for it, so it isn't "yours". */
+  watched: boolean;
   onOpen: (o: ReceiveOpen | undefined) => void;
+  /** An address copied from the list: funds may come on that chain. */
+  onCopied?: (chain: ChainView) => void;
   onBack: () => void;
   onBridgeIn: () => void;
 }) {
@@ -61,8 +72,10 @@ export function Receive({
   const [copied, setCopied] = useState<string | null>(null);
   const all = entries(addresses, network, chain);
 
-  const copy = (id: string, address: string) =>
-    void backend.copy(address).then(() => {
+  const copy = (e: Entry) =>
+    void backend.copy(e.address).then(() => {
+      const id = e.id;
+      onCopied?.(e.open.chain);
       setCopied(id);
       setTimeout(() => setCopied((c) => (c === id ? null : c)), 1500);
     });
@@ -70,7 +83,7 @@ export function Receive({
   if (open) {
     const id = open.chain === "injective" && open.evm ? "injective-evm" : open.chain;
     const entry = all.find((e) => e.id === id);
-    if (entry) return <ReceiveQr entry={entry} network={network} ledger={ledger} copied={copied === entry.id} onCopy={() => copy(entry.id, entry.address)} onBack={() => onOpen(undefined)} onBridgeIn={onBridgeIn} />;
+    if (entry) return <ReceiveQr entry={entry} network={network} ledger={ledger} watched={watched} copied={copied === entry.id} onCopy={() => copy(entry)} onBack={() => onOpen(undefined)} onBridgeIn={onBridgeIn} />;
   }
 
   const q = query.trim().toLowerCase();
@@ -81,6 +94,8 @@ export function Receive({
         <SearchIcon />
         <input className="input" placeholder="Search networks" aria-label="Search networks" autoComplete="off" spellCheck={false} value={query} onChange={(e) => setQuery(e.target.value)} />
       </label>
+      {/* Funds sent on the wrong chain can be lost: said before any address is taken. */}
+      <p className="lead">Pick the network you&apos;re sending from. Tokens sent on another network can be lost.</p>
       {shown.length === 0 ? (
         <p className="empty">No networks match.</p>
       ) : (
@@ -97,10 +112,11 @@ export function Receive({
                       {e.name}
                       {e.tag && <span className="receive-tag">{e.tag}</span>}
                     </span>
-                    <span className={done ? "receive-row-address mono copied" : "receive-row-address mono"}>{done ? "Copied" : shortAddress(e.address)}</span>
+                    {/* Copied from the row, without the QR view's note: which chain it is for. */}
+                    <span className={done ? "receive-row-address mono copied" : "receive-row-address mono"}>{done ? `Copied · ${e.name} only` : shortAddress(e.address)}</span>
                   </span>
                 </button>
-                <button type="button" className={done ? "icon-btn copied" : "icon-btn"} aria-label={`Copy ${label} address`} title="Copy address" onClick={() => copy(e.id, e.address)}>
+                <button type="button" className={done ? "icon-btn copied" : "icon-btn"} aria-label={`Copy ${label} address`} title="Copy address" onClick={() => copy(e)}>
                   {done ? <CheckIcon size={19} /> : <CopyIcon size={19} />}
                 </button>
                 <button type="button" className="icon-btn" aria-label={`Show QR code for ${label}`} title="Show QR code" onClick={() => onOpen(e.open)}>
@@ -117,20 +133,25 @@ export function Receive({
 
 /** One address: its QR code on a lit tile with the chain's mark on its edge, the address in
  *  full below, and the one action, copy. */
-function ReceiveQr({ entry, network, ledger, copied, onCopy, onBack, onBridgeIn }: { entry: Entry; network: NetworkId; ledger: boolean; copied: boolean; onCopy: () => void; onBack: () => void; onBridgeIn: () => void }) {
+function ReceiveQr({ entry, network, ledger, watched, copied, onCopy, onBack, onBridgeIn }: { entry: Entry; network: NetworkId; ledger: boolean; watched: boolean; copied: boolean; onCopy: () => void; onBack: () => void; onBridgeIn: () => void }) {
   const { address } = entry;
+  // The mark covers the quiet zone only, however small the modules come out.
+  const drop = useMemo(() => badgeDrop(encodeQr(address).size, BADGE_REACH), [address]);
+  const whose = watched ? "its" : "your";
   const cluster = NETWORKS[network].solana;
   const side = entry.id === "injective" ? "cosmos" : entry.id === "injective-evm" ? "evm" : entry.id === "solana" ? "solana" : "elsewhere";
   const name = entry.tag ? `${entry.name} ${entry.tag}` : entry.name;
   const elsewhere = side === "elsewhere" ? chainByKey(network, entry.open.chain) : undefined;
   const note =
     side === "solana"
-      ? `Only ${cluster.name} tokens. Same ${ledger ? "Ledger" : "phrase"}, its own key.`
+      ? watched
+        ? `Only ${cluster.name} tokens.`
+        : `Only ${cluster.name} tokens. Same ${ledger ? "Ledger" : "phrase"}, its own key.`
       : side === "elsewhere"
         ? `Only ${elsewhere?.name ?? entry.name} tokens. Same 0x on every EVM chain.`
         : side === "cosmos"
-          ? "The same account as your EVM (0x) address."
-          : "The same account as your inj address.";
+          ? `The same account as ${whose} EVM (0x) address.`
+          : `The same account as ${whose} inj address.`;
   return (
     <Screen
       top={<BackBar title="Receive" onBack={onBack} />}
@@ -142,21 +163,22 @@ function ReceiveQr({ entry, network, ledger, copied, onCopy, onBack, onBridgeIn 
       }
     >
       <div className="surface-hero receive-card">
-        <div className="receive-qr">
+        <div className="receive-qr" style={{ marginBottom: Math.max(8, drop - 7) }}>
           <QrCode key={address} text={address} />
-          <span className="receive-badge">
+          <span className="receive-badge" style={{ bottom: -drop }}>
             <ChainMark chain={entry.open.chain} network={network} />
           </span>
         </div>
         <div className="receive-name">
-          <span className="receive-title">Your {name} address</span>
+          <span className="receive-title">{watched ? `${name} address` : `Your ${name} address`}</span>
           <span className="meta">{note}</span>
         </div>
         <button type="button" className={copied ? "receive-address copied" : "receive-address"} onClick={onCopy} aria-label={`Copy address ${address}`}>
           <AddressText address={address} />
         </button>
       </div>
-      {(side === "cosmos" || side === "evm") && (
+      {/* Bridging in needs a key to sign with: not for a watched address. */}
+      {!watched && (side === "cosmos" || side === "evm") && (
         <button type="button" className="receive-bridge" onClick={onBridgeIn}>
           <img src={usdc} alt="" width={32} height={32} />
           <span className="receive-bridge-text">
@@ -175,9 +197,11 @@ function AddressText({ address }: { address: string }) {
   const head = address.startsWith("0x") ? 2 : address.startsWith("inj1") ? 4 : 0;
   const prefix = address.slice(0, head);
   const rest = address.slice(head);
-  // Grouped from the end, so the last group, the one people compare, is always four.
+  // Grouped from the end, so the last group, the one people compare, is always four. A
+  // shorter first group joins the next, so the bright start is never just a character or two.
   const groups: string[] = [];
   for (let end = rest.length; end > 0; end -= 4) groups.unshift(rest.slice(Math.max(0, end - 4), end));
+  if (groups.length > 2 && groups[0]!.length < 4) groups.splice(0, 2, groups[0]! + groups[1]!);
   return (
     <code className="receive-text address">
       {groups.map((g, i) => (

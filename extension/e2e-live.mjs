@@ -490,7 +490,7 @@ try {
     await waitText("Balance");
     await fill('input[aria-label="To"]', 0, second);
     await fill('input[inputmode="decimal"]', 0, amount);
-    await click("Review");
+    await click("Continue");
     await waitText("Review send", 30000);
     if (!(await text()).includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
     await click("Confirm and send");
@@ -543,7 +543,7 @@ try {
       await waitText("Balance");
       await fill('input[aria-label="To"]', 0, second);
       await fill("input[inputmode=decimal]", 0, "1");
-      await click("Review");
+      await click("Continue");
       await waitText("Review send", 30000);
       if (!(await text()).includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
       await click("Confirm and send");
@@ -828,7 +828,7 @@ try {
       await waitText("Live contact, from your address book");
       await fill('input[aria-label="Memo"]', 0, memo);
       await fill("input[inputmode=decimal]", 0, amount);
-      await click("Review");
+      await click("Continue");
       await waitText("Review send", 30000);
       if (!(await text()).includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
     };
@@ -913,7 +913,7 @@ try {
     await waitText("Balance");
     await fill('input[aria-label="To"]', 0, rescuer);
     await click("Max");
-    await click("Review");
+    await click("Continue");
     await waitText("Review send", 30000);
     if (!(await text()).includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
     await click("Confirm and send");
@@ -999,7 +999,7 @@ try {
     await waitText("Balance");
     await fill('input[aria-label="To"]', 0, me);
     await click("Max");
-    await click("Review");
+    await click("Continue");
     await waitText("Review send", 30000);
     await click("Confirm and send");
     await landed();
@@ -1682,7 +1682,7 @@ try {
     await waitText("Balance");
     await fill('input[aria-label="To"]', 0, recipient);
     await fill("input[inputmode=decimal]", 0, amount);
-    await click("Review");
+    await click("Continue");
     await waitText("Review send", 30000);
     let review = await text();
     if (!review.includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
@@ -1769,7 +1769,7 @@ try {
     await waitText("Balance");
     await fill('input[aria-label="To"]', 0, recipient);
     await fill("input[inputmode=decimal]", 0, amount);
-    await click("Review");
+    await click("Continue");
     await waitText("Review send", 30000);
     const review = await text();
     if (!review.includes("Injective testnet (EVM)")) throw new Error("the review is not for Injective testnet's EVM side; stopping");
@@ -1809,7 +1809,7 @@ try {
   await waitText("Balance");
   await fill('input[aria-label="To"]', 0, recipient);
   await fill("input[inputmode=decimal]", 0, amount);
-  await click("Review");
+  await click("Continue");
   await waitText("Review send", 30000);
   const review = await text();
   if (!review.includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");

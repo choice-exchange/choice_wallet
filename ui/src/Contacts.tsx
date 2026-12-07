@@ -139,7 +139,8 @@ export function RecipientPicker({
   /** The wallets the accounts come from, for their names. */
   wallets?: WalletInfo[] | undefined;
   contacts: Contact[] | null;
-  /** The chain the send is on (CAIP-2): each account shows its address there. Injective's by default. */
+  /** The chain the send is on (CAIP-2): each account shows its address there, and one with
+   *  none there isn't offered. Injective's by default. */
   chain?: string | undefined;
   onPick: (address: string, memo: string) => void;
   onBack: () => void;
@@ -154,11 +155,13 @@ export function RecipientPicker({
   }, []);
   const q = query.trim().toLowerCase();
   const hit = (name: string, address: string) => !q || name.toLowerCase().includes(q) || address.toLowerCase().includes(q);
-  const where = (a: AccountInfo) => (chain ? a.addresses[chain] : undefined) ?? a.addresses[COSMOS];
+  const where = (a: AccountInfo) => a.addresses[chain ?? COSMOS];
   // The user's accounts by wallet, in the wallets' order, watched addresses last; then the address book.
   const own = accounts.filter((a) => where(a) && hit(a.name, where(a)!));
   const ids = [...new Set(own.map((a) => a.wallet))].sort((x, y) => (x === "watch" ? 1 : y === "watch" ? -1 : wallets.findIndex((w) => w.id === x) - wallets.findIndex((w) => w.id === y)));
   const groups = ids.map((id) => ({ id, title: id === "watch" ? "Watched" : (wallets.find((w) => w.id === id)?.name ?? "Your accounts"), list: own.filter((a) => a.wallet === id) }));
+  // A contact is an Injective address (an exchange's, often): its 0x form on another chain
+  // may be nobody's, so the address book is offered on Injective only, as Send's chips are.
   const book = (contacts ?? []).filter((c) => hit(c.name, c.address));
   return (
     <div className="sheet-backdrop" onClick={onBack}>
@@ -171,7 +174,17 @@ export function RecipientPicker({
         </div>
         <label className="search-field">
           <SearchIcon />
-          <input className="input" placeholder="Search an account or contact" aria-label="Search an account or contact" autoComplete="off" spellCheck={false} value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input
+            className="input"
+            placeholder={chain ? "Search your accounts" : "Search an account or contact"}
+            aria-label={chain ? "Search your accounts" : "Search an account or contact"}
+            autoComplete="off"
+            spellCheck={false}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            // Enter picks nothing, and never sends a form the sheet is opened over.
+            onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+          />
         </label>
         <div className="recipient-scroll">
           {groups.map((g) => (
@@ -188,24 +201,27 @@ export function RecipientPicker({
               ))}
             </section>
           ))}
-          <section className="recipient-group">
-            <span className="recipient-head">Address book</span>
-            {contacts === null && <div className="skeleton" style={{ height: 44 }} />}
-            {contacts?.length === 0 && <p className="meta recipient-empty">No contacts yet. Add them in Settings.</p>}
-            {book.map((c) => (
-              <button key={c.id} type="button" className="token recipient-row" title={c.address} onClick={() => onPick(c.address, c.memo)}>
-                <SeedMark seed={c.address} />
-                <span className="name">
-                  <span className="symbol">{c.name}</span>
-                  <span className="sub mono">
-                    {shortAddress(c.address)}
-                    {c.memo ? ` · memo ${c.memo}` : ""}
+          {!chain && (
+            <section className="recipient-group">
+              <span className="recipient-head">Address book</span>
+              {contacts === null && <div className="skeleton" style={{ height: 44 }} />}
+              {contacts?.length === 0 && <p className="meta recipient-empty">No contacts yet. Add them in Settings.</p>}
+              {book.map((c) => (
+                <button key={c.id} type="button" className="token recipient-row" title={c.address} onClick={() => onPick(c.address, c.memo)}>
+                  <SeedMark seed={c.address} />
+                  <span className="name">
+                    <span className="symbol">{c.name}</span>
+                    <span className="sub mono">
+                      {shortAddress(c.address)}
+                      {c.memo ? ` · memo ${c.memo}` : ""}
+                    </span>
                   </span>
-                </span>
-              </button>
-            ))}
-          </section>
-          {q && groups.length === 0 && book.length === 0 && contacts !== null && <p className="empty">No one matches.</p>}
+                </button>
+              ))}
+            </section>
+          )}
+          {chain && groups.length === 0 && <p className="empty">{q ? "No one matches." : "No other account has an address here."}</p>}
+          {!chain && q && groups.length === 0 && book.length === 0 && contacts !== null && <p className="empty">No one matches.</p>}
         </div>
       </div>
     </div>

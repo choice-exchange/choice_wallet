@@ -119,8 +119,9 @@ export function tokenWhere(t: { denom: string; name: string; known: boolean }): 
   if (erc20) return `ERC20 · ${ends(erc20, 6)}`;
   const peggy = /^peggy(0x[0-9a-fA-F]{40})$/.exec(d)?.[1];
   if (peggy) return `Peggy · ${ends(peggy, 6)}`;
+  // A factory's: its creator and its subdenom (one creator, a launchpad say, makes many).
   const factory = /^factory\/(inj1[0-9a-z]+)\/(.+)$/.exec(d);
-  if (factory) return `Factory · ${ends(factory[1]!, 8)}`;
+  if (factory) return `Factory · ${ends(factory[1]!, 8)}/${ends(factory[2]!, 4)}`;
   const ibc = /^ibc\/([0-9A-F]{64})$/.exec(d)?.[1];
   if (ibc) return `IBC · ${ibc.slice(0, 6)}…${ibc.slice(-4)}`;
   return shortDenom(d);

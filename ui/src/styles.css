@@ -86,6 +86,9 @@ button:disabled { cursor: not-allowed; }
 .body::-webkit-scrollbar { display: none; }
 /* The body scrolls; its parts keep their size rather than squeeze to fit. */
 .body > * { flex-shrink: 0; }
+/* A form that holds a screen's body only (its action in the foot, by id): no box of its own. */
+.body > form.contents { display: contents; }
+.body > form.contents > * { flex-shrink: 0; }
 .foot { position: relative; padding: 10px var(--gutter) 14px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
 
 /* ── Type ── */
@@ -423,7 +426,7 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .receive-qr { position: relative; margin-bottom: 8px; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px rgba(253, 199, 12, 0.35), 0 0 0 7px rgba(253, 199, 12, 0.06), 0 18px 48px -12px rgba(253, 199, 12, 0.28), 0 10px 30px -10px rgba(0, 0, 0, 0.8); animation: receive-in 220ms ease-out both; }
 .receive-qr .qr { display: block; border-radius: 14px; }
 /* On the tile's bottom edge, over the code's quiet zone: never a module. */
-.receive-badge { position: absolute; left: 50%; bottom: -15px; transform: translateX(-50%); width: 30px; height: 30px; border-radius: 99px; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; background: var(--raised); color: var(--text); font-size: 12px; font-weight: 700; box-shadow: 0 0 0 3px #fff, 0 4px 10px rgba(0, 0, 0, 0.35); }
+.receive-badge { position: absolute; left: 50%; bottom: -18px; transform: translateX(-50%); width: 30px; height: 30px; border-radius: 99px; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; background: var(--raised); color: var(--text); font-size: 12px; font-weight: 700; box-shadow: 0 0 0 3px #fff, 0 4px 10px rgba(0, 0, 0, 0.35); }
 .receive-badge img { width: 100%; height: 100%; display: block; object-fit: cover; }
 .receive-badge .mark { width: 100%; height: 100%; border: 0; }
 .receive-list { display: flex; flex-direction: column; gap: 6px; }
@@ -433,7 +436,7 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .receive-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .receive-row-name { display: flex; align-items: center; gap: 6px; font-size: 14.5px; line-height: 19px; font-weight: 600; }
 .receive-tag { padding: 1px 6px; border-radius: var(--radius-tag); background: var(--raised); color: var(--muted); font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: 0.02em; }
-.receive-row-address { font-size: 12.5px; line-height: 16px; color: var(--dim); word-break: normal; white-space: nowrap; }
+.receive-row-address { font-size: 12.5px; line-height: 16px; color: var(--dim); word-break: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .receive-row-address.copied { color: var(--gold); font-family: inherit; font-weight: 600; }
 .receive-row .icon-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
 .receive-row .icon-btn.copied { color: var(--gold); }
@@ -1186,6 +1189,8 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .send-asset-name svg { color: var(--dim); }
 .send-asset .meta { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .send-unlisted { color: var(--warning); }
+/* An unlisted token in Send's list: said in the warning colour, and in full (its creator and subdenom), wrapped. */
+.pick-sub.unlisted { color: var(--warning); white-space: normal; overflow-wrap: anywhere; }
 .field-label { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--muted); }
 .send-available { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .amount-under .link { margin-right: 0; color: var(--gold); font-weight: 650; }
