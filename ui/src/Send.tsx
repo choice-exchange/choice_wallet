@@ -7,7 +7,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { AccountMark, SeedMark } from "./Accounts";
 import { useBackend } from "./backend";
 import { RecipientPicker } from "./Contacts";
-import { keepsRecipient } from "./sendChain";
+import { chainKey, keepsRecipient, UNKNOWN_CHAIN } from "./sendChain";
 import { ArrowDownIcon, ArrowRightIcon, BookIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon, PlusIcon, SearchIcon } from "./icons";
 import { ChainMark, chainName } from "./Chains";
 import { Dropdown } from "./Dropdown";
@@ -81,12 +81,15 @@ export function SendForm({
   const [usdText, setUsdText] = useState("");
   const [contacts, setContacts] = useState<Contact[] | null>(null);
   const [check, setCheck] = useState<RecipientCheck | null>(null);
-  // The token the form had when Back went to the token list: the next pick keeps the
-  // recipient only on its chain.
-  const left = useRef<Balance | null>(null);
   const formId = useId();
   const { run, error, busy } = useRequest();
   const token = balances.find((b) => b.denom === denom);
+  // The chain the recipient (To, a memo) was entered for: a token picked on another chain
+  // drops it. A draft's token the balances no longer hold names none, so any pick drops it.
+  const enteredFor = useRef<string | null>(draft && (draft.to || draft.memo) ? (token ? chainKey(token) : UNKNOWN_CHAIN) : null);
+  const noteEntered = () => {
+    enteredFor.current = token ? chainKey(token) : UNKNOWN_CHAIN;
+  };
   /** Which chain a token is on: said wherever the same symbol could be on another. */
   const on = (b: Balance) => (b.chain ? chainByCaip2(network, b.chain)?.name : undefined) ?? NETWORKS[network].name;
   const several = new Set(balances.map((b) => b.chain ?? "")).size > 1;
@@ -137,12 +140,11 @@ export function SendForm({
         onBack={() => (picking && token ? setPicking(false) : onBack())}
         onPick={(b) => {
           // Another chain: an address meant for one may be nobody's on the other.
-          const was = token ?? left.current;
-          left.current = null;
-          if (!keepsRecipient(was, b)) {
+          if (!keepsRecipient(enteredFor.current, b)) {
             setTo("");
             setMemo("");
             filled.current = null;
+            enteredFor.current = null;
           }
           setDenom(b.denom);
           setMax(false);
@@ -203,6 +205,7 @@ export function SendForm({
               // One of the user's accounts, for a Solana token: its Solana address.
               const own = token.chain ? accounts.find((a) => Object.values(a.addresses).includes(address))?.addresses[token.chain] : undefined;
               setTo(own ?? address);
+              noteEntered();
               setMemo(token.chain ? "" : m);
               filled.current = !token.chain && m ? { to: own ?? address, memo: m } : null;
               setChoosing(false);
@@ -211,19 +214,7 @@ export function SendForm({
         )
       }
       // Reached through the picker: back to it, and from there to Home.
-      top={
-        <BackBar
-          title="Send"
-          onBack={
-            initial || draft
-              ? onBack
-              : () => {
-                  left.current = token;
-                  setDenom("");
-                }
-          }
-        />
-      }
+      top={<BackBar title="Send" onBack={initial || draft ? onBack : () => setDenom("")} />}
       foot={
         <>
           {error && <Callout level="amber">{error}</Callout>}
@@ -259,7 +250,10 @@ export function SendForm({
               autoComplete="off"
               spellCheck={false}
               value={to}
-              onChange={(e) => setTo(e.target.value)}
+              onChange={(e) => {
+                setTo(e.target.value);
+                noteEntered();
+              }}
             />
             <button type="button" className="icon-btn" aria-label="Contacts" onClick={() => setChoosing(true)}>
               <BookIcon />
@@ -277,6 +271,7 @@ export function SendForm({
                   title={q.account ? (q.account.wallet === "watch" ? "Watched" : "Your account") : "From your address book"}
                   onClick={() => {
                     setTo(q.address);
+                    noteEntered();
                     setMemo(q.memo);
                     filled.current = q.memo ? { to: q.address, memo: q.memo } : null;
                   }}
@@ -385,6 +380,7 @@ export function SendForm({
               onChange={(e) => {
                 setMemoOpen(true);
                 setMemo(e.target.value);
+                noteEntered();
               }}
             />
             {check?.contact?.memo && memo.trim() === check.contact.memo && <span className="meta">The memo saved for {check.contact.name}.</span>}

@@ -278,6 +278,10 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   // The chain read is the one whose address was last shown or copied from the list.
   const [receivedOn, setReceivedOn] = useState<ChainView | null>(null);
   const receiving = view.name === "receive" ? (view.open?.chain ?? receivedOn ?? chain) : null;
+  // Forgotten once Receive is left, however it's left (Back, bridge-in, a tab).
+  useEffect(() => {
+    if (view.name !== "receive") setReceivedOn(null);
+  }, [view.name]);
   useEffect(() => {
     if (receiving === null) return;
     const mark = () => setWaiting({ at: Date.now(), chain: receiving });
@@ -556,10 +560,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               setView(open ? { name: "receive", open } : { name: "receive" });
             }}
             onCopied={setReceivedOn}
-            onBack={() => {
-              setReceivedOn(null);
-              home();
-            }}
+            onBack={home}
             onBridgeIn={() => openBridge("")}
           />
         );
