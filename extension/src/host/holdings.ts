@@ -201,6 +201,15 @@ export function createHoldings(d: HoldingsDeps) {
     return out;
   }
 
+  /** Every address Choice prices now, lowercase (mainnet only): what its swap can trade.
+   *  Asked with USD values off too, as the swap screen asks Choice anyway; the whole list,
+   *  so Choice learns nothing of what this account holds. Empty when it can't be read. */
+  async function choiceAddresses(network: NetworkId): Promise<Set<string>> {
+    if (network !== "mainnet") return new Set();
+    const list = await priceList();
+    return new Set(list ? list.prices.keys() : []);
+  }
+
   const solanaPriceCache = { at: 0, prices: Promise.resolve(new Map<string, string>()) };
   /** The last prices Jupiter gave, shown for up to 15 minutes while it doesn't answer. */
   const solanaPriceGood = { at: 0, prices: new Map<string, string>() };
@@ -574,7 +583,7 @@ export function createHoldings(d: HoldingsDeps) {
     }
   }
 
-  return { lcd, evm, sourceRpc, evmIndex, erc20Token, token, tokensFor, labels, pairsEntry, pairsFor, choiceFor, solanaPrices, inspectToken, chainFailure, balances, activity };
+  return { lcd, evm, sourceRpc, evmIndex, erc20Token, token, tokensFor, labels, choiceAddresses, pairsEntry, pairsFor, choiceFor, solanaPrices, inspectToken, chainFailure, balances, activity };
 }
 
 /** The account's address on the network's Cosmos side. */

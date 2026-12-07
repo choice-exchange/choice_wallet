@@ -288,38 +288,97 @@ function Chip({ token, placeholder, label, onClick }: { token: SwapToken | undef
   );
 }
 
+/** Where a token sits in the picker: what you hold that trades, the wallet's own list,
+ *  Choice's other tokens, then the rest (unlisted and unpriced), folded away. */
+type Group = "held" | "listed" | "choice" | "other";
+const GROUPS: readonly (readonly [Group, string])[] = [
+  ["held", "Your tokens"],
+  ["listed", "Verified"],
+  ["choice", "On Choice"],
+];
+const isHeld = (t: SwapToken) => BigInt(t.amount ?? "0") > 0n;
+/** A held amount's dollar value, when priced. */
+const worth = (t: SwapToken) => t.usd ?? (isHeld(t) && t.priceUsd ? usdValue(t.amount!, t.decimals, t.priceUsd) : undefined);
+function groupOf(t: SwapToken): Group {
+  if (!t.known && !t.onChoice) return "other";
+  if (isHeld(t)) return "held";
+  return t.known ? "listed" : "choice";
+}
+/** Held first by dollar value, then the wallet's list, then by symbol. */
+function byWorth(a: SwapToken, b: SwapToken): number {
+  const d = (worth(b) ?? -1) - (worth(a) ?? -1);
+  if (d !== 0) return d;
+  if (isHeld(a) !== isHeld(b)) return isHeld(a) ? -1 : 1;
+  if (a.known !== b.known) return a.known ? -1 : 1;
+  return a.symbol.localeCompare(b.symbol);
+}
+
+const BIG = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
+const MID = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
+const SMALL = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4 });
+/** An amount short enough for a row: 15.15M, 77,945.6216, 0.007289, <0.000001. Display only. */
+export function rowAmount(amount: string, decimals: number): string {
+  const exact = formatShort(amount, decimals);
+  if (exact.startsWith("<")) return exact;
+  const n = Number(formatUnits(amount, decimals));
+  if (n >= 1e6) return BIG.format(n);
+  if (n >= 1) return MID.format(n);
+  return SMALL.format(n);
+}
+
 function TokenPicker({ title, prices, tokens, onPick, onBack }: { title: string; prices: boolean; tokens: SwapToken[]; onPick: (denom: string) => void; onBack: () => void }) {
   const [text, setText] = useState("");
+  const [all, setAll] = useState(false);
   const find = text.trim().toLowerCase();
   // By symbol, name or the whole denom: an unlisted token's name is its maker's to choose, so
   // its denom stays under it in the list.
-  const list = tokens.filter((t) => !find || t.symbol.toLowerCase().includes(find) || t.name.toLowerCase().includes(find) || t.denom.toLowerCase().includes(find));
+  const matches = tokens.filter((t) => !find || t.symbol.toLowerCase().includes(find) || t.name.toLowerCase().includes(find) || t.denom.toLowerCase().includes(find));
+  const sorted = [...matches].sort(byWorth);
+  const others = sorted.filter((t) => groupOf(t) === "other");
+  const row = (t: SwapToken) => (
+    <button key={t.denom} className="token" title={t.denom} onClick={() => onPick(t.denom)}>
+      <TokenMark denom={t.denom} symbol={t.symbol} known={t.known} />
+      <span className="name">
+        <span className="symbol">
+          {t.symbol}
+          {!t.known && (t.onChoice ? <span className="flag quiet">On Choice</span> : <span className="flag">Unlisted</span>)}
+        </span>
+        <span className={t.known ? "sub" : "sub denom"}>{tokenSub(t)}</span>
+      </span>
+      {isHeld(t) && (
+        <span className="value">
+          <span className="amount">{rowAmount(t.amount!, t.decimals)}</span>
+          {prices && worth(t) !== undefined && <span className="usd">{formatUsd(worth(t)!)}</span>}
+        </span>
+      )}
+    </button>
+  );
   return (
     <Screen top={<BackBar title={title} onBack={onBack} />}>
       {tokens.length > 4 && <input className="input" placeholder="Search tokens" aria-label="Search tokens" autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />}
       {tokens.length === 0 && <p className="empty">Nothing to swap here yet.</p>}
-      {tokens.length > 0 && list.length === 0 && <p className="empty">No token by that name.</p>}
-      <div className="token-list">
-        {list.map((t) => (
-          <button key={t.denom} className="token" title={t.denom} onClick={() => onPick(t.denom)}>
-            <TokenMark denom={t.denom} symbol={t.symbol} known={t.known} />
-            <span className="name">
-              <span className="symbol">
-                {t.symbol}
-                {!t.known && <span className="flag">Unlisted</span>}
-              </span>
-              <span className={t.known ? "sub" : "sub denom"}>{tokenSub(t)}</span>
-            </span>
-            {t.amount !== undefined && (
-              <span className="value">
-                <span className="amount">{formatShort(t.amount, t.decimals)}</span>
-                {prices && t.priceUsd && <span className="usd">{formatUsd(usdValue(t.amount, t.decimals, t.priceUsd))}</span>}
-              </span>
-            )}
+      {tokens.length > 0 && matches.length === 0 && <p className="empty">No token by that name.</p>}
+      {GROUPS.map(([g, label]) => {
+        const rows = sorted.filter((t) => groupOf(t) === g);
+        return rows.length === 0 ? null : (
+          <div key={g} className="token-group">
+            <span className="eyebrow">{label}</span>
+            <div className="token-list">{rows.map(row)}</div>
+          </div>
+        );
+      })}
+      {others.length > 0 &&
+        (all || find ? (
+          <div className="token-group">
+            <span className="eyebrow">Unlisted</span>
+            <div className="token-list">{others.map(row)}</div>
+          </div>
+        ) : (
+          <button type="button" className="link token-more" onClick={() => setAll(true)}>
+            Show {others.length} unlisted {others.length === 1 ? "token" : "tokens"}
           </button>
         ))}
-      </div>
-      <p className="footnote">Tokens on Injective. Add one by its contract in Home, Manage.</p>
+      <p className="footnote">Unlisted tokens name themselves: check the contract before you swap. Add a token by its contract in Home, Manage.</p>
     </Screen>
   );
 }

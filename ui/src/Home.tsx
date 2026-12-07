@@ -293,9 +293,9 @@ export function DayChange({ change }: { change: Change | null }) {
   if (!change) return null;
   const { text, dir } = changeText(change);
   return (
-    // Labelled: without it, a move under a total reads as all-time profit (no hover on touch).
+    // The day's move, said on hover: the total's own line stays the change alone.
     <div className={`balance-change ${dir}`} title="Price changes over the past 24 hours">
-      {text} <span>24h</span>
+      {text}
     </div>
   );
 }

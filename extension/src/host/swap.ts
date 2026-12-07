@@ -58,33 +58,54 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
     return (await sender.pairs(network)).get(denom) ?? null;
   }
 
-  /** Tokens the swap screen offers: what this account holds that Choice can trade, then the
-   *  wallet's list, then tokens the user added or chose to show. */
+  /** Tokens the swap screen offers: what this account holds that has an EVM side, the
+   *  wallet's list, tokens the user added or chose to show, then every other token Choice
+   *  prices now (mainnet), as its contract. One entry per contract. Each says whether
+   *  Choice prices it (`onChoice`); the screen orders and groups them. */
   async function tokens(network: NetworkId, account: AccountInfo): Promise<Result<SwapToken[]>> {
-    const held = await sender.balances(network, account);
+    const [held, traded] = await Promise.all([sender.balances(network, account), sender.choiceAddresses(network).catch(() => new Set<string>())]);
     if (!held.ok) return held;
     const out: SwapToken[] = [];
     const seen = new Set<string>();
+    /** Contracts already offered, lowercase: a token held as a bank denom isn't offered again by its contract. */
+    const contracts = new Set<string>();
+    const tag = <T extends SwapToken>(t: T, address: string): T => (traded.has(address) ? { ...t, onChoice: true } : t);
+    const take = async (denom: string): Promise<string | null> => {
+      if (seen.has(denom)) return null;
+      const a = (await evmToken(network, denom))?.toLowerCase() ?? null;
+      if (a === null || contracts.has(a)) return null;
+      seen.add(denom);
+      contracts.add(a);
+      return a;
+    };
     for (const b of held.result.balances) {
-      if ((await evmToken(network, b.denom)) === null) continue;
-      out.push(b);
-      seen.add(b.denom);
+      const a = await take(b.denom);
+      if (a !== null) out.push(tag(b, a));
     }
-    const listed: SwapToken[] = [];
+    const listed: [SwapToken, string][] = [];
     for (const t of knownTokens(network)) {
-      if (seen.has(t.denom) || (await evmToken(network, t.denom)) === null) continue;
-      listed.push(t);
-      seen.add(t.denom);
+      const a = await take(t.denom);
+      if (a !== null) listed.push([t, a]);
     }
-    const chosen: string[] = [];
-    for (const dn of await shown(network)) if (!seen.has(dn) && (await evmToken(network, dn)) !== null) chosen.push(dn);
+    const chosen: [string, string][] = [];
+    for (const dn of await shown(network)) {
+      const a = await take(dn);
+      if (a !== null) chosen.push([dn, a]);
+    }
+    // Choice's other tokens, by their contracts: read from the contract itself, never named
+    // by an LCD's token pair.
+    for (const a of traded) {
+      if (contracts.has(a) || !/^0x[0-9a-f]{40}$/.test(a) || a === NATIVE) continue;
+      contracts.add(a);
+      chosen.push([evmDenom(a), a]);
+    }
     // Listed tokens not held get their price too: the swap screen weighs a quote by them.
-    const described = await sender.tokensFor(network, [...listed.map((t) => t.denom), ...chosen]);
-    for (const t of listed) {
+    const described = await sender.tokensFor(network, [...listed.map(([t]) => t.denom), ...chosen.map(([dn]) => dn)]);
+    for (const [t, a] of listed) {
       const p = described[t.denom]?.priceUsd;
-      out.push(p ? { ...t, priceUsd: p } : t);
+      out.push(tag(p ? { ...t, priceUsd: p } : t, a));
     }
-    for (const dn of chosen) if (described[dn]) out.push(described[dn]);
+    for (const [dn, a] of chosen) if (described[dn]) out.push(tag(described[dn], a));
     return { ok: true, result: out };
   }
 

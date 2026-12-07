@@ -926,6 +926,7 @@ export function createSender(d: SendDeps) {
     evmIndex: holdings.evmIndex,
     tokensFor,
     labels: holdings.labels,
+    choiceAddresses: holdings.choiceAddresses,
     /** Report a broadcast made outside `confirm` (a site's), for the watcher. */
     broadcasted: (network: NetworkId, hash: string, from: string) => d.onBroadcast?.(network, hash, from),
     chainFailure,

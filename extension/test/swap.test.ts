@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { shown } from "../../ui/src/review";
 import { createPermit2, permitsOf } from "../src/host/permit2";
-import { ADDED, AGGREGATOR, chain, code, CW_BANK, CW_PAIR, ERC20, INJ, ME_EVM, ok, PERMIT2, USDT, USDT_ERC20, wallet } from "./fake";
+import { ADDED, AGGREGATOR, LUMA, chain, code, CW_BANK, CW_PAIR, ERC20, INJ, ME_EVM, ok, PERMIT2, USDT, USDT_ERC20, wallet } from "./fake";
 
 type Quote = { id: string; amountIn: string; amountOut: string; minimumOut: string; steps: string[]; legs: { venue: string }[]; fee: unknown; executor: string; tokens: Record<string, { symbol: string }>; valueLost: number | null };
 type Review = {
@@ -301,6 +301,22 @@ test("swap tokens: what's held that Choice can trade, then the wallet's list", a
   // A token added by contract is offered too, held or not.
   ok(await service.handle({ type: "add_token", address: ADDED }));
   assert.ok(ok<{ denom: string }[]>(await service.handle({ type: "swap_tokens" })).some((t) => t.denom === `evm:${ADDED}`));
+});
+
+test("swap tokens: Choice's other tokens by contract, each tagged, one entry per contract", async () => {
+  const net = chain({ balances: { inj: 3n * INJ, [USDT]: 1n } });
+  const { service } = await wallet(net);
+  const list = ok<{ denom: string; symbol: string; known: boolean; onChoice?: boolean }[]>(await service.handle({ type: "swap_tokens" }));
+  const by = (d: string) => list.find((t) => t.denom === d);
+  // Priced by Choice: tagged, held or listed alike.
+  assert.equal(by("inj")?.onChoice, true);
+  assert.equal(by(USDT)?.onChoice, true);
+  // An EVM-only token Choice prices is offered by its contract, named by the contract.
+  const luma = by(`evm:${LUMA}`);
+  assert.ok(luma && luma.onChoice && !luma.known, JSON.stringify(list));
+  // USDT's ERC20 is the held bank denom's pair: not offered again by its contract.
+  assert.ok(!by(`evm:${USDT_ERC20}`), JSON.stringify(list.map((t) => t.denom)));
+  assert.equal(new Set(list.map((t) => t.denom)).size, list.length);
 });
 
 // Review of #9: every quote is weighed by the wallet's prices, with USD values off too, and
