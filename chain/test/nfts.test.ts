@@ -438,3 +438,52 @@ test("NFTs: a collection added by hand is told apart, and its IDs checked as hel
   assert.deepEqual(await notHeld(rpc, "erc721", CATS, ME_EVM, ["7", "8"]), ["8"]);
   assert.deepEqual(await notHeld(rpc, "erc1155", EDITIONS, ME_EVM, ["5", "6"]), ["6"]);
 });
+
+// A Choice liquidity position read as "#77 Pancakeswap Infinity Positions NFT": the position
+// manager's name, which says nothing of the pool. Each is named by its pair and fee tier.
+test("ERC721: Choice's liquidity positions are named by their pool", async () => {
+  const PM = "0x97bd3c29ad3826bca9f548847f3734b10751841f";
+  const WINJ = "0x0000000088827d2d103ee2d9a6b781773ae03ffb";
+  const USDC = "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a";
+  const ZERO = "0x0000000000000000000000000000000000000000";
+  const word = (hex: string) => hex.replace(/^0x/, "").padStart(64, "0");
+  const str = (s: string) => `0x${word("20")}${word(Buffer.from(s).length.toString(16))}${Buffer.from(s).toString("hex").padEnd(64, "0")}`;
+  // #77 open in WINJ/USDC at 0.05%; #78 closed in INJ/USDC at 1%; #79 a dynamic fee; #80 no answer.
+  const pools: Record<string, [string, string, number, number]> = { "77": [WINJ, USDC, 500, 5], "78": [ZERO, USDC, 10_000, 0], "79": [WINJ, USDC, 0x800000, 1] };
+  type Req = { id: number; method: string; params: [{ to: string; data: string }] };
+  let chainId = "0x6f0";
+  const fetch: Fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.host === "index.example") return json(200, { status: "1", result: ["77", "78", "79", "80"].map((tokenID) => ({ contractAddress: PM, tokenID, to: ME_EVM, from: ZERO })) });
+    const body = JSON.parse(String(init?.body)) as Req | Req[];
+    const answer = (r: Req) => {
+      if (r.method === "eth_chainId") return { jsonrpc: "2.0", id: r.id, result: chainId };
+      const [to, d] = [r.params[0].to.toLowerCase(), r.params[0].data];
+      const id = () => BigInt(`0x${d.slice(10)}`).toString();
+      let result = "0x";
+      if (to === WINJ && d === "0x95d89b41") result = str("WINJ");
+      else if (to === USDC && d === "0x95d89b41") result = str("USDC");
+      else if (d.startsWith("0x06fdde03")) result = str("Pancakeswap Infinity Positions NFT");
+      else if (d.startsWith("0x95d89b41")) result = str("PCS-INFINITY-POSM");
+      else if (d.startsWith("0x6352211e")) result = `0x${word(ME_EVM)}`;
+      else if (d.startsWith("0x99fbab88") && pools[id()]) {
+        const [c0, c1, fee, liquidity] = pools[id()]!;
+        result = `0x${[c0, c1, ZERO, ZERO, fee.toString(16), "a0000", "0", "0", liquidity.toString(16), "0", "0", "0"].map(word).join("")}`;
+      }
+      return { jsonrpc: "2.0", id: r.id, result };
+    };
+    return json(200, Array.isArray(body) ? body.map(answer) : answer(body));
+  };
+  const read = (network: typeof NETWORKS.mainnet) => erc721Collections(new EvmRpc(network, ["https://rpc.example"], fetch, 1000), new EvmIndex(["https://index.example"], fetch, 1000), ME_EVM, []);
+  const [mainnet] = await read(NETWORKS.mainnet);
+  assert.equal(mainnet?.name, "Choice liquidity positions");
+  assert.deepEqual(
+    Object.fromEntries(mainnet!.items.map((n) => [n.tokenId, n.name])),
+    { "77": "WINJ/USDC 0.05%", "78": "INJ/USDC 1% · closed", "79": "WINJ/USDC dynamic fee", "80": "" },
+  );
+  // The same address on another chain is whatever it says it is.
+  chainId = "0x59f";
+  const [testnet] = await read(NETWORKS.testnet);
+  assert.equal(testnet?.name, "Pancakeswap Infinity Positions NFT");
+  assert.ok(testnet!.items.every((n) => n.name === ""));
+});
