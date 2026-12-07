@@ -149,15 +149,16 @@ const lcd = createServer((req, res) => {
         window.__ask = (method, params) => { const w = window.__wallets.find((d) => d.info.rdns === "exchange.choice.wallet"); window.__r = w.provider.request({ method, params }).then((r) => ({ ok: r }), (e) => ({ code: e.code, message: e.message })); };
       </script>`);
     }
-    if (req.method === "POST" && p === "/") {
+    if (req.method === "POST" && (p === "/" || p === "/base")) {
       // EVM JSON-RPC, for the swap step: 5 INJ, no allowances until the wallet sends them.
+      // At /base it says it is Base (5 ETH), for a token on another chain.
       const rpc = (r) => {
         const ok = (result) => ({ jsonrpc: "2.0", id: r.id, result });
         const w = (n) => BigInt(n).toString(16).padStart(64, "0");
         const sent = evmRaw.join(" ").toLowerCase();
         switch (r.method) {
           case "eth_chainId":
-            return ok("0x6f0");
+            return ok(p === "/base" ? "0x2105" : "0x6f0");
           case "eth_blockNumber":
             return ok("0x1");
           case "eth_getTransactionCount":
@@ -1631,7 +1632,11 @@ try {
   // named and the total says "At least"; Receive asks which network.
   {
     const pickRow = async (name) => {
-      await p.eval(`document.querySelector(".chain-pill").click()`);
+      // A click while Home redraws can be lost: again until the sheet is open.
+      for (let t = 0; t < 25 && !(await p.eval(`!!document.querySelector('[role="dialog"][aria-label="Chains"]')`)); t++) {
+        await p.eval(`document.querySelector(".chain-pill")?.click()`);
+        await sleep(200);
+      }
       await p.waitText("Select network");
       await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === ${JSON.stringify(name)}).click()`);
     };
@@ -1664,12 +1669,23 @@ try {
     // for another on that chain, never for one on another chain (an exchange's Injective 0x
     // deposit address may be nobody's on an EVM chain).
     {
+      // Every chain's balances come in apart from Injective's: wait for the row.
       const pick = async (symbol) => {
         await p.waitSel('input[aria-label="Search for an asset to send"]');
-        const found = await p.eval(`(() => { const rows = [...document.querySelectorAll(".pick-list .token")].filter((b) => b.querySelector(".symbol")?.textContent === ${JSON.stringify(symbol)}); if (rows[0]) rows[0].click(); return rows.length; })()`);
-        if (!found) throw new Error(`no ${symbol} in Send's token list`);
+        let found = 0;
+        for (let t = 0; t < 15000 && !found; t += 100) {
+          found = await p.eval(`(() => { const rows = [...document.querySelectorAll(".pick-list .token")].filter((b) => b.querySelector(".symbol")?.textContent === ${JSON.stringify(symbol)}); if (rows[0]) rows[0].click(); return rows.length; })()`);
+          if (!found) await sleep(100);
+        }
+        if (!found) throw new Error(`no ${symbol} in Send's token list: ${await p.eval(`[...document.querySelectorAll(".pick-list .token .symbol")].map((s) => s.textContent).join(", ")`)}`);
       };
       const to = () => p.eval(`document.querySelector('input[aria-label="To"]').value`);
+      // Base on the fake endpoint, holding 5 ETH: a token on another chain to pick.
+      await p.eval(`chrome.runtime.sendMessage({ type: "save_settings", network: "mainnet", chain: { key: "base", rpc: [${JSON.stringify(`${lcdUrl}/base`)}] } })`);
+      await pickRow("Base");
+      await p.waitText("5 ETH", 30000);
+      await pickRow("All networks");
+      await p.waitText("Staked INJ", 30000);
       await p.click("Send");
       await pick("INJ");
       await p.fill('input[aria-label="To"]', 0, "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F");
