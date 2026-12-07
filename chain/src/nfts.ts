@@ -31,6 +31,8 @@ export type NftCollection = {
   items: Nft[];
   /** More are held than were listed. */
   more: boolean;
+  /** On Talis's list (`talis.ts`), and whether Talis verified it. */
+  talis?: "verified" | "listed";
 };
 
 /** cw721-base's largest page. */
@@ -166,6 +168,30 @@ export async function cw721Info(lcd: Lcd, contract: string): Promise<{ name: str
   return { name: cleanText(r["name"], 40), symbol: cleanText(r["symbol"], 12) };
 }
 
+/** A `tokens` answer's IDs: cw721-base's `{ tokens }`, or Talis's `{ ids }` (its own CW721,
+ *  behind most Talis collections on Injective). Null for anything else. */
+function tokenList(r: unknown): unknown[] | null {
+  if (!isObject(r)) return null;
+  if (Array.isArray(r["tokens"])) return r["tokens"];
+  if (Array.isArray(r["ids"])) return r["ids"];
+  return null;
+}
+
+/** Which of `contracts` (CW721s) say `owner` holds one of theirs, asked `parallel` at a
+ *  time. A contract that doesn't answer is taken as holding none. */
+export async function cw721Holding(lcd: Lcd, contracts: readonly string[], owner: string, parallel = 8): Promise<string[]> {
+  const held = new Set<string>();
+  await mapLimited(contracts.filter((c) => CONTRACT.test(c)), parallel, async (c) => {
+    try {
+      const page = tokenList(await lcd.smart(c, { tokens: { owner, limit: 1 } }));
+      if (page && page.some(isTokenId)) held.add(c);
+    } catch (e) {
+      if (!(e instanceof ChainError || e instanceof Down || e instanceof Unreachable)) throw e;
+    }
+  });
+  return contracts.filter((c) => held.has(c));
+}
+
 /** The token IDs `owner` holds in a CW721, every page; `more` when the cap cut it short.
  *  Null if the contract doesn't answer `tokens`. At most as many pages as the cap needs, and
  *  a full page with nothing new ends it: a contract that hands back the same pages in turn
@@ -176,8 +202,9 @@ export async function cw721Tokens(lcd: Lcd, contract: string, owner: string, max
   let after: string | undefined;
   for (let pages = Math.ceil(max / CW721_PAGE) + 1; pages > 0; pages--) {
     const r = await lcd.smart(contract, { tokens: { owner, limit: CW721_PAGE, ...(after === undefined ? {} : { start_after: after }) } });
-    if (!isObject(r) || !Array.isArray(r["tokens"])) return ids.length ? { ids, more: true } : null;
-    const page = (r["tokens"] as unknown[]).filter(isTokenId);
+    const list = tokenList(r);
+    if (!list) return ids.length ? { ids, more: true } : null;
+    const page = list.filter(isTokenId);
     const before = ids.length;
     for (const id of page) {
       if (ids.length >= max) return { ids, more: true };
@@ -209,10 +236,11 @@ function safeUri(u: string): string | null {
   return s.length <= 2048 && /^(https:\/\/|ipfs:\/\/)[^\s]+$/.test(s) ? s : null;
 }
 
-/** Every CW721 collection of `owner`'s, from the index and the user's list. */
-export async function cw721Collections(lcd: Lcd, owner: string, added: readonly string[], seen?: Seen): Promise<NftCollection[]> {
+/** Every CW721 collection of `owner`'s, from the index, the user's list, and `holding`:
+ *  collections already found to hold one of the account's (Talis's, asked directly). */
+export async function cw721Collections(lcd: Lcd, owner: string, added: readonly string[], seen?: Seen, holding: readonly string[] = []): Promise<NftCollection[]> {
   const read = await cw721CandidatesRead(lcd, owner);
-  const all = [...new Set([...added.filter((a) => CONTRACT.test(a)), ...read.contracts])];
+  const all = [...new Set([...added.filter((a) => CONTRACT.test(a)), ...holding.filter((a) => CONTRACT.test(a)), ...read.contracts])];
   if (seen && (!read.complete || all.length > MAX_COLLECTIONS)) seen.incomplete = true;
   const candidates = all.slice(0, MAX_COLLECTIONS);
   let budget = MAX_INFO;

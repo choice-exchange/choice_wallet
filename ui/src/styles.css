@@ -1465,5 +1465,6 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .listed-check svg { display: block; }
 
 /* An NFT collection's name over its list: one line, beside its standard. */
-.collection-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.collection-name + .meta { flex-shrink: 0; margin-left: 12px; }
+.collection-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.collection-name ~ .meta { flex-shrink: 0; margin-left: auto; padding-left: 12px; }
+.collection-name + .listed-check { margin-left: 6px; }

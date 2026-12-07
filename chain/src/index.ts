@@ -80,6 +80,7 @@ export {
   cw721Candidates,
   cw721CandidatesRead,
   cw721Collections,
+  cw721Holding,
   cw721Info,
   cw721Tokens,
   CW721_PAGE,
@@ -95,6 +96,7 @@ export {
   type NftCollection,
   type NftStandard,
 } from "./nfts.ts";
+export { talisCollection, talisCw721, type TalisCollection } from "./talis.ts";
 export { grantedMsg, type AuthzGrant, type Cw20Allowance, type FeeGrant } from "./grants.ts";
 export { floorDecimal, type Delegation, type Unbonding, type Validator } from "./staking.ts";
 export { bondedTokens, currentTally, proposal, proposalOf, proposals, voteOf, VOTE_OPTIONS, type Proposal, type ProposalStatus, type Tally, type VoteCast, type VoteOptionName } from "./gov.ts";

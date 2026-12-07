@@ -8,8 +8,9 @@ import { EvmRpc } from "../src/evm.ts";
 import { EvmIndex } from "../src/evmindex.ts";
 import { Lcd } from "../src/lcd.ts";
 import { NETWORKS } from "../src/networks.ts";
-import { cw721Collections, CW721_PAGE, cw721Tokens, erc1155Collections, erc721Collections, erc721Lists, evmNftStandard, isTokenId, MAX_PER_COLLECTION, notHeld } from "../src/nfts.ts";
+import { cw721Collections, cw721Holding, CW721_PAGE, cw721Tokens, erc1155Collections, erc721Collections, erc721Lists, evmNftStandard, isTokenId, MAX_PER_COLLECTION, notHeld } from "../src/nfts.ts";
 import type { Seen } from "../src/nfts.ts";
+import { talisCollection, talisCw721 } from "../src/talis.ts";
 import type { Fetch } from "../src/pool.ts";
 
 const ME = "inj1npvwllfr9dqr8erajqqr6s0vxnk2ak55re90dz";
@@ -439,3 +440,53 @@ test("NFTs: a collection added by hand is told apart, and its IDs checked as hel
   assert.deepEqual(await notHeld(rpc, "erc1155", EDITIONS, ME_EVM, ["5", "6"]), ["6"]);
 });
 
+
+// Talis's own CW721, behind most Talis collections on Injective, answers `tokens` with
+// `{ ids }`, not cw721-base's `{ tokens }`: every such collection was left out (2026-12-07).
+test("CW721: Talis's collections, found by asking each, their `ids` read as tokens", async () => {
+  const TALIS = "inj1nxn08znpqrf7xqafg6m473hf0um26gjjp0ptz4";
+  const EMPTY = "inj1wddhsxxsl9xukhzxstjekepxnxe8xa5luwvmrz";
+  const BROKEN = "inj1dmn43jyt6w6kycgsuu5a3ygtmtk6fm49yvf73d";
+  const held = Array.from({ length: 130 }, (_, i) => String(3000 + i));
+  const asked: string[] = [];
+  const fetch: Fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/node_info")) return json(200, { default_node_info: { network: "injective-1" } });
+    if (url.pathname === "/cosmos/tx/v1beta1/txs") return json(200, { tx_responses: [], total: "0" });
+    const m = /^\/cosmwasm\/wasm\/v1\/contract\/([^/]+)\/smart\/(.+)$/.exec(url.pathname);
+    if (!m) return json(404, { code: 5, message: "not found" });
+    const [contract, q] = [m[1]!, JSON.parse(atob(decodeURIComponent(m[2]!))) as Record<string, Record<string, unknown>>];
+    asked.push(`${contract} ${Object.keys(q)[0]}`);
+    if (contract === BROKEN) return json(500, { code: 2, message: "wasmvm error" });
+    if (q["contract_info"]) return json(200, { data: { name: "The Munchers", symbol: "Muncher", collection: null } });
+    if (q["tokens"]) {
+      const owned = contract === TALIS && q["tokens"]["owner"] === ME ? held : [];
+      const after = q["tokens"]["start_after"] as string | undefined;
+      const from = after === undefined ? 0 : owned.indexOf(after) + 1;
+      return json(200, { data: { ids: owned.slice(from, from + Number(q["tokens"]["limit"])) } });
+    }
+    if (q["nft_info"]) return json(200, { data: { token_uri: "ipfs://bafy/m.json", extension: {} } });
+    return json(500, { code: 2, message: "unknown variant" });
+  };
+  const lcd = new Lcd(NETWORKS.mainnet, ["https://a.example"], fetch, 1000);
+  // Each asked once, for one token; a contract that fails is taken as holding none.
+  assert.deepEqual(await cw721Holding(lcd, [EMPTY, TALIS, BROKEN, "not-a-contract"], ME), [TALIS]);
+  assert.equal(asked.filter((a) => a.endsWith(" tokens")).length, 3);
+  // Not in the index: found only through the scan, every page of its `ids` read.
+  assert.deepEqual(await cw721Collections(lcd, ME, []), []);
+  const [munchers] = await cw721Collections(lcd, ME, [], undefined, [TALIS]);
+  assert.equal(munchers?.name, "The Munchers");
+  assert.deepEqual(munchers?.items.map((n) => n.tokenId), held);
+  assert.equal(munchers?.more, false);
+});
+
+test("Talis's list: every address well formed and once, its verified ones on EVM", () => {
+  const all = [...talisCw721("mainnet")];
+  assert.ok(all.length > 200, String(all.length));
+  assert.ok(all.every((a) => /^inj1[02-9ac-hj-np-z]{38,58}$/.test(a)));
+  assert.equal(new Set(all).size, all.length);
+  assert.deepEqual(talisCollection("mainnet", "0x3AFDCF99FFF66D3030A3D89A5EBC43DE9946D9BF"), { address: "0x3afdcf99fff66d3030a3d89a5ebc43de9946d9bf", name: "The Ninjas", verified: true });
+  assert.equal(talisCollection("mainnet", "inj1nxn08znpqrf7xqafg6m473hf0um26gjjp0ptz4")?.verified, false);
+  assert.equal(talisCollection("testnet", "0x3afdcf99fff66d3030a3d89a5ebc43de9946d9bf"), null);
+  assert.deepEqual(talisCw721("testnet"), []);
+});
