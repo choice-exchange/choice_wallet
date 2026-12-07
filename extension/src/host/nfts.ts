@@ -81,7 +81,9 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
       try {
         const [rpc, index, owner] = [await d.sender.evm(network), await d.sender.evmIndex(network), account.addresses[net.evm] ?? ""];
         const [erc721, erc1155] = await Promise.all([erc721Collections(rpc, index, owner, mine, seen, idsOf("erc721")), erc1155Collections(rpc, index, owner, seen, idsOf("erc1155"))]);
-        return { evm: [...erc721, ...erc1155], evmDown: false };
+        // Choice's liquidity positions are ERC721s: they show, valued, under Positions.
+        const positions = net.choice.clPositionManager?.toLowerCase();
+        return { evm: [...erc721.filter((c) => c.address.toLowerCase() !== positions), ...erc1155], evmDown: false };
       } catch {
         return { evm: [], evmDown: true };
       }

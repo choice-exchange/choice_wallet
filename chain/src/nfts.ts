@@ -334,55 +334,15 @@ export async function erc721Collections(rpc: EvmRpc, index: EvmIndex | null, own
     const look = held.slice(0, budget);
     budget -= look.length;
     const uris = await uriBatches(rpc, look.map((id) => call(address, `0xc87b56dd${u256(BigInt(id))}`)));
-    const position = POSITIONS[rpc.network.evmChainId] === address;
-    const pairs = position ? await positionNames(rpc, address, look) : [];
     return {
       address,
       standard: "erc721",
-      name: position ? POSITIONS_NAME : abiText(name, 40),
-      symbol: position ? "" : abiText(symbol, 12),
-      items: held.map((tokenId, i) => ({ tokenId, name: pairs[i] ?? "", uri: i < uris.length ? safeUri(abiText(uris[i], 2048)) : null })),
+      name: abiText(name, 40),
+      symbol: abiText(symbol, 12),
+      items: held.map((tokenId, i) => ({ tokenId, name: "", uri: i < uris.length ? safeUri(abiText(uris[i], 2048)) : null })),
       more: count > BigInt(held.length) && count > BigInt(MAX_PER_COLLECTION),
     };
   }, seen);
-}
-
-/** Choice Exchange's liquidity positions, by EVM chain: its PancakeSwap Infinity CL position
- *  manager, whose own name ("Pancakeswap Infinity Positions NFT") says nothing of which pool a
- *  position is in. Each is named by its pair and fee tier instead, as the position manager says. */
-const POSITIONS: Readonly<Record<number, string>> = { 1776: "0x97bd3c29ad3826bca9f548847f3734b10751841f" };
-const POSITIONS_NAME = "Choice liquidity positions";
-/** `positions(uint256)`: the pool key (currency0, currency1, hooks, pool manager, fee,
- *  parameters), the ticks and the liquidity, one word each. */
-const POSITION = "0x99fbab88";
-/** A fee tier in hundredths of a basis point with this bit set: the pool's hook sets the fee. */
-const DYNAMIC_FEE = 0x800000;
-
-/** Each position's name, "WINJ/USDC 0.05%", with "closed" once its liquidity is gone; "" for
- *  one the position manager doesn't answer for. The currencies' symbols are their makers' words,
- *  cleaned like any token's; the zero address is the chain's own coin. */
-async function positionNames(rpc: EvmRpc, address: string, ids: readonly string[]): Promise<string[]> {
-  if (ids.length === 0) return [];
-  const answers = await rpc.batch(ids.map((id) => call(address, `${POSITION}${u256(BigInt(id))}`)));
-  const keys = answers.map((r) => {
-    if (typeof r !== "string" || !/^0x[0-9a-fA-F]*$/.test(r) || r.length < 2 + 64 * 9) return null;
-    const w = (i: number) => r.slice(2 + 64 * i, 2 + 64 * (i + 1));
-    const coin = (i: number) => (/^0{24}/.test(w(i)) ? `0x${w(i).slice(24).toLowerCase()}` : null);
-    const [c0, c1] = [coin(0), coin(1)];
-    if (!c0 || !c1) return null;
-    return { c0, c1, fee: Number(BigInt(`0x${w(4)}`) & 0xffffffn), open: BigInt(`0x${w(8)}`) > 0n };
-  });
-  const NATIVE = `0x${"0".repeat(40)}`;
-  const coins = [...new Set(keys.flatMap((k) => (k ? [k.c0, k.c1] : [])))].filter((c) => c !== NATIVE);
-  const symbols = coins.length ? await rpc.batch(coins.map((c) => call(c, "0x95d89b41"))) : [];
-  const symbol = new Map<string, string>(coins.map((c, i) => [c, abiText(symbols[i], 12)]));
-  symbol.set(NATIVE, "INJ");
-  return keys.map((k) => {
-    const [s0, s1] = k ? [symbol.get(k.c0), symbol.get(k.c1)] : [];
-    if (!k || !s0 || !s1) return "";
-    const fee = k.fee & DYNAMIC_FEE ? "dynamic fee" : `${Number((k.fee / 10_000).toFixed(4))}%`;
-    return `${s0}/${s1} ${fee}${k.open ? "" : " · closed"}`;
-  });
 }
 
 /** A collection's token IDs to check, at most MAX_PER_COLLECTION of them, newest first. The

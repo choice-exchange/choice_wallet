@@ -1,0 +1,109 @@
+// Liquidity in Choice's EVM pools (PancakeSwap Infinity): position #77 as the chain answered for
+// it on 2026-12-07, a WINJ/USDC pool at 0.05% over the full range.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { keccak_256 } from "@noble/hashes/sha3.js";
+
+import { clPositions, feeGrowthInside, feesOwed } from "../src/clpositions.ts";
+import { EvmRpc } from "../src/evm.ts";
+import { EvmIndex } from "../src/evmindex.ts";
+import { NETWORKS } from "../src/networks.ts";
+import type { Fetch } from "../src/pool.ts";
+
+const PM = "0x97bd3c29ad3826bca9f548847f3734b10751841f";
+const POOLS = "0x6a4085bb379e5213df84dc2dd52562559602b029";
+const ME = "0x585a878654400cc35c9fe533599194a43dcb4a89";
+const POOL_ID = "a9c3b5cdba02b890cd779c9c2a3dde6a9b07639b851c42de1823994dd3d1dfb6";
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+const w = (hex: string) => hex.replace(/^0x/, "").padStart(64, "0");
+const neg = (n: number) => (BigInt.asUintN(256, BigInt(n))).toString(16);
+
+const POSITION_77 = [
+  "0x0000000088827d2d103ee2d9a6b781773ae03ffb", "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a", "0", POOLS, "1f4", "a0000",
+  neg(-887270), "d89e6", "85cb2d2dbb", "8cf1d977d0546fdef7bd722e5690be8c7b2", "4a6b98ad17cbf792dc423cadb5", "0",
+].map(w).join("");
+const SLOT0 = ["26cbcccce5db17b11ec5", neg(-259558), "0", "1f4"].map(w).join("");
+const GROWTH = ["f7cef57a4c706fe49877e4fa88d16b4e695", "77ade68bfad24a2e4ebb6054fb"].map(w).join("");
+const TICK = (net: string) => ["3e82fad563aa3", net, "0", "0"].map(w).join("");
+
+type Req = { id: number; method: string; params: [{ to: string; data: string }] };
+function chain(calls: string[]) {
+  const fetch: Fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.host === "index.example") {
+      return json({ status: "1", result: [
+        { contractAddress: PM, tokenID: "77", to: ME, from: "0x0000000000000000000000000000000000000000" },
+        { contractAddress: PM, tokenID: "90", to: ME, from: "0x0000000000000000000000000000000000000000" },
+        { contractAddress: "0x1111111111111111111111111111111111111111", tokenID: "77", to: ME, from: "0x0000000000000000000000000000000000000000" },
+      ] });
+    }
+    const body = JSON.parse(String(init?.body)) as Req | Req[];
+    const answer = (r: Req) => {
+      if (r.method === "eth_chainId") return { jsonrpc: "2.0", id: r.id, result: "0x6f0" };
+      const { to, data: d } = r.params[0];
+      calls.push(`${to.toLowerCase()} ${d.slice(0, 10)}`);
+      const id = d.length >= 74 ? BigInt(`0x${d.slice(10, 74)}`) : -1n;
+      let result = "0x";
+      if (d.startsWith("0x6352211e")) result = `0x${w(id === 77n ? ME : "0x2222222222222222222222222222222222222222")}`;
+      else if (d.startsWith("0x99fbab88") && id === 77n) result = `0x${POSITION_77}`;
+      else if (to.toLowerCase() === POOLS && d.slice(10, 74) === POOL_ID) {
+        if (d.startsWith("0xc815641c")) result = `0x${SLOT0}`;
+        else if (d.startsWith("0x9ec538c8")) result = `0x${GROWTH}`;
+        else if (d.startsWith("0x5aa208a4")) result = `0x${TICK(d.slice(74) === w(neg(-887270)) ? "3e82fad563aa3" : neg(-1))}`;
+      }
+      return { jsonrpc: "2.0", id: r.id, result };
+    };
+    return json(Array.isArray(body) ? body.map(answer) : answer(body));
+  };
+  return { rpc: new EvmRpc(NETWORKS.mainnet, ["https://rpc.example"], fetch, 1000), index: new EvmIndex(["https://index.example"], fetch, 1000) };
+}
+
+test("a held position in Choice's EVM pools: its pool, amounts and fees owed", async () => {
+  const calls: string[] = [];
+  const { rpc, index } = chain(calls);
+  const named = (a: string) => (a === "0x0000000000000000000000000000000000000000" ? "inj" : `erc20:${a}`);
+  const found = await clPositions(rpc, index, PM, ME, keccak_256, named);
+  assert.deepEqual(found, [
+    {
+      id: "77",
+      pool: `0x${POOL_ID}`,
+      token0: "erc20:0x0000000088827d2d103ee2d9a6b781773ae03ffb",
+      token1: "erc20:0xa00c59ff5a080d2b954d0c75e46e22a0c371235a",
+      tickLower: -887270,
+      tickUpper: 887270,
+      liquidity: 574639386043n,
+      owed0: 982529534809293n,
+      owed1: 6055n,
+      sqrtPrice: 183209372818817701453509n,
+      amount0: 248500510448970144n,
+      amount1: 1328811n,
+      inRange: true,
+      fee: 500,
+    },
+  ]);
+  // #90 isn't held any more, and the other contract's #77 isn't a position: neither is read.
+  assert.equal(calls.filter((c) => c.endsWith("0x99fbab88")).length, 1);
+  assert.ok(!calls.some((c) => c.startsWith("0x1111")));
+});
+
+test("no index, or nothing from the manager: no positions, no reads", async () => {
+  const calls: string[] = [];
+  const { rpc, index } = chain(calls);
+  assert.deepEqual(await clPositions(rpc, null, PM, ME, keccak_256, String), []);
+  assert.deepEqual(await clPositions(rpc, index, "0x3333333333333333333333333333333333333333", ME, keccak_256, String), []);
+  assert.deepEqual(calls, []);
+});
+
+test("fees owed: growth inside the range, wrapping as Uniswap v3's does", () => {
+  const Q128 = 1n << 128n;
+  // In range: the global growth less what lies outside each tick.
+  assert.equal(feeGrowthInside(0, -10, 10, 100n, 20n, 30n), 50n);
+  // Below the range and above it: each tick's outside is then on the range's side.
+  assert.equal(feeGrowthInside(-20, -10, 10, 100n, 70n, 30n), 40n);
+  assert.equal(feeGrowthInside(20, -10, 10, 100n, 20n, 70n), 50n);
+  // Growth wraps past 2^256: the difference still counts.
+  assert.equal(feesOwed(2n, 5n * Q128, (1n << 256n) - Q128), 12n);
+  assert.equal(feesOwed(10n, 3n * Q128, 3n * Q128), 0n);
+});

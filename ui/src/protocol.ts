@@ -736,7 +736,13 @@ export type InventoryView = {
     owed1: string;
     /** The pool's price now, a Q96 square root (token1 per token0, base units). */
     sqrtPrice: string;
+    /** A position in Choice's EVM pools: the pool's fee in hundredths of a basis point
+     *  (500 = 0.05%), and whether the pool's hook sets it. */
+    fee?: number;
+    dynamicFee?: true;
   }[];
+  /** Choice's EVM pools didn't answer: positions there may be missing. */
+  evmDown?: true;
   tokens: Record<string, TokenInfo>;
 };
 

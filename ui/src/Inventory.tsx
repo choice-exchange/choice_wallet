@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
 import { MoveIcon } from "./icons";
-import { Callout, formatUsd, shortAddress, signedUsd, tokenSub } from "./kit";
+import { Callout, formatUsd, ListedCheck, shortAddress, signedUsd } from "./kit";
 import { OrderSummary, PositionCard, useMarkets } from "./Perps";
 import { useKept } from "./kept";
 import { accountValue, clmmRange, openPnl, poolShare, price, readable, readableOf, total, usdOf, type ClmmRange } from "./positions";
@@ -38,9 +38,12 @@ function TokenLine({ tokens, denom, amount, note }: { tokens: Tokens; denom: str
     <div className="token" title={denom}>
       <TokenMark denom={denom} symbol={symbol} known={t?.known ?? false} small />
       <span className="name">
-        <span className="symbol">{symbol}</span>
-        {/* An unlisted symbol is its creator's: where it lives is said, as Home says it (run-7). */}
-        {(note || !t?.known) && <span className="sub">{t?.known ? note : [tokenSub({ denom, name: t?.name ?? "", known: false }), note].filter(Boolean).join(" · ")}</span>}
+        {/* A token on the wallet's list is marked, as on Home; its contract is on hover. */}
+        <span className="symbol">
+          {symbol}
+          {t?.known && <ListedCheck />}
+        </span>
+        {note && <span className="sub">{note}</span>}
       </span>
       <span className="value">
         <span className="amount">{usd === null ? shown : formatUsd(usd)}</span>
@@ -338,7 +341,7 @@ function RangeBar({ range, inRange }: { range: ClmmRange; inRange: boolean }) {
       <div className="position-grid">
         <span>
           <span>Min</span>
-          <span className="num">{price(range.low)}</span>
+          <span className="num">{range.full ? "0" : price(range.low)}</span>
         </span>
         <span>
           <span>Now</span>
@@ -346,17 +349,22 @@ function RangeBar({ range, inRange }: { range: ClmmRange; inRange: boolean }) {
         </span>
         <span>
           <span>Max</span>
-          <span className="num">{price(range.high)}</span>
+          <span className="num">{range.full ? "∞" : price(range.high)}</span>
         </span>
       </div>
       <span className="meta">
         {range.quote} per {range.base}
+        {range.full ? " · Full range" : ""}
       </span>
     </div>
   );
 }
 
-/** The account's liquidity on Choice: XYK pool shares and CLMM positions. */
+/** A pool's fee, given in hundredths of a basis point: 500 is "0.05%". */
+const feeTier = (fee: number) => `${Number((fee / 10_000).toFixed(4))}%`;
+
+/** The account's liquidity on Choice: XYK pool shares, CLMM positions, and positions in its
+ *  EVM pools. */
 export function LiquidityPane() {
   const { value: inv, error: problem } = useKept({ type: "inventory", part: "liquidity" });
   const t = inv?.tokens ?? {};
@@ -376,6 +384,7 @@ export function LiquidityPane() {
           ]}
         />
       )}
+      {inv?.evmDown && <Callout level="amber">Positions in Choice's EVM pools may be missing: no EVM endpoint answered.</Callout>}
       {inv && inv.xyk.length === 0 && inv.clmm.length === 0 && (
         <div className="empty-card">
           <strong>No liquidity on Choice</strong>
@@ -403,11 +412,11 @@ export function LiquidityPane() {
         const owed = BigInt(c.owed0) > 0n || BigInt(c.owed1) > 0n;
         const feesUsd = clmmFees(c);
         return (
-          <section key={c.id} className="inv-card">
+          <section key={`${c.pool} ${c.id}`} className="inv-card">
             <CardHead
               marks={<PairMarks tokens={t} a={c.token0} b={c.token1} />}
               title={`${symbolOf(t, c.token0)} / ${symbolOf(t, c.token1)}`}
-              sub={`CLMM #${c.id}`}
+              sub={c.fee === undefined ? `CLMM #${c.id}` : `CL #${c.id} · ${feeTier(c.fee)}${c.dynamicFee ? " now" : ""}`}
               subTitle={c.pool}
               value={clmmValue(c)}
               tag={<span className={c.inRange ? "side long" : "side out"}>{c.inRange ? "In range" : "Out of range"}</span>}

@@ -104,12 +104,17 @@ export type ClmmRange = {
   high: number;
   /** The pool's price now, or null if not given. */
   now: number | null;
+  /** Over every price the pool allows: shown as 0 to ∞, the price now mid-bar. */
+  full?: true;
   /** Where `now` sits on a bar whose range spans 20% to 80% (log scale), 2% to 98%. */
   marker: number | null;
 };
 
 /** A CLMM position's range and the pool's price in whole tokens, quoted in the pair's dollar
  *  token or INJ when it has one, else in token1. Null when either token is undescribed. */
+/** The tick past which a range is taken as the pool's whole range. */
+const FULL_TICK = 887_000;
+
 export function clmmRange(c: Pick<Clmm, "token0" | "token1" | "tickLower" | "tickUpper"> & { sqrtPrice?: string }, tokens: Tokens): ClmmRange | null {
   const t0 = tokens[c.token0];
   const t1 = tokens[c.token1];
@@ -131,7 +136,14 @@ export function clmmRange(c: Pick<Clmm, "token0" | "token1" | "tickLower" | "tic
     [base, quote] = [quote, base];
   }
   if (![low, high].every((v) => Number.isFinite(v) && v > 0) || !(high > low)) return null;
+  // Uniswap v3's ticks end at ±887272; a full-range position sits on the last tick its pool's
+  // spacing allows (±887270 at 10, ±887200 at 200).
+  const full = c.tickLower <= -FULL_TICK && c.tickUpper >= FULL_TICK;
   let marker: number | null = null;
+  if (full) {
+    if (now === null || !Number.isFinite(now) || !(now > 0)) now = null;
+    return { base, quote, low, high, now, marker: now === null ? null : 50, full: true };
+  }
   if (now !== null && Number.isFinite(now) && now > 0) {
     const f = (Math.log(now) - Math.log(low)) / (Math.log(high) - Math.log(low));
     marker = Math.min(98, Math.max(2, 20 + f * 60));
