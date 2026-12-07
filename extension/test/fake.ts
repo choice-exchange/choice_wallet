@@ -304,6 +304,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     erc20Refused: new Set<string>(),
     /** More token pairs the LCD claims. */
     pairsExtra: [] as { bank_denom: string; erc20_address: string }[],
+    /** Bank metadata for more denoms (a held token's symbol and name). */
+    metadataExtra: {} as Record<string, { symbol: string; name: string; decimals: number }>,
     /** The testnet LCDs answer as testnet (by default every LCD says it is mainnet's). */
     testnetLcd: false,
     hosts: new Set<string>(),
@@ -986,6 +988,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       state.metadataCalls++;
       const denom = url.searchParams.get("denom");
       if (denom === SCAM) return json(200, { metadata: { base: SCAM, display: "USDT", symbol: "USDT", name: "Tether USD", decimals: 6, denom_units: [] } });
+      const m = denom ? state.metadataExtra[denom] : undefined;
+      if (m) return json(200, { metadata: { base: denom, display: m.symbol, symbol: m.symbol, name: m.name, decimals: m.decimals, denom_units: [] } });
       return json(404, { code: 5, message: "client metadata for denom", details: [] });
     }
     if (p === "/cosmos/staking/v1beta1/validators") {

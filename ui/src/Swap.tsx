@@ -13,7 +13,7 @@ import { useKept } from "./kept";
 import { BackBar, Callout, formatUsd, Screen, Segmented, tokenSub } from "./kit";
 import type { NetworkId, SendReview, SwapQuote, SwapToken } from "./protocol";
 import { errorText, useRequest } from "./request";
-import { byWorth, groupOf, GROUPS, isHeld, rowAmount, worth } from "./swapList";
+import { byWorth, groupOf, GROUPS, isHeld, rowAmount, rowFlags, worth } from "./swapList";
 import { LOST_WARN, ValueLost } from "./valueLost";
 import { TokenMark } from "./TokenMark";
 
@@ -304,8 +304,11 @@ function TokenPicker({ title, prices, tokens, onPick, onBack }: { title: string;
       <span className="name">
         <span className="symbol">
           {t.symbol}
-          {!t.known && <span className="flag">Unlisted</span>}
-          {!t.known && t.onChoice && <span className="flag quiet">On Choice</span>}
+          {rowFlags(t).map((f) => (
+            <span key={f.text} className={f.quiet ? "flag quiet" : "flag"}>
+              {f.text}
+            </span>
+          ))}
         </span>
         <span className={t.known ? "sub" : "sub denom"}>{tokenSub(t)}</span>
       </span>

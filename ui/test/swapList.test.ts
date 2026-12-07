@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { SwapToken } from "../src/protocol.ts";
-import { byWorth, groupOf, rowAmount } from "../src/swapList.ts";
+import { byWorth, groupOf, rowAmount, rowFlags } from "../src/swapList.ts";
 
 const tok = (symbol: string, extra: Partial<SwapToken> = {}): SwapToken => ({ denom: symbol.toLowerCase(), symbol, name: symbol, decimals: 6, known: false, ...extra });
 
@@ -19,6 +19,17 @@ test("swap picker groups: held (listed, On Choice or shown), listed, shown, On C
   assert.equal(groupOf(tok("JUNK")), "other");
   // Nothing held counts as not held.
   assert.equal(groupOf(tok("ZERO", { amount: "0" })), "other");
+});
+
+// Review of 00f442a: "Unlisted" is on every row off the wallet's list, On Choice or not.
+test("swap picker rows: an unlisted token says so, and On Choice beside it when Choice trades it", () => {
+  assert.deepEqual(rowFlags(tok("USDT", { known: true, onChoice: true })), []);
+  assert.deepEqual(rowFlags(tok("JUNK", { amount: "5" })), [{ text: "Unlisted", quiet: false }]);
+  assert.deepEqual(rowFlags(tok("LUMA", { onChoice: true })), [
+    { text: "Unlisted", quiet: false },
+    { text: "On Choice", quiet: true },
+  ]);
+  assert.deepEqual(rowFlags(tok("ADDED", { shown: true })), [{ text: "Unlisted", quiet: false }]);
 });
 
 test("swap picker order: the wallet's listed tokens first, then by dollar value, then symbol", () => {

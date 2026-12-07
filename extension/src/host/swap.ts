@@ -11,7 +11,7 @@
 //    INJ in needs no approval: it is sent with the swap.
 // After each step lands, the UI asks for the next one.
 
-import { boundErc20, cw20Address, evmDenom, fetchRoute, isContractAddress, knownTokens, NATIVE, NETWORKS, onChoiceRule, RouteError, symbolKey, valueLost, type Fetch, type ListTrust, type NetworkId, type Route } from "@choice-wallet/chain";
+import { boundErc20, cw20Address, evmDenom, fetchRoute, isContractAddress, knownTokens, NATIVE, NETWORKS, onChoiceRule, RouteError, valueLost, type Fetch, type ListTrust, type NetworkId, type Route } from "@choice-wallet/chain";
 import { INJ_RESERVE } from "@choice-wallet/ui/amount";
 import type { AccountInfo, Result, SendReview, SwapQuote, SwapStep, SwapStepInfo, SwapToken } from "@choice-wallet/ui/protocol";
 
@@ -66,9 +66,11 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
    *  wallet's list, tokens the user added or chose to show (`shown`), then other tokens
    *  Choice's EVM swap routes (priced from an EVM pool), as their contracts. One entry per
    *  contract, the wallet's listed tokens' pinned contracts claiming theirs first. `onChoice`:
-   *  Choice prices it now and its lists neither flag it nor name it like another token
-   *  (`onChoiceRule`); a token off the wallet's list joins from Choice's only so. The screen
-   *  orders and groups them. A token that can't be read is left out, never the list. */
+   *  Choice prices it from an EVM pool now, and its lists neither flag it nor name it like
+   *  another token (`onChoiceRule`). A token off the wallet's list joins from Choice's only so,
+   *  or untagged when only its name is shared on Choice's lists (nothing there tells the real
+   *  one): a shared name takes the tag, never the token. The screen orders and groups them. A
+   *  token that can't be read is left out, never the list. */
   async function tokens(network: NetworkId, account: AccountInfo): Promise<Result<SwapToken[]>> {
     const none = { priced: new Set<string>(), pooled: new Set<string>() };
     const [held, choice, trust, chosenList] = await Promise.all([
@@ -100,13 +102,15 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
       contracts.add(a);
       return a;
     };
-    /** A token with its flags: on Choice (by the rule), shown by the user's choice. A balance
-     *  comes with the token filter's `onChoice` (priced this week, whatever its name): replaced. */
-    const verified = new Set<string>();
+    /** A token with its flags: on Choice (routed from an EVM pool, and by the rule), shown by
+     *  the user's choice. A balance comes with the token filter's `onChoice` (priced this week
+     *  over any venue, whatever its name): replaced. `alike`: refused only for a name shared on
+     *  Choice's lists. */
+    const alike = new Set<string>();
     const tag = <T extends SwapToken>(token: T, a: string): T => {
       const { onChoice: _was, shown: _too, ...t } = token;
-      const r = choice.priced.has(a) ? (t.known ? { ok: true, verified: true } : rule([t.denom, a], t.symbol)) : { ok: false, verified: false };
-      if (r.verified) verified.add(t.denom);
+      const r = !choice.pooled.has(a) ? { ok: false, alike: false } : t.known ? { ok: true, alike: false } : rule([t.denom, a], t.symbol);
+      if (r.alike) alike.add(t.denom);
       return { ...t, ...(r.ok ? { onChoice: true } : {}), ...(userShown.has(t.denom) ? { shown: true } : {}) } as T;
     };
     const out: SwapToken[] = [];
@@ -145,23 +149,9 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
     for (const [dn, a] of chosen) if (described[dn]) out.push(tag(described[dn], a));
     for (const [dn, a] of others) {
       const t = described[dn] ? tag<SwapToken>(described[dn], a) : null;
-      if (t?.onChoice) out.push(t);
+      if (t && (t.onChoice || alike.has(dn))) out.push(t);
     }
-    // Two tokens off the wallet's list named alike, neither verified by Choice: neither is
-    // named "On Choice", as nothing here tells the real one (and one only offered for being
-    // on Choice goes).
-    const named = new Map<string, number>();
-    for (const t of out) if (!t.known) named.set(symbolKey(t.symbol), (named.get(symbolKey(t.symbol)) ?? 0) + 1);
-    const result: SwapToken[] = [];
-    const offeredOnlyForChoice = new Set(others.map(([dn]) => dn));
-    for (const t of out) {
-      if (t.onChoice && !t.known && !verified.has(t.denom) && (named.get(symbolKey(t.symbol)) ?? 0) > 1) {
-        if (offeredOnlyForChoice.has(t.denom)) continue;
-        const { onChoice: _, ...rest } = t;
-        result.push(rest);
-      } else result.push(t);
-    }
-    return { ok: true, result };
+    return { ok: true, result: out };
   }
 
   async function quote(network: NetworkId, account: AccountInfo, req: { from?: unknown; to?: unknown; amount?: unknown; slippageBps?: unknown }): Promise<Result<SwapQuote>> {

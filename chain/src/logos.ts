@@ -9,7 +9,8 @@
 // A logo is shown by denom, and a token's own logo can be anything its creator uploaded, the
 // real USDT's included. So no logo is taken for a token Choice hides or calls an impersonator,
 // for a flagged one, for the lists' shared placeholder, or for an unverified token named like
-// a verified one or like a token on the wallet's own list: those keep their letters.
+// a verified one or like a token on the wallet's own list (names compared as they look, so
+// AT0M and ÌNJ are named like ATOM and INJ): those keep their letters.
 
 import { isObject } from "./pool.ts";
 import { boundErc20, cleanText, knownTokens, otherForm } from "./tokens.ts";
@@ -117,6 +118,49 @@ export function symbolKey(s: string): string {
   return cleanText(s, 64).normalize("NFKC").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
+/** Letters drawn like a basic Latin one that no Unicode decomposition maps to it: Latin's own
+ *  barred and small-capital letters, and Cyrillic's, Greek's and Cherokee's look-alikes, and
+ *  the currency signs and bar drawn on a letter. */
+const HOMOGLYPHS: Readonly<Record<string, string>> = {
+  ...pairs("ıiȷjłlŁLđdĐDðdÐDħhĦHŧtŦTøoØOƀbɃBɨiƗIǀIǃIɑaɡgɩiɪIʟLʀRʏYʙBʜHɢGɴNǫQ|I"),
+  ...pairs("ᴀAᴄCᴅDᴇEꜰFᴊJᴋKᴍMᴏOᴘPꜱSᴛTᴜUᴠVᴡWᴢZ"),
+  ...pairs("АAВBЕEЅSІIЈJКKМMНHОOРPСCТTУYХXҮYӀIԀDԚQԜWаaвBеeѕsіiјjкkмMнHоoрpсcтTуyхxүyӏlԁdԛqԝwһh"),
+  ...pairs("ΑAΒBΕEΖZΗHΙIΚKΜMΝNΟOΡPΤTΥYΧXϹCͿJαaιiκkνvοoρpτtυuχxϲcϳjωw"),
+  ...pairs("ᎪAᏴBᏟCᎬEᎻHᎫJᏦKᎷMᏢPᏚSᎢTᏔWᏃZՕOօoսu"),
+  ...pairs("$S₮T€E₿B¢C£L¥Y₦N₱P₳A"),
+};
+function pairs(s: string): Record<string, string> {
+  const cs = [...s];
+  const out: Record<string, string> = {};
+  for (let i = 0; i + 1 < cs.length; i += 2) out[cs[i]!] = cs[i + 1]!;
+  return out;
+}
+
+/** A symbol folded to what it looks like, for telling whether two tokens are named alike:
+ *  cleaned as the display cleans it, accents taken off (NFKD), each look-alike letter as the
+ *  Latin one it imitates, uppercase, letters and digits only, and the letters and digits drawn
+ *  alike as one (0 as O; 1, L and I as I; 5 as S; rn as m, vv as w). ǀNJ, ÌNJ, INᴊ and lNJ all
+ *  fold to INJ; USDŤ and USĐT to USDT; AT0M to ATOM. Only ever compared, never shown. */
+export function confusableKey(s: string): string {
+  const t = cleanText(s, 64).normalize("NFKD").replace(/\p{M}/gu, "");
+  let out = "";
+  for (const ch of t) out += HOMOGLYPHS[ch] ?? ch;
+  return out
+    .replace(/rn/g, "m")
+    .replace(/vv/g, "w")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .replace(/0/g, "O")
+    .replace(/[1L]/g, "I")
+    .replace(/5/g, "S");
+}
+
+/** A letter or digit outside basic Latin's, after NFKC: never in a name the wallet vouches for
+ *  (a look-alike all of Latin letters, as INᴊ or USDŤ, isn't mixed-script). */
+export function beyondAscii(s: string): boolean {
+  return /(?![A-Za-z0-9])[\p{L}\p{N}]/u.test(cleanText(s, 64).normalize("NFKC"));
+}
+
 /** Latin letters beside another script's: how a lookalike spells USDT with a Cyrillic T. */
 export function mixedScript(s: string): boolean {
   const t = cleanText(s, 64).normalize("NFKC");
@@ -157,12 +201,13 @@ function accepted(network: NetworkId, lists: readonly (readonly ListedLogo[])[])
   };
   // Symbols a real token holds: the wallet's own list's, and every verified token's. A token
   // one list verifies and another doesn't is still verified: the same token, by its keys.
-  const listed = new Set(knownTokens(network).map((t) => symbolKey(t.symbol)));
+  // Compared folded (`confusableKey`): AT0M is named like ATOM.
+  const listed = new Set(knownTokens(network).map((t) => confusableKey(t.symbol)));
   const verified = new Set<string>();
   const verifiedKeys = new Set<string>();
   for (const l of all) {
     if (!l.verified || l.barred) continue;
-    verified.add(symbolKey(l.symbol));
+    verified.add(confusableKey(l.symbol));
     for (const k of keysOf(l)) verifiedKeys.add(k);
   }
   const ownKeys = new Set(knownTokens(network).map((t) => logoKey(t.denom)));
@@ -171,7 +216,7 @@ function accepted(network: NetworkId, lists: readonly (readonly ListedLogo[])[])
   for (const l of all) {
     const keys = keysOf(l);
     if (keys.length === 0) continue;
-    const symbol = symbolKey(l.symbol);
+    const symbol = confusableKey(l.symbol);
     const own = keys.some((k) => ownKeys.has(k));
     const isVerified = l.verified || keys.some((k) => verifiedKeys.has(k));
     const named = symbol !== "" && (listed.has(symbol) || (!isVerified && verified.has(symbol)));
@@ -190,72 +235,144 @@ function accepted(network: NetworkId, lists: readonly (readonly ListedLogo[])[])
 export type ListedToken = { denom: string | null; address: string | null; symbol: string; verified: boolean; suspect: boolean };
 
 /** Every token a list names (`/registry`'s entries, `/tokens`' and `/route/tokens`' tokens):
- *  suspect when Choice hides it, calls it an impersonator or flags it. */
-export function listedTokens(body: unknown, field: "entries" | "tokens"): ListedToken[] {
-  return entries(body, field).map((e) => ({
+ *  suspect when Choice hides it, calls it an impersonator or flags it. Null unless the body's
+ *  `field` is a list of at least `min` tokens: an empty or cut answer (`{}`, `{"tokens":null}`,
+ *  a handful) is no reading, never a reading that flags nothing. */
+export function listedTokens(body: unknown, field: "entries" | "tokens", min: number): ListedToken[] | null {
+  const list = isObject(body) ? body[field] : null;
+  if (!Array.isArray(list)) return null;
+  const out = list.filter(isObject).map((e) => ({
     denom: text(e["denom"]) ?? text(e["bankDenom"]),
     address: address(e["address"]),
     symbol: text(e["symbol"]) ?? "",
     verified: e["verification"] === "verified",
     suspect: e["hidden"] === true || e["impersonates"] != null || e["verification"] === "flagged",
   }));
+  return out.length >= min ? out : null;
 }
 
-/** What Choice's lists say of tokens beyond their logos, kept for the swap picker (by
- *  `logoKey`, the CW20 and adapter forms, and address): the keys of tokens Choice hides, calls
- *  an impersonator or flags, and the keys and folded symbols of tokens it verifies. */
-export type ListTrust = { flagged: string[]; verifiedKeys: string[]; verifiedSymbols: string[] };
+/** What Choice's lists say of tokens beyond their logos, kept for the swap picker. By
+ *  `logoKey`, the CW20 and adapter forms, and address: `flagged`, the keys of tokens Choice
+ *  hides, calls an impersonator or flags; `verifiedKeys`, those of tokens it verifies. By name,
+ *  folded (`confusableKey`): `verifiedSymbols`, verified tokens' names; `ambiguous`, names two
+ *  or more unverified tokens on the lists share; `named`, each other name one unverified token
+ *  on the lists holds alone, with that token's keys. */
+export type ListTrust = { flagged: string[]; verifiedKeys: string[]; verifiedSymbols: string[]; ambiguous: string[]; named: Record<string, string[]> };
 
-/** The most of each kind kept: Choice's lists name a few thousand tokens. */
+/** The most of each kind kept (Choice's lists name a few thousand tokens), and the most keys
+ *  one token has (its denom, its CW20 form, its address). */
 export const MAX_TRUST = 20_000;
+export const MAX_TOKEN_KEYS = 8;
 
-export function listTrust(network: NetworkId, lists: readonly (readonly ListedToken[])[]): ListTrust {
+/** The lists weighed together, each token once however many lists or entries name it
+ *  (entries sharing a key are one token). Null when a kind is past `MAX_TRUST`: a reading too
+ *  big to keep whole is no reading, never one cut short. */
+export function listTrust(network: NetworkId, lists: readonly (readonly ListedToken[])[]): ListTrust | null {
   const keysOf = (l: ListedToken) => [l.denom ? logoKey(l.denom) : null, l.denom ? otherForm(network, l.denom) : null, l.address].filter((k): k is string => k !== null);
+  const all = lists.flat();
+  const parent = all.map((_, i) => i);
+  const root = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]!]!;
+      i = parent[i]!;
+    }
+    return i;
+  };
+  const byKey = new Map<string, number>();
+  all.forEach((l, i) => {
+    for (const k of keysOf(l)) {
+      const j = byKey.get(k);
+      if (j === undefined) byKey.set(k, i);
+      else parent[root(i)] = root(j);
+    }
+  });
+  type Token = { keys: Set<string>; names: Set<string>; suspect: boolean; verified: boolean };
+  const tokens = new Map<number, Token>();
+  all.forEach((l, i) => {
+    const keys = keysOf(l);
+    if (keys.length === 0) return;
+    const r = root(i);
+    const t = tokens.get(r) ?? { keys: new Set<string>(), names: new Set<string>(), suspect: false, verified: false };
+    for (const k of keys) t.keys.add(k);
+    const name = confusableKey(l.symbol);
+    if (name) t.names.add(name);
+    t.suspect ||= l.suspect;
+    t.verified ||= l.verified;
+    tokens.set(r, t);
+  });
   const flagged = new Set<string>();
   const verifiedKeys = new Set<string>();
   const verifiedSymbols = new Set<string>();
-  for (const l of lists.flat()) {
-    if (l.suspect) for (const k of keysOf(l)) flagged.add(k);
-  }
-  for (const l of lists.flat()) {
-    const keys = keysOf(l);
+  for (const t of tokens.values()) {
     // Flagged by any list: verified by none.
-    if (!l.verified || l.suspect || keys.some((k) => flagged.has(k))) continue;
-    for (const k of keys) verifiedKeys.add(k);
-    const s = symbolKey(l.symbol);
-    if (s) verifiedSymbols.add(s);
+    if (t.suspect) for (const k of t.keys) flagged.add(k);
+    else if (t.verified) {
+      for (const k of t.keys) verifiedKeys.add(k);
+      for (const n of t.names) verifiedSymbols.add(n);
+    }
   }
-  const cap = (s: Set<string>) => [...s].slice(0, MAX_TRUST);
-  return { flagged: cap(flagged), verifiedKeys: cap(verifiedKeys), verifiedSymbols: cap(verifiedSymbols) };
+  // The other names, with the unverified tokens holding each.
+  const holders = new Map<string, Token[]>();
+  for (const t of tokens.values()) {
+    if (t.suspect || t.verified) continue;
+    for (const n of t.names) {
+      if (verifiedSymbols.has(n)) continue;
+      const h = holders.get(n);
+      if (h) h.push(t);
+      else holders.set(n, [t]);
+    }
+  }
+  const ambiguous: string[] = [];
+  const named: Record<string, string[]> = {};
+  for (const [n, ts] of holders) {
+    // More keys than one token has: entries joined by a list's mistake, so ambiguous too.
+    if (ts.length > 1 || ts[0]!.keys.size > MAX_TOKEN_KEYS) ambiguous.push(n);
+    else named[n] = [...ts[0]!.keys];
+  }
+  const out: ListTrust = { flagged: [...flagged], verifiedKeys: [...verifiedKeys], verifiedSymbols: [...verifiedSymbols], ambiguous, named };
+  return [out.flagged, out.verifiedKeys, out.verifiedSymbols, out.ambiguous, Object.keys(named)].every((x) => x.length <= MAX_TRUST) ? out : null;
 }
 
+/** What the rule says of a token: `ok`, it may be named "On Choice"; `verified`, Choice
+ *  verifies this very token; `alike`, refused only because unverified tokens on the lists share
+ *  its name and nothing tells the real one (still offered, only not named so). */
+export type OnChoice = { ok: boolean; verified: boolean; alike: boolean };
+
 /** Whether a token off the wallet's list may be named as one Choice trades ("On Choice" in
- *  the swap picker): by the rules a logo is taken by (`accepted`), never one Choice hides,
- *  calls an impersonator or flags, one named like a token on the wallet's list, one named like
- *  a verified token that Choice doesn't verify itself, or one mixing Latin with another
- *  script. Without Choice's lists (never read, or over a week old) nothing is: the flags are
- *  what tell an impersonator from the real token. The rule answers for a token's `keys` (its
- *  denom and, when it has one, its ERC20 address) and symbol, or with a null symbol for the
- *  flags alone (before a token is read); `verified`: Choice verifies this very token. */
-export function onChoiceRule(network: NetworkId, trust: ListTrust | null): (keys: readonly string[], symbol: string | null) => { ok: boolean; verified: boolean } {
-  const no = { ok: false, verified: false };
+ *  the swap picker): by the rules a logo is taken by (`accepted`), and stricter. Never one
+ *  Choice hides, calls an impersonator or flags; never one whose name has a letter or digit
+ *  beyond basic Latin's; and, names compared folded (`confusableKey`), never one named like a
+ *  token on the wallet's list or, unless Choice verifies it, like a verified token, like a
+ *  token on the lists it isn't, or like two unverified tokens there (`alike`). Without Choice's
+ *  lists (never read whole, or over a week old) nothing is: the flags are what tell an
+ *  impersonator from the real token. The rule answers for a token's `keys` (its denom and,
+ *  when it has one, its ERC20 address) and symbol, or with a null symbol for the flags alone
+ *  (before a token is read). */
+export function onChoiceRule(network: NetworkId, trust: ListTrust | null): (keys: readonly string[], symbol: string | null) => OnChoice {
+  const no: OnChoice = { ok: false, verified: false, alike: false };
   if (!trust) return () => no;
   const flagged = new Set(trust.flagged);
   const verifiedKeys = new Set(trust.verifiedKeys);
   const verifiedSymbols = new Set(trust.verifiedSymbols);
+  const ambiguous = new Set(trust.ambiguous);
+  const named = new Map(Object.entries(trust.named).map(([n, ks]) => [n, new Set(ks)] as const));
   const own = new Set(knownTokens(network).flatMap((t) => [logoKey(t.denom), boundErc20(network, t.denom)?.toLowerCase() ?? null].filter((k): k is string => k !== null)));
-  const listed = new Set(knownTokens(network).map((t) => symbolKey(t.symbol)));
+  const listed = new Set(knownTokens(network).map((t) => confusableKey(t.symbol)));
   return (keys, symbol) => {
     const ks = keys.map((k) => logoKey(k));
     if (ks.some((k) => flagged.has(k))) return no;
     const verified = ks.some((k) => verifiedKeys.has(k));
-    if (symbol === null) return { ok: true, verified };
-    const s = symbolKey(symbol);
-    if (!s) return no;
+    if (symbol === null) return { ok: true, verified, alike: false };
     // The wallet's own token in another form (USDT's ERC20 for its bank denom).
-    if (ks.some((k) => own.has(k))) return { ok: true, verified };
-    if (listed.has(s)) return no;
-    if (!verified && (verifiedSymbols.has(s) || mixedScript(symbol))) return no;
-    return { ok: true, verified };
+    if (ks.some((k) => own.has(k))) return { ok: true, verified, alike: false };
+    const name = confusableKey(symbol);
+    if (!name || beyondAscii(symbol) || listed.has(name)) return no;
+    if (!verified) {
+      if (verifiedSymbols.has(name)) return no;
+      const holder = named.get(name);
+      if (holder && !ks.some((k) => holder.has(k))) return no;
+      if (ambiguous.has(name)) return { ok: false, verified, alike: true };
+    }
+    return { ok: true, verified, alike: false };
   };
 }

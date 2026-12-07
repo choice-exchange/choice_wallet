@@ -24,6 +24,12 @@ export function groupOf(t: SwapToken): Group {
   if (t.shown) return "shown";
   return t.onChoice ? "choice" : "other";
 }
+/** The flags beside a row's symbol: every token off the wallet's list says so, and one Choice
+ *  trades (by the host's rule) says that too, quieter. */
+export function rowFlags(t: SwapToken): { text: string; quiet: boolean }[] {
+  if (t.known) return [];
+  return [{ text: "Unlisted", quiet: false }, ...(t.onChoice ? [{ text: "On Choice", quiet: true }] : [])];
+}
 /** The wallet's listed tokens first (an unlisted token's dollar value is its maker's pool's
  *  to say), then by dollar value, then by symbol. */
 export function byWorth(a: SwapToken, b: SwapToken): number {
