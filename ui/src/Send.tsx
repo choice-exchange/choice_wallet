@@ -9,7 +9,7 @@ import { RecipientPicker } from "./Contacts";
 import { ArrowDownIcon, ArrowRightIcon, BookIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon, PlusIcon, SearchIcon } from "./icons";
 import { ChainMark, chainName } from "./Chains";
 import { Dropdown } from "./Dropdown";
-import { BackBar, Callout, compactAmount, formatUsd, Screen, shortAddress } from "./kit";
+import { BackBar, Callout, compactAmount, formatUsd, ListedCheck, Screen, shortAddress } from "./kit";
 import { DeviceStep } from "./Ledger";
 import { BridgeCard, MintCard } from "./Bridge";
 import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, PerpReviewMarket, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState, WalletInfo } from "./protocol";
@@ -206,16 +206,11 @@ export function SendForm({
           <OnChain b={token} network={network} big />
           <span className="send-asset-name">
             {token.symbol}
+            {token.known && <ListedCheck />}
             <ChevronDownIcon size={14} />
           </span>
-          {/* Off Injective, always which network it leaves from. An unlisted token: where it
-              lives, since its symbol proves nothing. */}
+          {/* Off Injective, always which network it leaves from. */}
           {(several || solana || elsewhere || token.known) && <span className="meta">{several || solana || elsewhere ? `On ${on(token)}` : token.name}</span>}
-          {!token.known && (
-            <span className="meta send-unlisted" title={token.denom}>
-              Unlisted token
-            </span>
-          )}
         </button>
         <div className="field">
           <span className="field-label">To</span>
@@ -390,12 +385,11 @@ function AssetPicker({ balances, network, prices, chain, onPick, onBack }: { bal
                 <span className="pick-name">
                   <span className="symbol pick-symbol">
                     {b.symbol}
-                    {!b.known && <span className="flag">Unlisted</span>}
+                    {b.known && <ListedCheck />}
                   </span>
                   {b.known && <span className="pick-sub">{b.name}</span>}
                 </span>
                 <span className="pick-value num">
-                  {/* No price: the amount is the figure, not a dash. */}
                   {/* The symbol is on the left already. */}
                   <span className="pick-main" title={`${formatUnits(b.amount, b.decimals)} ${b.symbol}`}>{usd !== undefined ? formatUsd(usd) : amount}</span>
                   {usd !== undefined && <span className="pick-sub">{amount}</span>}

@@ -1183,7 +1183,6 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .send-asset-name { display: inline-flex; align-items: center; gap: 4px; font-size: 18px; line-height: 24px; font-weight: 650; }
 .send-asset-name svg { color: var(--dim); }
 .send-asset .meta { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.send-unlisted { color: var(--warning); }
 .field-label { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--muted); }
 .send-available { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .amount-under .link { margin-right: 0; color: var(--gold); font-weight: 650; }
@@ -1460,3 +1459,7 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .recipient-row .symbol { font-size: 15px; line-height: 20px; }
 .recipient-row .sub { font-size: 12.5px; line-height: 17px; }
 .recipient-empty { padding: 2px; }
+
+/* A token on the wallet's list: a small gold seal beside its symbol. */
+.listed-check { display: inline-flex; flex-shrink: 0; color: var(--gold); }
+.listed-check svg { display: block; }

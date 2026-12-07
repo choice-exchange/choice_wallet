@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBackend } from "./backend";
 import { ChevronDownIcon, SwapIcon } from "./icons";
 import { useKept } from "./kept";
-import { BackBar, Callout, formatUsd, Screen, Segmented, tokenSub } from "./kit";
+import { BackBar, Callout, formatUsd, ListedCheck, Screen, Segmented, tokenSub } from "./kit";
 import type { NetworkId, SendReview, SwapQuote, SwapToken } from "./protocol";
 import { errorText, useRequest } from "./request";
 import { LOST_WARN, ValueLost } from "./valueLost";
@@ -306,7 +306,7 @@ function TokenPicker({ title, prices, tokens, onPick, onBack }: { title: string;
             <span className="name">
               <span className="symbol">
                 {t.symbol}
-                {!t.known && <span className="flag">Unlisted</span>}
+                {t.known && <ListedCheck />}
               </span>
               <span className={t.known ? "sub" : "sub denom"}>{tokenSub(t)}</span>
             </span>

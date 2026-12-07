@@ -98,6 +98,19 @@ export function Callout({ level, children }: { level: Level; children: ReactNode
   );
 }
 
+/** Beside a token on the wallet's own list: a token anyone could have named the same way gets
+ *  none, so the mark is what tells the real USDT from another "USDT". */
+export function ListedCheck() {
+  return (
+    <span className="listed-check" role="img" aria-label="On the wallet's list" title="On the wallet's list">
+      <svg width={14} height={14} viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 .8l1.9 1.4 2.3-.1.7 2.2 1.9 1.4-.7 2.3.7 2.3-1.9 1.4-.7 2.2-2.3-.1L8 15.2l-1.9-1.4-2.3.1-.7-2.2L1.2 10.3 1.9 8 1.2 5.7l1.9-1.4.7-2.2 2.3.1z" fill="currentColor" />
+        <path d="m5.2 8.2 1.9 1.9 3.8-3.9" fill="none" stroke="#1a1400" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
+}
+
 /** The line under a token's symbol: its name if the wallet lists it; otherwise where it
  *  lives (its denom, or "EVM" and its contract), since an unlisted symbol proves nothing. */
 export function tokenSub(t: { denom: string; name: string; known: boolean }): string {

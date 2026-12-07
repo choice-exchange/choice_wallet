@@ -8,7 +8,7 @@ import { useMemo, type ReactNode } from "react";
 import { ChevronRightIcon, EyeOffIcon, GlobeIcon, ReceiveIcon, SendIcon, SwapIcon } from "./icons";
 import { change24h, changeText, type Change } from "./change";
 import { useKept } from "./kept";
-import { Callout, compactAmount, compactUsd, dayDir, dayText, formatUsd } from "./kit";
+import { Callout, compactAmount, compactUsd, dayDir, dayText, formatUsd, ListedCheck } from "./kit";
 import { usdPrice } from "./PriceChart";
 import type { Balance, ChainHoldings, NetworkId, Replies, StakingSummary } from "./protocol";
 import { accountValue, total } from "./positions";
@@ -246,8 +246,7 @@ export function HoldingTable({
               <span className={prices && b.change24h !== undefined ? "name with-change" : "name"}>
                 <span className="symbol">
                   {b.symbol}
-                  {/* Not on the wallet's list: its symbol and name are whatever its maker chose. */}
-                  {!b.known && <span className="flag">Unlisted</span>}
+                  {b.known && <ListedCheck />}
                 </span>
                 {r.sub && <span className={r.subClass ?? "sub"}>{r.sub}</span>}
                 {prices && b.change24h !== undefined && <span className={`sub row-change ${dayDir(b.change24h)}`}>{dayText(b.change24h)}</span>}
@@ -268,7 +267,7 @@ export function HoldingTable({
 /** A holding's value column: its USD value first, the amount under it; the amount alone
  *  when nothing prices it. */
 /** A holding's figures: its dollar value over its amount, or with no price (or prices off) the
- *  amount alone. Short (46.48M): the symbol is on the row's left already, the exact amount on
+ *  amount alone (no price: nothing to say about it). Short (46.48M): the symbol is on the row's left already, the exact amount on
  *  hover. */
 export function HoldingValue({ amount, exact, symbol, usd, prices }: { amount: string; exact?: string; symbol: string; usd: number | undefined; prices: boolean }) {
   const title = exact ?? `${amount} ${symbol}`;
@@ -276,7 +275,6 @@ export function HoldingValue({ amount, exact, symbol, usd, prices }: { amount: s
     return (
       <span className="value" title={title}>
         <span className="amount">{amount}</span>
-        {prices && <span className="usd">No price</span>}
       </span>
     );
   }
