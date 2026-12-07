@@ -5,7 +5,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { createLogos } from "../src/host/logos";
+import { MAX_TRUST } from "@choice-wallet/chain";
+
+import { createLogos, MIN_LISTED } from "../src/host/logos";
 import { memory } from "./fake";
 
 const API = "https://evm-api.choice.exchange";
@@ -83,4 +85,107 @@ test("a stored record is read back only as the wallet writes one", async () => {
   await local.set({ cache_logos_mainnet: { at: Date.now(), keys: { [USDT]: img("usdt"), [SAI]: "javascript:alert(1)" }, images: { [img("usdt")]: "data:image/svg+xml;base64,PHN2Zz4=" } } });
   const logos = createLogos({ fetch: choice().fetch, local, allowed: async () => false });
   assert.deepEqual(await logos.logos("mainnet", [USDT, SAI]), { logos: {}, pending: false });
+});
+
+// Review of 00f442a: the flags the swap picker weighs come only from a whole reading of every
+// list, each as long as it plausibly is; a cut, garbled or oversized answer is no reading, and
+// the last whole one is kept (for a week) rather than one that flags nothing.
+const FLAGGED = "0x2222222222222222222222222222222222222222";
+const FLAGGED_TOO = "0x4444444444444444444444444444444444444444";
+const DOWN = Symbol("down");
+const filled = (n: number, f: (i: number) => Record<string, unknown>) => Array.from({ length: n }, (_, i) => f(i));
+const at = (prefix: string, i: number) => `0x${prefix}${i.toString(16).padStart(40 - prefix.length, "0")}`;
+
+/** Choice's three lists as long as they plausibly are, one flagged token on `/tokens`; a test
+ *  swaps a body (or DOWN) between reads. */
+function wholeLists() {
+  const body: Record<"tokens" | "registry" | "route", unknown> = {
+    tokens: { tokens: [{ address: FLAGGED, symbol: "NINJA", verification: "flagged" }, ...filled(MIN_LISTED.tokens, (i) => ({ address: at("a", i), symbol: `T${i}`, verification: "verified" }))] },
+    registry: { entries: filled(MIN_LISTED.registry, (i) => ({ denom: `factory/inj1x/r${i}`, address: at("b", i), symbol: `R${i}` })) },
+    route: { tokens: filled(MIN_LISTED.route, (i) => ({ address: at("c", i), symbol: `C${i}` })) },
+  };
+  const fetch = async (input: string | URL | Request): Promise<Response> => {
+    const p = new URL(String(input)).pathname;
+    const b = p === "/tokens" ? body.tokens : p === "/registry" ? body.registry : p === "/route/tokens" ? body.route : DOWN;
+    return b === DOWN ? new Response("down", { status: 503 }) : Response.json(b);
+  };
+  return { body, fetch };
+}
+
+test("the picker's flags: read whole, kept on disk, and only for a week", async () => {
+  const c = wholeLists();
+  const local = memory();
+  let t = 1_000_000_000;
+  let allowed = true;
+  const deps = { fetch: c.fetch, local, allowed: async () => allowed, now: () => t };
+  const logos = createLogos(deps);
+  // Nothing read yet: no flags, and the lists are read behind it.
+  assert.equal(await logos.trust("mainnet"), null);
+  await logos.settled("mainnet");
+  const read = await logos.trust("mainnet");
+  assert.ok(read?.flagged.includes(FLAGGED), JSON.stringify(read?.flagged));
+  assert.equal(read?.verifiedKeys.length, MIN_LISTED.tokens);
+  // A new worker reads the same flags back from disk.
+  assert.deepEqual(await createLogos(deps).trust("mainnet"), read);
+  // A week on (USD values off, so not read again): none.
+  allowed = false;
+  t += 8 * 24 * 3600_000;
+  assert.equal(await logos.trust("mainnet"), null);
+  assert.equal(await createLogos(deps).trust("mainnet"), null);
+});
+
+test("the picker's flags: a list down, cut short, garbled or too big is no reading; the last whole one is kept", async () => {
+  const c = wholeLists();
+  const local = memory();
+  let t = 1_000_000_000;
+  const logos = createLogos({ fetch: c.fetch, local, allowed: async () => true, now: () => t });
+  await logos.refresh("mainnet");
+  const first = await logos.trust("mainnet");
+  assert.ok(first?.flagged.includes(FLAGGED));
+  // Each list flags another token now, but one answer doesn't count: the first reading stays.
+  const fresh = { address: FLAGGED_TOO, symbol: "KIRA", verification: "flagged" };
+  const route = c.body.route as { tokens: unknown[] };
+  c.body.route = { tokens: [fresh, ...route.tokens] };
+  const bad: [keyof typeof c.body, unknown][] = [
+    ["registry", DOWN],
+    ["registry", {}],
+    ["registry", { entries: null }],
+    ["registry", []],
+    ["registry", { entries: filled(MIN_LISTED.registry - 1, (i) => ({ denom: `factory/inj1x/r${i}`, symbol: `R${i}` })) }],
+    ["tokens", { tokens: filled(MAX_TRUST + 1, (i) => ({ address: at("d", i), symbol: "F", verification: "flagged" })) }],
+  ];
+  const good = { tokens: c.body.tokens, registry: c.body.registry };
+  for (const [list, body] of bad) {
+    Object.assign(c.body, good, { [list]: body });
+    t += 1000;
+    await logos.refresh("mainnet");
+    const kept = await logos.trust("mainnet");
+    assert.deepEqual(kept, first, `${list}: ${body === DOWN ? "down" : JSON.stringify(body).slice(0, 60)}`);
+  }
+  // Every list whole again: the new flag counts.
+  Object.assign(c.body, good);
+  await logos.refresh("mainnet");
+  assert.ok((await logos.trust("mainnet"))?.flagged.includes(FLAGGED_TOO));
+  // Never read whole: nothing, however the lists answer.
+  const never = wholeLists();
+  never.body.route = { tokens: [] };
+  const none = createLogos({ fetch: never.fetch, local: memory(), allowed: async () => true });
+  await none.refresh("mainnet");
+  assert.equal(await none.trust("mainnet"), null);
+});
+
+test("the picker's flags are read back from disk only as the wallet writes them", async () => {
+  const ok = { flagged: [FLAGGED], verifiedKeys: [], verifiedSymbols: [], ambiguous: ["KIWI"], named: { MOSS: [FLAGGED_TOO] } };
+  const stored = (trust: unknown, rules = 5) => ({ cache_logos_mainnet: { at: Date.now(), keys: {}, images: {}, names: {}, trust, trustAt: Date.now(), rules } });
+  const read = async (v: Record<string, unknown>) => {
+    const local = memory();
+    await local.set(v);
+    return createLogos({ fetch: choice().fetch, local, allowed: async () => false }).trust("mainnet");
+  };
+  assert.deepEqual(await read(stored(ok)), ok);
+  // Kept under the rules before names were compared as they look: read again, not trusted.
+  assert.equal(await read(stored(ok, 4)), null);
+  for (const trust of [{ ...ok, ambiguous: undefined }, { ...ok, named: [] }, { ...ok, named: JSON.parse(`{"__proto__":["${FLAGGED}"]}`) as unknown }, { ...ok, named: { moss: [FLAGGED] } }, { ...ok, named: { MOSS: [] } }, { ...ok, named: { MOSS: Array(9).fill(FLAGGED) } }, { ...ok, flagged: [1] }]) {
+    assert.equal(await read(stored(trust)), null, JSON.stringify(trust));
+  }
 });

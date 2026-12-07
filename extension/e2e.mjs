@@ -1457,7 +1457,7 @@ try {
   // the ID held (ownerOf checks it) it is listed (run-6).
   await p.click("NFTs");
   await p.waitText("Some NFTs may not be listed here.", 90000);
-  await p.click("Add a collection");
+  await p.click("Add collection");
   await p.fill('input[aria-label="Collection contract"]', 0, CATS);
   await p.click("Add");
   await p.waitText("Enter a token ID: this collection can't list what you hold.", 30000);
@@ -1466,9 +1466,26 @@ try {
   await p.waitText("This account doesn't hold #8.", 30000);
   await p.fill('input[aria-label="Token IDs"]', 0, "7");
   await p.click("Add");
-  await p.waitText("Test Cats · CAT", 90000);
-  await p.waitText("#7");
+  // A collection of one is its NFT's card: the token ID, under it the collection.
+  await p.waitSel(".nft-card", 90000);
+  const catCard = await p.eval(`[...document.querySelectorAll(".nft-card")].map((c) => c.querySelector(".nft-card-name").textContent + " / " + c.querySelector(".nft-card-sub").textContent).join(", ")`);
+  if (catCard !== "#7 / Test Cats") throw new Error(`NFT card: ${catCard}`);
   await p.shot("16h5-nfts-by-token-id");
+  // Its screen: Token ID, Contract and Standard, then Send opens the recipient form, whose
+  // Contacts opens the recipient sheet over it (the address typed is kept).
+  await p.eval(`document.querySelector(".nft-card").click()`);
+  for (const t of ["Token ID", "Contract", "Standard", "ERC721"]) await p.waitText(t);
+  await p.click("Send");
+  await p.fill('input[aria-label="Recipient"]', 0, THEM_EVM);
+  await p.shot("16h6-nft-send");
+  await p.click("Contacts");
+  await p.waitSel('[role="dialog"][aria-label="Select recipient"]');
+  await p.shot("16h7-nft-recipient-sheet");
+  await p.click("Close");
+  if ((await p.eval(`document.querySelector('input[aria-label="Recipient"]')?.value`)) !== THEM_EVM) throw new Error("the recipient sheet lost the address typed");
+  await p.click("Cancel");
+  await p.click("Back");
+  await p.waitSel(".nft-card");
   await p.click("Tokens");
   await p.waitSel('button[aria-label="Sort tokens"]');
   console.log("nfts: an ERC721 that doesn't enumerate asks for a token ID, refuses one not held, lists the one held past the index's spam");
@@ -2078,11 +2095,18 @@ try {
     await lp.waitSel('button[aria-label="Sort tokens"]', 15000);
     const inUse = await lp.eval(`document.querySelector("[aria-label='Copy address']")?.title ?? ""`);
     if (inUse !== first.address) throw new Error(`the Ledger account isn't in use: ${inUse}`);
-    // Its Solana address, in the chain sheet.
+    // Its Solana address: Solana in the chain sheet, then Home's address on Solana (the
+    // sheet itself shows no addresses since #48).
     await lp.click("Chain: Injective. Change chain");
-    await lp.waitText(firstSol.slice(-4));
+    await lp.waitText("Select network");
     await lp.shot("21d3-ledger-chains");
-    await lp.eval(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`);
+    await lp.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Solana").click()`);
+    await lp.waitSel("[aria-label='Chain: Solana. Change chain']", 15000);
+    const onSolana = await lp.eval(`document.querySelector("[aria-label='Copy address']")?.title ?? ""`);
+    if (onSolana !== firstSol) throw new Error(`the Ledger account's Solana address: ${onSolana}, not ${firstSol}`);
+    await lp.click("Chain: Solana. Change chain");
+    await lp.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === "Injective").click()`);
+    await lp.waitSel("[aria-label='Chain: Injective. Change chain']", 15000);
     // A send, signed in the Cosmos app.
     const before = broadcasts.length;
     await lp.click("Send");

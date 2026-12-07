@@ -6,7 +6,8 @@ import { test } from "node:test";
 
 import { shown } from "../../ui/src/review";
 import { createPermit2, permitsOf } from "../src/host/permit2";
-import { ADDED, AGGREGATOR, chain, code, CW_BANK, CW_PAIR, ERC20, INJ, ME_EVM, ok, PERMIT2, USDT, USDT_ERC20, wallet } from "./fake";
+import { CHOICE_OTHERS_MAX } from "../src/host/swap";
+import { ADDED, AGGREGATOR, LUMA, chain, code, CW_BANK, CW_PAIR, ERC20, INJ, ME_EVM, ok, PERMIT2, SCAM, USDT, USDT_ERC20, wallet } from "./fake";
 
 type Quote = { id: string; amountIn: string; amountOut: string; minimumOut: string; steps: string[]; legs: { venue: string }[]; fee: unknown; executor: string; tokens: Record<string, { symbol: string }>; valueLost: number | null };
 type Review = {
@@ -305,6 +306,179 @@ test("swap tokens: what's held that Choice can trade, then the wallet's list", a
   // A token added by contract is offered too, held or not.
   ok(await service.handle({ type: "add_token", address: ADDED }));
   assert.ok(ok<{ denom: string }[]>(await service.handle({ type: "swap_tokens" })).some((t) => t.denom === `evm:${ADDED}`));
+});
+
+type Picked = { denom: string; symbol: string; known: boolean; amount?: string; onChoice?: boolean; shown?: boolean };
+/** Choice's lists as read a moment ago (host/logos.ts keeps them): `flagged` keys, verified
+ *  keys and names, names shared on the lists, and names one token there holds alone. */
+const trusted = (local: { data: Map<string, unknown> }, trust: { flagged?: string[]; verifiedKeys?: string[]; verifiedSymbols?: string[]; ambiguous?: string[]; named?: Record<string, string[]> } = {}) =>
+  local.data.set("cache_logos_mainnet", { at: Date.now(), keys: {}, images: {}, names: {}, trust: { flagged: [], verifiedKeys: [], verifiedSymbols: [], ambiguous: [], named: {}, ...trust }, trustAt: Date.now(), rules: 5 });
+const fakeToken = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
+/** An ERC20 Choice prices (from an EVM pool, or another venue) that the EVM side answers for. */
+const priced = (net: ReturnType<typeof chain>, a: string, symbol: string, source = "pool") => {
+  net.state.choiceExtra.push({ address: a, symbol, priceUsd: "0.01", source });
+  net.state.erc20Extra[a] = { symbol, name: symbol, decimals: 18 };
+};
+/** A bank denom held, named by its metadata, that an LCD pairs with `a`. */
+const heldDenom = (net: ReturnType<typeof chain>, sub: string, symbol: string, a: string) => {
+  const denom = SCAM.replace(/usdt$/, sub);
+  net.state.metadataExtra[denom] = { symbol, name: symbol, decimals: 6 };
+  net.state.pairsExtra.push({ bank_denom: denom, erc20_address: a });
+  return denom;
+};
+
+test("swap tokens: Choice's other tokens by contract, each tagged, one entry per contract", async () => {
+  const net = chain({ balances: { inj: 3n * INJ, [USDT]: 1n } });
+  const { service, local } = await wallet(net);
+  trusted(local);
+  const list = ok<Picked[]>(await service.handle({ type: "swap_tokens" }));
+  const by = (d: string) => list.find((t) => t.denom === d);
+  // Held and listed tokens are offered; INJ's and USDT's prices are the oracle's.
+  assert.ok(by("inj") && by(USDT));
+  // An EVM-only token Choice prices from an EVM pool is offered by its contract, named by the contract.
+  const luma = by(`evm:${LUMA}`);
+  assert.ok(luma && luma.onChoice && !luma.known, JSON.stringify(list));
+  // Priced over CosmWasm only (SHROOM's pair): Choice's EVM swap may have no route, so not offered.
+  assert.ok(!by(`evm:${CW_PAIR}`), JSON.stringify(list.map((t) => t.denom)));
+  // USDT's ERC20 is the held bank denom's pair: not offered again by its contract.
+  assert.ok(!by(`evm:${USDT_ERC20}`), JSON.stringify(list.map((t) => t.denom)));
+  assert.equal(new Set(list.map((t) => t.denom)).size, list.length);
+});
+
+// Review of #50: "On Choice" never lifts a look-alike, by the rules a logo is taken by.
+test("swap tokens: a look-alike, a flagged token or one named like a verified one is never On Choice", async () => {
+  const PIP = fakeToken(0xf1f01);
+  const PIP_TWIN = fakeToken(0xf1f02);
+  const FAKE_USDT = fakeToken(0xf1f03);
+  const FLAGGED = fakeToken(0xf1f04);
+  const MIXED = fakeToken(0xf1f05);
+  const LOOK = fakeToken(0xf1f06);
+  // Look-alikes all of Latin letters, or of digits drawn like letters (review of 00f442a).
+  const LATIN = [fakeToken(0xf1f07), fakeToken(0xf1f08), fakeToken(0xf1f09), fakeToken(0xf1f0a)];
+  const net = chain({ balances: { inj: 3n * INJ, [SCAM]: 7_000_000n } });
+  for (const [a, symbol] of [[PIP, "PIP"], [PIP_TWIN, "PIP"], [FAKE_USDT, "USDT"], [FLAGGED, "NINJA"], [MIXED, "Р\u0406P"], [LOOK, "LOOK"], [LATIN[0]!, "lNJ"], [LATIN[1]!, "AT0M"], [LATIN[2]!, "\u00ccNJ"], [LATIN[3]!, "USD\u0164"]] as const) priced(net, a, symbol);
+  // The held junk "USDT" (its metadata says so) has a pool Choice prices.
+  net.state.pairsExtra.push({ bank_denom: SCAM, erc20_address: LOOK });
+  const { service, local } = await wallet(net);
+  trusted(local, { flagged: [FLAGGED], verifiedKeys: [PIP], verifiedSymbols: ["PIP"] });
+  const list = ok<Picked[]>(await service.handle({ type: "swap_tokens" }));
+  const by = (d: string) => list.find((t) => t.denom === d);
+  // The verified PIP is On Choice; its unverified twin, a "USDT", a flagged token and a mixed-script one aren't offered.
+  assert.equal(by(`evm:${PIP}`)?.onChoice, true, JSON.stringify(list));
+  for (const a of [PIP_TWIN, FAKE_USDT, FLAGGED, MIXED, ...LATIN]) assert.ok(!by(`evm:${a}`), a);
+  // Held and priced, but named like a token on the wallet's list: kept, not On Choice.
+  const scam = by(SCAM);
+  assert.ok(scam && scam.symbol === "USDT" && !scam.onChoice && !scam.known, JSON.stringify(scam));
+});
+
+// Review of 00f442a: whether a name is shared is the lists' to say (not the picker's, which
+// sees only what it offers), and a shared name takes the tag, never the token.
+test("swap tokens: two unverified tokens Choice's lists name alike are offered, neither On Choice", async () => {
+  const A = fakeToken(0xf2f01);
+  const B = fakeToken(0xf2f02);
+  const net = chain({ balances: { inj: 3n * INJ } });
+  priced(net, A, "KIWI");
+  priced(net, B, "K1WI");
+  const { service, local } = await wallet(net);
+  trusted(local, { ambiguous: ["KIWI"] });
+  const list = ok<Picked[]>(await service.handle({ type: "swap_tokens" }));
+  for (const a of [A, B]) {
+    const t = list.find((x) => x.denom === `evm:${a}`);
+    assert.ok(t && !t.onChoice, JSON.stringify(list));
+  }
+});
+
+test("swap tokens: a copy of a token on Choice's lists is never On Choice, held or not, and never takes the real one's place", async () => {
+  const REAL = fakeToken(0xf3f01);
+  const COPY = fakeToken(0xf3f02);
+  const JUNK = fakeToken(0xf3f03);
+  const ABSENT = fakeToken(0xf3f04);
+  const net = chain({ balances: { inj: 3n * INJ } });
+  // The real MOSS has a pool; so does an airdropped copy the account holds, and one it doesn't.
+  priced(net, REAL, "MOSS");
+  priced(net, COPY, "M0SS");
+  priced(net, JUNK, "MOSS");
+  const junk = heldDenom(net, "moss", "MOSS", JUNK);
+  net.state.balances[junk] = 9_000_000n;
+  // A KIWI copy with a pool, while the real KIWI (on the lists) has none and isn't offered.
+  priced(net, fakeToken(0xf3f05), "KIWI");
+  const { service, local } = await wallet(net);
+  trusted(local, { named: { MOSS: [REAL], KIWI: [ABSENT] } });
+  const list = ok<Picked[]>(await service.handle({ type: "swap_tokens" }));
+  const by = (d: string) => list.find((t) => t.denom === d);
+  assert.equal(by(`evm:${REAL}`)?.onChoice, true, JSON.stringify(list));
+  const held = by(junk);
+  assert.ok(held && held.symbol === "MOSS" && !held.onChoice && held.amount === "9000000", JSON.stringify(held));
+  assert.ok(!by(`evm:${COPY}`) && !by(`evm:${fakeToken(0xf3f05)}`), JSON.stringify(list.map((t) => t.denom)));
+});
+
+test("swap tokens: a held token priced over CosmWasm only isn't On Choice in the EVM picker; at most 40 of Choice's others", async () => {
+  const WASMY = fakeToken(0xf4f01);
+  const net = chain({ balances: { inj: 3n * INJ } });
+  priced(net, WASMY, "WASMY", "wasm");
+  const wasmy = heldDenom(net, "wasmy", "WASMY", WASMY);
+  net.state.balances[wasmy] = 5_000_000n;
+  const many = Array.from({ length: CHOICE_OTHERS_MAX + 5 }, (_, i) => fakeToken(0xf5000 + i));
+  many.forEach((a, i) => priced(net, a, `CAP${String.fromCharCode(65 + (i % 26))}${String.fromCharCode(65 + Math.floor(i / 26))}`));
+  const { service, local } = await wallet(net);
+  trusted(local);
+  const list = ok<Picked[]>(await service.handle({ type: "swap_tokens" }));
+  const held = list.find((t) => t.denom === wasmy);
+  assert.ok(held && !held.onChoice, JSON.stringify(held));
+  const others = list.filter((t) => !t.known && t.amount === undefined && !t.shown);
+  assert.equal(others.length, CHOICE_OTHERS_MAX, JSON.stringify(others.map((t) => t.symbol)));
+  assert.ok(others.every((t) => t.onChoice));
+});
+
+test("swap tokens: an LCD pairing a held denom with a listed token's contract doesn't take its place", async () => {
+  const net = chain({ balances: { inj: 3n * INJ, [SCAM]: 7_000_000n } });
+  net.state.pairsExtra.push({ bank_denom: SCAM, erc20_address: USDT_ERC20 });
+  const { service, local } = await wallet(net);
+  trusted(local);
+  const list = ok<Picked[]>(await service.handle({ type: "swap_tokens" }));
+  // USDT stays the listed entry for its contract; the held denom isn't offered as it.
+  assert.ok(list.find((t) => t.denom === USDT)?.known, JSON.stringify(list));
+  assert.ok(!list.some((t) => t.denom === SCAM), JSON.stringify(list.map((t) => t.denom)));
+});
+
+test("swap tokens: one token that can't be read, Choice's list down or not read: the picker still opens", async () => {
+  const net = chain({ balances: { inj: 3n * INJ, [USDT]: 1n } });
+  const { service, local } = await wallet(net);
+  trusted(local);
+  // The EVM endpoint refuses LUMA's reads (a rate limit): the rest are offered.
+  net.state.erc20Refused.add(LUMA.toLowerCase());
+  let denoms = ok<Picked[]>(await service.handle({ type: "swap_tokens" })).map((t) => t.denom);
+  assert.ok(denoms.includes("inj") && denoms.includes(USDT) && !denoms.includes(`evm:${LUMA}`), JSON.stringify(denoms));
+  net.state.erc20Refused.clear();
+  // Choice's price list down (nothing kept yet): no token is On Choice, none of Choice's others offered.
+  const down = chain({ balances: { inj: 3n * INJ, [USDT]: 1n }, pricesDown: true });
+  const d = await wallet(down);
+  trusted(d.local);
+  const list = ok<Picked[]>(await d.service.handle({ type: "swap_tokens" }));
+  assert.ok(list.some((t) => t.denom === "inj") && !list.some((t) => t.onChoice) && !list.some((t) => t.denom === `evm:${LUMA}`), JSON.stringify(list));
+  // Choice's lists not read (or over a week old): nothing joins from Choice's list.
+  const fresh = await wallet(chain({ balances: { inj: 3n * INJ } }));
+  assert.ok(!ok<Picked[]>(await fresh.service.handle({ type: "swap_tokens" })).some((t) => t.denom === `evm:${LUMA}`));
+  const old = await wallet(chain({ balances: { inj: 3n * INJ } }));
+  trusted(old.local);
+  const kept = old.local.data.get("cache_logos_mainnet") as { trustAt: number };
+  kept.trustAt = Date.now() - 8 * 24 * 3600_000;
+  old.local.data.set("cache_logos_mainnet", kept);
+  assert.ok(!ok<Picked[]>(await old.service.handle({ type: "swap_tokens" })).some((t) => t.denom === `evm:${LUMA}`));
+});
+
+test("swap tokens: a token the user added is marked shown; testnet offers none of Choice's", async () => {
+  const net = chain({ balances: { inj: 3n * INJ } });
+  const { service, local } = await wallet(net);
+  trusted(local);
+  ok(await service.handle({ type: "add_token", address: ADDED }));
+  const added = ok<Picked[]>(await service.handle({ type: "swap_tokens" })).find((t) => t.denom === `evm:${ADDED}`);
+  assert.ok(added?.shown && !added.known && !added.onChoice, JSON.stringify(added));
+  net.state.testnetLcd = true;
+  local.data.set("network", "testnet");
+  const test = ok<Picked[]>(await service.handle({ type: "swap_tokens" }));
+  assert.ok(test.some((t) => t.denom === "inj"), JSON.stringify(test));
+  assert.ok(!test.some((t) => t.onChoice || t.denom === `evm:${LUMA}`), JSON.stringify(test.map((t) => t.denom)));
 });
 
 // Review of #9: every quote is weighed by the wallet's prices, with USD values off too, and

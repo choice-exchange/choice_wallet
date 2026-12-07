@@ -805,8 +805,11 @@ export type SwapQuote = {
   valueLost: number | null;
 };
 
-/** A token the swap screen offers. */
-export type SwapToken = TokenInfo & { amount?: string };
+/** A token the swap screen offers. `onChoice`: Choice prices it now, and its lists neither
+ *  flag it nor name it like another token (it may still have no route: the quote says).
+ *  `shown`: the user added it or chose to show it. `usd`: a held amount's dollar value, when
+ *  priced. */
+export type SwapToken = TokenInfo & { amount?: string; usd?: number; onChoice?: boolean; shown?: boolean };
 
 /** A broadcast transaction. `chain` names the chain (its key) when it was signed on another
  *  chain than Injective. */

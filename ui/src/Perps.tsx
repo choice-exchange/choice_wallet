@@ -8,7 +8,7 @@
 // again from the chain before the vault builds and grades it.
 
 import { closePnl, closePrice, discountedFees, entryGuardProblem, formatUnits, leftToFill, liquidationPrice, marginRemovable, maxLeverageOf, parseUnits, perpQuote, fundingOwed, mostRemovable, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, splitQuantity, triggerKind, type OpenOrder, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
 import { BackIcon, CheckIcon } from "./icons";
@@ -23,6 +23,7 @@ import { marketLogo } from "./marketLogos";
 import { TokenMark } from "./TokenMark";
 import { TradingSwitch } from "./Trading";
 import { readable } from "./positions";
+import { parseSlippage, SLIPPAGE_PRESETS, SLIPPAGE_WARN, slippageText, storedSlippage, storeSlippage } from "./slippage";
 
 /** Without the past day's turnover (USD values off, the service down): these first. */
 const FIRST = ["BTC", "ETH", "SOL", "INJ", "XRP", "BNB", "DOGE", "SUI", "LINK", "AVAX", "TIA", "ATOM"];
@@ -62,24 +63,67 @@ function maxLeverage(m: PerpMarket): string {
   return `${maxLeverageOf(m)}×`;
 }
 
-/** How far past the book an order's worst price may go: 1% unless the user picks more (the
- *  host takes up to 5%). Basis points, as the picker keeps them. */
-type Slippage = "100" | "200" | "500";
-const SLIPPAGES: readonly (readonly [Slippage, string])[] = [
-  ["100", "1%"],
-  ["200", "2%"],
-  ["500", "5%"],
-];
-
-/** The slippage picker, as the swap screen has it. */
-function PriceProtection({ value, onChange, note }: { value: Slippage; onChange: (v: Slippage) => void; note: string }) {
+/** The price protection picker: 1%, 2%, 5% or a value of your own (0.1% to 5%), in basis
+ *  points, kept per market (slippage.ts). While a value of one's own isn't one, `onBad` says
+ *  so: what's sent would be the last good value, not what's on screen, so nothing is sent. */
+function PriceProtection({ value, onChange, onBad, note }: { value: number; onChange: (bps: number) => void; onBad: (bad: boolean) => void; note: string }) {
+  const preset = SLIPPAGE_PRESETS.includes(value);
+  const [custom, setCustom] = useState(!preset);
+  const [text, setText] = useState(preset ? "" : String(value / 100));
+  const typed = custom ? parseSlippage(text) : null;
+  const bad = typed !== null && "problem" in typed;
+  useEffect(() => onBad(bad), [bad]);
+  // Gone: nothing of its own is waiting.
+  useEffect(() => () => onBad(false), []);
+  // A value that isn't one is said where it's seen: the panel opens.
+  const box = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (bad && box.current) box.current.open = true;
+  }, [bad]);
+  const options = [...SLIPPAGE_PRESETS.map((b) => [String(b), slippageText(b)] as const), ["custom", "Custom"] as const];
   return (
-    <details className="advanced">
-      <summary>Price protection: {Number(value) / 100}%</summary>
+    <details className="advanced" ref={box}>
+      <summary>Price protection: {bad ? "enter a value" : slippageText(value)}</summary>
       <div className="advanced-body">
-        <span className="eyebrow">Price protection (slippage)</span>
-        <Segmented label="Slippage" options={SLIPPAGES} value={value} onChange={onChange} />
-        <span className="meta">{note}</span>
+        <Segmented
+          label="Price protection"
+          options={options}
+          value={custom ? "custom" : String(value)}
+          onChange={(v) => {
+            if (v === "custom") {
+              setCustom(true);
+              if (!text) setText(String(value / 100));
+              return;
+            }
+            setCustom(false);
+            onChange(Number(v));
+          }}
+        />
+        {custom && (
+          <label className="slippage-custom">
+            <input
+              className="num"
+              inputMode="decimal"
+              autoComplete="off"
+              aria-label="Price protection, percent"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                const r = parseSlippage(e.target.value);
+                if ("bps" in r) onChange(r.bps);
+              }}
+            />
+            <span className="meta">%</span>
+          </label>
+        )}
+        {/* Past 2%, the warning says it instead of the note. */}
+        {typed && "problem" in typed ? (
+          <span className="error">{typed.problem}</span>
+        ) : value > SLIPPAGE_WARN ? (
+          <span className="slippage-warn">It may fill up to {slippageText(value)} worse than the book.</span>
+        ) : (
+          <span className="meta">{note}</span>
+        )}
       </div>
     </details>
   );
@@ -259,7 +303,13 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
   /** Orders resting on this market, per trading account: read with the book. */
   const [orders, setOrders] = useState<{ nonce: number; orders: OpenOrder[] }[] | null>(null);
   const [now, setNow] = useState(Date.now());
-  const [slippage, setSlippage] = useState<Slippage>("100");
+  const [slippage, setSlippageNow] = useState(() => storedSlippage(id));
+  const setSlippage = (bps: number) => {
+    setSlippageNow(bps);
+    storeSlippage(id, bps);
+  };
+  /** The price protection typed isn't one: closes, TP / SL and edits wait for it. */
+  const [slippageBad, setSlippageBad] = useState(false);
   /** The trading account whose position's TP / SL panel is open. */
   const [panel, setPanel] = useState<{ nonce: number; kind: "tpsl" | "margin" } | null>(null);
   const open = (nonce: number, kind: "tpsl" | "margin") => setPanel(panel?.nonce === nonce && panel.kind === kind ? null : { nonce, kind });
@@ -387,7 +437,7 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                   <CloseEstimate position={p} market={market} book={book} />
                   {canSign && (
                     <div className="position-actions">
-                      <button type="button" className="btn" disabled={busy} onClick={() => void close(p.nonce)}>
+                      <button type="button" className="btn" disabled={busy || slippageBad} onClick={() => void close(p.nonce)}>
                         {busy ? "Checking…" : `Close ${p.long ? "long" : "short"}${p.nonce === 0 ? "" : ` (${p.nonce})`}`}
                       </button>
                       <button type="button" className={isOpen(p.nonce, "tpsl") ? "btn btn-tpsl on" : "btn btn-tpsl"} aria-expanded={isOpen(p.nonce, "tpsl")} onClick={() => open(p.nonce, "tpsl")}>
@@ -417,6 +467,7 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                       waiting={resting.filter((o) => o.nonce === p.nonce && o.trigger !== undefined)}
                       slippage={Number(slippage) / 10_000}
                       busy={busy}
+                      held={slippageBad}
                       onSubmit={async (takes, stop) => {
                         const r = await run({ type: "prepare_perp_trigger", market: id, nonce: p.nonce, slippage: Number(slippage) / 10_000, ...(takes ? { takes } : {}), ...(stop ? { stop } : {}) });
                         if (r) onReview(r);
@@ -429,7 +480,8 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                 <PriceProtection
                   value={slippage}
                   onChange={setSlippage}
-                  note="A close fills against the book at no worse than this past the best price (a take profit or stop loss, past its trigger), and never past where the chain lets a losing position close. In a thin or fast market, more lets it fill."
+                  onBad={setSlippageBad}
+                  note="Closes, take profits, stop losses and edits fill no worse than this past the price, or not at all."
                 />
               )}
             </>
@@ -478,6 +530,7 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                       market={market}
                       order={o}
                       busy={busy}
+                      held={slippageBad}
                       onSubmit={async (change) => {
                         const r = await run({ type: "prepare_perp_edit", market: id, nonce: o.nonce, hash: o.hash, slippage: Number(slippage) / 10_000, ...change });
                         if (r) onReview(r);
@@ -487,6 +540,15 @@ export function PerpMarketView({ id, canSign, note, onBack, onOrder, onReview }:
                   </div>
                 ))}
               </div>
+              {/* No position: the orders' edits still carry it, so it is here. */}
+              {canSign && mine.length === 0 && (
+                <PriceProtection
+                  value={slippage}
+                  onChange={setSlippage}
+                  onBad={setSlippageBad}
+                  note="Edits fill no worse than this past the price, or not at all."
+                />
+              )}
             </>
           )}
 
@@ -600,7 +662,8 @@ function MarginPanel({
 /** An order changed in place: a waiting one's trigger, a resting one's price, size and
  *  post-only. The host cancels it and places the new one in one transaction. The chain
  *  doesn't list whether an order was post-only, so that's picked again here. */
-function EditOrder({ market: m, order: o, busy, onSubmit }: { market: PerpMarket; order: OpenOrder; busy: boolean; onSubmit: (change: { trigger?: string; price?: string; quantity?: string; postOnly?: boolean }) => void }) {
+/** `held`: the price protection typed isn't one, so Review waits (without "Checking…"). */
+function EditOrder({ market: m, order: o, busy, held, onSubmit }: { market: PerpMarket; order: OpenOrder; busy: boolean; held?: boolean; onSubmit: (change: { trigger?: string; price?: string; quantity?: string; postOnly?: boolean }) => void }) {
   const waiting = o.trigger !== undefined;
   const [trigger, setTrigger] = useState(waiting ? atTick(o.trigger!, m.minPriceTick) : "");
   const startPrice = o.exact?.price ?? atTick(o.price, m.minPriceTick);
@@ -632,7 +695,7 @@ function EditOrder({ market: m, order: o, busy, onSubmit }: { market: PerpMarket
           </label>
         </>
       )}
-      <button type="button" className="btn btn-gold" disabled={busy || !ready} onClick={() => onSubmit(waiting ? { trigger: trigger.trim() } : { price: price.trim(), quantity: size.trim(), ...(postOnly ? { postOnly: true } : {}) })}>
+      <button type="button" className="btn btn-gold" disabled={busy || held || !ready} onClick={() => onSubmit(waiting ? { trigger: trigger.trim() } : { price: price.trim(), quantity: size.trim(), ...(postOnly ? { postOnly: true } : {}) })}>
         {busy ? "Checking…" : "Review"}
       </button>
     </div>
@@ -647,6 +710,7 @@ function TriggerPanel({
   waiting,
   slippage,
   busy,
+  held,
   onSubmit,
 }: {
   market: PerpMarket;
@@ -654,6 +718,8 @@ function TriggerPanel({
   waiting: OpenOrder[];
   slippage: number;
   busy: boolean;
+  /** The price protection typed isn't one: Review waits (without "Checking…"). */
+  held?: boolean;
   onSubmit: (takes: TakeLevel[] | null, stop: string | null) => void;
 }) {
   const kindOf = (o: OpenOrder) => triggerKind({ long: o.long, trigger: o.trigger! }, m.markPrice, Number(p.entryPrice));
@@ -785,7 +851,7 @@ function TriggerPanel({
           ? `Once the mark reaches a level, it rests at its own price to close its share, and may not fill if the price turns back. The stop closes the rest at market. The +% buttons price a level to make that share of the ${QTY.format(margin)} ${quote} margin.`
           : `When the mark reaches one, it closes the whole ${p.long ? "long" : "short"} at market. The chain then cancels the other, unless another order of yours still waits here. The percentages are of the ${QTY.format(margin)} ${quote} margin.`}
       </p>
-      <button type="button" className="btn btn-gold" disabled={busy || !ready} onClick={() => onSubmit(changedTake ? takes.map((t) => ({ price: t.price.trim(), percent: several ? t.percent : 100 })) : null, changedStop ? stop.trim() : null)}>
+      <button type="button" className="btn btn-gold" disabled={busy || held || !ready} onClick={() => onSubmit(changedTake ? takes.map((t) => ({ price: t.price.trim(), percent: several ? t.percent : 100 })) : null, changedStop ? stop.trim() : null)}>
         {busy ? "Checking…" : !changedTake && !changedStop ? "Set a price" : "Review TP / SL"}
       </button>
     </div>
@@ -1016,7 +1082,13 @@ export function PerpOrderView({
   const [levText, setLevText] = useState<string | null>(null);
   /** Reduce only: an order that only shrinks the position on the other side, by the size. */
   const [reduce, setReduce] = useState(false);
-  const [protection, setProtection] = useState<Slippage>("100");
+  const [protection, setProtectionNow] = useState(() => storedSlippage(id));
+  const setProtection = (bps: number) => {
+    setProtectionNow(bps);
+    storeSlippage(id, bps);
+  };
+  /** The price protection typed isn't one: Review waits for it. */
+  const [protectionBad, setProtectionBad] = useState(false);
   /** A limit order rests on the book at `price` until it fills or is cancelled; a stop-limit
    *  waits for the mark to reach `trigger` first. */
   const [kind, setKind] = useState<"market" | "limit" | "stop">("market");
@@ -1139,7 +1211,7 @@ export function PerpOrderView({
         foot={
           <>
             {error && <Callout level="amber">{error}</Callout>}
-            <button className={long ? "btn btn-long" : "btn btn-short"} type="submit" disabled={busy || !ready || short || guardProblem !== null}>
+            <button className={long ? "btn btn-long" : "btn btn-short"} type="submit" disabled={busy || !ready || short || guardProblem !== null || protectionBad}>
               {busy ? "Checking…" : reduce && !against ? `No ${long ? "short" : "long"} to reduce` : !size.trim() ? "Enter a size" : stopping && !trigger.trim() ? "Enter a trigger" : limit && !price.trim() ? "Enter a price" : short ? `Not enough ${quote}` : ready ? (stopping ? `Review stop ${long ? "buy" : "sell"}` : limit ? `Review limit ${long ? "buy" : "sell"}` : reduce ? `Review ${long ? "buy" : "sell"} to reduce` : `Review ${long ? "long" : "short"}`) : "Check the order"}
             </button>
           </>
@@ -1416,11 +1488,22 @@ export function PerpOrderView({
                     ? "When the mark reaches the trigger, it rests at its price until it fills or you cancel it. Its margin and fee are held from now, with room for the mark to pass the trigger."
                     : `Rests on the book until it fills or you cancel it.${reduce ? "" : " Its margin and fee are held meanwhile."}`}
               </p>
-            ) : (
+            ) : null}
+            {/* A limit order's TP / SL carry it too. */}
+            {limit && guarding && (
+              <PriceProtection
+                value={protection}
+                onChange={setProtection}
+                onBad={setProtectionBad}
+                note={`The TP / SL fill no worse than ${slippageText(protection)} past their trigger, or not at all.`}
+              />
+            )}
+            {limit ? null : (
             <PriceProtection
               value={protection}
               onChange={setProtection}
-              note={`A market order: it fills at once against the book, at no worse than ${Number(protection) / 100}% past the best ${long ? "ask" : "bid"}. If the book moves past that first, it fills less or not at all and only the network fee is spent. Margin comes from ${trading === 0 ? `your ${quote} balance` : `trading account ${trading}'s ${quote}`}.${guarding ? " The take profit and stop loss are set once it fills, with one more confirm." : ""}`}
+              onBad={setProtectionBad}
+              note={`Fills no worse than ${slippageText(protection)} past the best ${long ? "ask" : "bid"}, or not at all.${guarding ? " TP / SL are set once it fills." : ""}`}
             />
             )}
           </>

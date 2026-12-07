@@ -1118,7 +1118,8 @@ try {
     const pick = async (...names) => {
       const want = JSON.stringify(names.map((x) => x.toLowerCase()));
       for (let n = 0; n < 30000; n += 300) {
-        const hit = await evalIn(`(() => { const e = [...document.querySelectorAll(".token")].find((b) => ${want}.some((w) => (b.title || "").toLowerCase().includes(w))); if (e) e.click(); return !!e; })()`);
+        // Unlisted tokens (testnet wINJ) sit behind "Show N unlisted tokens".
+        const hit = await evalIn(`(() => { document.querySelector(".token-more")?.click(); const e = [...document.querySelectorAll(".token")].find((b) => ${want}.some((w) => (b.title || "").toLowerCase().includes(w))); if (e) e.click(); return !!e; })()`);
         if (hit) return;
         await sleep(300);
       }
@@ -1205,7 +1206,8 @@ try {
     const pick = async (...names) => {
       const want = JSON.stringify(names.map((x) => x.toLowerCase()));
       for (let n = 0; n < 30000; n += 300) {
-        const hit = await evalIn(`(() => { const e = [...document.querySelectorAll(".token")].find((b) => ${want}.some((w) => (b.title || "").toLowerCase().includes(w))); if (e) e.click(); return !!e; })()`);
+        // Unlisted tokens (testnet wINJ) sit behind "Show N unlisted tokens".
+        const hit = await evalIn(`(() => { document.querySelector(".token-more")?.click(); const e = [...document.querySelectorAll(".token")].find((b) => ${want}.some((w) => (b.title || "").toLowerCase().includes(w))); if (e) e.click(); return !!e; })()`);
         if (hit) return;
         await sleep(300);
       }

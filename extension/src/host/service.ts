@@ -254,7 +254,7 @@ export function createService(d: Deps) {
   const permit2 = createPermit2(d.local, undefined, records);
   // The Seaport listings it signs, likewise (./seaport.ts).
   const seaport = createSeaport(d.local, undefined, records);
-  const swaps = createSwaps(sender, d.session, d.fetch, async (net) => (await tokenFilter(net)).shown, Date.now, permit2);
+  const swaps = createSwaps(sender, d.session, d.fetch, async (net) => (await tokenFilter(net)).shown, Date.now, permit2, (net) => logos.trust(net));
   const bridge = createBridge(sender, d.session, d.local, d.fetch, Date.now, solana, { turn: records, owned });
   const approvals = createApprovals(sender, {
     historyEndpoints: (n, key) => evmChains.historyEndpoints(n, key),

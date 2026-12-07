@@ -102,6 +102,13 @@ export const GiftIcon = (p: P) => (
     <path d="M12 9v11M4 13h16M12 9c-1.5-3-5-3.5-5-1s5 1 5 1Zm0 0c1.5-3 5-3.5 5-1s-5 1-5 1Z" />
   </Icon>
 );
+export const ImageIcon = (p: P) => (
+  <Icon {...p}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <circle cx="9" cy="10" r="1.75" />
+    <path d="m4 17.5 5-4.5 4 3.5 2.5-2 4.5 4" />
+  </Icon>
+);
 export const GlobeIcon = (p: P) => (
   <Icon {...p}>
     <circle cx="12" cy="12" r="8.5" />
