@@ -989,7 +989,17 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .inv-summary > span > :first-child { font-size: 10.5px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
 .inv-summary > span > :last-child { font-size: 17px; line-height: 22px; font-weight: 600; font-family: var(--mono); letter-spacing: -0.02em; white-space: nowrap; }
 .pair-marks { display: inline-flex; flex-shrink: 0; }
-.pair-marks .mark + .mark { margin-left: -8px; box-shadow: 0 0 0 2px var(--card); }
+/* The second mark overlaps the first, which is cut away around it: a gap that shows whatever
+   is behind, so no ring of a colour that may not match the card. */
+.pair-marks .mark + .mark { margin-left: -8px; }
+.pair-marks .mark:has(+ .mark) {
+  -webkit-mask: radial-gradient(circle at 28px 50%, transparent 13.5px, #000 14px);
+  mask: radial-gradient(circle at 28px 50%, transparent 13.5px, #000 14px);
+}
+/* A liquidity summary: the card itself opens the position. */
+.inv-open { width: 100%; text-align: left; color: inherit; font: inherit; border: 0; cursor: pointer; }
+.inv-open:hover { background: var(--raised); }
+.inv-owed { margin-top: -4px; padding-left: 50px; }
 .side.out { color: var(--warning); background: rgba(251, 191, 36, 0.12); }
 .range { display: flex; flex-direction: column; gap: 8px; }
 .range-track { position: relative; height: 6px; margin: 4px 0 2px; border-radius: 3px; background: rgba(255, 255, 255, 0.06); }

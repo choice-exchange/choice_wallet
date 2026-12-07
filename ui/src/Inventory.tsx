@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
 import { MoveIcon } from "./icons";
-import { Callout, formatUsd, ListedCheck, shortAddress, signedUsd } from "./kit";
+import { BackBar, Callout, formatUsd, ListedCheck, Screen, shortAddress, signedUsd } from "./kit";
 import { OrderSummary, PositionCard, useMarkets } from "./Perps";
 import { useKept } from "./kept";
 import { accountValue, clmmRange, openPnl, poolShare, price, readable, readableOf, total, usdOf, type ClmmRange } from "./positions";
@@ -363,14 +363,52 @@ function RangeBar({ range, inRange }: { range: ClmmRange; inRange: boolean }) {
 /** A pool's fee, given in hundredths of a basis point: 500 is "0.05%". */
 const feeTier = (fee: number) => `${Number((fee / 10_000).toFixed(4))}%`;
 
+type Inv = InventoryView;
+type Xyk = Inv["xyk"][number];
+type Clmm = Inv["clmm"][number];
+
+/** Which liquidity position: an XYK share by its pool, a CLMM position by its pool and ID. */
+export type LiquidityKey = string;
+const xykKey = (x: Xyk): LiquidityKey => `xyk ${x.pool}`;
+const clmmKey = (c: Clmm): LiquidityKey => `clmm ${c.pool} ${c.id}`;
+
+const xykValue = (t: Tokens, x: Xyk) => total(x.assets.map((a) => usdOf(t, a.denom, a.amount)));
+const clmmValue = (t: Tokens, c: Clmm) => total([usdOf(t, c.token0, c.amount0), usdOf(t, c.token1, c.amount1)]);
+const clmmFees = (t: Tokens, c: Clmm) => total([usdOf(t, c.token0, c.owed0), usdOf(t, c.token1, c.owed1)]);
+const owes = (c: Clmm) => BigInt(c.owed0) > 0n || BigInt(c.owed1) > 0n;
+
+/** An XYK share's head: its pair, its part of the pool, its worth. */
+function XykHead({ t, x }: { t: Tokens; x: Xyk }) {
+  return (
+    <CardHead
+      marks={<PairMarks tokens={t} a={x.assets[0]?.denom ?? x.share} b={x.assets[1]?.denom} />}
+      title={x.assets.map((a) => symbolOf(t, a.denom)).join(" / ")}
+      sub={`XYK · ${poolShare(x.amount, x.totalShare)} of pool`}
+      subTitle={x.pool}
+      value={xykValue(t, x)}
+    />
+  );
+}
+
+/** A CLMM position's head: its pair, ID and fee tier, its worth, in range or not. */
+function ClmmHead({ t, c }: { t: Tokens; c: Clmm }) {
+  return (
+    <CardHead
+      marks={<PairMarks tokens={t} a={c.token0} b={c.token1} />}
+      title={`${symbolOf(t, c.token0)} / ${symbolOf(t, c.token1)}`}
+      sub={c.fee === undefined ? `CLMM #${c.id}` : `CL #${c.id} · ${feeTier(c.fee)}${c.dynamicFee ? " now" : ""}`}
+      subTitle={c.pool}
+      value={clmmValue(t, c)}
+      tag={<span className={c.inRange ? "side long" : "side out"}>{c.inRange ? "In range" : "Out of range"}</span>}
+    />
+  );
+}
+
 /** The account's liquidity on Choice: XYK pool shares, CLMM positions, and positions in its
- *  EVM pools. */
-export function LiquidityPane() {
+ *  EVM pools, each a summary that opens to the whole of it. */
+export function LiquidityPane({ onOpen }: { onOpen: (key: LiquidityKey) => void }) {
   const { value: inv, error: problem } = useKept({ type: "inventory", part: "liquidity" });
   const t = inv?.tokens ?? {};
-  const xykValue = (x: InventoryView["xyk"][number]) => total(x.assets.map((a) => usdOf(t, a.denom, a.amount)));
-  const clmmValue = (c: InventoryView["clmm"][number]) => total([usdOf(t, c.token0, c.amount0), usdOf(t, c.token1, c.amount1)]);
-  const clmmFees = (c: InventoryView["clmm"][number]) => total([usdOf(t, c.token0, c.owed0), usdOf(t, c.token1, c.owed1)]);
   const cards = (inv?.xyk.length ?? 0) + (inv?.clmm.length ?? 0);
   return (
     <>
@@ -379,8 +417,8 @@ export function LiquidityPane() {
       {inv && cards > 1 && (
         <Summary
           items={[
-            ["Total", total([...inv.xyk.map(xykValue), ...inv.clmm.map(clmmValue)])],
-            ["Fees to collect", inv.clmm.some((c) => BigInt(c.owed0) > 0n || BigInt(c.owed1) > 0n) ? total(inv.clmm.map(clmmFees)) : null],
+            ["Total", total([...inv.xyk.map((x) => xykValue(t, x)), ...inv.clmm.map((c) => clmmValue(t, c))])],
+            ["Fees to collect", inv.clmm.some(owes) ? total(inv.clmm.map((c) => clmmFees(t, c))) : null],
           ]}
         />
       )}
@@ -392,60 +430,79 @@ export function LiquidityPane() {
         </div>
       )}
       {inv?.xyk.map((x) => (
-        <section key={x.pool} className="inv-card">
-          <CardHead
-            marks={<PairMarks tokens={t} a={x.assets[0]?.denom ?? x.share} b={x.assets[1]?.denom} />}
-            title={x.assets.map((a) => symbolOf(t, a.denom)).join(" / ")}
-            sub={`XYK · ${poolShare(x.amount, x.totalShare)} of pool`}
-            subTitle={x.pool}
-            value={xykValue(x)}
-          />
+        <button key={x.pool} className="inv-card inv-open" onClick={() => onOpen(xykKey(x))}>
+          <XykHead t={t} x={x} />
+        </button>
+      ))}
+      {inv?.clmm.map((c) => {
+        const fees = owes(c) ? clmmFees(t, c) : null;
+        return (
+          <button key={`${c.pool} ${c.id}`} className="inv-card inv-open" onClick={() => onOpen(clmmKey(c))}>
+            <ClmmHead t={t} c={c} />
+            {fees !== null && fees >= 0.01 && <span className="meta inv-owed">{formatUsd(fees)} in fees to collect</span>}
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+/** One liquidity position, whole: its range and price, what it holds of each token, and the
+ *  fees it has earned. Read from the same answer the Liquidity tab showed. */
+export function LiquidityView({ which, onBack }: { which: LiquidityKey; onBack: () => void }) {
+  const { value: inv, error: problem } = useKept({ type: "inventory", part: "liquidity" });
+  const t = inv?.tokens ?? {};
+  const x = inv?.xyk.find((p) => xykKey(p) === which);
+  const c = inv?.clmm.find((p) => clmmKey(p) === which);
+  const title = x ? x.assets.map((a) => symbolOf(t, a.denom)).join(" / ") : c ? `${symbolOf(t, c.token0)} / ${symbolOf(t, c.token1)}` : "Position";
+  return (
+    <Screen top={<BackBar title={title} onBack={onBack} />}>
+      {problem && <Callout level="amber">{problem}</Callout>}
+      {!inv && !problem && skeleton}
+      {inv && !x && !c && <p className="empty">This position isn&apos;t held any more.</p>}
+      {x && (
+        <section className="inv-card">
+          <XykHead t={t} x={x} />
           <div className="inv-tokens">
             {x.assets.map((a) => (
               <TokenLine key={a.denom} tokens={t} denom={a.denom} amount={a.amount} />
             ))}
           </div>
         </section>
-      ))}
-      {inv?.clmm.map((c) => {
-        const range = clmmRange(c, t);
-        const owed = BigInt(c.owed0) > 0n || BigInt(c.owed1) > 0n;
-        const feesUsd = clmmFees(c);
-        return (
-          <section key={`${c.pool} ${c.id}`} className="inv-card">
-            <CardHead
-              marks={<PairMarks tokens={t} a={c.token0} b={c.token1} />}
-              title={`${symbolOf(t, c.token0)} / ${symbolOf(t, c.token1)}`}
-              sub={c.fee === undefined ? `CLMM #${c.id}` : `CL #${c.id} · ${feeTier(c.fee)}${c.dynamicFee ? " now" : ""}`}
-              subTitle={c.pool}
-              value={clmmValue(c)}
-              tag={<span className={c.inRange ? "side long" : "side out"}>{c.inRange ? "In range" : "Out of range"}</span>}
-            />
-            {range ? (
-              <RangeBar range={range} inRange={c.inRange} />
-            ) : (
-              <span className="meta mono">
-                Ticks {c.tickLower} to {c.tickUpper}
-              </span>
-            )}
-            <div className="inv-tokens">
-              <TokenLine tokens={t} denom={c.token0} amount={c.amount0} />
-              <TokenLine tokens={t} denom={c.token1} amount={c.amount1} />
-            </div>
-            {owed && (
-              <div className="inv-fees">
-                <span className="inv-fees-head">
-                  <span>Fees to collect</span>
-                  {feesUsd !== null && <span className="num">{formatUsd(feesUsd)}</span>}
-                </span>
-                <span className="meta num">
-                  {readableOf(t, c.token0, c.owed0, shortDenom(c.token0))} + {readableOf(t, c.token1, c.owed1, shortDenom(c.token1))}
-                </span>
-              </div>
-            )}
-          </section>
-        );
-      })}
-    </>
+      )}
+      {c && <ClmmDetail t={t} c={c} />}
+    </Screen>
+  );
+}
+
+function ClmmDetail({ t, c }: { t: Tokens; c: Clmm }) {
+  const range = clmmRange(c, t);
+  const feesUsd = clmmFees(t, c);
+  return (
+    <section className="inv-card">
+      <ClmmHead t={t} c={c} />
+      {range ? (
+        <RangeBar range={range} inRange={c.inRange} />
+      ) : (
+        <span className="meta mono">
+          Ticks {c.tickLower} to {c.tickUpper}
+        </span>
+      )}
+      <div className="inv-tokens">
+        <TokenLine tokens={t} denom={c.token0} amount={c.amount0} />
+        <TokenLine tokens={t} denom={c.token1} amount={c.amount1} />
+      </div>
+      {owes(c) && (
+        <div className="inv-fees">
+          <span className="inv-fees-head">
+            <span>Fees to collect</span>
+            {feesUsd !== null && <span className="num">{formatUsd(feesUsd)}</span>}
+          </span>
+          <span className="meta num">
+            {readableOf(t, c.token0, c.owed0, shortDenom(c.token0))} + {readableOf(t, c.token1, c.owed1, shortDenom(c.token1))}
+          </span>
+        </div>
+      )}
+    </section>
   );
 }
