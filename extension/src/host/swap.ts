@@ -29,6 +29,9 @@ export const QUOTE_TTL_MS = 120_000;
 export const CHOICE_OTHERS_MAX = 40;
 /** How long a Permit2 allowance for one swap lasts. */
 const PERMIT2_FOR_S = 30 * 60;
+/** The most price protection a swap may have: 5%. More lets a sandwich take nearly all of it on
+ *  a thin pool, and the UI keeps it for the next swap only until this one is sent. */
+export const SWAP_SLIPPAGE_MAX_BPS = 500;
 /** INJ kept back on "max", for this swap's fee and later ones. */
 export const SWAP_RESERVE = INJ_RESERVE;
 
@@ -162,7 +165,7 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
     // Choice won't quote INJ against WINJ: wrapping isn't a swap.
     if (sameCoin(network, req.from, req.to)) return fail("bad_request", "INJ and WINJ are the same coin. Pick another token.");
     const slippageBps = req.slippageBps === undefined ? 50 : req.slippageBps;
-    if (typeof slippageBps !== "number" || !Number.isInteger(slippageBps) || slippageBps < 1 || slippageBps > 5000) return fail("bad_request", "Slippage is 0.01% to 50%.");
+    if (typeof slippageBps !== "number" || !Number.isInteger(slippageBps) || slippageBps < 1 || slippageBps > SWAP_SLIPPAGE_MAX_BPS) return fail("bad_request", "Price protection is 0.01% to 5%.");
     const [tokenIn, tokenOut] = await Promise.all([evmToken(network, req.from), evmToken(network, req.to)]);
     if (!tokenIn || !tokenOut) return fail("unsupported", "Choice can't swap this token on the EVM side.");
     if (same(tokenIn, tokenOut)) return fail("bad_request", "That's the same token.");
@@ -265,7 +268,9 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
    *  chain) or a Permit2 permit this wallet signed that may still be used (run-5). */
   async function permit2Others(network: NetworkId, q: Stored): Promise<{ spenders: string[]; unchecked: boolean }> {
     const net = NETWORKS[network];
-    const choice = [q.route.to, net.choice.universalRouter, ...(net.choice.aggregator ? [net.choice.aggregator] : [])];
+    // Choice's position manager too: it only ever takes from the account that calls it, so what
+    // an add leaves it (the room on its caps, for a short time) is no one else's to take.
+    const choice = [q.route.to, net.choice.universalRouter, ...(net.choice.aggregator ? [net.choice.aggregator] : []), ...(net.choice.clPositionManager ? [net.choice.clPositionManager] : [])];
     try {
       const rpc = await sender.evm(network);
       if (!permit2) return { spenders: [], unchecked: true };

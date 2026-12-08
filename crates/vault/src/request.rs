@@ -489,8 +489,8 @@ fn amino_display(kind: &str, entry: &Entry, pk: &PublicKey, tx: &AminoTx) -> Val
     })
 }
 
-/// A contract call the wallet reads: a Choice swap (on Injective EVM), a CCTP bridge transfer
-/// or its mint, an ERC20 approval, a Permit2 approval; otherwise just its selector.
+/// A contract call the wallet reads: a Choice swap or a decrease of a position in its pools
+/// (on Injective EVM), a CCTP bridge transfer or its mint, an ERC20 approval, a Permit2 approval; otherwise just its selector.
 fn contract_display(entry: &Entry, r: &TxRequest, selector: Option<[u8; 4]>) -> Value {
     use choice_wallet_evm::abi::{self, Ty};
     use choice_wallet_injective::choice::{self, Executor, Venue};
@@ -501,6 +501,35 @@ fn contract_display(entry: &Entry, r: &TxRequest, selector: Option<[u8; 4]>) -> 
         "selector": selector.map(|s| format!("0x{}", hexutil::encode(&s))),
     });
     let choice = entry.injective.map(|n| &n.choice);
+    if let Some(c) = choice
+        && let Some(d) = choice_wallet_injective::positions::decrease(c, &tx.to, tx.value, &tx.data)
+    {
+        return json!({
+            "type": "cl_decrease",
+            "token_id": d.token_id.to_string(),
+            "liquidity": d.liquidity.to_string(),
+            "amount0_min": d.amount0_min.to_string(),
+            "amount1_min": d.amount1_min.to_string(),
+            "currency0": hex_addr(&d.currency0),
+            "currency1": hex_addr(&d.currency1),
+            "recipient": hex_addr(&d.recipient),
+            "deadline": d.deadline.to_string(),
+        });
+    }
+    if let Some(c) = choice
+        && let Some(i) = choice_wallet_injective::positions::increase(c, &tx.to, tx.value, &tx.data)
+    {
+        return json!({
+            "type": "cl_increase",
+            "token_id": i.token_id.to_string(),
+            "liquidity": i.liquidity.to_string(),
+            "amount0_max": i.amount0_max.to_string(),
+            "amount1_max": i.amount1_max.to_string(),
+            "currency0": hex_addr(&i.currency0),
+            "currency1": hex_addr(&i.currency1),
+            "deadline": i.deadline.to_string(),
+        });
+    }
     if let Some(c) = choice
         && let Some(read) = choice::swap(c, &tx.to, tx.value, &tx.data)
     {

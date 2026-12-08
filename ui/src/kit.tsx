@@ -120,26 +120,6 @@ export function tokenSub(t: { denom: string; name: string; known: boolean }): st
   return shortDenom(t.denom);
 }
 
-/** An unlisted token's line in Send's lists: its kind and what makes it this one (the
- *  contract, the creator, the IBC hash), short. The approval window keeps tokenSub's denom. */
-export function tokenWhere(t: { denom: string; name: string; known: boolean }): string {
-  if (t.known || evmAddress(t.denom) || cw20Address(t.denom)) return tokenSub(t);
-  const d = t.denom;
-  const ends = (a: string, head: number) => (a.length > head + 6 ? `${a.slice(0, head)}…${a.slice(-4)}` : a);
-  // A bank denom by its kind and what makes it this one: the contract, the creator (a
-  // factory's subdenom is whatever its creator chose), the IBC hash.
-  const erc20 = /^erc20:(0x[0-9a-fA-F]{40})$/.exec(d)?.[1];
-  if (erc20) return `ERC20 · ${ends(erc20, 6)}`;
-  const peggy = /^peggy(0x[0-9a-fA-F]{40})$/.exec(d)?.[1];
-  if (peggy) return `Peggy · ${ends(peggy, 6)}`;
-  // A factory's: its creator and its subdenom (one creator, a launchpad say, makes many).
-  const factory = /^factory\/(inj1[0-9a-z]+)\/(.+)$/.exec(d);
-  if (factory) return `Factory · ${ends(factory[1]!, 8)}/${ends(factory[2]!, 4)}`;
-  const ibc = /^ibc\/([0-9A-F]{64})$/.exec(d)?.[1];
-  if (ibc) return `IBC · ${ibc.slice(0, 6)}…${ibc.slice(-4)}`;
-  return shortDenom(d);
-}
-
 /** An amount for a list or beside a button, short: 46.48M, 77.94K, 21.5831, 0.007289. Cut,
  *  never rounded up, like every amount the wallet shows. */
 export function compactAmount(amount: string, decimals: number): string {

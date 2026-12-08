@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { keccak_256 } from "@noble/hashes/sha3.js";
 
-import { clPositions, feeGrowthInside, feesOwed, MAX_CL_POSITIONS } from "../src/clpositions.ts";
+import { clPosition, clPositions, feeGrowthInside, feesOwed, MAX_CL_POSITIONS } from "../src/clpositions.ts";
 import { EvmRpc } from "../src/evm.ts";
 import { EvmIndex } from "../src/evmindex.ts";
 import { NETWORKS } from "../src/networks.ts";
@@ -88,6 +88,8 @@ test("a held position in Choice's EVM pools: its pool, amounts and fees owed", a
       inRange: true,
       fee: 500,
       tickSpacing: 10,
+      currency0: "0x0000000088827d2d103ee2d9a6b781773ae03ffb",
+      currency1: "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a",
     },
   ]);
   // #90 isn't held any more, and the other contract's #77 isn't a position: neither is read.
@@ -95,6 +97,26 @@ test("a held position in Choice's EVM pools: its pool, amounts and fees owed", a
   assert.ok(!calls.some((c) => c.startsWith("0x1111")));
   // Everything was read: nothing is said to be missing.
   assert.equal(seen.incomplete, undefined);
+});
+
+test("one position, read fresh: held with liquidity, or null", async () => {
+  const calls: string[] = [];
+  const { rpc } = chain(calls);
+  const p = await clPosition(rpc, PM, ME, "77", keccak_256, String);
+  assert.equal(p?.liquidity, 574639386043n);
+  assert.equal(p?.currency1, "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a");
+  // Another's (#90), emptied, burned, or not an ID: null.
+  assert.equal(await clPosition(rpc, PM, ME, "90", keccak_256, String), null);
+  const empty = chain([], { position: () => `0x${EMPTY_77}` });
+  assert.equal(await clPosition(empty.rpc, PM, ME, "77", keccak_256, String), null);
+  const burned = chain([], { ownerOf: () => ({ error: { code: 3, message: "execution reverted" } }) });
+  assert.equal(await clPosition(burned.rpc, PM, ME, "77", keccak_256, String), null);
+  assert.equal(await clPosition(rpc, PM, ME, "7x", keccak_256, String), null);
+  // A manager that won't describe it, or an owner read that fails otherwise: thrown.
+  const blank = chain([], { position: () => "0x" });
+  await assert.rejects(clPosition(blank.rpc, PM, ME, "77", keccak_256, String));
+  const refused = chain([], { ownerOf: () => ({ error: { code: -32000, message: "out of gas" } }) });
+  await assert.rejects(clPosition(refused.rpc, PM, ME, "77", keccak_256, String));
 });
 
 test("an index that doesn't answer: no positions, said to be incomplete", async () => {

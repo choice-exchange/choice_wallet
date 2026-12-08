@@ -12,9 +12,12 @@ export const errorText = (e: unknown): string => (e instanceof Error ? e.message
 export function useRequest() {
   const backend = useBackend();
   const [error, setError] = useState<string | null>(null);
+  /** The host's code for `error` ("no_liquidity", say), for a screen that answers some apart. */
+  const [code, setCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function run<R extends UiRequest>(req: R): Promise<Reply<R> | null> {
     setError(null);
+    setCode(null);
     setBusy(true);
     let r: Result<Reply<R>>;
     try {
@@ -26,7 +29,8 @@ export function useRequest() {
     }
     if (r.ok) return r.result;
     setError(r.error.message);
+    setCode(r.error.code);
     return null;
   }
-  return { run, error, setError, busy };
+  return { run, error, code, setError, busy };
 }

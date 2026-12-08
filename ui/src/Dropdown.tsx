@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { CheckIcon, ChevronDownIcon } from "./icons";
 
-export function Dropdown<K extends string>({ label, value, options, onChange }: { label: string; value: K; options: readonly { key: K; label: string }[]; onChange: (key: K) => void }) {
+export function Dropdown<K extends string>({ label, value, options, onChange, quiet = false }: { label: string; value: K; options: readonly { key: K; label: string }[]; onChange: (key: K) => void; /** The label for screen readers only: the choice speaks for itself. */ quiet?: boolean }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLButtonElement>(null);
@@ -58,7 +58,7 @@ export function Dropdown<K extends string>({ label, value, options, onChange }: 
           setOpen(true);
         }}
       >
-        <span className="dropdown-label">{label}</span>
+        <span className={quiet ? "visually-hidden" : "dropdown-label"}>{label}</span>
         <span>{options.find((o) => o.key === value)?.label}</span>
         <ChevronDownIcon size={14} />
       </button>

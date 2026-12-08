@@ -386,6 +386,9 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     erc721: {} as Record<string, string>,
     erc721Enumerable: [] as string[],
     erc20Allowance: {} as Record<string, bigint>,
+    /** Position #77 in Choice's EVM pools, as the chain answered for it on 2026-12-07 (WINJ/
+     *  USDC, full range), held by this owner (lowercase); none when null. */
+    cl77: null as string | null,
     /** What other accounts (inj1…) received, newest first (indexed txs), and whose were asked. */
     deposits: {} as Record<string, unknown[]>,
     depositChecks: [] as string[],
@@ -544,7 +547,7 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       assert.ok([ME_EVM, ...state.evmAlso].some((a) => a.toLowerCase() === tx.from.toLowerCase()), `estimate from ${tx.from}`);
       if (tx.data === "0xdeadbeef") return { jsonrpc: "2.0", id: r.id, error: { code: 3, message: "execution reverted" } };
       // 46,576 for an ERC20 transfer; approvals 46,000; a swap 250,000; a mint 200,000; 21,000 for a plain send.
-      const est = tx.data.startsWith("0xa9059cbb") ? "0xb5f0" : /^0x(095ea7b3|87517c45)/.test(tx.data) ? "0xb3b0" : /^0x(ddab6e8d|3593564c)/.test(tx.data) ? "0x3d090" : /^0x(779b432d|8e0250ee)/.test(tx.data) ? "0x76530" : tx.data.startsWith("0x57ecfd28") ? "0x30d40" : "0x5208";
+      const est = tx.data.startsWith("0xa9059cbb") ? "0xb5f0" : /^0x(095ea7b3|87517c45)/.test(tx.data) ? "0xb3b0" : /^0x(ddab6e8d|3593564c)/.test(tx.data) ? "0x3d090" : /^0x(779b432d|8e0250ee)/.test(tx.data) ? "0x76530" : tx.data.startsWith("0x57ecfd28") ? "0x30d40" : tx.data.startsWith("0xdd46508f") ? "0x74b66" : "0x5208";
       return answer(est);
     }
     if (r.method === "eth_blockNumber") return answer("0xb6137d8");
@@ -554,6 +557,24 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     }
     if (r.method === "eth_getTransactionReceipt") return answer(state.evmSent.length ? { status: "0x1" } : null);
     const { to, data } = r.params[0]!;
+    // Position #77 at Choice's CL position manager, and its pool.
+    if (r.method === "eth_call" && state.cl77) {
+      const w = (hex: string) => hex.replace(/^0x/, "").padStart(64, "0");
+      const neg = (n: number) => BigInt.asUintN(256, BigInt(n)).toString(16);
+      const pools = "0x6a4085bb379e5213df84dc2dd52562559602b029";
+      const is77 = data.slice(10, 74) === w("4d");
+      if (to.toLowerCase() === "0x97bd3c29ad3826bca9f548847f3734b10751841f") {
+        if (data.startsWith("0x6352211e")) return is77 ? answer(`0x${w(state.cl77)}`) : { jsonrpc: "2.0", id: r.id, error: { code: 3, message: "execution reverted" } };
+        if (data.startsWith("0x99fbab88") && is77) {
+          return answer(`0x${["0x0000000088827d2d103ee2d9a6b781773ae03ffb", "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a", "0", pools, "1f4", "a0000", neg(-887270), "d89e6", "85cb2d2dbb", "8cf1d977d0546fdef7bd722e5690be8c7b2", "4a6b98ad17cbf792dc423cadb5", "0"].map(w).join("")}`);
+        }
+      }
+      if (to.toLowerCase() === pools) {
+        if (data.startsWith("0xc815641c")) return answer(`0x${["26cbcccce5db17b11ec5", neg(-259558), "0", "1f4"].map(w).join("")}`);
+        if (data.startsWith("0x9ec538c8")) return answer(`0x${["f7cef57a4c706fe49877e4fa88d16b4e695", "77ade68bfad24a2e4ebb6054fb"].map(w).join("")}`);
+        if (data.startsWith("0x5aa208a4")) return answer(`0x${["3e82fad563aa3", data.slice(74) === w(neg(-887270)) ? "3e82fad563aa3" : neg(-1), "0", "0"].map(w).join("")}`);
+      }
+    }
     // ERC721 collections (`erc721`, owners by "collection id"), and ERC-165 for them and for
     // the ERC1155 ones.
     const at = to.toLowerCase();

@@ -41,6 +41,9 @@ pub struct Choice {
     pub adapters: &'static [&'static str],
     /// Infinity vaults, by name: Choice's own and the ones the aggregator allowlists.
     pub vaults: &'static [(&'static str, &'static str)],
+    /// The Infinity `CLPositionManager` of Choice's pools, whose ERC721s are the positions
+    /// (`crate::positions`). `None` where the wallet doesn't know it.
+    pub cl_position_manager: Option<&'static str>,
 }
 
 /// Choice on Injective mainnet (chain 1776).
@@ -59,6 +62,8 @@ pub const MAINNET: Choice = Choice {
         ("Choice", "0xB67dd13b30ed21310be170968301eF83827B1Cad"),
         ("Pumex", "0x8367cc5B351183f486E007DfEA712B909EdDCC12"),
     ],
+    // "Pancakeswap Infinity Positions NFT" (PCS-INFINITY-POSM); checked 2026-12-07.
+    cl_position_manager: Some("0x97Bd3c29ad3826bcA9f548847f3734B10751841F"),
 };
 
 /// Choice on Injective testnet (chain 1439): no aggregator, so only the router's routes.
@@ -70,6 +75,7 @@ pub const TESTNET: Choice = Choice {
     treasury: "0x0ee0Db41E787FdFcD0a35680074935C6bdC00237",
     adapters: &[],
     vaults: &[("Choice", "0x17BDb95424cA07c31C23ecA9925CBA10818CBF6e")],
+    cl_position_manager: None,
 };
 
 fn pinned(s: &str) -> EthAddress {
@@ -115,6 +121,11 @@ impl Choice {
     /// Whether a route may run this adapter.
     pub fn trusts_adapter(&self, a: &EthAddress) -> bool {
         self.adapters.iter().any(|x| pinned(x) == *a)
+    }
+
+    /// The CL position manager, where the wallet knows it.
+    pub fn cl_position_manager(&self) -> Option<EthAddress> {
+        self.cl_position_manager.map(pinned)
     }
 
     /// An Infinity vault's name, if it is one Choice knows.
@@ -490,6 +501,7 @@ mod tests {
                 .aggregator
                 .into_iter()
                 .chain(c.universal_router)
+                .chain(c.cl_position_manager)
                 .chain([c.permit2, c.wrapped_inj, c.treasury])
                 .chain(c.adapters.iter().copied())
                 .chain(c.vaults.iter().map(|(_, a)| *a));

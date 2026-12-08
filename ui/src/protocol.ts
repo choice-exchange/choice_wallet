@@ -178,7 +178,9 @@ export type UiRequest =
    *  accounts, or an address whose deposits carry a memo (an exchange's). */
   | { type: "check_recipient"; to: string }
   /** Tokens to swap into: held ones, the wallet's list, and ones added by address. */
-  | { type: "swap_tokens" }
+  /** `ahead`: read before the Swap tab is opened, which with USD values off isn't (Choice's
+   *  lists are asked only once the user opens Swap). */
+  | { type: "swap_tokens"; ahead?: boolean }
   /** A quote for `amount` (base units, or "max") of `from` into `to`. */
   | { type: "swap_quote"; from: string; to: string; amount: string; slippageBps?: number }
   /** The next step of a quoted swap, for review: an approval, or the swap itself. */
@@ -253,6 +255,13 @@ export type UiRequest =
    *  numbers, separated by commas or spaces). */
   | { type: "add_nft_collection"; address: string; tokenIds?: string }
   | { type: "prepare_nft_send"; standard: NftStandard; collection: string; tokenId: string; to: string; amount?: string }
+  /** A position in Choice's EVM pools: collect only its fees, or take `percent` (1 to 100) of
+   *  its liquidity out with them. Paid to this account. */
+  | { type: "prepare_cl_collect"; id: string }
+  | { type: "prepare_cl_remove"; id: string; percent: number }
+  /** Add to that position at most these of its two tokens (base units): the next step of it,
+   *  an approval while one is missing, then the add. Asked again after each step lands. */
+  | { type: "prepare_cl_add"; id: string; amount0: string; amount1: string }
   | ({ type: "prepare_stake" } & StakeRequest)
   /** Sign and broadcast the prepared send whose review showed `digest`. `confirm` is the
    *  word the review asked for, if any. */
@@ -475,9 +484,38 @@ export type EvmDisplay = {
     | EvmSwapCall
     | EvmOrderbookSwapCall
     | EvmBridgeCall
-    | EvmBridgeReceiveCall;
+    | EvmBridgeReceiveCall
+    | EvmClDecreaseCall
+    | EvmClIncreaseCall;
   /** The chain it is signed on: its name, and its gas coin. */
   network: { name: string; symbol: string; decimals: number };
+};
+
+/** Liquidity (none: only fees) taken out of a position in Choice's EVM pools, both tokens paid
+ *  to `recipient`. Each minimum is the least of that token the liquidity frees. */
+export type EvmClDecreaseCall = {
+  type: "cl_decrease";
+  token_id: string;
+  liquidity: string;
+  amount0_min: string;
+  amount1_min: string;
+  currency0: string;
+  currency1: string;
+  recipient: string;
+  deadline: string;
+};
+
+/** Liquidity added to a position in Choice's EVM pools: at most each cap of its two tokens is
+ *  paid; fees collected on the way come back to the caller. */
+export type EvmClIncreaseCall = {
+  type: "cl_increase";
+  token_id: string;
+  liquidity: string;
+  amount0_max: string;
+  amount1_max: string;
+  currency0: string;
+  currency1: string;
+  deadline: string;
 };
 
 /** The mint of a transfer Circle attested (`receiveMessage`), on the chain it is signed on. */
@@ -583,6 +621,33 @@ export type SendReview = {
   /** A derivative order from the wallet's own screens: its market as the host read it to
    *  build and grade the order. */
   perp?: PerpReviewMarket;
+  /** Liquidity taken out of a position in Choice's EVM pools, as the host read it to build
+   *  the call (the vault's decode holds the minimums): the tokens (wallet keys, in `tokens`),
+   *  what the liquidity taken should free at today's price, and the fees owed. Base units. */
+  position?: ClReviewInfo;
+};
+
+export type ClReviewInfo = {
+  id: string;
+  /** Only the fees: no liquidity comes out. */
+  collect: boolean;
+  /** Of its liquidity, 1 to 100; 0 for a collect. */
+  percent: number;
+  token0: string;
+  token1: string;
+  /** The tokens' contracts (lowercase): the review names a decoded currency by its token
+   *  only when it is this one. */
+  currency0: string;
+  currency1: string;
+  expected0: string;
+  expected1: string;
+  owed0: string;
+  owed1: string;
+  /** Adding: this step (an approval of `token`, or the add itself), how many come after it,
+   *  and the most of each token the add may take. `expected0/1` are what it should take at
+   *  today's price. `permit2Unchecked`: who else Permit2 lets spend `token` couldn't be
+   *  checked. */
+  adding?: { step: "approve" | "permit2" | "add"; token?: string; left: number; max0: string; max1: string; permit2Unchecked?: boolean };
 };
 
 /** What the review names of an order's market. `takerFee`: a fraction, 0.0005 is 0.05%. */
@@ -1221,6 +1286,9 @@ export type Replies = {
   nfts: NftList;
   add_nft_collection: NftList;
   prepare_nft_send: SendReview;
+  prepare_cl_collect: SendReview;
+  prepare_cl_remove: SendReview;
+  prepare_cl_add: SendReview;
   prepare_stake: SendReview;
   /** Sent, or (for a Ledger account) what the device must sign first. */
   confirm_send: Sent | { device: DeviceRequest };

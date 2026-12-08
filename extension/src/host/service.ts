@@ -42,7 +42,7 @@ import { settled as cachesSettled } from "./cache";
 import { createSnapshots, type Part } from "./snapshots";
 import { createLiquidationWatch, DEFAULT_LIQ, LIQ_CHOICES } from "./liquidation";
 import { createWatcher, DEFAULT_MODE, type Notice } from "./watch";
-import { addressKey, turns } from "./util";
+import { addressKey, fail, turns } from "./util";
 
 type UiResponse<T = unknown> = Result<T>;
 
@@ -294,7 +294,7 @@ export function createService(d: Deps) {
     return wallets.status();
   };
   const nfts = createNfts({ sender, local: d.local, vault: d.vault });
-  const inventory = createInventory({ sender, filter: tokenFilter });
+  const inventory = createInventory({ sender, filter: tokenFilter, permit2 });
   const perps = createPerps({ sender, fetch: d.fetch, prices: showPrices, session: d.session });
   const rescue = createRescue({ sender, local: d.local, vault: d.vault, accounts: async () => (await wallets.stored()).accounts, turn: records });
   const contacts = createContacts({
@@ -937,12 +937,15 @@ export function createService(d: Deps) {
       case "nfts":
       case "add_nft_collection":
       case "prepare_nft_send":
+      case "prepare_cl_collect":
+      case "prepare_cl_remove":
+      case "prepare_cl_add":
       case "confirm_send":
       case "ledger_signed":
       case "tx_status": {
         const a = await active((r as { poll?: unknown }).poll === true);
         if ("ok" in a) return a;
-        if ((r.type === "prepare_send" || r.type === "prepare_convert" || r.type === "prepare_stake" || r.type === "prepare_vote" || r.type === "prepare_revoke" || r.type === "prepare_revoke_erc20" || r.type === "prepare_revoke_evm" || r.type === "prepare_swap" || r.type === "prepare_bridge" || r.type === "prepare_bridge_receive" || r.type === "prepare_bridge_reclaim" || r.type === "prepare_nft_send" || r.type === "prepare_rescue" || r.type === "prepare_rescue_grant" || r.type === "prepare_subaccount_withdraw" || r.type === "prepare_trading_move" || r.type === "prepare_perp_order" || r.type === "prepare_perp_close" || r.type === "prepare_perp_limit" || r.type === "prepare_perp_cancel" || r.type === "prepare_perp_trigger" || r.type === "prepare_perp_margin" || r.type === "prepare_perp_edit" || r.type === "prepare_perp_cancel_all") && isWatch(a.account)) {
+        if ((r.type === "prepare_send" || r.type === "prepare_convert" || r.type === "prepare_stake" || r.type === "prepare_vote" || r.type === "prepare_revoke" || r.type === "prepare_revoke_erc20" || r.type === "prepare_revoke_evm" || r.type === "prepare_swap" || r.type === "prepare_bridge" || r.type === "prepare_bridge_receive" || r.type === "prepare_bridge_reclaim" || r.type === "prepare_nft_send" || r.type === "prepare_rescue" || r.type === "prepare_rescue_grant" || r.type === "prepare_subaccount_withdraw" || r.type === "prepare_trading_move" || r.type === "prepare_perp_order" || r.type === "prepare_perp_close" || r.type === "prepare_perp_limit" || r.type === "prepare_perp_cancel" || r.type === "prepare_perp_trigger" || r.type === "prepare_perp_margin" || r.type === "prepare_perp_edit" || r.type === "prepare_perp_cancel_all" || r.type === "prepare_cl_collect" || r.type === "prepare_cl_remove" || r.type === "prepare_cl_add") && isWatch(a.account)) {
           return err("watch_only", "This account is watch-only. Switch to one that can sign.");
         }
         if (r.type === "snapshot") return { ok: true, result: await snapshot(a.net, a.account) };
@@ -985,7 +988,11 @@ export function createService(d: Deps) {
         if (r.type === "governance") return gov.summary(a.net, a.account);
         if (r.type === "prepare_vote") return gov.prepareVote(a.net, a.account, r);
         if (r.type === "approvals") return approvals.summary(a.net, a.account, r.chain);
-        if (r.type === "swap_tokens") return swaps.tokens(a.net, a.account);
+        if (r.type === "swap_tokens") {
+          // Read ahead only with USD values on: off, Choice is asked once Swap is opened.
+          if (r.ahead === true && !(await showPrices())) return fail("not_asked", "Read once Swap is opened.");
+          return swaps.tokens(a.net, a.account);
+        }
         if (r.type === "swap_quote") return swaps.quote(a.net, a.account, r);
         if (r.type === "prepare_swap") return swaps.prepare(a.net, a.account, r.quote);
         if (r.type === "bridge_routes") return bridge.routes(a.net, a.account);
@@ -1002,6 +1009,9 @@ export function createService(d: Deps) {
         if (r.type === "inventory") return inventory.summary(a.net, a.account, r.part);
         if (r.type === "prepare_subaccount_withdraw") return inventory.prepareWithdraw(a.net, a.account, r.nonce);
         if (r.type === "prepare_trading_move") return inventory.prepareMove(a.net, a.account, r);
+        if (r.type === "prepare_cl_collect") return inventory.prepareClDecrease(a.net, a.account, r.id, 0);
+        if (r.type === "prepare_cl_remove") return inventory.prepareClDecrease(a.net, a.account, r.id, r.percent);
+        if (r.type === "prepare_cl_add") return inventory.prepareClAdd(a.net, a.account, r);
         if (r.type === "prepare_perp_order") return perps.prepareOrder(a.net, a.account, r);
         if (r.type === "prepare_perp_close") return perps.prepareClose(a.net, a.account, r);
         if (r.type === "prepare_perp_limit") return perps.prepareLimit(a.net, a.account, r);

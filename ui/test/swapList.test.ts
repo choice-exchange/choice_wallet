@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { SwapToken } from "../src/protocol.ts";
-import { byWorth, groupOf, rowAmount, rowFlags } from "../src/swapList.ts";
+import { byWorth, groupOf, routeStops, rowAmount, rowFlags } from "../src/swapList.ts";
 
 const tok = (symbol: string, extra: Partial<SwapToken> = {}): SwapToken => ({ denom: symbol.toLowerCase(), symbol, name: symbol, decimals: 6, known: false, ...extra });
 
@@ -50,4 +50,14 @@ test("swap picker amounts are cut, never rounded up", () => {
   // A float would round 1.9999999999999999999 up to 2: the exact string never is.
   assert.equal(rowAmount("1999999999999999999", 18), "1.9999");
   assert.equal(rowAmount("1", 18), "<0.000001");
+});
+
+test("the route: a venue named once for legs in a row, its share when split", () => {
+  assert.deepEqual(routeStops([{ venue: "orderbook", portionBps: 10_000 }, { venue: "orderbook", portionBps: 10_000 }]), [{ name: "INJ orderbook", legs: 2, share: null }]);
+  assert.deepEqual(routeStops([{ venue: "pumex-v2", portionBps: 6_000 }, { venue: "helix", portionBps: 4_000 }]), [
+    { name: "Pumex V2", legs: 1, share: "60%" },
+    { name: "INJ orderbook", legs: 1, share: "40%" },
+  ]);
+  assert.deepEqual(routeStops([{ venue: "new-dex", portionBps: 10_000 }]), [{ name: "New dex", legs: 1, share: null }]);
+  assert.deepEqual(routeStops([]), []);
 });

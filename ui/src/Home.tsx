@@ -3,7 +3,7 @@
 // NFTs. Positions and Activity are tabs of their own; Swap and Stake open from here.
 
 import { chainCoin, formatShort, formatUnits, NETWORKS, usdValue, type AnyChain } from "@choice-wallet/chain";
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ChevronRightIcon, EyeOffIcon, GlobeIcon, ReceiveIcon, SendIcon, SwapIcon } from "./icons";
 import { change24h, changeText, type Change } from "./change";
@@ -102,13 +102,12 @@ export function InjectiveHome({
           ) : (
             <Figure text={formatUsd(shownUsd)} />
           )}
-          {prices && balances !== null && <DayChange change={change24h([...(sorted?.shown ?? []), ...(injPrice ? [{ usd: usdValue(stakedAll.toString(), 18, injPrice), ...(inj?.change24h === undefined ? {} : { change24h: inj.change24h }) }] : [])])} />}
+          {prices && <DayChange loading={balances === null} change={balances === null ? null : change24h([...(sorted?.shown ?? []), ...(injPrice ? [{ usd: usdValue(stakedAll.toString(), 18, injPrice), ...(inj?.change24h === undefined ? {} : { change24h: inj.change24h }) }] : [])])} />}
           <div className="balance-sub">
             {watch && <span className="flag quiet">Watch-only</span>}
             {balances !== null && stakedAll > 0n && (
               <span>Includes {totalUsd !== undefined && injPrice && prices ? formatUsd(usdValue(stakedAll.toString(), 18, injPrice)) : `${formatShort(stakedAll, 18, 4)} INJ`} staked</span>
             )}
-            {shownUsd !== undefined && prices && trading ? <span>Includes {formatUsd(trading)} in trading accounts</span> : null}
           </div>
         </section>
       )}
@@ -286,10 +285,32 @@ export function HoldingValue({ amount, exact, symbol, usd, prices }: { amount: s
   );
 }
 
-/** Under a total: what it gained or lost over the past day as prices moved, when known. */
-export function DayChange({ change }: { change: Change | null }) {
-  if (!change) return null;
-  const { text, dir } = changeText(change);
+/** How long the last known change stays up while a fresh read comes back without one (a
+ *  restarted background answers before the day's prices are in). */
+const HOLD_MS = 2 * 60_000;
+/** How long a total with no change yet shows a placeholder for it. */
+const WAIT_MS = 10_000;
+
+/** Under a total: what it gained or lost over the past day as prices moved, when known. Its
+ *  line is always there, so the total and the buttons under it don't move when it comes and
+ *  goes: a placeholder while it's on its way, the last one known through a read without it,
+ *  and an empty line when there is none. */
+export function DayChange({ change, loading = false }: { change: Change | null; loading?: boolean }) {
+  const [born] = useState(() => Date.now());
+  const last = useRef<{ change: Change; at: number } | null>(null);
+  const [, wake] = useState(0);
+  if (change && !loading) last.current = { change, at: Date.now() };
+  const held = change && !loading ? change : last.current && Date.now() - last.current.at < HOLD_MS ? last.current.change : null;
+  const waiting = !held && (loading || Date.now() - born < WAIT_MS);
+  // Wake once the wait (or the hold) runs out, to settle on the empty line.
+  useEffect(() => {
+    const until = waiting ? born + WAIT_MS : held && held !== change && last.current ? last.current.at + HOLD_MS : 0;
+    if (!until) return;
+    const t = setTimeout(() => wake((n) => n + 1), Math.max(0, until - Date.now()) + 50);
+    return () => clearTimeout(t);
+  });
+  if (!held) return <div className="balance-change" aria-hidden="true">{waiting && <span className="skeleton" />}</div>;
+  const { text, dir } = changeText(held);
   return (
     // The day's move, said on hover: the total's own line stays the change alone.
     <div className={`balance-change ${dir}`} title="Price changes over the past 24 hours">
@@ -439,7 +460,7 @@ export function SolanaHome({
           ) : (
             <Figure text={total.text.replace(/ SOL$/, "")} unit="SOL" />
           )}
-          {prices && list !== null && <DayChange change={change24h(list)} />}
+          {prices && <DayChange loading={list === null} change={list === null ? null : change24h(list)} />}
           {watch && (
             <div className="balance-sub">
               <span className="flag quiet">Watch-only</span>
@@ -556,7 +577,7 @@ export function EvmHome({
           ) : (
             <Figure text={total.text.slice(0, -unit.length - 1)} unit={unit} />
           )}
-          {prices && list !== null && <DayChange change={change24h(list)} />}
+          {prices && <DayChange loading={list === null} change={list === null ? null : change24h(list)} />}
           {watch && (
             <div className="balance-sub">
               <span className="flag quiet">Watch-only</span>
