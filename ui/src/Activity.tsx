@@ -3,7 +3,7 @@
 // the say). Junk (not signed here, and only tokens the filter hides, in or out) sits behind
 // a row, like on the home screen. A row opens the explorer: Blockscout for an EVM one.
 
-import { chainByCaip2, chainByKey, explorerTxUrl, formatShort, NETWORKS } from "@choice-wallet/chain";
+import { chainByCaip2, chainByKey, explorerBlockUrl, explorerTxUrl, formatShort, NETWORKS } from "@choice-wallet/chain";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
@@ -46,6 +46,7 @@ const TITLE: Record<ActivityKind, string> = {
   unstake: "Unstaked",
   redelegate: "Stake moved",
   rewards: "Rewards claimed",
+  liquidation: "Liquidated",
   other: "Transaction",
 };
 
@@ -64,6 +65,7 @@ const ICON: Record<ActivityKind, (p: { size?: number }) => ReactNode> = {
   unstake: StakeIcon,
   redelegate: StakeIcon,
   rewards: GiftIcon,
+  liquidation: WarningIcon,
   other: InfoIcon,
 };
 
@@ -79,6 +81,7 @@ const GROUP: Record<ActivityKind, Exclude<ActivityFilter, "all">> = {
   swap: "swaps",
   convert: "swaps",
   orderbook: "trading",
+  liquidation: "trading",
   stake: "staking",
   unstake: "staking",
   redelegate: "staking",
@@ -99,6 +102,8 @@ const FILTERS: readonly (readonly [ActivityFilter, string])[] = [
 
 /** Where a transaction opens: its chain's explorer. */
 export function txUrl(network: NetworkId, a: ActivityItem): string {
+  // A liquidation whose transaction the node didn't have: its block.
+  if (a.liquidation?.unknownTx) return explorerBlockUrl(NETWORKS[network], a.height);
   return a.chain?.startsWith("eip155:")
     ? (chainByCaip2(network, a.chain)?.explorerTx ?? "").replace("{hash}", a.hash)
     : a.chain
@@ -183,6 +188,7 @@ export function ActivityPane({
   const more = st?.more ?? false;
   const cutoff = st?.cutoff ?? null;
   const indexDown = st?.indexDown ?? false;
+  const liquidationsDown = st?.liquidationsDown ?? false;
 
   const fee = NETWORKS[network].feeDenom;
   /** Junk: not signed here, and every token it moved is one the filter hides. Out counts
@@ -263,6 +269,7 @@ export function ActivityPane({
         </>
       )}
       {!other && indexDown && <p className="footnote">Blockscout didn't answer, so some EVM transfers may be missing.</p>}
+      {!other && liquidationsDown && <p className="footnote">Injective&apos;s indexer didn&apos;t answer, so perp liquidations may be missing.</p>}
       {evmChain && evm?.indexDown && <p className="footnote">The index didn&apos;t answer: only what this wallet sent shows.</p>}
       {evmChain && evm && !evm.indexed && (
         <p className="footnote">Only what this wallet sent on {evmChain.name}. Add an index in Settings for the rest.</p>
@@ -273,6 +280,7 @@ export function ActivityPane({
 
 /** One transaction, as the Activity pane and a token's screen show it. */
 export function ActivityRow({ a, tokens, validators, dim, onOpen }: { a: ActivityItem; tokens: Tokens; validators: Record<string, string>; dim: boolean; onOpen: () => void }) {
+  if (a.liquidation) return <LiquidationRow a={a} liq={a.liquidation} tokens={tokens} onOpen={onOpen} />;
   const Icon = a.ok ? ICON[a.kind] : WarningIcon;
   const incoming = a.ok && a.changes.length > 0 && a.changes.every((c) => !c.amount.startsWith("-"));
   const revoked = a.approval?.amount === "0";
@@ -320,6 +328,43 @@ export function ActivityRow({ a, tokens, validators, dim, onOpen }: { a: Activit
           ))}
         {a.approval && !revoked && <span className="amount dim">{allowanceLabel(a.approval, tokens)}</span>}
         {lines.length === 0 && !a.moved?.length && (!a.approval || revoked) && a.fee.length > 0 && <span className="amount dim">Fee {amountLabel(a.fee[0]!, tokens).replace(/^[-+]/, "")}</span>}
+      </span>
+    </button>
+  );
+}
+
+/** A perp position a liquidator closed: its market and side, size and price, and the margin
+ *  it held, all lost. The row opens the liquidator's transaction (or its block). */
+function LiquidationRow({ a, liq, tokens, onOpen }: { a: ActivityItem; liq: NonNullable<ActivityItem["liquidation"]>; tokens: Tokens; onOpen: () => void }) {
+  const side = liq.long ? "Long" : "Short";
+  const size = `${liq.quantity} ${liq.base}`;
+  const where = liq.account === 0 ? "" : ` · trading account ${liq.account}`;
+  return (
+    <button className="activity" title={liq.unknownTx ? `Block ${a.height}` : a.hash} onClick={onOpen}>
+      <span className="activity-icon failed">
+        <WarningIcon size={18} />
+      </span>
+      <span className="name">
+        <span className="title-line">
+          {liq.base} {side.toLowerCase()} liquidated
+        </span>
+        <span className="sub">
+          {timeLabel(a.time)} · {liq.market}
+          {where}
+        </span>
+        <span className="sub">
+          {side} {size} at {liq.price}
+        </span>
+      </span>
+      <span className="value">
+        {liq.margin ? (
+          <>
+            <span className="amount">-{amountLabel(liq.margin, tokens).replace(/^[-+]/, "")}</span>
+            <span className="amount dim">Margin lost</span>
+          </>
+        ) : (
+          <span className="amount dim">Margin lost</span>
+        )}
       </span>
     </button>
   );

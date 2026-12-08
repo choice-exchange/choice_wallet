@@ -590,3 +590,116 @@ test("liquidation checks read positions first, a market only when one is held, n
   assert.equal(positions(), 0);
   assert.deepEqual(perp(), []);
 });
+
+// A liquidation of ME's short in trading account 1, as Injective's indexer lists the trade
+// (mainnet's shape, 2026-12-08): the liquidated side, a market buy with no fee; `pnl` and
+// `payout` in USDC base units. 20 USDC of margin: 1.5 paid out, 18.5 lost to the move.
+const SUB1 = `${ME_EVM.toLowerCase()}${"1".padStart(24, "0")}`;
+const LIQUIDATOR_TX = "6EA996409AD31757FF2BFA2C427FFBFC3ECD28ED8AAE6208FAF5D94DEDC6BE21";
+function liquidated(height: number, at: number, over: Record<string, unknown> = {}) {
+  return {
+    orderHash: `0x${"1c".repeat(32)}`,
+    subaccountId: SUB1,
+    marketId: INJ_PERP,
+    tradeExecutionType: "market",
+    isLiquidation: true,
+    positionDelta: { tradeDirection: "buy", executionPrice: "6500000", executionQuantity: "12", executionMargin: "0" },
+    payout: "1500000",
+    fee: "0",
+    executedAt: at,
+    tradeId: `${height}_1`,
+    executionSide: "taker",
+    pnl: "-18500000",
+    ...over,
+  };
+}
+function liquidatorTx(height: number) {
+  return {
+    txhash: LIQUIDATOR_TX,
+    height: String(height),
+    timestamp: new Date().toISOString(),
+    code: 0,
+    tx: {
+      body: { messages: [{ "@type": "/injective.exchange.v2.MsgLiquidatePosition", sender: THEM, subaccount_id: SUB1, market_id: INJ_PERP }], memo: "" },
+      auth_info: { fee: { amount: [], gas_limit: "300000" } },
+    },
+    events: [],
+  };
+}
+
+test("activity: a liquidated position, which no transaction of the account's records, from the indexer", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  // A plain fill of ME's, and someone else's liquidation: neither is a row.
+  net.state.perpTrades = [
+    liquidated(110, Date.now() - 60_000),
+    { ...liquidated(105, Date.now() - 90_000), isLiquidation: false, tradeId: "105_1" },
+    { ...liquidated(104, Date.now() - 95_000), subaccountId: `0x${"ab".repeat(20)}${"0".repeat(24)}`, tradeId: "104_1" },
+  ];
+  net.state.blockTxs = { "110": [liquidatorTx(110)] };
+  const { service } = await wallet(net);
+  type Item = { hash: string; height: string; kind: string; signed: boolean; changes: unknown[]; liquidation?: Record<string, unknown> };
+  type Page = { items: Item[]; tokens: Record<string, { symbol: string }>; liquidationsDown?: true };
+  const page = ok<Page>(await service.handle({ type: "activity", page: 1 }));
+  // Asked for ME's own ten trading accounts, and nothing else.
+  assert.deepEqual(net.state.tradeAsks.map((a) => [a.subaccountIds, a.skip, a.limit]), [[Array.from({ length: 10 }, (_, n) => `${ME_EVM.toLowerCase()}${n.toString(16).padStart(24, "0")}`), "0", "100"]]);
+  const rows = page.items.filter((a) => a.kind === "liquidation");
+  assert.equal(rows.length, 1);
+  const [row] = rows;
+  // The liquidator's transaction, found at that height, is the row's.
+  assert.deepEqual([row!.hash, row!.height, row!.signed, row!.changes], [LIQUIDATOR_TX, "110", false, []]);
+  assert.deepEqual(row!.liquidation, {
+    marketId: INJ_PERP,
+    market: "INJ/USDC PERP",
+    base: "INJ",
+    long: false,
+    quantity: "12",
+    price: "6.5",
+    margin: { denom: USDC, amount: "20000000" },
+    account: 1,
+  });
+  // Between the account's own rows, by height; its quote token described.
+  assert.deepEqual(page.items.map((a) => a.height).slice(0, 2), ["120", "110"]);
+  assert.equal(page.tokens[USDC]?.symbol, "USDC");
+  assert.equal(page.liquidationsDown, undefined);
+  assert.deepEqual(net.state.unhandled, []);
+
+  // A node without the liquidator's transaction: a key of its own, and the row says so.
+  net.state.blockTxs = {};
+  net.state.perpTrades = [liquidated(111, Date.now() - 30_000)];
+  const again = ok<Page>(await service.handle({ type: "activity", page: 1 }));
+  const unknown = again.items.find((a) => a.kind === "liquidation")!;
+  assert.equal(unknown.hash, "liquidation:111_1");
+  assert.equal(unknown.liquidation!["unknownTx"], true);
+
+  // The indexer down: the rest of Activity as ever, and it says liquidations may be missing.
+  net.state.indexerDown = true;
+  const down = ok<Page>(await service.handle({ type: "activity", page: 1 }));
+  assert.equal(down.liquidationsDown, true);
+  assert.equal(down.items.filter((a) => a.kind === "liquidation").length, 0);
+  assert.ok(down.items.length > 0);
+});
+
+test("liquidation alerts: a position liquidated is said once, with its size, price and the margin lost", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  // One from yesterday, before alerts were watching: not replayed.
+  net.state.perpTrades = [liquidated(90, Date.now() - 86_400_000)];
+  const { service, ui } = await wallet(net);
+  const check = () => (service as unknown as { liquidationCheck(): Promise<{ id: string; title: string; message: string }[]> }).liquidationCheck();
+  assert.deepEqual(await check(), []);
+  net.state.perpTrades = [liquidated(110, Date.now() - 1000), ...net.state.perpTrades];
+  ui.popupOpen = true;
+  assert.deepEqual(await check(), []); // the popup is open: kept for later
+  ui.popupOpen = false;
+  const [said] = await check();
+  assert.equal(said!.title, "INJ short liquidated");
+  assert.equal(said!.message, "12 INJ closed at 6.5. 20 USDC of margin lost. trading account 1.");
+  assert.equal(said!.id, `liquidated|mainnet|110_1|${SUB1}`);
+  assert.deepEqual(await check(), []); // said once
+  // Only ME's own trading accounts were asked about.
+  assert.ok(net.state.tradeAsks.every((a) => a.subaccountIds.length === 10 && a.subaccountIds.every((s) => s.startsWith(ME_EVM.toLowerCase()))));
+  // Notifications off: the indexer isn't asked.
+  ok(await service.handle({ type: "save_settings", notify: "off" }));
+  const asked = net.state.tradeAsks.length;
+  assert.deepEqual(await check(), []);
+  assert.equal(net.state.tradeAsks.length, asked);
+});

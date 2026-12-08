@@ -347,6 +347,13 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     marketReads: [] as string[],
     /** INJ/USDC PERP's mark price as the single-market read gives it. */
     perpMark: "6.000000000000000000",
+    /** Derivative trades Injective's indexer has (its JSON), and what it was asked
+     *  (`subaccountIds`, `skip`); `indexerDown` answers 503. */
+    perpTrades: [] as Record<string, unknown>[],
+    tradeAsks: [] as { subaccountIds: string[]; skip: string | null; limit: string | null }[],
+    indexerDown: false,
+    /** Transactions in a block (`tx.height=`), as the index has them. */
+    blockTxs: {} as Record<string, unknown[]>,
     /** Other accounts (inj1…) that exist and hold 5 INJ. */
     funded: new Set<string>(),
     /** ME's stakes, unbonding entries and rewards (chain decimals) by validator. */
@@ -723,6 +730,15 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     }
     // A spot market: INJ/USDT (run-6, the swap precompile's sales).
     if (p === `/injective/exchange/v2/spot/markets/${INJ_USDT_MARKET}`) return json(200, { market: { ticker: "INJ/USDT", base_denom: "inj", quote_denom: USDT, market_id: INJ_USDT_MARKET } });
+    if (url.host === "sentry.exchange.grpc-web.injective.network" && p === "/api/exchange/derivative/v2/trades") {
+      const ids = url.searchParams.getAll("subaccountIds");
+      state.tradeAsks.push({ subaccountIds: ids, skip: url.searchParams.get("skip"), limit: url.searchParams.get("limit") });
+      if (state.indexerDown) return new Response("down", { status: 503 });
+      const skip = Number(url.searchParams.get("skip") ?? 0);
+      const size = Number(url.searchParams.get("limit") ?? 100);
+      const all = state.perpTrades.filter((t) => ids.includes(String(t["subaccountId"])));
+      return json(200, { trades: all.slice(skip, skip + size), paging: { total: all.length, from: skip + 1, to: Math.min(all.length, skip + size) } });
+    }
     if (url.host === "icons.llamao.fi") {
       state.logos.push(p);
       return p === "/icons/chains/rsz_binance.jpg" ? new Response(TINY_PNG, { status: 200, headers: { "content-type": "image/png" } }) : new Response("no", { status: 404 });
@@ -1086,6 +1102,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       if (url.searchParams.get("page") !== "1") {
         return json(500, { code: 13, message: "failed to search for txs: page should be within [1, 1] range, given 2", details: [] });
       }
+      const block = /^tx\.height=([0-9]+)$/.exec(q)?.[1];
+      if (block) return json(200, { tx_responses: state.blockTxs[block] ?? [], total: String((state.blockTxs[block] ?? []).length) });
       const byHash = /^ethereum_tx\.ethereumTxHash='(0x[0-9a-f]{64})'$/.exec(q);
       if (byHash) {
         state.evmLookups.push(byHash[1]!);

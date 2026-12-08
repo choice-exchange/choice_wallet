@@ -36,6 +36,7 @@ export type ActivityKind =
   | "unstake"
   | "redelegate"
   | "rewards"
+  | "liquidation"
   | "other";
 
 export interface Activity {
@@ -69,6 +70,28 @@ export interface Activity {
   /** A Solana transaction: its cluster's CAIP-2 ID. Its hash is the signature (base58), its
    *  height the slot, and its denoms `sol` and `spl:<mint>`. */
   chain?: string;
+  /** For kind "liquidation": one of the account's perp positions, closed by a liquidator
+   *  (see ./liquidations.ts). `hash` is the liquidator's transaction, unless `unknownTx`. */
+  liquidation?: LiquidationInfo;
+}
+
+export interface LiquidationInfo {
+  marketId: string;
+  /** "ZETA/USDC PERP", and its base, "ZETA". */
+  market: string;
+  base: string;
+  /** The position's side. */
+  long: boolean;
+  /** Its size, a plain decimal of the base asset. */
+  quantity: string;
+  /** Where it was closed, a plain decimal in the quote token. */
+  price: string;
+  /** The margin it held, all lost (quote token, base units). */
+  margin?: Coin;
+  /** Which of the account's trading accounts held it. */
+  account: number;
+  /** The user's node didn't have the liquidator's transaction: `hash` is only a key. */
+  unknownTx?: true;
 }
 
 /** `depositForBurn` and `depositForBurnWithHook` (TokenMessengerV2). */

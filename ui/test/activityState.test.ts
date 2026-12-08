@@ -46,3 +46,17 @@ test("a row names an unlisted token with where it lives", () => {
   assert.match(unlisted, /^USDT · factory\//);
   assert.equal(rowSymbol(copy, { symbol: "", known: false }), rowSymbol(copy, undefined));
 });
+
+test("a liquidation row stays between the rest by height, and the indexer's silence is kept with the page", () => {
+  const liq: ActivityItem = {
+    ...row(95),
+    hash: "liquidation:95_1",
+    kind: "liquidation",
+    liquidation: { marketId: `0x${"85".repeat(32)}`, market: "ZETA/USDC PERP", base: "ZETA", long: false, quantity: "120", price: "0.2841", margin: { denom: "usdc", amount: "6000000" }, account: 0, unknownTx: true },
+  };
+  const one = merge(null, { ...page([100, 90], true, 90), items: [row(100), liq, row(90)], liquidationsDown: undefined }, 1, 5);
+  assert.deepEqual([heights(one), one.liquidationsDown], [[100, 95, 90], false]);
+  // Read again while the indexer is down: the page as read, and the footnote says what may be missing.
+  const again = merge(one, { ...page([100, 90], true, 90), liquidationsDown: true }, 1, 9);
+  assert.deepEqual([heights(again), again.liquidationsDown], [[100, 90], true]);
+});
