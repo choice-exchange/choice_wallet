@@ -1255,10 +1255,14 @@ try {
   await p.shot("16g2a-perp-market");
   // Price protection for the close, picked: 5% under the 24.99 bid is 23.7405, down to the
   // 0.001 tick. The review names the market from the host's read (units per INJ, the fee).
-  await p.eval(`document.querySelector("details.advanced").open = true`);
+  // It sits behind the bar's settings icon, in a sheet; past 2% the icon turns amber.
+  await p.click("Price protection: 1%");
+  await p.waitSel('[role="dialog"][aria-label="Price protection"]');
   await p.click("5%");
-  await p.waitText("Price protection: 5%");
+  await p.waitText("It may fill up to 5% worse than the book.");
   await p.shot("16g2a2-close-protection");
+  await p.click("Done");
+  await p.waitSel('button.icon-btn.warn[aria-label="Price protection: 5%"]');
   await p.click("Close long");
   await p.waitText("Review order", 15000);
   await p.waitText("You close a long");
