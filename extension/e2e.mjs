@@ -1707,7 +1707,8 @@ try {
       // Base on the fake endpoint, holding 5 ETH: a token on another chain to pick.
       await p.eval(`chrome.runtime.sendMessage({ type: "save_settings", network: "mainnet", chain: { key: "base", rpc: [${JSON.stringify(`${lcdUrl}/base`)}] } })`);
       await pickRow("Base");
-      await p.waitText("5 ETH", 30000);
+      // Home's amounts leave the symbol to the row's left: the exact amount is on hover.
+      await p.waitSel('.token-list .token[title="native:eip155:8453"] .value[title="5 ETH"]', 30000);
       await pickRow("All networks");
       await p.waitText("Staked INJ", 30000);
       await p.click("Send");
