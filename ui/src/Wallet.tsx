@@ -1124,6 +1124,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             <HoldingSortContext.Provider value={{ sort: holdingSort, onSort: setHoldingSort }}>
             {showAll ? (
               <AllHome
+                key={`${address}:${status.network}`}
                 fund={fund}
                 all={all}
                 network={status.network}
@@ -1145,6 +1146,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               />
             ) : chain === "solana" && solAddress ? (
               <SolanaHome
+                key={`${address}:${status.network}`}
                 fund={fund}
                 prices={prices}
                 network={status.network}
@@ -1161,6 +1163,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               />
             ) : evmChain ? (
               <EvmHome
+                key={`${address}:${status.network}:${evmChain.caip2}`}
                 network={status.network}
                 fund={fund}
                 prices={prices}
@@ -1178,6 +1181,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               />
             ) : (
               <InjectiveHome
+                key={`${address}:${status.network}`}
                 network={status.network}
                 fund={fund}
                 balances={balances}

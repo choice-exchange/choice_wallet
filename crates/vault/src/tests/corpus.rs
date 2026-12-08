@@ -70,7 +70,11 @@ fn request(c: &Value) -> Value {
 
 /// What `decode` says about a case, in the corpus's terms.
 fn outcome(c: &Value) -> Value {
-    match call("decode", json!({ "request": request(c) })) {
+    // Real dapps' transactions, as a site the user has used before sends them.
+    match call(
+        "decode",
+        json!({ "request": request(c), "context": { "origin": "https://dapp.example", "origin_known": true } }),
+    ) {
         Err(e) => json!({ "refused": e["code"], "why": e["message"] }),
         Ok(d) => {
             let mut rules: Vec<String> = d["risk"]["findings"]

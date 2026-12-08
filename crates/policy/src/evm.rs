@@ -973,6 +973,19 @@ fn contract_call(
                     );
                     allowance.params["token_id"] = json!(amount.to_string());
                 }
+                // The wallet's own approval of a token it vouches for to Permit2, one of Choice's
+                // contracts or Circle's bridge, capped within the balance: said, not warned of.
+                // A site's, or one to any other spender, stays amber.
+                let ours = spender == permit2()
+                    || network.is_some_and(|n| swap::known_name(&n.choice, &spender).is_some())
+                    || chain
+                        .cctp
+                        .is_some_and(|(c, _)| bridge::known_name(c, &spender).is_some());
+                if ctx.origin.is_none() && vouched && ours && allowance.rule == "allowance" {
+                    let who = named.map_or_else(|| short(&spender.to_checksum_hex()), str::to_owned);
+                    allowance.level = Level::Info;
+                    allowance.message = format!("Lets {who} move up to this amount of this token.");
+                }
                 out.push(allowance);
                 // Funding Permit2 funds whoever Permit2 already lets spend the token, as the
                 // host found (run-5): they can take it before the site's own use does.
@@ -1202,7 +1215,10 @@ fn contract_call(
                 // so nothing that keys on an unread call (a failed simulation, Seaport) skips it.
                 let expiration = expiration.to_u64().expect("48 bits");
                 if !amount.is_zero() || tx.to == permit2() {
-                    out.push(swap::permit2_approve(choice, &token, &spender, amount, expiration));
+                    // The wallet's own, within what the account holds of the token.
+                    let own = ctx.origin.is_none()
+                        && !crate::amounts::balance(ctx, &token.to_checksum_hex()).is_some_and(|b| amount > b);
+                    out.push(swap::permit2_approve(choice, &token, &spender, amount, expiration, own));
                     if tx.to == permit2() {
                         return;
                     }
@@ -3620,6 +3636,7 @@ mod tests {
             &pm,
             U256::from_u128(5),
             1_893_456_000,
+            false,
         );
         assert!(
             named.message.starts_with("Choice's position manager could spend"),
@@ -3708,7 +3725,13 @@ mod tests {
                 ),
             )
         };
-        let a = grade(&p2(small, soon));
+        // From a site: a warning.
+        let site = Context {
+            origin: Some("https://app.example".into()),
+            origin_known: true,
+            ..Context::default()
+        };
+        let a = evm_transaction(&p2(small, soon), &EvmSide::injective(&MAINNET), &site);
         assert_eq!((a.level, a.findings[0].rule), (Level::Amber, "permit2_limited"));
         assert!(
             a.findings[0]
@@ -3717,6 +3740,31 @@ mod tests {
             "{}",
             a.findings[0].message
         );
+        // The wallet's own swap step: said, not warned of; over the balance it stays amber.
+        let a = grade(&p2(small, soon));
+        assert_eq!((a.level, a.findings[0].rule), (Level::Info, "permit2_limited"));
+        assert_eq!(
+            a.findings[0].message,
+            "Lets Choice's aggregator take up to this amount through Permit2, for a short time."
+        );
+        let poor = Context {
+            balances: [(
+                EthAddress::from_bytes([0x11; 20]).to_checksum_hex(),
+                "4999999".to_owned(),
+            )]
+            .into(),
+            ..Context::default()
+        };
+        assert_eq!(
+            evm_transaction(&p2(small, soon), &EvmSide::injective(&MAINNET), &poor).level,
+            Level::Amber
+        );
+        // To a spender that isn't Choice's: amber, the wallet's own or not.
+        let other = req(
+            permit2,
+            call(PERMIT2_APPROVE, &[token, addr_word([0x33; 20]), small, soon]),
+        );
+        assert_eq!(grade(&other).level, Level::Amber);
         let mut max160 = [0u8; 32];
         max160[12..].fill(0xff);
         assert_eq!(grade(&p2(max160, soon)).level, Level::Red);
@@ -3832,12 +3880,41 @@ mod tests {
                 ],
             ),
         ));
+        // The wallet's own, capped: said, not warned of.
+        assert_eq!(
+            (approve.level, approve.findings[0].message.as_str()),
+            (
+                Level::Info,
+                "Lets Circle's bridge (CCTP) move up to this amount of this token."
+            )
+        );
+        // A site's: a warning, naming it.
+        let site = Context {
+            origin: Some("https://app.example".into()),
+            origin_known: true,
+            ..Context::default()
+        };
+        let from_site = evm_transaction(
+            &req(
+                MAINNET.cctp.usdc(),
+                call(
+                    APPROVE,
+                    &[
+                        addr_word(*MAINNET.cctp.token_messenger().as_bytes()),
+                        U256::from_u128(25_000_000).to_be_bytes(),
+                    ],
+                ),
+            ),
+            &EvmSide::injective(&MAINNET),
+            &site,
+        );
+        assert_eq!(from_site.level, Level::Amber);
         assert!(
-            approve.findings[0]
+            from_site.findings[0]
                 .message
                 .starts_with("Circle's bridge (CCTP) could spend"),
             "{}",
-            approve.findings[0].message
+            from_site.findings[0].message
         );
         // All of this account's USDC to someone else counts as leaving; to itself it doesn't.
         let ctx = Context {
@@ -3948,7 +4025,7 @@ mod tests {
         assert!(
             approve.findings[0]
                 .message
-                .starts_with("Circle's bridge (CCTP) could spend")
+                .starts_with("Lets Circle's bridge (CCTP) move")
         );
     }
 }

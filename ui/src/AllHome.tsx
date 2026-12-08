@@ -80,7 +80,7 @@ export function AllHome({
           ) : (
             <Figure text={String(holdings.length)} unit={holdings.length === 1 ? "token" : "tokens"} />
           )}
-          {prices && usd !== undefined && !loading && <DayChange change={change} />}
+          {prices && <DayChange loading={loading} change={usd === undefined ? null : change} />}
           {(watch || state) && (
             <div className="balance-sub">
               {watch && <span className="flag quiet">Watch-only</span>}

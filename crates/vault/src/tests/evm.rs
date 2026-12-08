@@ -319,6 +319,17 @@ fn own_swap_approvals_are_exact() {
         "decode",
         json!({ "request": r, "context": { "erc20_contracts": [usdt] } }),
     );
+    // The wallet's own step, capped: said, not warned of.
+    assert_eq!(
+        d["risk"]["findings"][0]["message"],
+        "Lets Permit2 move up to this amount of this token."
+    );
+    assert_eq!(d["risk"]["level"], "info");
+    // The same from a site: a warning.
+    let d = ok(
+        "decode",
+        json!({ "request": r, "context": { "erc20_contracts": [usdt], "origin": "https://app.example", "origin_known": true } }),
+    );
     assert_eq!(
         d["risk"]["findings"][0]["message"],
         "Permit2 could spend this token up to the amount shown."
@@ -340,6 +351,16 @@ fn own_swap_approvals_are_exact() {
     assert_eq!(d["display"]["call"]["type"], "permit2_approve");
     assert_eq!(d["display"]["call"]["spender"], aggregator);
     assert_eq!(rules_of(&d), ["permit2_limited"]);
+    assert_eq!(
+        d["risk"]["findings"][0]["message"],
+        "Lets Choice's aggregator take up to this amount through Permit2, for a short time."
+    );
+    assert_eq!(d["risk"]["level"], "info");
+    let d = ok(
+        "decode",
+        json!({ "request": r, "context": { "origin": "https://app.example", "origin_known": true } }),
+    );
+    assert_eq!(d["risk"]["level"], "amber");
     assert!(
         d["risk"]["findings"][0]["message"]
             .as_str()

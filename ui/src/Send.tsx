@@ -773,7 +773,8 @@ export function Review({
       )}
       {review.position?.adding?.permit2Unchecked && <Callout level="amber">The wallet couldn&apos;t check who else Permit2 lets spend this token. One could take what this approves.</Callout>}
       {review.swap?.permit2Unchecked && <Callout level="amber">The wallet couldn't check who else Permit2 lets spend this token. One could take what this approves.</Callout>}
-      {review.swap && review.swap.left > 0 && <p className="meta">{review.swap.left === 1 ? "One more step after this." : "Two more steps after this."}</p>}
+      {/* A swap's steps still to come are said on its approval card. */}
+      {review.swap && review.swap.left > 0 && view.approvals.length === 0 && <p className="meta">{review.swap.left === 1 ? "One more step after this." : "Two more steps after this."}</p>}
       {(review.bridge?.left || source) && (
         <p className="meta">
           {[source && sourceLine, review.bridge?.left && "Then the transfer itself."].filter(Boolean).join(" ")}
@@ -1155,22 +1156,23 @@ export function SwapCards({
           </div>
         );
       })}
-      {view.approvals.map((a, i) => (
-        <div className="surface-hero" key={`a${i}`}>
-          <div className="eyebrow">You allow</div>
-          <div className="validator-name" title={a.spender}>
-            {spenderName(network, a.spender) ?? shortAddress(a.spender)}
+      {view.approvals.map((a, i) => {
+        const who = spenderName(network, a.spender) ?? shortAddress(a.spender);
+        const until = a.until ? new Date(a.until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
+        // What comes after, said once here: the swap's own steps (a bridge says its own).
+        const then = step ? (step.left === 0 ? "" : step.left === 1 ? "Then the swap." : "Then one more approval, and the swap.") : "";
+        return (
+          <div className="surface-hero" key={`a${i}`}>
+            <div className="eyebrow">{step ? "Approve for this swap" : bridge ? "Approve for this transfer" : "You approve"}</div>
+            <Figure coin={{ denom: a.token, amount: a.amount }} t={tokens[a.token]} />
+            <p className="meta" style={{ marginTop: 10 }}>
+              <span title={a.spender}>{who}</span> can take {step || bridge ? "exactly this" : "up to this"}
+              {a.via === "permit2" ? " through Permit2" : ""}
+              {until ? `, until ${until}` : ""}. {then}
+            </p>
           </div>
-          <div className="eyebrow" style={{ marginTop: 10 }}>
-            {a.via === "permit2" ? "To take through Permit2" : "To move"}
-          </div>
-          <Figure coin={{ denom: a.token, amount: a.amount }} t={tokens[a.token]} />
-          <p className="meta" style={{ marginTop: 10 }}>
-            {a.until ? `Until ${new Date(a.until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. ` : ""}
-            {step ? "Exactly this swap's amount." : bridge ? "Exactly this transfer's amount." : ""}
-          </p>
-        </div>
-      ))}
+        );
+      })}
     </>
   );
 }
@@ -1425,6 +1427,41 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
   const entry = closing?.entryPrice ?? (trig && !opening ? m?.position?.entryPrice : undefined);
   const pnlAt = (price: number) => (entry !== undefined && m ? closePnl({ long, quantity: Number(trade.quantity), entryPrice: entry }, price, m.takerFee) : 0);
   const quoteAmount = (v: number) => `${v >= 0 ? "+" : "-"}${String(Number(Math.abs(v).toFixed(Math.min(m?.quoteDecimals ?? 6, 6))))} ${quote}`;
+  // A market close: what it comes to is the point, so the PnL leads and the rest stays small.
+  // The fee is in the PnL; the worst price is what the order allows, and what that would make.
+  if (closing && !trig && !trade.limit) {
+    const expected = pnlAt(closing.expectedPrice);
+    const worst = pnlAt(Number(trade.price));
+    const cents = (v: number) => `${v >= 0 ? "+" : "-"}${Math.abs(v) >= 0.01 ? Math.abs(v).toFixed(2) : String(Number(Math.abs(v).toFixed(Math.min(m?.quoteDecimals ?? 6, 6))))}`;
+    return (
+      <div className="surface-hero close-card">
+        <div className="close-head">
+          <span className="eyebrow">Close {long ? "long" : "short"}</span>
+          <span className="meta" title={trade.marketId}>
+            {m ? m.ticker : shortAddress(trade.marketId)}
+          </span>
+        </div>
+        <div className="hero num" style={{ fontSize: 28 }}>
+          {trade.quantity}<span className="unit">{base}</span>
+        </div>
+        <div className={`close-pnl ${expected >= 0 ? "up" : "down"}`}>
+          <span className="close-label">Expected PnL</span>
+          <span className="close-big num" title={`${quoteAmount(expected)}, after a fee of at most ${feeMost === null ? "?" : String(Number(feeMost.toFixed(Math.min(m!.quoteDecimals, 6))))} ${quote}`}>
+            {cents(expected)} <span className="unit">{quote}</span>
+          </span>
+          <span className="close-label">
+            At worst, {trade.price} {quote}
+          </span>
+          <span className={`num close-small ${worst >= 0 ? "up" : "down"}`} title={quoteAmount(worst)}>
+            {cents(worst)} {quote}
+          </span>
+        </div>
+        {trade.nonce !== 0 && (
+          <div className="meta close-account">From {accountName(trade.nonce) ? `${accountName(trade.nonce)} (${trade.nonce})` : `trading account ${trade.nonce}`}</div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="surface-hero">
       <div className="eyebrow">

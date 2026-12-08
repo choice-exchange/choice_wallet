@@ -91,7 +91,8 @@ test("Injective to its own address on Base: approve exactly, then the burn Circl
   assert.deepEqual([approve.bridge?.step, approve.bridge?.left, approve.bridge?.usdc, approve.bridge?.fromKey], ["approve", 1, USDC, "injective"]);
   assert.equal(approve.display.to.toLowerCase(), USDC_ERC20);
   assert.deepEqual(approve.display.call, { type: "approve", spender: TOKEN_MESSENGER, amount: "25000000" });
-  assert.match(approve.risk.findings[0]!.message, /^Circle's bridge \(CCTP\) could spend this token/);
+  // The wallet's own exact approval: said, not warned of.
+  assert.deepEqual([approve.risk.level, approve.risk.findings[0]!.message], ["info", "Lets Circle's bridge (CCTP) move up to this amount of this token."]);
   ok(await service.handle({ type: "confirm_send", digest: approve.digest }));
   allowance(net, 25_000_000n);
 

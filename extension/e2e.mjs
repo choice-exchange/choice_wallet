@@ -1030,7 +1030,7 @@ try {
   ) {
     throw new Error("unexpected activity");
   }
-  const titles = await p.eval(`[...document.querySelectorAll(".activity")].map((r) => r.title)`);
+  const titles = await p.eval(`[...document.querySelectorAll(".activity")].map((r) => r.dataset.hash)`);
   if (titles[0] !== sha(broadcasts[0])) throw new Error("the sent row isn't the broadcast tx");
   if (titles[1] !== evmHash(860)) throw new Error("the LUMA row isn't named by its EVM hash");
   await p.shot("15-activity");
@@ -1265,9 +1265,8 @@ try {
   await p.waitSel('button.icon-btn.warn[aria-label="Price protection: 5%"]');
   await p.click("Close long");
   await p.waitText("Review order", 15000);
-  await p.waitText("You close a long");
-  await p.waitText("23.74 USDT per INJ");
-  await p.waitText("Trading fee, at most");
+  await p.waitText("Expected PnL");
+  await p.waitText("At worst, 23.74 USDT");
   await p.waitText("Reduces a long on INJ/USDT PERP");
   await p.shot("16g2b-review-close");
   {
@@ -1576,17 +1575,17 @@ try {
   await p.click("Choose the token to get");
   await pickToken("inj");
   await p.fill('input[aria-label="Amount to pay"]', 0, "1");
-  await p.waitText("two quick approvals, for this amount only", 30000);
+  await p.waitText("Review (3 steps)", 30000);
   await p.shot("16r-swap-usdt-quote");
   await p.click("Review (3 steps)");
   await p.waitText("Review approval", 30000);
-  for (const t of ["You allow", "Permit2", "Exactly this swap's amount.", "Two more steps after this."]) await p.waitText(t);
+  for (const t of ["Approve for this swap", "Permit2 can take exactly this", "Then one more approval, and the swap."]) await p.waitText(t);
   await p.shot("16s-review-approve");
   await p.click("Approve");
   await p.waitText("Next step", 15000);
   await p.click("Next step");
-  await p.waitText("To take through Permit2", 30000);
-  await p.waitText("Choice's aggregator");
+  await p.waitText("through Permit2", 30000);
+  await p.waitText("Choice's aggregator can take exactly this");
   await p.shot("16t-review-permit2");
   await p.click("Approve");
   await p.waitText("Next step", 15000);
@@ -1621,7 +1620,7 @@ try {
   await p.shot("16v-bridge-quote");
   await p.click("Review (2 steps)");
   await p.waitText("Review approval", 30000);
-  for (const t of ["You allow", "Circle's bridge (CCTP)", "Exactly this transfer's amount.", "Then the transfer itself."]) await p.waitText(t);
+  for (const t of ["Approve for this transfer", "Circle's bridge (CCTP) can take exactly this", "Then the transfer itself."]) await p.waitText(t);
   await p.shot("16w-review-bridge-approve");
   await p.click("Approve");
   await p.waitText("Next step", 15000);

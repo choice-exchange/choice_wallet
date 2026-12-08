@@ -288,11 +288,6 @@ export function SwapView({
           )}
         </div>
       )}
-      {q && from && to && steps > 0 && (
-        <Callout level="info">
-          {steps === 2 ? "First, two quick approvals" : "First, one quick approval"}, for this amount only. Each has its own small network fee.
-        </Callout>
-      )}
     </Screen>
   );
 }

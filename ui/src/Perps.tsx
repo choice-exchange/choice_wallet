@@ -393,7 +393,8 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
               <MarginPanel
                 market={market}
                 position={focused}
-                free={focused.nonce === 0 ? null : (inv?.subaccounts.find((x) => x.nonce === focused.nonce)?.deposits.find((d) => d.denom === market.quoteDenom)?.available ?? "0")}
+                free={free}
+                fromBalance={focused.nonce === 0}
                 busy={busy}
                 onSubmit={async (amount, add) => {
                   const r = await run({ type: "prepare_perp_margin", market: id, nonce: focused.nonce, amount, add });
@@ -418,7 +419,6 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
                 market={market}
                 position={focused}
                 book={book}
-                trading={focused.nonce}
                 free={free}
                 slippage={Number(slippage) / 10_000}
                 busy={busy}
@@ -662,14 +662,17 @@ function MarginPanel({
   market: m,
   position: p,
   free,
+  fromBalance,
   busy,
   onSubmit,
 }: {
   market: PerpMarket;
   position: { long: boolean; quantity: string; entryPrice: string; margin: string; cumulativeFundingEntry: string };
-  /** What the position's trading account has free; null for the default, whose balance the
-   *  host checks. */
+  /** What can be added: the position's trading account's free quote, or (the default) the
+   *  wallet's balance of it; null until read. The host checks it again. */
   free: string | null;
+  /** The default trading account: margin comes from (and goes back to) the balance. */
+  fromBalance: boolean;
   busy: boolean;
   onSubmit: (amount: string, add: boolean) => void;
 }) {
@@ -694,7 +697,7 @@ function MarginPanel({
   } catch {
     units = null;
   }
-  const problem = amount.trim() && units === null ? `Amounts go to ${m.quoteDecimals} decimal places.` : units !== null && cap !== null && units > cap ? (add ? `Trading account has ${formatUnits(cap, m.quoteDecimals)} ${quote} free.` : cap === 0n ? "No margin can come out now: the position needs what it has." : `At most ${formatUnits(cap, m.quoteDecimals)} ${quote} can come out now.`) : null;
+  const problem = amount.trim() && units === null ? `Amounts go to ${m.quoteDecimals} decimal places.` : units !== null && cap !== null && units > cap ? (add ? `${fromBalance ? "Your balance has" : "Trading account has"} ${formatUnits(cap, m.quoteDecimals)} ${quote}${fromBalance ? "" : " free"}.` : cap === 0n ? "No margin can come out now: the position needs what it has." : `At most ${formatUnits(cap, m.quoteDecimals)} ${quote} can come out now.`) : null;
   const ready = units !== null && units > 0n && !problem;
   const px = tickPrice(m.minPriceTick);
   return (
@@ -711,11 +714,11 @@ function MarginPanel({
       <div className="trigger-field">
         <div className="order-card-head">
           <span className="eyebrow">Amount, {quote}</span>
-          {cap !== null && (
-            <button type="button" className="link order-max" onClick={() => setAmount(formatUnits(cap, m.quoteDecimals))}>
-              Max {readable(cap.toString(), m.quoteDecimals)}
-            </button>
-          )}
+          {/* Always there, so the head doesn't shift between Add and Remove; greyed with
+              nothing to take. */}
+          <button type="button" className="link order-max" disabled={cap === null || cap === 0n} onClick={() => cap !== null && setAmount(formatUnits(cap, m.quoteDecimals))}>
+            Max {cap === null ? "" : readable(cap.toString(), m.quoteDecimals)}
+          </button>
         </div>
         <div className="trigger-line">
           <input className="num" inputMode="decimal" autoComplete="off" placeholder="0" aria-label={`Margin to ${add ? "add" : "remove"}, ${quote}`} value={amount} onChange={(e) => setAmount(e.target.value)} />
@@ -742,11 +745,6 @@ function MarginPanel({
         </div>
       </div>
       {problem && <p className="error">{problem}</p>}
-      <p className="meta trigger-note">
-        {add
-          ? `From ${free === null ? `your ${quote} balance` : "the position's trading account"}: liquidation moves further off.`
-          : `Back to ${free === null ? `your ${quote} balance` : "the position's trading account"}. The chain keeps ${Number((m.reduceMarginRatio * 100).toFixed(2))}% of the position's value as margin.`}
-      </p>
       <button type="button" className="btn btn-gold" disabled={busy || !ready} onClick={() => onSubmit(amount.trim(), add)}>
         {busy ? "Checking…" : !ready ? "Enter an amount" : add ? "Review add" : "Review remove"}
       </button>
@@ -888,7 +886,6 @@ function SizePanel({
   position: p,
   book,
   free,
-  trading,
   slippage,
   busy,
   held,
@@ -902,8 +899,6 @@ function SizePanel({
   /** What the position's trading account can spend of the quote token (base units); null
    *  until read. */
   free: string | null;
-  /** The trading account holding it: 0 spends the balance. */
-  trading: number;
   slippage: number;
   busy: boolean;
   /** The price protection typed isn't one: Review waits. */
@@ -956,11 +951,9 @@ function SizePanel({
           <div className="trigger-field">
             <div className="order-card-head">
               <span className="eyebrow">Margin, {quote}</span>
-              {maxMargin !== null && Number(maxMargin) > 0 && (
-                <button type="button" className="link order-max" onClick={() => setMargin(maxMargin)}>
-                  Max {maxMargin}
-                </button>
-              )}
+              <button type="button" className="link order-max" disabled={maxMargin === null || !(Number(maxMargin) > 0)} onClick={() => maxMargin && setMargin(maxMargin)}>
+                Max {maxMargin ?? ""}
+              </button>
             </div>
             <div className="trigger-line">
               <input className="num" inputMode="decimal" autoComplete="off" placeholder="0" aria-label={`Margin to add, ${quote}`} value={margin} onChange={(e) => setMargin(e.target.value)} />
@@ -1022,18 +1015,13 @@ function SizePanel({
               </span>
             </div>
             <div className="row">
-              <span>PnL taken, after fee, about</span>
-              <span className={`num ${realised === null ? "" : realised >= 0 ? "up" : "down"}`}>{realised === null ? "—" : signedUsd(realised)}</span>
+              <span>PnL, after fee</span>
+              <span className={`num ${realised === null ? "" : realised >= 0 ? "up" : "down"}`}>{realised === null ? "—" : `≈ ${signedUsd(realised)}`}</span>
             </div>
           </div>
         </>
       )}
       {problem && <p className="error">{problem}</p>}
-      <p className="meta trigger-note">
-        {more
-          ? `More of this ${p.long ? "long" : "short"}, at the market, from ${trading === 0 ? `your ${quote} balance` : `its trading account's ${quote}`}.`
-          : `Reduce-only: it shrinks this ${p.long ? "long" : "short"} and never opens the other side. All of it is Close.`}
-      </p>
       <button type="button" className="btn btn-gold" disabled={busy || held || !ready} onClick={() => (more ? opened && onIncrease(opened.quantity, lev) : closing && onReduce(closing.quantity))}>
         {busy ? "Checking…" : !ready ? (more ? "Enter an amount" : "Enter a size") : more ? "Review increase" : "Review reduce"}
       </button>
@@ -1154,14 +1142,14 @@ function TriggerPanel({
       <span className="eyebrow">{label}</span>
       <span className="trigger-head-end">
         {extra}
-        <span className="meta num">{v === null ? `Mark ${p.long === (kind === "take") ? "≥" : "≤"} price` : <span className={v >= 0 ? "up" : "down"}>{signedUsd(v)}</span>}</span>
+        {v !== null && <span className={`meta num ${v >= 0 ? "up" : "down"}`} title={`If it fires, after the fee (mark ${p.long === (kind === "take") ? "at or over" : "at or under"} the price)`}>{signedUsd(v)}</span>}
       </span>
     </div>
   );
   const picks = (kind: string, shares: number[], set: (v: string) => void) => (
-    <span className="trigger-picks" role="group" aria-label={`${kind} at a share of the margin`}>
+    <span className={`trigger-picks ${shares[0]! > 0 ? "up" : "down"}`} role="group" aria-label={`${kind} at a share of the margin`}>
       {shares.map((s) => (
-        <button key={s} type="button" onClick={() => set(at(s))}>
+        <button key={s} type="button" title={`${s > 0 ? "Makes" : "Loses"} ${Math.round(Math.abs(s) * 100)}% of the ${QTY.format(margin)} ${quote} margin`} onClick={() => set(at(s))}>
           {s > 0 ? "+" : ""}
           {Math.round(s * 100)}%
         </button>
@@ -1228,11 +1216,8 @@ function TriggerPanel({
         </div>
       </div>
       {problem && <p className="error">{problem}</p>}
-      <p className="meta trigger-note">
-        {several
-          ? `Once the mark reaches a level, it rests at its own price to close its share, and may not fill if the price turns back. The stop closes the rest at market. The +% buttons price a level to make that share of the ${QTY.format(margin)} ${quote} margin.`
-          : `When the mark reaches one, it closes the whole ${p.long ? "long" : "short"} at market. The chain then cancels the other, unless another order of yours still waits here. The percentages are of the ${QTY.format(margin)} ${quote} margin.`}
-      </p>
+      {/* Levels behave unlike a single take profit: worth one line. */}
+      {several && <p className="meta trigger-note">Each level rests at its own price once reached, and may not fill if the price turns back.</p>}
       <button type="button" className="btn btn-gold" disabled={busy || held || !ready} onClick={() => onSubmit(changedTake ? takes.map((t) => ({ price: t.price.trim(), percent: several ? t.percent : 100 })) : null, changedStop ? stop.trim() : null)}>
         {busy ? "Checking…" : !changedTake && !changedStop ? "Set a price" : "Review TP / SL"}
       </button>
