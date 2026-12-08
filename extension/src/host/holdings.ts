@@ -15,10 +15,13 @@ import {
   EvmRpc,
   evmAddress,
   fetchLiquidations,
+  foldLiquidations,
+  limit,
   liquidationActivity,
   liquidationTx,
   perpMarket,
   PERP_INDEXER,
+  READS_AT_ONCE,
   SUBACCOUNTS,
   subaccountId,
   evmDenom,
@@ -39,6 +42,7 @@ import {
   type Activity,
   type EvmView,
   type Fetch,
+  type Limit,
   type Liquidation,
   type PerpMarket,
   type IndexedTx,
@@ -88,6 +92,9 @@ const LOOKUP_PARALLEL = 6;
 /** Blocks (about an hour) below the newest known before a transfer the node's index
  *  doesn't hold is taken as out of its window. */
 const UNINDEXED_BELOW = 5_000n;
+/** Liquidations looked for on the LCD per page of Activity (each one small read); past these,
+ *  a page's rows stay the indexer's word until a later read. */
+const LIQUIDATIONS_CHECKED = 20;
 
 /** CW20 balance queries in flight at once (one smart query per token). */
 const CW20_PARALLEL = 6;
@@ -111,11 +118,14 @@ export function createHoldings(d: HoldingsDeps) {
   const unindexed = diskCache<true>(d.local, "cache_unindexed", { fresh: 6 * HOUR, stale: 6 * HOUR, max: 2000, memoryOnly: true });
   const pricesDisk = diskCache<{ observedAt: string; prices: [string, string][]; pooled?: string[] }>(d.local, "cache_prices", { fresh: PRICE_TTL_MS, stale: 15 * MINUTE, fallback: 15 * MINUTE, max: 1 });
 
-  // A liquidation's market (its ticker and quote token) and the liquidator's transaction
-  // don't change: read once per popup session. Only what was found is kept, so a node that
-  // didn't answer is asked again.
+  // A liquidation's market (its ticker and quote token) doesn't change: read once while the
+  // service worker lives, a market the wallet doesn't read as a perp too (null). A read that
+  // failed is asked again.
   const liqMarkets = new Map<string, Promise<PerpMarket | null>>();
-  const liqTxs = new Map<string, string>();
+  // The liquidator's transaction behind each liquidation, by endpoints and trade ID, in
+  // memory only like `unindexed`: a node that has none such isn't asked again for 6 hours
+  // once the liquidation is an hour old (a newer one may not be indexed yet).
+  const liqTxs = diskCache<{ tx: string | null }>(d.local, "cache_liquidation_tx", { fresh: 6 * HOUR, stale: 6 * HOUR, max: 2000, memoryOnly: true });
 
   async function lcd(network: NetworkId): Promise<Lcd> {
     const urls = await d.endpoints(network);
@@ -528,39 +538,54 @@ export function createHoldings(d: HoldingsDeps) {
   }
 
   /** Page `page` of the account's perp liquidations, as Activity rows: Injective's indexer
-   *  for its own trading accounts' trades (a liquidator's transaction is not the account's,
-   *  so the tx index never shows one), then each one's market and the liquidator's
-   *  transaction on the user's LCD. `down`: the indexer didn't answer. */
-  async function liquidations(network: NetworkId, client: Lcd, owner0x: string, page: number): Promise<{ items: Activity[]; down: boolean }> {
+   *  for its own trading accounts' market fills (a liquidator's transaction is not the
+   *  account's, so the tx index doesn't list one under it), then each one's market and the
+   *  liquidator's transaction on the user's LCD, through `at`. `stream`: the heights the
+   *  fills reach and whether they ran out, for the page's cutoff; null when the indexer
+   *  didn't answer. */
+  async function liquidations(network: NetworkId, client: Lcd, owner0x: string, page: number, at: Limit): Promise<{ items: Activity[]; stream: { heights: bigint[]; done: boolean } | null }> {
     const ids = Array.from({ length: SUBACCOUNTS }, (_, nonce) => subaccountId(owner0x, nonce));
-    let found: Liquidation[];
+    let found: Awaited<ReturnType<typeof fetchLiquidations>>;
     try {
-      found = (await fetchLiquidations(d.fetch, PERP_INDEXER[network], ids, page)).liquidations;
+      found = await fetchLiquidations(d.fetch, PERP_INDEXER[network], ids, { page });
     } catch {
-      return { items: [], down: true };
+      return { items: [], stream: null };
+    }
+    const endpoints = client.pool.urls.join(" ");
+    let lookups = 0;
+    /** The confirmed transaction, or null: none such on this node, or not asked this time. */
+    async function confirmed(l: Liquidation): Promise<string | null> {
+      const key = `${endpoints} ${l.tradeId}`;
+      const known = await liqTxs.peek(key);
+      if (known && (known.v.tx !== null || known.age < 6 * HOUR)) return known.v.tx;
+      if (lookups >= LIQUIDATIONS_CHECKED) return null;
+      lookups++;
+      try {
+        const tx = await at(() => liquidationTx(client, l));
+        if (tx !== null || Date.now() - Date.parse(l.time) > HOUR) await liqTxs.put(key, { tx });
+        return tx;
+      } catch (e) {
+        if (!(e instanceof Unreachable || e instanceof ChainError || e instanceof Busy)) throw e;
+        return null;
+      }
+    }
+    function market(id: string): Promise<PerpMarket | null> {
+      const key = `${network} ${id}`;
+      let m = liqMarkets.get(key);
+      if (!m) {
+        m = at(() => perpMarket(client, id, Date.now() / 1000));
+        liqMarkets.set(key, m);
+        m.catch(() => liqMarkets.delete(key));
+      }
+      return m.catch(() => null);
     }
     const items = await Promise.all(
-      found.map(async (l): Promise<Activity | null> => {
-        const mkey = `${network} ${l.marketId}`;
-        let market = liqMarkets.get(mkey);
-        if (!market) {
-          market = perpMarket(client, l.marketId, Date.now() / 1000).catch(() => null);
-          liqMarkets.set(mkey, market);
-        }
-        const tkey = `${network} ${l.tradeId}`;
-        const [m, hash] = await Promise.all([
-          market,
-          liqTxs.get(tkey) ?? liquidationTx(client, l).catch(() => null),
-        ]);
-        if (!m) {
-          liqMarkets.delete(mkey);
-          return null;
-        }
-        if (hash) liqTxs.set(tkey, hash);
-        return liquidationActivity(l, m, ids.indexOf(l.subaccountId), hash);
+      found.liquidations.map(async (l): Promise<Activity | null> => {
+        const [m, tx] = await Promise.all([market(l.marketId), confirmed(l)]);
+        return m ? liquidationActivity(l, m, ids.indexOf(l.subaccountId), tx) : null;
       }),
     );
-    return { items: items.filter((a): a is Activity => a !== null), down: false };
+    return { items: items.filter((a): a is Activity => a !== null), stream: { heights: found.heights, done: found.done } };
   }
 
   /** A page of activity, merged from what the account signed, spent and received in the
@@ -576,7 +601,9 @@ export function createHoldings(d: HoldingsDeps) {
     try {
       const index = me0x ? await evmIndex(network) : null;
       let indexDown = false;
-      const liquidated = me0x ? liquidations(network, client, me0x, page) : Promise.resolve({ items: [], down: false });
+      // Liquidations beside the rest, their LCD reads a few at a time.
+      const liquidated = me0x ? liquidations(network, client, me0x, page, limit(READS_AT_ONCE)) : Promise.resolve(null);
+      liquidated.catch(() => {}); // awaited below; this only keeps an early failure from going unhandled
       const [pages, found, pairs] = await Promise.all([
         Promise.all([`message.sender='${me}'`, `coin_spent.spender='${me}'`, `coin_received.receiver='${me}'`].map((q) => client.searchTxs(q, page, ACTIVITY_PAGE))),
         index && me0x
@@ -627,18 +654,21 @@ export function createHoldings(d: HoldingsDeps) {
         const already = found.txs.flatMap((t) => (have.has(t.hash) ? [have.get(t.hash)!] : []));
         streams.push({ heights: [...already, ...confirmed.map((tx) => tx.height)], done: found.done });
       }
+      // The indexer's market fills are a list like the rest: rows show only down to where
+      // they reach too, so a liquidation older than the fills read can't be missing above it.
+      const liq = await liquidated;
+      if (liq?.stream) streams.push(liq.stream);
+      if (liq) lists.push(liq.items);
       const open = streams.filter((st) => !st.done && st.heights.length > 0);
       const lows = open.map((st) => st.heights.reduce((m, h) => (h < m ? h : m)));
       const cutoff = lows.length > 0 ? lows.reduce((a, b) => (a > b ? a : b)).toString() : null;
-      const liq = await liquidated;
-      // First, so its row is the one kept if the liquidator's transaction shows up anyway.
-      lists.unshift(liq.items);
-      const items = mergeActivity(lists).map((a) => (a.bridge ? { ...a, bridge: { ...a.bridge, ...bridgeLabel(network, a.bridge.domain, a.bridge.mintRecipient) } } : a));
+      const items = foldLiquidations(mergeActivity(lists)).map((a) => (a.bridge ? { ...a, bridge: { ...a.bridge, ...bridgeLabel(network, a.bridge.domain, a.bridge.mintRecipient) } } : a));
       const denoms = new Set(items.flatMap((a) => [...a.changes, ...a.fee, ...(a.moved ?? []), ...(a.liquidation?.margin ? [a.liquidation.margin] : [])].map((c) => c.denom).concat(a.approval ? [a.approval.denom] : [])));
       const tokens = await labels(network, denoms);
+      const liquidationsDown = liq !== null && liq.stream === null;
       return {
         ok: true,
-        result: { network, items, tokens, more: streams.some((st) => !st.done), cutoff, ...(indexDown ? { evmIndexDown: true as const } : {}), ...(liq.down ? { liquidationsDown: true as const } : {}) },
+        result: { network, items, tokens, more: streams.some((st) => !st.done), cutoff, ...(indexDown ? { evmIndexDown: true as const } : {}), ...(liquidationsDown ? { liquidationsDown: true as const } : {}) },
       };
     } catch (e) {
       return chainFailure(e);

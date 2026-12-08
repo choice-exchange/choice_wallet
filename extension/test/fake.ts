@@ -73,6 +73,8 @@ export const INJ_PERP_JSON = {
   mark_price: "6.000000000000000000",
   mid_price_and_tob: { mid_price: "6.000000000000000000", best_buy_price: "5.990000000000000000", best_sell_price: "6.010000000000000000" },
 };
+/** An expiry futures market: a derivative market the wallet doesn't read as a perp. */
+export const INJ_FUTURE = `0x${"fe".repeat(32)}`;
 export const SCAM = "factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqe2hm49/usdt";
 
 export function memory(): Store & { data: Map<string, unknown> } {
@@ -345,15 +347,23 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     subDeposits: {} as Record<number, Record<string, { available: bigint; total: bigint }>>,
     /** The one-market reads a site's review made (host/dapp/markets.ts), by path. */
     marketReads: [] as string[],
-    /** INJ/USDC PERP's mark price as the single-market read gives it. */
+    /** INJ/USDC PERP's mark price as the single-market read gives it; `perpMarketDown`
+     *  fails that read. */
     perpMark: "6.000000000000000000",
-    /** Derivative trades Injective's indexer has (its JSON), and what it was asked
-     *  (`subaccountIds`, `skip`); `indexerDown` answers 503. */
+    perpMarketDown: false,
+    /** Derivative trades Injective's indexer has (its JSON, newest first), and what it was
+     *  asked; `indexerDown` answers 503; `indexerOverfull` answers every trade whatever the
+     *  limit. */
     perpTrades: [] as Record<string, unknown>[],
-    tradeAsks: [] as { subaccountIds: string[]; skip: string | null; limit: string | null }[],
+    tradeAsks: [] as { subaccountIds: string[]; skip: string | null; limit: string | null; startTime: string | null; executionTypes: string | null }[],
     indexerDown: false,
-    /** Transactions in a block (`tx.height=`), as the index has them. */
+    indexerOverfull: false,
+    /** Transactions in a block, by height, as the index has them; the liquidation lookups
+     *  (`tx.height=… AND message.action=…`) made, the most at once, and those that fail. */
     blockTxs: {} as Record<string, unknown[]>,
+    blockLookups: [] as string[],
+    blockLookupsAtOnce: 0,
+    blockLookupsDown: false,
     /** Other accounts (inj1…) that exist and hold 5 INJ. */
     funded: new Set<string>(),
     /** ME's stakes, unbonding entries and rewards (chain decimals) by validator. */
@@ -538,6 +548,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     return { jsonrpc: "2.0", id: r.id, error: { code: 3, message: "execution reverted" } };
   };
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+  /** Liquidation lookups in flight. */
+  let lookupsOut = 0;
   type Rpc = { id: number; method: string; params: { to: string; data: string }[] };
   const rpc = (r: Rpc) => {
     const answer = (result: unknown) => ({ jsonrpc: "2.0", id: r.id, result });
@@ -721,7 +733,12 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     // 5.9 bid and 6.1 ask.
     if (p === `/injective/exchange/v2/derivative/markets/${INJ_PERP}`) {
       state.marketReads.push(p);
+      if (state.perpMarketDown) return json(500, { code: 13, message: "internal error" });
       return json(200, { market: { ...INJ_PERP_JSON, mark_price: state.perpMark } });
+    }
+    if (p === `/injective/exchange/v2/derivative/markets/${INJ_FUTURE}`) {
+      state.marketReads.push(p);
+      return json(200, { market: { ...INJ_PERP_JSON, market: { ...INJ_PERP_JSON.market, ticker: "INJ/USDC 26DEC", market_id: INJ_FUTURE, isPerpetual: false } } });
     }
     if (p === `/injective/exchange/v2/spot/full_market/${INJ_USDT_MARKET}`) {
       state.marketReads.push(p);
@@ -732,12 +749,16 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     if (p === `/injective/exchange/v2/spot/markets/${INJ_USDT_MARKET}`) return json(200, { market: { ticker: "INJ/USDT", base_denom: "inj", quote_denom: USDT, market_id: INJ_USDT_MARKET } });
     if (url.host === "sentry.exchange.grpc-web.injective.network" && p === "/api/exchange/derivative/v2/trades") {
       const ids = url.searchParams.getAll("subaccountIds");
-      state.tradeAsks.push({ subaccountIds: ids, skip: url.searchParams.get("skip"), limit: url.searchParams.get("limit") });
+      const types = url.searchParams.get("executionTypes");
+      const since = url.searchParams.get("startTime");
+      state.tradeAsks.push({ subaccountIds: ids, skip: url.searchParams.get("skip"), limit: url.searchParams.get("limit"), startTime: since, executionTypes: types });
       if (state.indexerDown) return new Response("down", { status: 503 });
       const skip = Number(url.searchParams.get("skip") ?? 0);
       const size = Number(url.searchParams.get("limit") ?? 100);
-      const all = state.perpTrades.filter((t) => ids.includes(String(t["subaccountId"])));
-      return json(200, { trades: all.slice(skip, skip + size), paging: { total: all.length, from: skip + 1, to: Math.min(all.length, skip + size) } });
+      const all = state.perpTrades.filter((t) => ids.includes(String(t["subaccountId"])) && (!types || types.split(",").includes(String(t["tradeExecutionType"]))) && (!since || Number(t["executedAt"]) >= Number(since)));
+      const page = state.indexerOverfull ? all : all.slice(skip, skip + size);
+      // As the indexer answers: no `trades` key at all when none match.
+      return json(200, { ...(page.length > 0 ? { trades: page } : {}), paging: { total: all.length, from: skip + 1, to: Math.min(all.length, skip + size) } });
     }
     if (url.host === "icons.llamao.fi") {
       state.logos.push(p);
@@ -1102,8 +1123,17 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       if (url.searchParams.get("page") !== "1") {
         return json(500, { code: 13, message: "failed to search for txs: page should be within [1, 1] range, given 2", details: [] });
       }
-      const block = /^tx\.height=([0-9]+)$/.exec(q)?.[1];
-      if (block) return json(200, { tx_responses: state.blockTxs[block] ?? [], total: String((state.blockTxs[block] ?? []).length) });
+      const block = /^tx\.height=([0-9]+) AND message\.action='\/injective\.exchange\.v2\.MsgLiquidatePosition'$/.exec(q)?.[1];
+      if (block) {
+        state.blockLookups.push(block);
+        lookupsOut++;
+        state.blockLookupsAtOnce = Math.max(state.blockLookupsAtOnce, lookupsOut);
+        await new Promise((r) => setTimeout(r, 2));
+        lookupsOut--;
+        if (state.blockLookupsDown) return json(500, { code: 2, message: "index unavailable" });
+        const list = (state.blockTxs[block] ?? []).slice(0, Number(url.searchParams.get("limit") ?? 100));
+        return json(200, { tx_responses: list, total: String(list.length) });
+      }
       const byHash = /^ethereum_tx\.ethereumTxHash='(0x[0-9a-f]{64})'$/.exec(q);
       if (byHash) {
         state.evmLookups.push(byHash[1]!);

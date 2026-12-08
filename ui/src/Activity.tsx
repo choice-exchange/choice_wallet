@@ -27,7 +27,7 @@ import {
 import { Callout, PillTabs, shortAddress } from "./kit";
 import type { ActivityItem, ActivityKind, ActivityPage, Balance, ChainView, Coin, NetworkId, Replies } from "./protocol";
 import { useRequest } from "./request";
-import { ACTIVITY_FRESH_MS, merge, rowSymbol, type ActivityState } from "./activityState";
+import { ACTIVITY_FRESH_MS, liquidationValue, merge, rowSymbol, type ActivityState } from "./activityState";
 import { hiddenWhy } from "./tokenFilter";
 import { TokenMark } from "./TokenMark";
 
@@ -102,8 +102,8 @@ const FILTERS: readonly (readonly [ActivityFilter, string])[] = [
 
 /** Where a transaction opens: its chain's explorer. */
 export function txUrl(network: NetworkId, a: ActivityItem): string {
-  // A liquidation whose transaction the node didn't have: its block.
-  if (a.liquidation?.unknownTx) return explorerBlockUrl(NETWORKS[network], a.height);
+  // A liquidation: the liquidator's transaction, or its block when the node didn't confirm one.
+  if (a.liquidation) return a.liquidation.tx ? explorerTxUrl(NETWORKS[network], a.liquidation.tx) : explorerBlockUrl(NETWORKS[network], a.height);
   return a.chain?.startsWith("eip155:")
     ? (chainByCaip2(network, a.chain)?.explorerTx ?? "").replace("{hash}", a.hash)
     : a.chain
@@ -333,14 +333,16 @@ export function ActivityRow({ a, tokens, validators, dim, onOpen }: { a: Activit
   );
 }
 
-/** A perp position a liquidator closed: its market and side, size and price, and the margin
- *  it held, all lost. The row opens the liquidator's transaction (or its block). */
+/** A perp position a liquidator closed: its market and side, size and price, and what it
+ *  lost. The row opens the liquidator's transaction, or its block when the user's node didn't
+ *  confirm one (the row is then Injective's indexer's word alone, and says so). */
 function LiquidationRow({ a, liq, tokens, onOpen }: { a: ActivityItem; liq: NonNullable<ActivityItem["liquidation"]>; tokens: Tokens; onOpen: () => void }) {
   const side = liq.long ? "Long" : "Short";
   const size = `${liq.quantity} ${liq.base}`;
   const where = liq.account === 0 ? "" : ` · trading account ${liq.account}`;
+  const { lost, label } = liquidationValue(a);
   return (
-    <button className="activity" title={liq.unknownTx ? `Block ${a.height}` : a.hash} onClick={onOpen}>
+    <button className="activity" title={liq.tx ?? `Block ${a.height}`} onClick={onOpen}>
       <span className="activity-icon failed">
         <WarningIcon size={18} />
       </span>
@@ -355,16 +357,11 @@ function LiquidationRow({ a, liq, tokens, onOpen }: { a: ActivityItem; liq: NonN
         <span className="sub">
           {side} {size} at {liq.price}
         </span>
+        {!liq.tx && <span className="sub">From Injective&apos;s indexer</span>}
       </span>
       <span className="value">
-        {liq.margin ? (
-          <>
-            <span className="amount">-{amountLabel(liq.margin, tokens).replace(/^[-+]/, "")}</span>
-            <span className="amount dim">Margin lost</span>
-          </>
-        ) : (
-          <span className="amount dim">Margin lost</span>
-        )}
+        {lost && <span className="amount">-{amountLabel(lost, tokens).replace(/^[-+]/, "")}</span>}
+        <span className="amount dim">{label}</span>
       </span>
     </button>
   );

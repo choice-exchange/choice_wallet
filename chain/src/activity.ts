@@ -71,7 +71,9 @@ export interface Activity {
    *  height the slot, and its denoms `sol` and `spl:<mint>`. */
   chain?: string;
   /** For kind "liquidation": one of the account's perp positions, closed by a liquidator
-   *  (see ./liquidations.ts). `hash` is the liquidator's transaction, unless `unknownTx`. */
+   *  (see ./liquidations.ts). `hash` is the row's own key (`liquidation:<trade ID>`), not a
+   *  transaction's; `changes` are what the liquidator's transaction moved in the bank
+   *  balance, when it moved any there. */
   liquidation?: LiquidationInfo;
 }
 
@@ -88,10 +90,14 @@ export interface LiquidationInfo {
   price: string;
   /** The margin it held, all lost (quote token, base units). */
   margin?: Coin;
+  /** The loss went past the margin: the most the chain also took from the trading account's
+   *  free balance (quote token, base units). */
+  shortfall?: Coin;
   /** Which of the account's trading accounts held it. */
   account: number;
-  /** The user's node didn't have the liquidator's transaction: `hash` is only a key. */
-  unknownTx?: true;
+  /** The liquidator's transaction, as the user's LCD confirmed it. Absent when it couldn't
+   *  be: the row is then Injective's indexer's word alone. */
+  tx?: string;
 }
 
 /** `depositForBurn` and `depositForBurnWithHook` (TokenMessengerV2). */

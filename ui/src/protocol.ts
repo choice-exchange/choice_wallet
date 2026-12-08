@@ -981,8 +981,9 @@ export type ActivityItem = {
   /** A Solana transaction: its cluster (CAIP-2). The hash is its signature, its explorer
    *  Solana's. */
   chain?: string;
-  /** For kind "liquidation": one of the account's perp positions, closed by a liquidator
-   *  (whose transaction `hash` is, unless `unknownTx`). */
+  /** For kind "liquidation": one of the account's perp positions, closed by a liquidator.
+   *  `hash` is the row's own key (`liquidation:<trade ID>`); `changes`, what the
+   *  liquidator's transaction moved in the balance, when it moved any there. */
   liquidation?: {
     marketId: string;
     market: string;
@@ -994,9 +995,13 @@ export type ActivityItem = {
     price: string;
     /** The margin it held, all lost. */
     margin?: Coin;
+    /** The loss went past the margin: the most also taken from the trading account. */
+    shortfall?: Coin;
     /** Which trading account held it. */
     account: number;
-    unknownTx?: true;
+    /** The liquidator's transaction, confirmed on the user's node; absent when it couldn't
+     *  be (the row is then the indexer's word alone). */
+    tx?: string;
   };
 };
 

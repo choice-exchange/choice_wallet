@@ -1,6 +1,8 @@
 // Perpetual futures on the INJ orderbook (the exchange module's derivative markets), read from
 // the chain on the user's own endpoints: no indexer, nothing asked about the account but its
-// own positions. Display only: nothing here reaches a transaction.
+// own positions. Display only: nothing here reaches a transaction. (The one exception is the
+// account's liquidations, which no query of the chain lists: ./liquidations.ts asks
+// Injective's indexer for them, and confirms each on the user's endpoints.)
 //
 // The exchange module's v2 queries give market prices and a position's quantity, entry price
 // and margin as plain decimals ("6.1591" USDC, "350.16" INJ), not in base units. Trading
