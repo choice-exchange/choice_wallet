@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { knownToken } from "@choice-wallet/chain";
 
 import { positionDenom } from "../src/host/inventory";
-import { chain, code, INJ, INJ_PERP, ME, ME_EVM, ok, USDC, wallet } from "./fake";
+import { chain, code, INJ, INJ_PERP, ME, ME_EVM, ok, PERMIT2, USDC, USDC_ERC20, wallet } from "./fake";
 
 type Review = { digest: string; display: { messages: Record<string, unknown>[] }; risk: { level: string; findings: { rule: string; message: string }[] }; tokens: Record<string, { symbol: string; decimals: number }> };
 type Failed = { ok: false; error: { code: string; message: string } };
@@ -146,4 +146,83 @@ test("a WINJ/USDC position in Choice's EVM pools names both tokens by their list
   assert.equal(denomOf("0x0000000000000000000000000000000000000000"), "inj");
   assert.equal(denomOf(OTHER), "factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq/x");
   assert.equal(positionDenom("mainnet", new Map())(OTHER), `evm:${OTHER}`);
+});
+
+type EvmReview = { digest: string; display: { to: string; call: Record<string, string> }; risk: { level: string; findings: { rule: string }[] }; position?: Record<string, unknown> };
+
+test("a position in Choice's EVM pools: its fees collected, or part of it taken out, paid to this account", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  net.state.cl77 = ME_EVM.toLowerCase();
+  const { service } = await wallet(net);
+  // Fees only: no liquidity, no floor, both tokens to ME.
+  const collect = ok<EvmReview>(await service.handle({ type: "prepare_cl_collect", id: "77" }));
+  const c = collect.display.call;
+  assert.equal(collect.display.to.toLowerCase(), "0x97bd3c29ad3826bca9f548847f3734b10751841f");
+  assert.deepEqual([c["type"], c["token_id"], c["liquidity"], c["amount0_min"], c["amount1_min"], c["recipient"]], ["cl_decrease", "77", "0", "0", "0", ME_EVM]);
+  assert.deepEqual(collect.risk.findings.map((f) => f.rule), ["position_decrease"]);
+  assert.equal(collect.risk.level, "info");
+  assert.deepEqual([collect.position?.["collect"], collect.position?.["owed0"], collect.position?.["owed1"]], [true, "982529534809293", "6055"]);
+  ok(await service.handle({ type: "confirm_send", digest: collect.digest }));
+  assert.equal(net.state.evmSent.length, 1);
+  // Half: half the liquidity, each token floored 1% under what it frees at today's price.
+  const half = ok<EvmReview>(await service.handle({ type: "prepare_cl_remove", id: "77", percent: 50 }));
+  const h = half.display.call;
+  assert.equal(h["liquidity"], (574639386043n / 2n).toString());
+  const [e0, e1] = [BigInt(String(half.position?.["expected0"])), BigInt(String(half.position?.["expected1"]))];
+  assert.ok(e0 > 124_000_000_000_000_000n && e0 < 124_500_000_000_000_000n, String(e0));
+  assert.equal(h["amount0_min"], ((e0 * 9900n) / 10000n).toString());
+  assert.equal(h["amount1_min"], ((e1 * 9900n) / 10000n).toString());
+  assert.deepEqual(half.risk.findings.map((f) => f.rule), ["position_decrease"]);
+  // All of it is the position's liquidity exactly.
+  const all = ok<EvmReview>(await service.handle({ type: "prepare_cl_remove", id: "77", percent: 100 }));
+  assert.equal(all.display.call["liquidity"], "574639386043");
+  // Another's position, a bad share, or one this account no longer holds.
+  assert.equal(code(await service.handle({ type: "prepare_cl_remove", id: "77", percent: 101 })), "bad_request");
+  assert.equal(code(await service.handle({ type: "prepare_cl_remove", id: "77", percent: 2.5 })), "bad_request");
+  assert.equal(code(await service.handle({ type: "prepare_cl_collect", id: "90" })), "not_found");
+  net.state.cl77 = "0x2222222222222222222222222222222222222222";
+  assert.equal(code(await service.handle({ type: "prepare_cl_collect", id: "77" })), "not_found");
+  assert.deepEqual(net.state.unhandled, []);
+});
+
+test("adding to a position: each token's two approvals for its cap exactly, then the add", async () => {
+  const WINJ = "0x0000000088827d2d103ee2d9a6b781773ae03ffb";
+  const PM = "0x97bd3c29ad3826bca9f548847f3734b10751841f";
+  const permit2 = PERMIT2.toLowerCase();
+  const net = chain({ balances: { inj: 5n * INJ }, evm: { [WINJ]: 10n ** 18n, [USDC_ERC20]: 5_000_000n } });
+  net.state.erc20Extra[WINJ] = { symbol: "WINJ", name: "Wrapped INJ", decimals: 18 };
+  net.state.cl77 = ME_EVM.toLowerCase();
+  const { service } = await wallet(net);
+  const add = { type: "prepare_cl_add", id: "77", amount0: (10n ** 17n).toString(), amount1: "600000" } as const;
+  const step = async () => ok<EvmReview>(await service.handle(add));
+  // WINJ: Permit2 allowed 0.1 WINJ, then Permit2 lets the manager take it; then USDC's two.
+  let r = await step();
+  assert.deepEqual([r.display.to.toLowerCase(), r.display.call["type"], r.display.call["spender"]?.toLowerCase(), r.display.call["amount"]], [WINJ, "approve", permit2, "100000000000000000"]);
+  assert.deepEqual([(r.position?.["adding"] as Record<string, unknown>)["step"], (r.position?.["adding"] as Record<string, unknown>)["left"]], ["approve", 3]);
+  net.state.erc20Allowance[`${WINJ} ${permit2}`] = 10n ** 17n;
+  r = await step();
+  assert.deepEqual([r.display.call["type"], r.display.call["spender"]?.toLowerCase(), r.display.call["amount"]], ["permit2_approve", PM, "100000000000000000"]);
+  assert.deepEqual(r.risk.findings.map((f) => f.rule), ["permit2_limited"]);
+  net.state.permit2[`${WINJ} ${PM}`] = { amount: 10n ** 17n, expiration: 4_000_000_000 };
+  r = await step();
+  assert.deepEqual([r.display.to.toLowerCase(), r.display.call["amount"]], [USDC_ERC20, "600000"]);
+  net.state.erc20Allowance[`${USDC_ERC20} ${permit2}`] = 600_000n;
+  r = await step();
+  assert.deepEqual([r.display.call["type"], r.display.call["amount"]], ["permit2_approve", "600000"]);
+  net.state.permit2[`${USDC_ERC20} ${PM}`] = { amount: 600_000n, expiration: 4_000_000_000 };
+  // The add: liquidity that 99% of each buys, capped at what was asked.
+  r = await step();
+  const c = r.display.call;
+  assert.deepEqual([c["type"], c["token_id"], c["amount0_max"], c["amount1_max"]], ["cl_increase", "77", "100000000000000000", "600000"]);
+  assert.ok(BigInt(c["liquidity"]!) > 200_000_000_000n && BigInt(c["liquidity"]!) < 240_000_000_000n, c["liquidity"]);
+  const [e0, e1] = [BigInt(String(r.position?.["expected0"])), BigInt(String(r.position?.["expected1"]))];
+  assert.ok(e0 <= 99_000_000_000_000_000n && e1 <= 594_000n, `${e0} ${e1}`);
+  assert.deepEqual(r.risk.findings.map((f) => f.rule), ["position_increase"]);
+  assert.equal(r.risk.level, "info");
+  ok(await service.handle({ type: "confirm_send", digest: r.digest }));
+  // More than the account holds, or nothing at all.
+  assert.equal(code(await service.handle({ ...add, amount1: "6000000" })), "insufficient");
+  assert.equal(code(await service.handle({ ...add, amount0: "0", amount1: "0" })), "bad_request");
+  assert.equal(code(await service.handle({ ...add, amount0: "1e18" })), "bad_request");
+  assert.deepEqual(net.state.unhandled, []);
 });

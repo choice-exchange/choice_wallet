@@ -374,6 +374,128 @@ fn own_swap_approvals_are_exact() {
 }
 
 #[test]
+fn own_position_decreases_pay_the_sender() {
+    let me = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
+    let pm = "0x97Bd3c29ad3826bcA9f548847f3734B10751841F";
+    let winj = "0x0000000088827d2d103ee2d9A6b781773AE03FfB";
+    let usdc = "0xa00C59fF5a080D2b954d0c75e46E22a0c371235a";
+    let dec = |liquidity: &str, min0: &str, min1: &str| json!({ "type": "cl_decrease", "token_id": "77", "liquidity": liquidity, "amount0_min": min0, "amount1_min": min1, "currency0": winj, "currency1": usdc, "deadline": 1_893_456_000u64 });
+    // Fees only.
+    let r = ok("build_evm", evm_params("eip155:1776", me, pm, "0", dec("0", "0", "0")))["request"].clone();
+    let d = ok("decode", json!({ "request": r }));
+    assert_eq!(
+        d["display"]["call"],
+        json!({ "type": "cl_decrease", "token_id": "77", "liquidity": "0", "amount0_min": "0", "amount1_min": "0", "currency0": winj, "currency1": usdc, "recipient": me, "deadline": "1893456000" })
+    );
+    assert_eq!(rules_of(&d), ["position_decrease"]);
+    assert_eq!(d["risk"]["level"], "info");
+    assert!(approve_and_sign(&r, account(0))["raw"].is_string());
+    // Half the liquidity, with a floor on each token.
+    let r = ok(
+        "build_evm",
+        evm_params(
+            "eip155:1776",
+            me,
+            pm,
+            "0",
+            dec("287319693021", "120000000000000000", "650000"),
+        ),
+    )["request"]
+        .clone();
+    let d = ok("decode", json!({ "request": r }));
+    assert_eq!(d["display"]["call"]["liquidity"], "287319693021");
+    assert_eq!(d["display"]["call"]["amount1_min"], "650000");
+    assert_eq!(rules_of(&d), ["position_decrease"]);
+    // Only at Choice's manager, on Injective, with no INJ.
+    assert_eq!(
+        code(
+            "build_evm",
+            evm_params("eip155:1776", me, usdc, "0", dec("0", "0", "0"))
+        ),
+        "bad_request"
+    );
+    assert_eq!(
+        code("build_evm", evm_params("eip155:1776", me, pm, "1", dec("0", "0", "0"))),
+        "bad_request"
+    );
+    assert_eq!(
+        code("build_evm", evm_params("eip155:1439", me, pm, "0", dec("0", "0", "0"))),
+        "bad_request"
+    );
+    assert_eq!(
+        code(
+            "build_evm",
+            evm_params(
+                "eip155:1776",
+                me,
+                pm,
+                "0",
+                dec("1", "340282366920938463463374607431768211456", "0")
+            )
+        ),
+        "bad_request"
+    );
+}
+
+#[test]
+fn own_position_increases_and_their_approvals() {
+    let me = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
+    let pm = "0x97Bd3c29ad3826bcA9f548847f3734B10751841F";
+    let permit2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+    let winj = "0x0000000088827d2d103ee2d9A6b781773AE03FfB";
+    let usdc = "0xa00C59fF5a080D2b954d0c75e46E22a0c371235a";
+    let inc = |liquidity: &str, c0: &str| json!({ "type": "cl_increase", "token_id": "77", "liquidity": liquidity, "amount0_max": "100000000000000000", "amount1_max": "540000", "currency0": c0, "currency1": usdc, "deadline": 1_893_456_000u64 });
+    let r = ok(
+        "build_evm",
+        evm_params("eip155:1776", me, pm, "0", inc("100000000000", winj)),
+    )["request"]
+        .clone();
+    let d = ok("decode", json!({ "request": r }));
+    assert_eq!(
+        d["display"]["call"],
+        json!({ "type": "cl_increase", "token_id": "77", "liquidity": "100000000000", "amount0_max": "100000000000000000", "amount1_max": "540000", "currency0": winj, "currency1": usdc, "deadline": "1893456000" })
+    );
+    assert_eq!(rules_of(&d), ["position_increase"]);
+    assert!(approve_and_sign(&r, account(0))["raw"].is_string());
+    // Permit2 may let the manager spend, for the exact amount.
+    let p2 = evm_params(
+        "eip155:1776",
+        me,
+        permit2,
+        "540000",
+        json!({ "type": "permit2_approve", "token": usdc, "spender": pm, "expiration": 1_800_000_000u64 }),
+    );
+    let d = ok("decode", json!({ "request": ok("build_evm", p2)["request"] }));
+    assert_eq!(rules_of(&d), ["permit2_limited"]);
+    // No liquidity, INJ itself, INJ attached, or another contract: refused.
+    assert_eq!(
+        code("build_evm", evm_params("eip155:1776", me, pm, "0", inc("0", winj))),
+        "bad_request"
+    );
+    assert_eq!(
+        code(
+            "build_evm",
+            evm_params(
+                "eip155:1776",
+                me,
+                pm,
+                "0",
+                inc("1", "0x0000000000000000000000000000000000000000")
+            )
+        ),
+        "bad_request"
+    );
+    assert_eq!(
+        code("build_evm", evm_params("eip155:1776", me, pm, "1", inc("1", winj))),
+        "bad_request"
+    );
+    assert_eq!(
+        code("build_evm", evm_params("eip155:1776", me, usdc, "0", inc("1", winj))),
+        "bad_request"
+    );
+}
+
+#[test]
 fn an_added_chain_is_known_by_its_id_alone() {
     // BNB Smart Chain (56) isn't built in: a send there decodes as an added chain's, with no
     // name or symbol of the vault's, and signs for chain 56.

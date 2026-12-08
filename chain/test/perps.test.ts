@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Lcd } from "../src/lcd.ts";
-import { cancelRefund, closePnl, closePrice, entryGuardProblem, fetchPerpStats, fillPrice, fromE18, fundingEstimate, leftToFill, liquidationPrice, marginRemovable, openPerpOrders, openPerpTriggers, parseMarket, PERP_STATS, perpBase, perpBook, perpQuote, plainPrice, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, toE18, triggerKind, mostRemovable, fundingOwed, splitQuantity, discountedFees, feeDiscount, marketsWithOrders } from "../src/perps.ts";
+import { cancelRefund, closePnl, mostMargin, quantityForMargin, closePrice, entryGuardProblem, fetchPerpStats, fillPrice, fromE18, fundingEstimate, leftToFill, liquidationPrice, marginRemovable, openPerpOrders, openPerpTriggers, parseMarket, PERP_STATS, perpBase, perpBook, perpQuote, plainPrice, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, toE18, triggerKind, mostRemovable, fundingOwed, splitQuantity, discountedFees, feeDiscount, marketsWithOrders } from "../src/perps.ts";
 
 // INJ/USDC PERP on mainnet as the chain gave it (2026-12-03), trimmed to what is read.
 const INJ = {
@@ -529,4 +529,18 @@ test("a cancel's refund is the chain's sum: margin for what's left, and the fee 
   // One that only reduces held nothing.
   const [reduce] = await openPerpOrders(book([{ order_hash: ORDER, isBuy: false, price: "5.2", quantity: "10", fillable: "10", margin: "0" }]), "m", "s");
   assert.equal(cancelRefund(m, reduce!), 0n);
+});
+
+test("sized by margin: its value at the worst (or limit) price, down to the size step; the most a balance pays for, fee and all", () => {
+  const m = parseMarket(INJ, 1796270032)!;
+  // 12.442 × 5 = 62.21 at 6.221: 10 INJ, as planOpen's own example.
+  assert.equal(quantityForMargin(m, { long: true, margin: "12.442", leverage: 5, slippage: 0.01 }), "10");
+  // Down to the 0.01 step; at a limit price of its own.
+  assert.equal(quantityForMargin(m, { long: true, margin: "10", leverage: 3, slippage: 0.01, price: "6" }), "5");
+  assert.equal(quantityForMargin(m, { long: true, margin: "0.001", leverage: 1, slippage: 0.01 }), "0");
+  assert.equal(quantityForMargin(m, { long: true, margin: "10", leverage: 3, slippage: 0.01, price: "0" }), null);
+  // 12.473105 USDC pays 12.442 of margin and 0.05% of five times it: to the cent, 12.44.
+  assert.equal(mostMargin(m, 12_473_105n, 5), "12.44");
+  assert.equal(mostMargin(m, 0n, 5), "0");
+  assert.equal(mostMargin({ ...m, takerFee: 0 }, 5_000_000n, 2), "5");
 });

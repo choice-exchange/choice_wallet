@@ -7,7 +7,7 @@ use choice_wallet_evm::request::{Call, TxRequest};
 use choice_wallet_evm::{abi, erc20};
 use choice_wallet_injective::cctp::{self, Cctp};
 use choice_wallet_injective::chain::Network;
-use choice_wallet_injective::{choice, talis};
+use choice_wallet_injective::{choice, positions, talis};
 use serde_json::json;
 
 use crate::addresses::{known_contract, recipient};
@@ -477,19 +477,25 @@ pub fn evm_transaction(req: &TxRequest, chain: &EvmSide<'_>, ctx: &Context) -> A
     let minted = chain
         .cctp
         .and_then(|(c, _)| cctp::receive(c, &tx.to, tx.value, &tx.data));
+    let decreased = network.and_then(|n| positions::decrease(&n.choice, &tx.to, tx.value, &tx.data));
+    let increased = network.and_then(|n| positions::increase(&n.choice, &tx.to, tx.value, &tx.data));
     match (&swapped, &bridged, &minted, network, chain.cctp) {
         (Some(read), _, _, Some(n), _) => swap::swap(&n.choice, &req.from, tx.value, read, ctx, &mut out),
         (_, Some(read), _, _, Some((c, local))) => {
             bridge::burn(c, local, &req.from, read, ctx, &mut out, &mut outflows);
         }
         (_, _, Some(read), _, Some((c, local))) => bridge::receive(c, local, &req.from, read, &mut out),
-        _ => match tx.call_kind() {
-            Call::Transfer => recipient(ctx, &to, None, &mut out),
-            Call::Erc20Transfer { to: r, amount } => {
+        _ => match (&decreased, tx.call_kind()) {
+            (Some(d), _) => position_decrease(d, &req.from, &mut out),
+            (None, _) if let Some(i) = &increased => position_increase(i, &mut out, &mut outflows),
+            (None, Call::Transfer) => recipient(ctx, &to, None, &mut out),
+            (None, Call::Erc20Transfer { to: r, amount }) => {
                 recipient(ctx, &r.to_checksum_hex(), None, &mut out);
                 outflows.add(&to, amount);
             }
-            Call::Contract { selector } => contract_call(req, selector, chain, ctx, &mut out, &mut outflows),
+            (None, Call::Contract { selector }) => {
+                contract_call(req, selector, chain, ctx, &mut out, &mut outflows);
+            }
         },
     }
     // Native coin a call carries besides what its calldata reads as. A token call never
@@ -553,6 +559,53 @@ pub fn evm_transaction(req: &TxRequest, chain: &EvmSide<'_>, ctx: &Context) -> A
         }
     }
     Assessment::from(out)
+}
+
+/// Findings about liquidity (or only fees) taken out of a position in Choice's EVM pools: who
+/// gets it, and the floor on what a removal frees. Nothing leaves the account itself.
+fn position_decrease(d: &positions::Decrease, from: &EthAddress, out: &mut Vec<Finding>) {
+    let id = d.token_id.to_string();
+    out.push(finding(
+        "position_decrease",
+        Level::Info,
+        if d.collects_only() {
+            format!("Collects the fees position #{id} has earned in Choice's pools.")
+        } else {
+            format!("Takes liquidity out of position #{id} in Choice's pools, with its fees. At least the minimums shown come out, or nothing happens.")
+        },
+        json!({ "token_id": id, "liquidity": d.liquidity.to_string() }),
+    ));
+    if d.recipient != *from {
+        let r = d.recipient.to_checksum_hex();
+        out.push(finding(
+            "position_recipient",
+            Level::Red,
+            format!("This pays position #{id}'s tokens to {}, not this account.", short(&r)),
+            json!({ "recipient": r }),
+        ));
+    }
+    if !d.collects_only() && d.amount0_min.is_zero() && d.amount1_min.is_zero() {
+        out.push(finding(
+            "position_no_minimum",
+            Level::Amber,
+            format!("Taking liquidity out of position #{id} has no minimum: a price moved against you first could leave you less."),
+            json!({}),
+        ));
+    }
+}
+
+/// Findings about liquidity added to a position in Choice's EVM pools: at most its caps leave
+/// this account, to the pool, counted against what it holds.
+fn position_increase(i: &positions::Increase, out: &mut Vec<Finding>, outflows: &mut Outflows) {
+    let id = i.token_id.to_string();
+    out.push(finding(
+        "position_increase",
+        Level::Info,
+        format!("Adds liquidity to position #{id} in Choice's pools: at most the amounts shown leave this account, and its fees are collected."),
+        json!({ "token_id": id, "liquidity": i.liquidity.to_string() }),
+    ));
+    outflows.add(&i.currency0.to_checksum_hex(), i.amount0_max);
+    outflows.add(&i.currency1.to_checksum_hex(), i.amount1_max);
 }
 
 /// Dollars for a review: whole above 100, else to the cent.
@@ -3474,6 +3527,105 @@ mod tests {
             hex("data"),
             EthAddress::parse_hex(c["api"]["recipient"].as_str().unwrap()).unwrap(),
         )
+    }
+
+    /// A position decrease the wallet built: info when it pays this account, red when it pays
+    /// another, amber when a removal has no floor. Any other plan at the manager is unread.
+    #[test]
+    fn position_decreases() {
+        use choice_wallet_injective::positions::{Decrease, decrease_calldata};
+        let pm = MAINNET.choice.cl_position_manager().expect("pinned");
+        let base = Decrease {
+            token_id: U256::from_u128(77),
+            liquidity: U256::ZERO,
+            amount0_min: U256::ZERO,
+            amount1_min: U256::ZERO,
+            currency0: EthAddress::from_bytes([0x11; 20]),
+            currency1: EthAddress::from_bytes([0x22; 20]),
+            recipient: EthAddress::from_bytes(FROM),
+            deadline: U256::from_u128(1_893_456_000),
+        };
+        let grade = |d: &Decrease| {
+            evm_transaction(
+                &req(pm, decrease_calldata(d).unwrap()),
+                &EvmSide::injective(&MAINNET),
+                &Context::default(),
+            )
+        };
+        let a = grade(&base);
+        assert_eq!(rules_of(&a), ["position_decrease"]);
+        assert_eq!(a.level, Level::Info);
+        assert!(a.findings[0].message.starts_with("Collects the fees position #77"));
+
+        let removal = Decrease {
+            liquidity: U256::from_u128(1_000),
+            amount0_min: U256::from_u128(5),
+            ..base.clone()
+        };
+        assert_eq!(rules_of(&grade(&removal)), ["position_decrease"]);
+        let floorless = Decrease {
+            liquidity: U256::from_u128(1_000),
+            ..base.clone()
+        };
+        let a = grade(&floorless);
+        assert_eq!(rules_of(&a), ["position_no_minimum", "position_decrease"]);
+        assert_eq!(a.level, Level::Amber);
+
+        let elsewhere = Decrease {
+            recipient: EthAddress::from_bytes([0x99; 20]),
+            ..base.clone()
+        };
+        let a = grade(&elsewhere);
+        assert!(rules_of(&a).contains(&"position_recipient"));
+        assert_eq!(a.level, Level::Red);
+
+        // The same bytes to another contract, or another plan at the manager: unread, as before.
+        let other = evm_transaction(
+            &req(EthAddress::from_bytes([0x33; 20]), decrease_calldata(&base).unwrap()),
+            &EvmSide::injective(&MAINNET),
+            &Context::default(),
+        );
+        assert!(rules_of(&other).contains(&"contract_call_unread"));
+        let mut plan = decrease_calldata(&base).unwrap();
+        plan.push(0);
+        let unread = evm_transaction(&req(pm, plan), &EvmSide::injective(&MAINNET), &Context::default());
+        assert!(rules_of(&unread).contains(&"contract_call_unread"));
+    }
+
+    /// Liquidity added: info, its caps counted as leaving; the review names the manager as a
+    /// Permit2 spender.
+    #[test]
+    fn position_increases() {
+        use choice_wallet_injective::positions::{Increase, increase_calldata};
+        let pm = MAINNET.choice.cl_position_manager().expect("pinned");
+        let add = Increase {
+            token_id: U256::from_u128(77),
+            liquidity: U256::from_u128(1_000),
+            amount0_max: U256::from_u128(5),
+            amount1_max: U256::from_u128(7),
+            currency0: EthAddress::from_bytes([0x11; 20]),
+            currency1: EthAddress::from_bytes([0x22; 20]),
+            deadline: U256::from_u128(1_893_456_000),
+        };
+        let a = evm_transaction(
+            &req(pm, increase_calldata(&add).unwrap()),
+            &EvmSide::injective(&MAINNET),
+            &Context::default(),
+        );
+        assert_eq!(rules_of(&a), ["position_increase"]);
+        assert_eq!(a.level, Level::Info);
+        let named = crate::swap::permit2_approve(
+            Some(&MAINNET.choice),
+            &add.currency0,
+            &pm,
+            U256::from_u128(5),
+            1_893_456_000,
+        );
+        assert!(
+            named.message.starts_with("Choice's position manager could spend"),
+            "{}",
+            named.message
+        );
     }
 
     fn rules_of(a: &Assessment) -> Vec<&'static str> {

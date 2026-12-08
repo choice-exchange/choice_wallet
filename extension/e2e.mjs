@@ -1224,18 +1224,34 @@ try {
   // USDT (part of it backing orders) and its long; no Choice liquidity.
   await p.click("Positions");
   await p.click("Trading");
+  // The position's row, once its market is known (the markets load after the inventory): INJ,
+  // a long.
+  await p.waitText("1 position", 15000);
+  await p.waitSel(".position-row .side");
+  {
+    let row = "";
+    for (let t = 0; t < 15000 && !row.startsWith("INJ Long"); t += 200) {
+      row = await p.eval(`(() => { const r = document.querySelector(".position-row"); return r ? [r.querySelector(".position-row-base")?.textContent, r.querySelector(".side")?.textContent].join(" ") : ""; })()`);
+      if (!row.startsWith("INJ Long")) await sleep(200);
+    }
+    if (!row.startsWith("INJ Long")) throw new Error(`trading account's position: "${row}"`);
+  }
+  await p.shot("16g2-trading");
+  // The default account, picked on the bar: its USDT, part of it backing orders.
+  const pickAccount = async (name) => {
+    await p.eval(`document.querySelector(".trading-pick .dropdown-pill").click()`);
+    await p.waitSel(".trading-pick .dropdown-menu");
+    await p.click(name);
+  };
+  await pickAccount("Default");
   await p.waitText("Default trading account", 15000);
   await p.waitText("6 USDT in open orders");
-  // The position's card, once its market is known (the markets load after the card): its side
-  // in the head, its size in INJ in the grid.
-  await p.waitText("2.5 INJ", 15000);
-  const card = await p.eval(`(() => { const c = document.querySelector(".position"); return c ? [c.querySelector(".side")?.textContent, c.querySelector(".position-grid .num")?.textContent.trim()].join(" ") : ""; })()`);
-  if (card !== "Long 2.5 INJ") throw new Error(`trading account's position: "${card}"`);
-  await p.shot("16g2-trading");
-  // Trading from the wallet: the long's market from its card; closing it (a sell with no
-  // margin) reviewed as a close; then a new long of 0.2 INJ at 5×, reviewed as one.
-  await p.eval(`document.querySelector(".position-open").click()`);
-  await p.waitText("Your position", 15000);
+  await p.shot("16g2-trading-default");
+  await pickAccount("All accounts");
+  // Trading from the wallet: the long, opened from its row; closing it (a sell with no margin)
+  // reviewed as a close; then 0.2 INJ more at 5×, reviewed as a long.
+  await p.eval(`document.querySelector(".position-list-item").click()`);
+  await p.waitText("if closed now, after the fee", 15000);
   await p.shot("16g2a-perp-market");
   // Price protection for the close, picked: 5% under the 24.99 bid is 23.7405, down to the
   // 0.001 tick. The review names the market from the host's read (units per INJ, the fee).
@@ -1257,21 +1273,37 @@ try {
     if (broadcasts.length !== before + 1 || !Buffer.from(broadcasts[before], "base64").includes(Buffer.from("/injective.exchange.v2.MsgCreateDerivativeMarketOrder"))) throw new Error("the close wasn't broadcast");
   }
   await p.click("Done");
-  await p.waitText("Your position", 15000);
-  await p.click("Long");
-  await p.waitText("Leverage", 15000);
-  await p.fill(".amount-input", 0, "0.2");
+  // The fake chain still holds the long: back on it, its sheets over the position. TP / SL and
+  // margin, looked at and closed; Size: a reduce by half, looked at, then an increase of 1 USDT
+  // of margin at 5×, reviewed as a long and broadcast.
+  await p.waitText("if closed now, after the fee", 15000);
+  await p.click("TP / SL");
+  await p.waitSel('[role="dialog"][aria-label="Take profit and stop loss"]');
+  await p.shot("16g2b2-sheet-tpsl");
+  await p.click("Close");
+  await p.click("Margin");
+  await p.waitSel('[role="dialog"][aria-label="Margin"]');
+  await p.shot("16g2b3-sheet-margin");
+  await p.click("Close");
+  await p.click("Size");
+  await p.waitSel('[role="dialog"][aria-label="Size of the long"]');
+  await p.click("Reduce");
+  await p.click("50%");
+  await p.waitText("Review reduce");
+  await p.shot("16g2b4-sheet-reduce");
+  await p.click("Increase");
+  await p.fill('input[aria-label="Margin to add, USDT"]', 0, "1");
   await p.click("5×");
-  await p.waitText("Review long");
-  await p.shot("16g2c-order-ticket");
-  await p.click("Review long");
+  await p.waitText("Review increase");
+  await p.shot("16g2c-sheet-increase");
+  await p.click("Review increase");
   await p.waitText("You open a long", 15000);
-  await p.waitText("Opens a long of 0.2 on INJ/USDT PERP");
+  await p.waitText("Opens a long of");
   await p.shot("16g2d-review-order");
   {
     const before = broadcasts.length;
     await p.click("Confirm order");
-    await p.waitText("Order placed", 15000);
+    await p.waitText("Position increased", 15000);
     if (broadcasts.length !== before + 1) throw new Error("the order wasn't broadcast");
   }
   await p.click("Done");
@@ -1495,14 +1527,19 @@ try {
     for (let t = 0; t < 15000 && !(await p.eval(`!!document.querySelector(${sel})`)); t += 100) await sleep(100);
     await p.eval(`document.querySelector(${sel}).click()`);
   };
+  // A new swap starts as USDC to INJ: INJ to pay, USDT to get.
   await p.click("Swap");
   await p.waitText("You pay");
+  await p.click("Choose the token to pay");
+  await p.waitText("Swap from");
+  await pickToken("inj");
   await p.click("Choose the token to get");
   await p.waitText("Swap to");
   await pickToken(USDT);
   await p.fill('input[aria-label="Amount to pay"]', 0, "0.5");
-  await p.waitText("You'll get at least", 30000);
-  await p.waitText("Choice fee");
+  await p.waitText("Minimum received", 30000);
+  // The Choice fee shows only when the quote charges one; the route always.
+  await p.waitText("Route");
   await p.waitText("1 INJ ≈");
   await p.waitText("Price protection");
   await p.shot("16p-swap-quote");
@@ -1515,7 +1552,7 @@ try {
   if ((await p.eval(`document.querySelector('input[aria-label="Amount to pay"]').value`)) !== "1.25") throw new Error("half of 2.5 USDT isn't 1.25");
   await p.click("Swap the two tokens around");
   await p.fill('input[aria-label="Amount to pay"]', 0, "0.5");
-  await p.waitText("You'll get at least", 30000);
+  await p.waitText("Minimum received", 30000);
   await p.click("Review swap");
   await p.waitText("Review swap", 30000);
   for (const t of ["You swap", "You get at least", "Choice expects", "0.5 INJ", "A swap through Choice's aggregator"]) await p.waitText(t);
@@ -1672,10 +1709,10 @@ try {
     await p.shot("16zb2-home-all");
     const total = await p.eval(`document.querySelector(".balance-figure").textContent`);
     const sum = await p.eval(`[...document.querySelectorAll(".body .token")].map((t) => /^\\$[0-9]/.test(t.querySelector(".amount")?.textContent ?? "") ? parseFloat(t.querySelector(".amount").textContent.replace(/[$,]/g, "")) : 0).reduce((a, b) => a + b, 0)`);
-    // Plus the trading accounts, which the total counts as Injective's Home does, and says so.
-    const trading = await p.eval(`(() => { const m = document.querySelector(".balance-sub")?.innerText.match(/Includes \\$([0-9,.]+) in trading accounts/); return m ? parseFloat(m[1].replace(/,/g, "")) : 0; })()`);
-    if (!(trading > 0)) throw new Error("the trading accounts aren't in the total");
-    if (Math.abs(parseFloat(total.replace(/[$,]/g, "")) - sum - trading) > 0.05) throw new Error(`the total ${total} isn't the rows' sum ${sum} and the trading accounts' ${trading}`);
+    // Plus the trading accounts, which the total counts as Injective's Home does (no longer
+    // said under it): the total is more than the rows by their worth.
+    const trading = parseFloat(total.replace(/[$,]/g, "")) - sum;
+    if (!(trading > 0.05)) throw new Error(`the trading accounts aren't in the total ${total} (the rows: ${sum})`);
     // Every network together: no one address to copy (which one depends on the chain); Receive asks.
     if (await p.eval(`!!document.querySelector("[aria-label='Copy address']")`)) throw new Error("one address offered for every network");
     await p.waitText("My addresses");
@@ -2139,14 +2176,21 @@ try {
     };
     await evmEndpoints(lcdUrl);
     const evmBefore = evmRaw.length;
+    const lpPick = async (denom) => {
+      for (let t = 0; t < 15000 && !(await lp.eval(`!!document.querySelector('.token[title="${denom}"]')`)); t += 100) await sleep(100);
+      await lp.eval(`document.querySelector('.token[title="${denom}"]').click()`);
+    };
     await lp.click("Swap");
     await lp.waitText("You pay");
+    // A new swap starts as USDC to INJ: INJ to pay, USDT to get.
+    await lp.click("Choose the token to pay");
+    await lp.waitText("Swap from");
+    await lpPick("inj");
     await lp.click("Choose the token to get");
     await lp.waitText("Swap to");
-    for (let t = 0; t < 15000 && !(await lp.eval(`!!document.querySelector('.token[title="${USDT}"]')`)); t += 100) await sleep(100);
-    await lp.eval(`document.querySelector('.token[title="${USDT}"]').click()`);
+    await lpPick(USDT);
     await lp.fill('input[aria-label="Amount to pay"]', 0, "0.1");
-    await lp.waitText("You'll get at least", 30000);
+    await lp.waitText("Minimum received", 30000);
     await lp.click("Review swap");
     await lp.waitText("You swap", 30000);
     await lp.click("Confirm swap");

@@ -108,7 +108,6 @@ export function InjectiveHome({
             {balances !== null && stakedAll > 0n && (
               <span>Includes {totalUsd !== undefined && injPrice && prices ? formatUsd(usdValue(stakedAll.toString(), 18, injPrice)) : `${formatShort(stakedAll, 18, 4)} INJ`} staked</span>
             )}
-            {shownUsd !== undefined && prices && trading ? <span>Includes {formatUsd(trading)} in trading accounts</span> : null}
           </div>
         </section>
       )}

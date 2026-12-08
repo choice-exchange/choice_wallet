@@ -3,7 +3,7 @@
 // in it is the only guarantee. A token that isn't INJ needs two approvals first, each for
 // this swap's amount only; the flow walks through them.
 
-import { formatShort, formatUnits, parseUnits, sameCoin, usdValue } from "@choice-wallet/chain";
+import { formatShort, formatUnits, knownTokens, NETWORKS, parseUnits, sameCoin, usdValue } from "@choice-wallet/chain";
 import { inputText, swapMax } from "./amount";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -11,31 +11,36 @@ import { useBackend } from "./backend";
 import { ChevronDownIcon, SwapIcon } from "./icons";
 import { useKept } from "./kept";
 import { BackBar, Callout, formatUsd, ListedCheck, Screen, Segmented, tokenSub } from "./kit";
+import { parseSlippage, slippageText } from "./slippage";
 import type { NetworkId, SendReview, SwapQuote, SwapToken } from "./protocol";
 import { errorText, useRequest } from "./request";
-import { byWorth, groupOf, GROUPS, isHeld, rowAmount, rowFlags, worth } from "./swapList";
+import { byWorth, groupOf, GROUPS, isHeld, routeStops, rowAmount, rowFlags, worth } from "./swapList";
 import { LOST_WARN, ValueLost } from "./valueLost";
 import { TokenMark } from "./TokenMark";
 
 /** What the user has typed, kept while they review and come back. */
-export type SwapDraft = { from: string; to: string; amount: string; max: boolean; slippage: Slippage };
+export type SwapDraft = { from: string; to: string; amount: string; max: boolean; slippage: number };
 
-type Slippage = "10" | "50" | "100" | "300";
-const SLIPPAGE: readonly (readonly [Slippage, string])[] = [
-  ["10", "0.1%"],
-  ["50", "0.5%"],
-  ["100", "1%"],
-  ["300", "3%"],
-];
+/** Price protection, in basis points: these, or a value of one's own from 0.01% to 50% (the
+ *  host's bounds). Past 3%, the picker says what it lets you lose. */
+const SLIPPAGE_PRESETS: readonly number[] = [10, 50, 100, 300];
+const SLIPPAGE_RANGE = { min: 1, max: 5000 };
+const SLIPPAGE_WARN = 300;
 /** A quote this old is asked for again before review (the host refuses at two minutes). */
 const FRESH_MS = 60_000;
 
-const VENUES: Record<string, string> = { "pumex-v2": "Pumex V2", pumex: "Pumex", choice: "Choice", helix: "INJ orderbook" };
-export const venueName = (v: string) => VENUES[v] ?? v;
-
-export function newDraft(feeDenom: string): SwapDraft {
-  return { from: feeDenom, to: "", amount: "", max: false, slippage: "50" };
+/** A new swap starts as USDC to INJ, the pair most swaps are. */
+export function newDraft(network: NetworkId): SwapDraft {
+  const net = NETWORKS[network];
+  return { from: `erc20:${net.cctp.usdc}`, to: net.feeDenom, amount: "", max: false, slippage: 50 };
 }
+
+/** Before Swap's tokens come in, a token on the wallet's list is drawn from the list: the chips
+ *  show at once what they will. */
+const listed = (network: NetworkId, denom: string): SwapToken | undefined => (denom ? knownTokens(network).find((t) => isDenom(t, denom)) : undefined);
+
+/** An ERC20's denom names its contract, whose letters' case is only a checksum. */
+const isDenom = (t: SwapToken, d: string) => t.denom === d || (d.startsWith("erc20:") && t.denom.toLowerCase() === d.toLowerCase());
 
 export function SwapView({
   network,
@@ -66,6 +71,9 @@ export function SwapView({
   const [quote, setQuote] = useState<{ q: SwapQuote; at: number } | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
+  /** The price protection editor is open; a value typed there isn't one yet. */
+  const [protecting, setProtecting] = useState(false);
+  const [slippageBad, setSlippageBad] = useState(false);
   const asked = useRef(0);
   const set = (p: Partial<SwapDraft>) => onDraft({ ...draft, ...p });
 
@@ -73,8 +81,8 @@ export function SwapView({
     if (tokens.error) setError(tokens.error);
   }, [tokens.error]);
 
-  const from = list?.find((t) => t.denom === draft.from);
-  const to = list?.find((t) => t.denom === draft.to);
+  const from = list?.find((t) => isDenom(t, draft.from));
+  const to = list?.find((t) => isDenom(t, draft.to));
   let amount: string | null = null;
   let problem: string | null = null;
   if (draft.max) amount = "max";
@@ -98,7 +106,7 @@ export function SwapView({
     setQuoting(true);
     const t = setTimeout(() => {
       void backend
-        .send({ type: "swap_quote", from: from.denom, to: to.denom, amount, slippageBps: Number(draft.slippage) })
+        .send({ type: "swap_quote", from: from.denom, to: to.denom, amount, slippageBps: draft.slippage })
         .then((r) => {
           if (n !== asked.current) return;
           if (r.ok) setQuote({ q: r.result, at: Date.now() });
@@ -114,7 +122,7 @@ export function SwapView({
     let q = quote?.q;
     // An old quote is asked for again first: the review must show today's minimum.
     if (!q || Date.now() - (quote?.at ?? 0) > FRESH_MS) {
-      const fresh = await run({ type: "swap_quote", from: from.denom, to: to.denom, amount, slippageBps: Number(draft.slippage) });
+      const fresh = await run({ type: "swap_quote", from: from.denom, to: to.denom, amount, slippageBps: draft.slippage });
       if (!fresh) return;
       setQuote({ q: fresh, at: Date.now() });
       // A new quote that pays much less than it costs is shown here first: Review again to go on.
@@ -151,7 +159,7 @@ export function SwapView({
   /** "1 INJ ≈ 6.05 USDT", from the quote's own amounts. */
   const rate = q && from && to && BigInt(q.amountIn) > 0n ? formatShort(((BigInt(q.amountOut) * 10n ** BigInt(from.decimals)) / BigInt(q.amountIn)).toString(), to.decimals, 6) : null;
   const held = BigInt(from?.amount ?? "0");
-  const protection = SLIPPAGE.find(([v]) => v === draft.slippage)?.[1] ?? "";
+  const stops = q ? routeStops(q.legs) : [];
   return (
     <Screen
       tabs={tabs}
@@ -159,8 +167,8 @@ export function SwapView({
       foot={
         <>
           {error && <Callout level="amber">{error}</Callout>}
-          <button className="btn btn-gold" disabled={!canSign || !q || busy || quoting} onClick={() => void review()}>
-            {!canSign ? "Watch-only" : busy ? "Checking…" : !to ? "Choose a token" : !amount ? "Enter an amount" : quoting ? "Finding the best price…" : steps > 0 ? `Review (${steps + 1} steps)` : "Review swap"}
+          <button className="btn btn-gold" disabled={!canSign || !q || busy || quoting || slippageBad} onClick={() => void review()}>
+            {!canSign ? "Watch-only" : busy ? "Checking…" : !to ? "Choose a token" : !amount ? "Enter an amount" : slippageBad ? "Check price protection" : quoting ? "Finding the best price…" : steps > 0 ? `Review (${steps + 1} steps)` : "Review swap"}
           </button>
         </>
       }
@@ -191,7 +199,7 @@ export function SwapView({
               value={entry}
               onChange={(e) => set({ amount: e.target.value, max: false })}
             />
-            <Chip token={from} placeholder="Choose" label="Choose the token to pay" onClick={() => setPicking("from")} />
+            <Chip token={from ?? (list ? undefined : listed(network, draft.from))} placeholder="Choose" label="Choose the token to pay" onClick={() => setPicking("from")} />
           </div>
           <div className="swap-line meta num">
             <span>{usd(from, paying)}</span>
@@ -213,16 +221,21 @@ export function SwapView({
         >
           <SwapIcon size={18} />
         </button>
-        <section className="swap-card" aria-label="You get">
-          <span className="eyebrow">{out ? "You get about" : "You get"}</span>
+        <section className={out ? "swap-card swap-get ready" : "swap-card swap-get"} aria-label="You get">
+          <span className="eyebrow">You get</span>
           <div className="swap-line">
             <div className="hero num swap-out" style={{ fontSize: out.length > 10 ? 22 : 30 }}>
               {quoting ? <span className="skeleton" style={{ display: "inline-block", width: 110, height: 28 }} /> : out ? out : <span className="swap-none">0</span>}
             </div>
-            <Chip token={to} placeholder="Choose" label="Choose the token to get" onClick={() => setPicking("to")} />
+            <Chip token={to ?? (list ? undefined : listed(network, draft.to))} placeholder="Choose" label="Choose the token to get" onClick={() => setPicking("to")} />
           </div>
           <div className="swap-line meta num">
             <span>{usd(to, q?.amountOut)}</span>
+            {rate !== null && from && to && (
+              <span className="swap-rate">
+                1 {from.symbol} ≈ {rate} {to.symbol}
+              </span>
+            )}
           </div>
           {to && !to.known && <div className="meta mono">{to.denom}</div>}
         </section>
@@ -230,30 +243,48 @@ export function SwapView({
       {problem && <p className="error">{problem}</p>}
       {quoteError && <Callout level="amber">{quoteError}</Callout>}
       {q && from && to && <ValueLost lost={q.valueLost} />}
-      {q && from && to && (
-        <div className="well rows">
+      {/* Kept up while a new quote comes in, so the price protection being changed stays open. */}
+      {from && to && amount && (
+        <div className="well rows swap-details">
           <div className="row">
-            <span>You&apos;ll get at least</span>
-            <span className="num">
-              {formatShort(q.minimumOut, to.decimals, 6)} {to.symbol}
-            </span>
-          </div>
-          {rate !== null && (
-            <div className="row">
-              <span>Rate</span>
-              <span className="num">
-                1 {from.symbol} ≈ {rate} {to.symbol}
-              </span>
-            </div>
-          )}
-          <div className="row">
-            <span>Choice fee</span>
-            <span>{q.fee ? `${(q.fee.bps / 100).toFixed(2)}%` : "None"}</span>
+            <span>Minimum received</span>
+            <span className="num">{q ? `${formatShort(q.minimumOut, to.decimals, 6)} ${to.symbol}` : <span className="skeleton" style={{ display: "inline-block", width: 90, height: 14 }} />}</span>
           </div>
           <div className="row">
             <span>Price protection</span>
-            <span>{protection}</span>
+            <button type="button" className={draft.slippage > SLIPPAGE_WARN ? "pill swap-protect warn" : "pill pill-gold swap-protect"} aria-expanded={protecting} onClick={() => setProtecting(!protecting)}>
+              {slippageBad ? "Enter a value" : slippageText(draft.slippage)}
+              <ChevronDownIcon size={12} />
+            </button>
           </div>
+          {protecting && <SlippagePicker value={draft.slippage} onChange={(v) => set({ slippage: v })} onBad={setSlippageBad} />}
+          {q?.fee && (
+            <div className="row">
+              <span>Choice fee</span>
+              <span className="num">{(q.fee.bps / 100).toFixed(2)}%</span>
+            </div>
+          )}
+          {q && (
+            <div className="row">
+              <span>Route</span>
+              <span className="route">
+                {stops.length === 0 ? (
+                  <span className="route-stop">Choice</span>
+                ) : (
+                  stops.map((st, i) => (
+                    <span key={i} className="route-part">
+                      {i > 0 && <span className="route-sep">{st.share ? "+" : "→"}</span>}
+                      <span className="route-stop">
+                        {st.name}
+                        {st.legs > 1 && <span className="route-note">×{st.legs}</span>}
+                        {st.share && <span className="route-note">{st.share}</span>}
+                      </span>
+                    </span>
+                  ))
+                )}
+              </span>
+            </div>
+          )}
         </div>
       )}
       {q && from && to && steps > 0 && (
@@ -261,22 +292,63 @@ export function SwapView({
           {steps === 2 ? "First, two quick approvals" : "First, one quick approval"}, for this amount only. Each has its own small network fee.
         </Callout>
       )}
-      <details className="advanced">
-        <summary>More options</summary>
-        <div className="advanced-body">
-          <span className="eyebrow">Price protection (slippage)</span>
-          <Segmented label="Slippage" options={SLIPPAGE} value={draft.slippage} onChange={(v) => set({ slippage: v })} />
-          <span className="meta">If the price moves against you by more than this, the swap stops and only the network fee is spent. Higher lets you get less.</span>
-          {q && (
-            <div className="row">
-              <span>Route</span>
-              <span>{q.legs.map((l) => `${venueName(l.venue)}${l.portionBps < 10_000 ? ` ${l.portionBps / 100}%` : ""}`).join(", ") || "Choice"}</span>
-            </div>
-          )}
-          <span className="meta">Quotes and routes from Choice. Network: {network === "testnet" ? "Injective testnet" : "Injective"} (EVM).</span>
-        </div>
-      </details>
     </Screen>
+  );
+}
+
+/** 0.1%, 0.5%, 1%, 3% or a value of one's own. While what's typed isn't a value, `onBad` says
+ *  so and the swap waits: the quote on screen is for the last good one. */
+function SlippagePicker({ value, onChange, onBad }: { value: number; onChange: (bps: number) => void; onBad: (bad: boolean) => void }) {
+  const preset = SLIPPAGE_PRESETS.includes(value);
+  const [custom, setCustom] = useState(!preset);
+  const [text, setText] = useState(preset ? "" : String(value / 100));
+  const typed = custom ? parseSlippage(text, SLIPPAGE_RANGE) : null;
+  const bad = typed !== null && "problem" in typed;
+  useEffect(() => onBad(bad), [bad]);
+  useEffect(() => () => onBad(false), []);
+  const options = [...SLIPPAGE_PRESETS.map((b) => [String(b), slippageText(b)] as const), ["custom", "Custom"] as const];
+  return (
+    <div className="swap-protect-body">
+      <Segmented
+        label="Price protection"
+        options={options}
+        value={custom ? "custom" : String(value)}
+        onChange={(v) => {
+          if (v === "custom") {
+            setCustom(true);
+            if (!text) setText(String(value / 100));
+            return;
+          }
+          setCustom(false);
+          onChange(Number(v));
+        }}
+      />
+      {custom && (
+        <label className="slippage-custom">
+          <input
+            className="num"
+            inputMode="decimal"
+            autoComplete="off"
+            aria-label="Price protection, percent"
+            autoFocus
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              const r = parseSlippage(e.target.value, SLIPPAGE_RANGE);
+              if ("bps" in r) onChange(r.bps);
+            }}
+          />
+          <span className="meta">%</span>
+        </label>
+      )}
+      {typed && "problem" in typed ? (
+        <span className="error">{typed.problem}</span>
+      ) : value > SLIPPAGE_WARN ? (
+        <span className="slippage-warn">You could get up to {slippageText(value)} less than quoted.</span>
+      ) : (
+        <span className="meta">The swap stops if the price moves more than this.</span>
+      )}
+    </div>
   );
 }
 

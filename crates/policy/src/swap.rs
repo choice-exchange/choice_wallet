@@ -28,6 +28,8 @@ fn executor_name(e: Executor) -> &'static str {
 pub(crate) fn known_name(choice: &Choice, a: &EthAddress) -> Option<&'static str> {
     if *a == choice.permit2() {
         Some("Permit2")
+    } else if choice.cl_position_manager() == Some(*a) {
+        Some("Choice's position manager")
     } else {
         choice.executor(a).map(executor_name)
     }

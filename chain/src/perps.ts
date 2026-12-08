@@ -397,6 +397,32 @@ function worstPrice(m: PerpMarket, buy: boolean, slippage: number): bigint | nul
   return p > 0n ? p : null;
 }
 
+/** The size an order puts about `margin` of the quote token into, at `leverage`: its value
+ *  (margin × leverage) over the price, down to the market's size step. The price is the
+ *  order's own for a limit (`price`), else a market order's worst for `slippage`, the one its
+ *  margin is weighed at. "0" when that is under one step; null with no price. The plan for the
+ *  size is what to show: where the chain asks more than the leverage does, its margin is more. */
+export function quantityForMargin(m: PerpMarket, o: { long: boolean; margin: string; leverage: number; slippage: number; price?: string }): string | null {
+  const margin = toE18(o.margin);
+  if (margin === null || !(o.leverage >= 1)) return null;
+  const p = o.price !== undefined ? toE18(o.price) : worstPrice(m, o.long, o.slippage);
+  if (p === null || p === 0n) return null;
+  const value = (margin * BigInt(Math.round(o.leverage * 1000))) / 1000n;
+  return fromE18(down((value * E18) / p, toE18(m.minQuantityTick) ?? 0n));
+}
+
+/** The most margin `free` (the quote token's base units) pays for at `leverage`, its taker fee
+ *  on the value taken out too, in the quote token, down to a cent. */
+export function mostMargin(m: PerpMarket, free: bigint, leverage: number): string {
+  const units = 10n ** BigInt(m.quoteDecimals);
+  // free / (1 + leverage × fee), in millionths.
+  const per = 1_000_000n + BigInt(Math.ceil(Math.max(1, leverage) * Math.max(0, m.takerFee) * 1e6));
+  const cents = (free * 100n * 1_000_000n) / (per * units);
+  const whole = cents / 100n;
+  const part = cents % 100n;
+  return part === 0n ? whole.toString() : `${whole}.${part.toString().padStart(2, "0").replace(/0$/, "")}`;
+}
+
 /** A new position (or more of one): `quantity` of the base at `leverage`, its worst price
  *  `slippage` past the book. Margin is what the leverage asks of the worst price's value, or
  *  more where the chain asks more. The chain asks two things (injective-core

@@ -86,6 +86,12 @@ export function movesByRoute(moves: readonly MoveLine[]): { from: number | null;
 export type TradeLine = { marketId: string; side: "buy" | "sell"; price: string; quantity: string; margin: string; reduce: boolean; nonce: number; limit?: boolean; postOnly?: boolean; trigger?: { kind: "take" | "stop"; price: string; rising: boolean } };
 /** Margin into one of the account's positions (`add`) or out of it, from and back to the
  *  same trading account. */
+/** A position in Choice's EVM pools, as decoded: liquidity (none: only fees) taken out, with
+ *  the least it frees of each token and who gets both; or liquidity added, with the most of
+ *  each it may take (fees collected on the way come back to the signer). */
+export type PositionLine =
+  | { kind: "decrease"; id: string; liquidity: string; currency0: string; currency1: string; min0: string; min1: string; recipient: string }
+  | { kind: "increase"; id: string; liquidity: string; currency0: string; currency1: string; max0: string; max1: string };
 export type MarginLine = { marketId: string; add: boolean; amount: string; nonce: number };
 /** An order of the account's taken off a market's book. */
 export type CancelLine = { marketId: string; hash: string; nonce: number };
@@ -115,6 +121,8 @@ export type Shown = {
   cancels?: CancelLine[];
   /** Margin moved in or out of a position (the wallet's own screens). */
   margins?: MarginLine[];
+  /** Positions in Choice's EVM pools taken out of, or collected from. */
+  positions?: PositionLine[];
   /** One line each for anything else. */
   others: string[];
   /** For EVM: gas limit × max fee per gas, which is what Injective charges (no refund of
@@ -239,6 +247,24 @@ export function shown(display: SendReview["display"], network: NetworkId, swap?:
       const c = d.call;
       const usdc = key(c.token, "to");
       return { ...base, sends: attached, others: [], mints: [{ coin: { denom: usdc, amount: c.minted }, fee: { denom: usdc, amount: c.fee }, chain: c.chain, recipient: c.recipient }] };
+    }
+    if (d.call.type === "cl_decrease") {
+      const c = d.call;
+      return {
+        ...base,
+        sends: attached,
+        others: [],
+        positions: [{ kind: "decrease", id: c.token_id, liquidity: c.liquidity, currency0: c.currency0, currency1: c.currency1, min0: c.amount0_min, min1: c.amount1_min, recipient: c.recipient }],
+      };
+    }
+    if (d.call.type === "cl_increase") {
+      const c = d.call;
+      return {
+        ...base,
+        sends: attached,
+        others: [],
+        positions: [{ kind: "increase", id: c.token_id, liquidity: c.liquidity, currency0: c.currency0, currency1: c.currency1, max0: c.amount0_max, max1: c.amount1_max }],
+      };
     }
     if (d.call.type === "approve" && d.call.amount !== "0") {
       return { ...base, sends: attached, others: [], approvals: [{ token: key(d.to, "from"), spender: d.call.spender, amount: d.call.amount, via: "token" }] };

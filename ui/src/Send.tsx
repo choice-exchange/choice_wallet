@@ -10,14 +10,14 @@ import { chainKey, keepsRecipient, UNKNOWN_CHAIN } from "./sendChain";
 import { ArrowDownIcon, ArrowRightIcon, BookIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon, PlusIcon, SearchIcon } from "./icons";
 import { ChainMark, chainName } from "./Chains";
 import { Dropdown } from "./Dropdown";
-import { BackBar, Callout, compactAmount, formatUsd, ListedCheck, Screen, shortAddress, tokenWhere } from "./kit";
+import { BackBar, Callout, compactAmount, formatUsd, ListedCheck, Screen, shortAddress } from "./kit";
 import { DeviceStep } from "./Ledger";
 import { BridgeCard, MintCard } from "./Bridge";
-import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, PerpReviewMarket, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState, WalletInfo } from "./protocol";
+import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, ClReviewInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, PerpReviewMarket, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState, WalletInfo } from "./protocol";
 import { useRequest } from "./request";
 import { permissionName } from "./permissions";
-import { tradingName } from "./positions";
-import { movesByRoute, shown, spenderName, visible, type Shown, type StakeLine, type TradeLine, type VoteLine } from "./review";
+import { accountName, reviewName } from "./tradingAccounts";
+import { movesByRoute, shown, spenderName, visible, type PositionLine, type Shown, type StakeLine, type TradeLine, type VoteLine } from "./review";
 import { TokenMark } from "./TokenMark";
 import { ValueLost } from "./valueLost";
 
@@ -221,14 +221,8 @@ export function SendForm({
             {token.known && <ListedCheck />}
             <ChevronDownIcon size={14} />
           </span>
-          {/* Off Injective, always which network it leaves from. An unlisted token: said, with
-              where it lives (its denom in full on hover), since its symbol proves nothing. */}
+          {/* Off Injective, always which network it leaves from; else a listed token's name. */}
           {(several || solana || elsewhere || token.known) && <span className="meta">{several || solana || elsewhere ? `On ${on(token)}` : token.name}</span>}
-          {!token.known && (
-            <span className="meta send-unlisted" title={token.denom}>
-              Unlisted · {tokenWhere(token)}
-            </span>
-          )}
         </button>
         <div className="field">
           <span className="field-label">To</span>
@@ -409,8 +403,8 @@ function AssetPicker({ balances, network, prices, chain, onPick, onBack }: { bal
                     {b.symbol}
                     {b.known && <ListedCheck />}
                   </span>
-                  {/* Unlisted: said, in the warning colour, with where it lives, since its symbol proves nothing. */}
-                  <span className={b.known ? "pick-sub" : "pick-sub unlisted"}>{b.known ? b.name : `Unlisted · ${tokenWhere(b)}`}</span>
+                  {/* As on Home: a listed token's name under it; an unlisted one, nothing (no check is the tell). */}
+                  {b.known && <span className="pick-sub">{b.name}</span>}
                 </span>
                 <span className="pick-value num">
                   {/* The symbol is on the left already. */}
@@ -444,6 +438,116 @@ function SwitchIcon() {
 /** An address in full, in fours so it can be read against another. Every group looks the
  *  same: a lookalike copies an address's ends, so they mustn't stand out. The gaps are
  *  drawn, not typed: copied, it is the address. */
+/** A collect or removal from a position in Choice's EVM pools. The minimums and who gets paid
+ *  are the vault's reading; what the liquidity should free and the fees owed are the host's
+ *  read of the position, shown only for the tokens it named. */
+function PositionCard({ line, info, tokens, network, from, usd }: { line: PositionLine; info: ClReviewInfo | undefined; tokens: Record<string, TokenInfo>; network: NetworkId; from: string; usd: (cs: Coin[]) => string | null }) {
+  if (line.kind === "increase") return <AddCard line={line} info={info} tokens={tokens} network={network} usd={usd} />;
+  const collect = line.liquidity === "0";
+  const [d0, d1] = positionDenoms(line, info, network);
+  const named = info !== undefined && d0 === info.token0 && d1 === info.token1;
+  const text = (c: Coin) => {
+    const t = tokens[c.denom];
+    return t ? `${formatShort(c.amount, t.decimals, 6)} ${t.symbol}` : `${c.amount} ${shortDenom(c.denom)}`;
+  };
+  const pair = (a: string, b: string) => [{ denom: d0, amount: a }, { denom: d1, amount: b }];
+  const fees = named ? pair(info.owed0, info.owed1) : null;
+  const freed = named && !collect ? pair(info.expected0, info.expected1) : null;
+  const shownCoins = collect ? fees : freed;
+  const toSelf = line.recipient.toLowerCase() === from.toLowerCase();
+  return (
+    <div className="surface-hero">
+      <div className="eyebrow">{collect ? "You collect about" : named && info.percent > 0 ? `You take out ${info.percent}%, about` : "You take out"}</div>
+      {shownCoins?.map((c) => <Figure key={c.denom} coin={c} t={tokens[c.denom]} />)}
+      {shownCoins && usd(shownCoins) && <div className="meta num" style={{ marginTop: 4, marginLeft: 46 }}>{usd(shownCoins)}</div>}
+      <hr className="divider" style={{ margin: "14px 0 12px" }} />
+      <div className="rows">
+        <div className="row">
+          <span>Position</span>
+          <span className="num">#{line.id}</span>
+        </div>
+        {!collect && (
+          <div className="row">
+            <span>At least</span>
+            <span className="num">
+              {text({ denom: d0, amount: line.min0 })}
+              <br />
+              {text({ denom: d1, amount: line.min1 })}
+            </span>
+          </div>
+        )}
+        {!collect && fees && (BigInt(info!.owed0) > 0n || BigInt(info!.owed1) > 0n) && (
+          <div className="row">
+            <span>Plus fees</span>
+            <span className="num">
+              {text(fees[0]!)}
+              <br />
+              {text(fees[1]!)}
+            </span>
+          </div>
+        )}
+        <div className="row">
+          <span>To</span>
+          <span>{toSelf ? "This account" : shortAddress(line.recipient)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A position's token by its contract: the host's named token only when the decoded contract
+ *  is the one it read, else the contract's own key. */
+function positionDenoms(line: { id: string; currency0: string; currency1: string }, info: ClReviewInfo | undefined, network: NetworkId): [string, string] {
+  const named = info !== undefined && line.currency0.toLowerCase() === info.currency0.toLowerCase() && line.currency1.toLowerCase() === info.currency1.toLowerCase() && line.id === info.id;
+  const own = (c: string) => (/^0x0{40}$/i.test(c) ? NETWORKS[network].feeDenom : `evm:${c.toLowerCase()}`);
+  return named ? [info.token0, info.token1] : [own(line.currency0), own(line.currency1)];
+}
+
+/** Liquidity added to a position: what it should take at today's price (the host's), and the
+ *  most it may (the vault's reading). */
+function AddCard({ line, info, tokens, network, usd }: { line: Extract<PositionLine, { kind: "increase" }>; info: ClReviewInfo | undefined; tokens: Record<string, TokenInfo>; network: NetworkId; usd: (cs: Coin[]) => string | null }) {
+  const [d0, d1] = positionDenoms(line, info, network);
+  const named = d0 === info?.token0 && d1 === info?.token1;
+  const text = (c: Coin) => {
+    const t = tokens[c.denom];
+    return t ? `${formatShort(c.amount, t.decimals, 6)} ${t.symbol}` : `${c.amount} ${shortDenom(c.denom)}`;
+  };
+  const expected = named ? [{ denom: d0, amount: info!.expected0 }, { denom: d1, amount: info!.expected1 }].filter((c) => c.amount !== "0") : null;
+  const fees = named && (BigInt(info!.owed0) > 0n || BigInt(info!.owed1) > 0n);
+  return (
+    <div className="surface-hero">
+      <div className="eyebrow">{expected ? "You add about" : "You add"}</div>
+      {expected?.map((c) => <Figure key={c.denom} coin={c} t={tokens[c.denom]} />)}
+      {expected && usd(expected) && <div className="meta num" style={{ marginTop: 4, marginLeft: 46 }}>{usd(expected)}</div>}
+      <hr className="divider" style={{ margin: "14px 0 12px" }} />
+      <div className="rows">
+        <div className="row">
+          <span>Position</span>
+          <span className="num">#{line.id}</span>
+        </div>
+        <div className="row">
+          <span>At most</span>
+          <span className="num">
+            {text({ denom: d0, amount: line.max0 })}
+            <br />
+            {text({ denom: d1, amount: line.max1 })}
+          </span>
+        </div>
+        {fees && (
+          <div className="row">
+            <span>Fees collected</span>
+            <span className="num">
+              {text({ denom: d0, amount: info!.owed0 })}
+              <br />
+              {text({ denom: d1, amount: info!.owed1 })}
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function FullAddress({ address }: { address: string }) {
   return (
     <code className="mono recipient">
@@ -526,6 +630,10 @@ export function Review({
   const trading = trades.length > 0 || cancels.length > 0 || margins.length > 0;
   const cancelling = cancels.length > 0 && trades.length === 0 && margins.length === 0;
   const marginOnly = margins.length > 0 && trades.length === 0 && cancels.length === 0;
+  const positions = view.positions ?? [];
+  const positioning = positions.length > 0;
+  const collecting = positioning && positions.every((p) => p.kind === "decrease" && p.liquidity === "0");
+  const adding = positioning && positions.some((p) => p.kind === "increase");
   const gasGrant = review.display.kind !== "evm_transaction" && ((review.display as { messages?: { type?: string }[] }).messages ?? []).some((m) => m.type === "fee_grant");
   const symbol = (key: string) => tokens[key]?.symbol ?? shortDenom(key);
   const named = (v: string) => validators[v] || shortAddress(v);
@@ -568,7 +676,7 @@ export function Review({
     <Screen
       top={
         <BackBar
-          title={review.rescue ? "Review rescue" : cancelling ? "Review cancel" : marginOnly ? "Review margin" : trading ? "Review order" : gasGrant ? "Review gas" : view.moves.length > 0 ? "Review move" : bridging ? "Review bridge" : swapping ? "Review swap" : approving ? "Review approval" : revoking ? "Review revoke" : voting ? "Review vote" : staking ? "Review staking" : converting ? "Review conversion" : "Review send"}
+          title={review.rescue ? "Review rescue" : positioning ? (adding ? "Review add" : collecting ? "Review collect" : "Review removal") : cancelling ? "Review cancel" : marginOnly ? "Review margin" : trading ? "Review order" : gasGrant ? "Review gas" : view.moves.length > 0 ? "Review move" : bridging ? "Review bridge" : swapping ? "Review swap" : approving ? "Review approval" : revoking ? "Review revoke" : voting ? "Review vote" : staking ? "Review staking" : converting ? "Review conversion" : "Review send"}
           onBack={onCancel}
         />
       }
@@ -583,7 +691,19 @@ export function Review({
             disabled={busy || blocked || needsWord}
             onClick={() => void confirm()}
           >
-            {trading
+            {positioning
+              ? busy
+                ? adding
+                  ? "Adding…"
+                  : collecting
+                  ? "Collecting…"
+                  : "Removing…"
+                : adding
+                  ? "Confirm add"
+                  : collecting
+                  ? "Collect fees"
+                  : "Confirm removal"
+              : trading
               ? busy
                 ? cancelling
                   ? "Cancelling…"
@@ -645,6 +765,13 @@ export function Review({
         </Callout>
       ))}
       {review.swap?.step === "swap" && <ValueLost lost={review.swap.valueLost} />}
+      {review.position?.adding && review.position.adding.step !== "add" && (
+        <p className="meta">
+          To add to position #{review.position.id}, {review.position.adding.step === "approve" ? "Permit2 needs" : "the position manager needs Permit2's"} approval for {tokens[review.position.adding.token ?? ""]?.symbol ?? "this token"}, for this amount only.{" "}
+          {review.position.adding.left === 0 ? "Then the add." : `${review.position.adding.left} more ${review.position.adding.left === 1 ? "approval" : "approvals"}, then the add.`}
+        </p>
+      )}
+      {review.position?.adding?.permit2Unchecked && <Callout level="amber">The wallet couldn&apos;t check who else Permit2 lets spend this token. One could take what this approves.</Callout>}
       {review.swap?.permit2Unchecked && <Callout level="amber">The wallet couldn't check who else Permit2 lets spend this token. One could take what this approves.</Callout>}
       {review.swap && review.swap.left > 0 && <p className="meta">{review.swap.left === 1 ? "One more step after this." : "Two more steps after this."}</p>}
       {(review.bridge?.left || source) && (
@@ -679,6 +806,9 @@ export function Review({
             </div>
           )}
         </div>
+      ))}
+      {positions.map((p, i) => (
+        <PositionCard key={`p${i}`} line={p} info={review.position} tokens={tokens} network={network} from={(review.display as { from?: string }).from ?? ""} usd={usd} />
       ))}
       {trades.map((t, i) => (
         <TradeCard key={`t${i}`} trade={t} market={review.perp?.id === t.marketId ? review.perp : null} />
@@ -743,7 +873,7 @@ export function Review({
             <div className="rows">
               <div className="row">
                 <span>Trading account</span>
-                <span>{c.nonce === 0 ? "Default" : `${c.nonce}`}</span>
+                <span>{c.nonce === 0 ? "Default" : (accountName(c.nonce) ? `${accountName(c.nonce)} (${c.nonce})` : `${c.nonce}`)}</span>
               </div>
               {note ? (
                 note.back && (
@@ -772,12 +902,12 @@ export function Review({
           <div className="move-route">
             <span>
               <span className="eyebrow">From</span>
-              <span>{tradingName(r.from)}</span>
+              <span>{reviewName(r.from)}</span>
             </span>
             <ArrowRightIcon size={16} aria-hidden="true" />
             <span>
               <span className="eyebrow">To</span>
-              <span>{tradingName(r.to)}</span>
+              <span>{reviewName(r.to)}</span>
             </span>
           </div>
         </div>
@@ -1375,7 +1505,7 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
         )}
         <div className="row">
           <span>Trading account</span>
-          <span>{trade.nonce === 0 ? "Default" : `${trade.nonce}`}</span>
+          <span>{trade.nonce === 0 ? "Default" : (accountName(trade.nonce) ? `${accountName(trade.nonce)} (${trade.nonce})` : `${trade.nonce}`)}</span>
         </div>
       </div>
     </div>

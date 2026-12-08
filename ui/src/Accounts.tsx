@@ -370,7 +370,7 @@ export function SeedMark({ seed, id: given }: { seed: string; id?: string }) {
 
 /** A name being edited. Enter or the check saves and closes; leaving the field saves; Escape
  *  closes without saving. A name that can't be saved stays, with why. */
-function NameEdit({ value, label, onSave, onClose }: { value: string; label: string; onSave: (name: string) => Promise<boolean>; onClose: () => void }) {
+export function NameEdit({ value, label, onSave, onClose }: { value: string; label: string; onSave: (name: string) => Promise<boolean>; onClose: () => void }) {
   const [name, setName] = useState(value);
   /** The name last saved, so leaving the field after Enter saves nothing again. */
   const saved = useRef(value);

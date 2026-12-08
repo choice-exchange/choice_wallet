@@ -53,3 +53,19 @@ export function rowAmount(amount: string, decimals: number): string {
   return (n >= 1e6 ? BIG : n >= 1 ? MID : SMALL).format(whole as Intl.StringNumericLiteral);
 }
 
+const VENUES: Record<string, string> = { "pumex-v2": "Pumex V2", pumex: "Pumex", choice: "Choice", helix: "Orderbook", orderbook: "Orderbook" };
+export const venueName = (v: string) => VENUES[v] ?? v.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
+
+/** The route as stops: a venue named once however many legs it takes in a row ("×2"), and its
+ *  share when the amount is split. */
+export function routeStops(legs: readonly { venue: string; portionBps: number }[]): { name: string; legs: number; share: string | null }[] {
+  const stops: { name: string; legs: number; share: string | null }[] = [];
+  for (const l of legs) {
+    const name = venueName(l.venue);
+    const share = l.portionBps < 10_000 ? `${Number((l.portionBps / 100).toFixed(2))}%` : null;
+    const last = stops[stops.length - 1];
+    if (last && last.name === name && last.share === null && share === null) last.legs += 1;
+    else stops.push({ name, legs: 1, share });
+  }
+  return stops;
+}
