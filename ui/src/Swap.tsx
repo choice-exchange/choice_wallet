@@ -10,8 +10,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBackend } from "./backend";
 import { ChevronDownIcon, SwapIcon } from "./icons";
 import { useKept } from "./kept";
-import { BackBar, Callout, formatUsd, ListedCheck, Screen, Segmented, tokenSub } from "./kit";
-import { parseSlippage, slippageText } from "./slippage";
+import { BackBar, Callout, formatUsd, ListedCheck, Screen, tokenSub } from "./kit";
+import { slippageText } from "./slippage";
+import { SlippageRow } from "./SlippageRow";
 import type { NetworkId, SendReview, SwapQuote, SwapToken } from "./protocol";
 import { errorText, useRequest } from "./request";
 import { byWorth, groupOf, GROUPS, isHeld, routeStops, rowAmount, rowFlags, worth } from "./swapList";
@@ -299,51 +300,20 @@ export function SwapView({
 /** 0.1%, 0.5%, 1%, 3% or a value of one's own. While what's typed isn't a value, `onBad` says
  *  so and the swap waits: the quote on screen is for the last good one. */
 function SlippagePicker({ value, onChange, onBad }: { value: number; onChange: (bps: number) => void; onBad: (bad: boolean) => void }) {
-  const preset = SLIPPAGE_PRESETS.includes(value);
-  const [custom, setCustom] = useState(!preset);
-  const [text, setText] = useState(preset ? "" : String(value / 100));
-  const typed = custom ? parseSlippage(text, SLIPPAGE_RANGE) : null;
-  const bad = typed !== null && "problem" in typed;
-  useEffect(() => onBad(bad), [bad]);
-  useEffect(() => () => onBad(false), []);
-  const options = [...SLIPPAGE_PRESETS.map((b) => [String(b), slippageText(b)] as const), ["custom", "Custom"] as const];
+  const [bad, setBad] = useState(false);
   return (
     <div className="swap-protect-body">
-      <Segmented
-        label="Price protection"
-        options={options}
-        value={custom ? "custom" : String(value)}
-        onChange={(v) => {
-          if (v === "custom") {
-            setCustom(true);
-            if (!text) setText(String(value / 100));
-            return;
-          }
-          setCustom(false);
-          onChange(Number(v));
+      <SlippageRow
+        value={value}
+        onChange={onChange}
+        range={SLIPPAGE_RANGE}
+        presets={SLIPPAGE_PRESETS}
+        onBad={(b: boolean) => {
+          setBad(b);
+          onBad(b);
         }}
       />
-      {custom && (
-        <label className="slippage-custom">
-          <input
-            className="num"
-            inputMode="decimal"
-            autoComplete="off"
-            aria-label="Price protection, percent"
-            autoFocus
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              const r = parseSlippage(e.target.value, SLIPPAGE_RANGE);
-              if ("bps" in r) onChange(r.bps);
-            }}
-          />
-          <span className="meta">%</span>
-        </label>
-      )}
-      {typed && "problem" in typed ? (
-        <span className="error">{typed.problem}</span>
-      ) : value > SLIPPAGE_WARN ? (
+      {bad ? null : value > SLIPPAGE_WARN ? (
         <span className="slippage-warn">You could get up to {slippageText(value)} less than quoted.</span>
       ) : (
         <span className="meta">The swap stops if the price moves more than this.</span>

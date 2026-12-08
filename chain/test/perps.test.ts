@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Lcd } from "../src/lcd.ts";
-import { cancelRefund, closePnl, mostMargin, quantityForMargin, closePrice, entryGuardProblem, fetchPerpStats, fillPrice, fromE18, fundingEstimate, leftToFill, liquidationPrice, marginRemovable, openPerpOrders, openPerpTriggers, parseMarket, PERP_STATS, perpBase, perpBook, perpQuote, plainPrice, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, toE18, triggerKind, mostRemovable, fundingOwed, splitQuantity, discountedFees, feeDiscount, marketsWithOrders } from "../src/perps.ts";
+import { cancelRefund, closePnl, mostMargin, quantityForMargin, closePrice, entryGuardProblem, fetchPerpStats, fillPrice, fillableWithin, fromE18, fundingEstimate, leftToFill, liquidationPrice, marginRemovable, openPerpOrders, openPerpTriggers, parseMarket, PERP_STATS, perpBase, perpBook, perpQuote, plainPrice, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, toE18, triggerKind, mostRemovable, fundingOwed, splitQuantity, discountedFees, feeDiscount, marketsWithOrders } from "../src/perps.ts";
 
 // INJ/USDC PERP on mainnet as the chain gave it (2026-12-03), trimmed to what is read.
 const INJ = {
@@ -172,6 +172,19 @@ test("ticks floats can't hold (0.1) are met exactly: orders land on them", () =>
   assert.ok(!("problem" in short));
   assert.deepEqual([short.quantity, short.price], ["0.3", "2970"]); // down to the 0.1 tick; 3000.1 × 0.99 = 2970.099
   for (const [v, want] of [[0.1, 10n ** 17n], [0.05, 5n * 10n ** 16n], [0.025, 25n * 10n ** 15n], [1e-7, 10n ** 11n], [2e21, 2000n * 10n ** 36n]] as const) assert.equal(toE18(v), want, `${v}`);
+});
+
+test("what the book in view fills of a close within the price protection", () => {
+  const m = parseMarket(market({}, "3000.15", "3000.1", "3000.3"), 0)!;
+  const book = {
+    bids: [{ price: 3000.1, quantity: 0.25 }, { price: 2980, quantity: 1 }, { price: 2960, quantity: 9 }],
+    asks: [{ price: 3000.3, quantity: 0.4 }, { price: 3100, quantity: 5 }],
+  };
+  // A long sells into the bids down to 3000.1 × 0.99 = 2970.099, on the tick 2970: 1.25, not the 2960 level.
+  assert.deepEqual(fillableWithin(m, book, true, 0.01), { quantity: "1.2", worst: 2970 });
+  // A short buys from the asks up to 3030.4: only the first level, down to the 0.1 step.
+  assert.deepEqual(fillableWithin(m, book, false, 0.01), { quantity: "0.4", worst: 3030.4 });
+  assert.deepEqual(fillableWithin(m, { bids: [], asks: [] }, true, 0.01), { quantity: "0", worst: 2970 });
 });
 
 test("a position an order can't close is named, not sent", () => {

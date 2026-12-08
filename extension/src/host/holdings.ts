@@ -464,7 +464,11 @@ export function createHoldings(d: HoldingsDeps) {
     if (e instanceof Unreachable) return fail("unreachable", "Couldn't reach the network. Check your connection or endpoints.");
     if (e instanceof ChainError) {
       if (/insufficient (funds|fee)/i.test(e.message)) return fail("insufficient", "Not enough funds for this send and its fee.");
-      return fail("chain", e.message.length > 200 ? `${e.message.slice(0, 199)}…` : e.message);
+      // A market order the book can't fill before its worst price (the price protection).
+      if (/orderbook liquidity cannot satisfy/i.test(e.message)) return fail("no_liquidity", "The order book can't fill this within your price protection. Raise the protection, or trade a smaller size.");
+      // The chain's wrapper says nothing to the user: what follows it is the reason.
+      const why = e.message.replace(/^failed to execute message; message index: \d+:\s*/i, "");
+      return fail("chain", why.length > 200 ? `${why.slice(0, 199)}…` : why);
     }
     throw e;
   }

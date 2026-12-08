@@ -32,9 +32,10 @@ const STATS_RETRY_MS = 60_000;
 const ACTIVITY_TTL_MS = 60_000;
 /** The markets don't wait longer than this for it (a late answer is there next time). */
 const STATS_WAIT_MS = 1_500;
-/** How far past the book an order's worst price may go: 1% unless the user picks, 5% at most. */
+/** How far past the book an order's worst price may go: 1% unless the user picks, 10% at most
+ *  (room for a thin book; past 5% the picker says a limit order is the better tool). */
 const SLIPPAGE = 0.01;
-const SLIPPAGE_MAX = 0.05;
+const SLIPPAGE_MAX = 0.1;
 /** An order's review is signable this long: it was planned and graded against the mark price
  *  of that moment, and the chain checks its margin against the mark when it lands. */
 const ORDER_TTL_MS = 30_000;
@@ -236,7 +237,7 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
     // Ledger's Cosmos app signs amino JSON, which the vault doesn't write for orders yet.
     if (isLedger(account)) return fail("ledger", "Trading from a Ledger account isn't supported yet.");
     const s = slippage === undefined ? SLIPPAGE : slippage;
-    if (typeof s !== "number" || !(s > 0 && s <= SLIPPAGE_MAX)) return fail("bad_request", "Slippage goes up to 5%.");
+    if (typeof s !== "number" || !(s > 0 && s <= SLIPPAGE_MAX)) return fail("bad_request", "Slippage goes up to 10%.");
     return { ok: true, result: s };
   }
 

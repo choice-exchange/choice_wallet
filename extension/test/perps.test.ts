@@ -105,6 +105,8 @@ test("a close takes the slippage picked, but never past where the chain lets a l
     return "ok" in r && r.ok ? (r.result as Review).display.messages[0]!["price"] : code(r);
   };
   assert.equal(await price("6.5", "10", 0.05), "6.3105"); // 6.01 × 1.05
+  assert.equal(await price("6.5", "10", 0.1), "6.611"); // 6.01 × 1.1: the most there is
+  assert.equal(await price("6.5", "10", 0.11), "bad_request");
   // Bankrupt at 6 + 0.2 / 3.5 = 6.0571; over 1.0005 for the fee, down to the tick: 6.0541.
   assert.equal(await price("6", "0.2", 0.05), "6.0541");
   // Already past it at the 6.01 ask: no close is sent.

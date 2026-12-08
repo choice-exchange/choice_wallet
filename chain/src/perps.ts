@@ -397,6 +397,22 @@ function worstPrice(m: PerpMarket, buy: boolean, slippage: number): bigint | nul
   return p > 0n ? p : null;
 }
 
+/** How much of a market close of a `long` (or short) the book in view fills no worse than
+ *  `slippage` past the expected price: the levels on the other side at or inside the worst
+ *  price, down to the size step. The book is its top levels only, so this is at least what
+ *  fills. Display only: the chain's simulation is what says. */
+export function fillableWithin(m: PerpMarket, book: PerpBook, long: boolean, slippage: number): { quantity: string; worst: number } | null {
+  const buy = !long;
+  const w = worstPrice(m, buy, slippage);
+  if (w === null) return null;
+  const worst = Number(fromE18(w));
+  const levels = buy ? book.asks : book.bids;
+  const inside = levels.filter((l) => (buy ? l.price <= worst : l.price >= worst)).reduce((sum, l) => sum + Math.max(0, l.quantity), 0);
+  const q = toE18(inside);
+  if (q === null) return null;
+  return { quantity: fromE18(down(q, toE18(m.minQuantityTick) ?? 0n)), worst };
+}
+
 /** The size an order puts about `margin` of the quote token into, at `leverage`: its value
  *  (margin × leverage) over the price, down to the market's size step. The price is the
  *  order's own for a limit (`price`), else a market order's worst for `slippage`, the one its

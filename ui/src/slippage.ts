@@ -1,12 +1,14 @@
 // Price protection on perps orders: how far past the book (or a trigger) an order may fill, in
-// basis points. 1%, 2% and 5%, or a value typed from 0.1% to 5% (the host refuses more), kept
+// basis points. 1%, 2% and 5%, or a value typed from 0.1% to 10% (the host refuses more), kept
 // on this device per market so a thin market keeps its wider setting.
 
 export const SLIPPAGE_DEFAULT = 100;
 export const SLIPPAGE_MIN = 10;
-export const SLIPPAGE_MAX = 500;
+export const SLIPPAGE_MAX = 1000;
 /** Past this, the picker says how far off a fill may be. */
 export const SLIPPAGE_WARN = 200;
+/** Past this, it says so louder: a limit order sets the price instead. */
+export const SLIPPAGE_DANGER = 500;
 export const SLIPPAGE_PRESETS: readonly number[] = [100, 200, 500];
 
 const KEY = "choice_perp_slippage";

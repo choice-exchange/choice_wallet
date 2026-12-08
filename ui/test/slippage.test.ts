@@ -5,13 +5,14 @@ import { test } from "node:test";
 
 import { parseSlippage, slippageText, storedSlippage, storeSlippage } from "../src/slippage.ts";
 
-test("a typed price protection: a percentage from 0.1% to 5%, as basis points", () => {
+test("a typed price protection: a percentage from 0.1% to 10%, as basis points", () => {
   assert.deepEqual(parseSlippage("1.5"), { bps: 150 });
   assert.deepEqual(parseSlippage(" 0.25% "), { bps: 25 });
   assert.deepEqual(parseSlippage("5"), { bps: 500 });
   assert.deepEqual(parseSlippage("0.05"), { problem: "At least 0.1%: less rarely fills." });
-  assert.deepEqual(parseSlippage("5.01"), { problem: "At most 5%." });
-  assert.deepEqual(parseSlippage("5.0001"), { problem: "At most 5%." });
+  assert.deepEqual(parseSlippage("10"), { bps: 1000 });
+  assert.deepEqual(parseSlippage("10.01"), { problem: "At most 10%." });
+  assert.deepEqual(parseSlippage("10.0001"), { problem: "At most 10%." });
   assert.deepEqual(parseSlippage("1.234"), { problem: "Two decimals at most." });
   assert.deepEqual(parseSlippage(".5"), { bps: 50 });
   for (const bad of ["0.", ".", "1e-9", "1,5", "Infinity"]) assert.ok("problem" in parseSlippage(bad), bad);

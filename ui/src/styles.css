@@ -584,6 +584,9 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .status-icon.slow { color: var(--warning); background: rgba(251, 191, 36, 0.1); box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.3); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .icon-btn.busy svg { animation: spin 0.9s linear infinite; }
+/* A setting past where it warns (price protection over 2%), seen from the bar. */
+.icon-btn.warn { color: var(--warning); }
+.icon-btn.danger { color: var(--negative); }
 
 .skeleton { height: 20px; border-radius: 6px; background: linear-gradient(90deg, var(--inner), var(--raised), var(--inner)); background-size: 200% 100%; animation: shimmer 1.4s ease-in-out infinite; }
 @keyframes shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
@@ -1343,9 +1346,11 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .input-with > .input-prefix { position: absolute; left: 14px; color: var(--muted); font-weight: 600; pointer-events: none; }
 .input-with .input.with-prefix { padding-left: 28px; }
 .input-with .input.num { padding-right: 96px; }
-.unit-switch { position: absolute; right: 6px; display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius-tag); background: transparent; color: var(--text); font-weight: 600; font-size: 14px; }
-.unit-switch:hover { background: rgba(255, 255, 255, 0.06); }
-.unit-switch svg { color: var(--muted); }
+/* Send's unit button, inside the amount field. Only there: the order ticket's and the
+   positions' unit switches are pills in the flow. */
+.input-with > .unit-switch { position: absolute; right: 6px; align-items: center; height: 32px; border: 0; color: var(--text); font-weight: 600; font-size: 14px; }
+.input-with > .unit-switch:hover { background: rgba(255, 255, 255, 0.06); }
+.input-with > .unit-switch svg { color: var(--muted); }
 /* An account's drawn mark: the picture fills the circle, with a fine rim to set it off. */
 .account-mark.drawn { overflow: hidden; padding: 0; background: none; border-color: rgba(255, 255, 255, 0.12); }
 .account-mark.drawn svg { display: block; }
@@ -1530,6 +1535,8 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .open-order-what .meta { font-size: 12px; }
 .open-order .pill { flex-shrink: 0; height: 28px; padding: 0 12px; font-size: 12.5px; }
 .order-single { display: contents; }
+/* A limit's price and size, one over the other: each its own full width, for long figures. */
+.order-stack { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
 .order-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; flex-shrink: 0; }
 .order-pair .order-card { min-width: 0; }
 .order-pair .order-unit { display: none; }
@@ -1622,11 +1629,21 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .pair-symbol { white-space: nowrap; }
 
 /* Price protection of your own: a short % field under the picks, and an amber line past 2%. */
-.slippage-custom { display: flex; align-items: center; gap: 6px; }
-.slippage-custom input { width: 84px; height: 36px; padding: 0 10px; border-radius: var(--radius-tag); border: 1px solid var(--hairline); background: var(--inner); font-size: 15px; font-weight: 600; outline: none; text-align: right; }
-.slippage-custom input:focus { border-color: rgba(253, 199, 12, 0.5); }
+/* The last segment of price protection: a field of one's own, reading "Custom" until typed in. */
+.slippage-own { display: flex; align-items: center; justify-content: center; height: 30px; padding: 0 8px; border-radius: var(--radius-tag); color: var(--muted); font-size: 13px; font-weight: 600; cursor: text; min-width: 0; }
+.slippage-own:hover { color: var(--text); }
+/* As wide as what's in it (Chrome sizes it), so the value and its % sit centred together. */
+.slippage-own input { field-sizing: content; min-width: 1ch; max-width: 100%; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: inherit; font: inherit; text-align: center; }
+.slippage-own input::placeholder { color: inherit; opacity: 1; }
+.slippage-own > span { flex-shrink: 0; padding-left: 1px; }
+.slippage-own.on { color: var(--gold); background: rgba(253, 199, 12, 0.12); box-shadow: inset 0 0 0 1px rgba(253, 199, 12, 0.2); }
+.slippage-own.on:focus-within { box-shadow: inset 0 0 0 1px rgba(253, 199, 12, 0.5); }
+/* Price protection in a sheet: the sheet's own edges, no inset of its own. */
+.protection-body { display: flex; flex-direction: column; gap: 8px; }
+.protection-body .error { margin: 0; font-size: 12.5px; }
 .advanced-body .error { margin: 0; font-size: 12.5px; }
 .slippage-warn { font-size: 12.5px; color: var(--warning); }
+.slippage-warn.danger { color: var(--negative); }
 /* NFTs: nothing found is one quiet card; adding a collection is a small button, not a sentence. */
 .nft-empty { padding: 28px 16px 20px; }
 .nft-empty .btn { margin-top: 12px; }

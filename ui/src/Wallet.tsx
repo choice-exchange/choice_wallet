@@ -24,7 +24,7 @@ import { ChartIcon, TrendIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, Clo
 import { formatUsd, PillTabs, Screen } from "./kit";
 import { due, Latest, WAITING_MS } from "./latest";
 import { NftCollectionView, NftsPane, NftsView, NftView } from "./Nfts";
-import { PerpMarketView, PerpOrderView, PerpsView } from "./Perps";
+import { PerpMarketView, PerpOrderView, PerpsView, type LimitClose } from "./Perps";
 import { LiquidityPane, LiquidityView, TradingPane, type LiquidityKey } from "./Inventory";
 import { MoveView, useTradingAccount } from "./Trading";
 import { RescueView } from "./Rescue";
@@ -79,7 +79,7 @@ type View =
    *  its actions in place of Long and Short. */
   | { name: "perp"; market: string; note?: string; position?: number }
   /** `position`: Add on that position (its trading account), which Back returns to. */
-  | { name: "perp_order"; market: string; long: boolean; position?: number }
+  | { name: "perp_order"; market: string; long: boolean; position?: number; close?: LimitClose }
   /** Coins between the balance and a trading account, or two of them (0 is the balance). */
   | { name: "move"; from?: number; to?: number; denom?: string; back: View }
   /** `back`: the screen it was opened from (the NFTs screen or a collection), which Back
@@ -773,7 +773,11 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             id={market}
             canSign={!watch}
             onBack={home}
-            onOrder={(long, from) => setView({ name: "perp_order", market, long, ...(from !== undefined ? { position: from } : {}) })}
+            onOrder={(long, from, close) => {
+              // A limit close trades from the position's own trading account.
+              if (close && from !== undefined) setTrading(from);
+              setView({ name: "perp_order", market, long, ...(from !== undefined ? { position: from } : {}), ...(close ? { close } : {}) });
+            }}
             {...(view.note ? { note: view.note } : {})}
             {...(view.position !== undefined ? { focus: view.position } : {})}
             balances={balances}
@@ -789,6 +793,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
           <PerpOrderView
             id={market}
             long={view.long}
+            {...(view.close ? { close: view.close } : {})}
             balances={balances}
             trading={trading}
             onTrading={setTrading}
