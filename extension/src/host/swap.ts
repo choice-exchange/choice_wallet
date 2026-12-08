@@ -11,7 +11,7 @@
 //    INJ in needs no approval: it is sent with the swap.
 // After each step lands, the UI asks for the next one.
 
-import { boundErc20, cw20Address, evmDenom, fetchRoute, isContractAddress, knownTokens, NATIVE, NETWORKS, onChoiceRule, RouteError, valueLost, type Fetch, type ListTrust, type NetworkId, type Route } from "@choice-wallet/chain";
+import { boundErc20, cw20Address, evmDenom, fetchRoute, isContractAddress, knownTokens, NATIVE, NETWORKS, onChoiceRule, RouteError, sameCoin, valueLost, type Fetch, type ListTrust, type NetworkId, type Route } from "@choice-wallet/chain";
 import { INJ_RESERVE } from "@choice-wallet/ui/amount";
 import type { AccountInfo, Result, SendReview, SwapQuote, SwapStep, SwapStepInfo, SwapToken } from "@choice-wallet/ui/protocol";
 
@@ -159,6 +159,8 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
     const me = account.addresses[net.evm];
     if (!me) return fail("bad_request", "This account has no EVM address.");
     if (typeof req.from !== "string" || typeof req.to !== "string" || req.from === req.to) return fail("bad_request", "Pick two different tokens.");
+    // Choice won't quote INJ against WINJ: wrapping isn't a swap.
+    if (sameCoin(network, req.from, req.to)) return fail("bad_request", "INJ and WINJ are the same coin. Pick another token.");
     const slippageBps = req.slippageBps === undefined ? 50 : req.slippageBps;
     if (typeof slippageBps !== "number" || !Number.isInteger(slippageBps) || slippageBps < 1 || slippageBps > 5000) return fail("bad_request", "Slippage is 0.01% to 50%.");
     const [tokenIn, tokenOut] = await Promise.all([evmToken(network, req.from), evmToken(network, req.to)]);

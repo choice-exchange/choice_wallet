@@ -3,14 +3,12 @@
 
 import { useMemo } from "react";
 
-import { encodeQr, qrPath } from "./qr";
-
-const QUIET = 4;
+import { encodeQr, qrPath, qrPixels, QUIET } from "./qr";
 
 export function QrCode({ text, target = 184 }: { text: string; target?: number }) {
   const q = useMemo(() => encodeQr(text), [text]);
   const n = q.size + QUIET * 2;
-  const px = n * Math.max(3, Math.round(target / n));
+  const { px } = qrPixels(q.size, target);
   return (
     <svg className="qr" width={px} height={px} viewBox={`0 0 ${n} ${n}`} shapeRendering="crispEdges" role="img" aria-label={`QR code: ${text}`}>
       <rect width={n} height={n} fill="#fff" />

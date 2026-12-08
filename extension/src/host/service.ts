@@ -91,7 +91,7 @@ export const AUTO_LOCK_MINUTES = 15;
 const LOCK_CHOICES = [5, 15, 60, 240];
 /** Local storage that belongs to the wallet, not the device: removing the wallet clears it.
  *  Endpoints, the network and other settings stay. */
-const WALLET_KEYS = ["vault", "wallets", "keystore", "kind", "accounts", "active_account", "connections", "custom_tokens", "custom_nfts", "custom_nft_ids", "rescue", "token_filter", "address_book", "watch", "watch_own", "liq_watch", "account_prefs", "bridge_transfers", "chain_sent", "votes_cast", "solana_rent", "site_chains", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow"];
+const WALLET_KEYS = ["vault", "wallets", "keystore", "kind", "accounts", "active_account", "connections", "custom_tokens", "custom_nfts", "custom_nft_ids", "talis_scans", "rescue", "token_filter", "address_book", "watch", "watch_own", "liq_watch", "account_prefs", "bridge_transfers", "chain_sent", "votes_cast", "solana_rent", "site_chains", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow"];
 
 /** What a reset keeps: the device's settings, and caches of public data (token details,
  *  pairs, prices, the phishing lists). Everything else in local storage goes. The lists' last

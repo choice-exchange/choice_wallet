@@ -1,6 +1,6 @@
 // Layout and small controls every screen uses.
 
-import { cw20Address, evmAddress, shortDenom } from "@choice-wallet/chain";
+import { cw20Address, evmAddress, formatShort, formatUnits, shortDenom } from "@choice-wallet/chain";
 import type { ReactNode } from "react";
 
 import { BackIcon, InfoIcon, WarningIcon } from "./icons";
@@ -98,6 +98,19 @@ export function Callout({ level, children }: { level: Level; children: ReactNode
   );
 }
 
+/** Beside a token on the wallet's own list: a token anyone could have named the same way gets
+ *  none, so the mark is what tells the real USDT from another "USDT". */
+export function ListedCheck({ label = "On the wallet's list" }: { label?: string }) {
+  return (
+    <span className="listed-check" role="img" aria-label={label} title={label}>
+      <svg width={14} height={14} viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 .8l1.9 1.4 2.3-.1.7 2.2 1.9 1.4-.7 2.3.7 2.3-1.9 1.4-.7 2.2-2.3-.1L8 15.2l-1.9-1.4-2.3.1-.7-2.2L1.2 10.3 1.9 8 1.2 5.7l1.9-1.4.7-2.2 2.3.1z" fill="currentColor" />
+        <path d="m5.2 8.2 1.9 1.9 3.8-3.9" fill="none" stroke="#1a1400" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
+}
+
 /** The line under a token's symbol: its name if the wallet lists it; otherwise where it
  *  lives (its denom, or "EVM" and its contract), since an unlisted symbol proves nothing. */
 export function tokenSub(t: { denom: string; name: string; known: boolean }): string {
@@ -106,6 +119,39 @@ export function tokenSub(t: { denom: string; name: string; known: boolean }): st
   if (cw20Address(t.denom)) return `CW20 · ${shortDenom(t.denom)}`;
   return shortDenom(t.denom);
 }
+
+/** An unlisted token's line in Send's lists: its kind and what makes it this one (the
+ *  contract, the creator, the IBC hash), short. The approval window keeps tokenSub's denom. */
+export function tokenWhere(t: { denom: string; name: string; known: boolean }): string {
+  if (t.known || evmAddress(t.denom) || cw20Address(t.denom)) return tokenSub(t);
+  const d = t.denom;
+  const ends = (a: string, head: number) => (a.length > head + 6 ? `${a.slice(0, head)}…${a.slice(-4)}` : a);
+  // A bank denom by its kind and what makes it this one: the contract, the creator (a
+  // factory's subdenom is whatever its creator chose), the IBC hash.
+  const erc20 = /^erc20:(0x[0-9a-fA-F]{40})$/.exec(d)?.[1];
+  if (erc20) return `ERC20 · ${ends(erc20, 6)}`;
+  const peggy = /^peggy(0x[0-9a-fA-F]{40})$/.exec(d)?.[1];
+  if (peggy) return `Peggy · ${ends(peggy, 6)}`;
+  // A factory's: its creator and its subdenom (one creator, a launchpad say, makes many).
+  const factory = /^factory\/(inj1[0-9a-z]+)\/(.+)$/.exec(d);
+  if (factory) return `Factory · ${ends(factory[1]!, 8)}/${ends(factory[2]!, 4)}`;
+  const ibc = /^ibc\/([0-9A-F]{64})$/.exec(d)?.[1];
+  if (ibc) return `IBC · ${ibc.slice(0, 6)}…${ibc.slice(-4)}`;
+  return shortDenom(d);
+}
+
+/** An amount for a list or beside a button, short: 46.48M, 77.94K, 21.5831, 0.007289. Cut,
+ *  never rounded up, like every amount the wallet shows. */
+export function compactAmount(amount: string, decimals: number): string {
+  const whole = (formatUnits(amount, decimals).split(".")[0] ?? "0").replace(/^0+(?=\d)/, "");
+  if (whole.length < 4) return formatShort(amount, decimals, whole === "0" ? 6 : 4);
+  const unit = Math.min(Math.floor((whole.length - 1) / 3), UNITS.length - 1);
+  const cut = whole.length - unit * 3;
+  const head = whole.slice(0, cut).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const frac = whole.slice(cut, cut + 2).replace(/0+$/, "");
+  return `${head}${frac ? `.${frac}` : ""}${UNITS[unit]}`;
+}
+const UNITS = ["", "K", "M", "B", "T"];
 
 /** The install's safety words, when turned on in Settings, on the wallet's own screens: a page drawing a
  *  look-alike can't know it. */

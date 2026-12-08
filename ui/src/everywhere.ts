@@ -2,6 +2,7 @@
 // zeros or nothing at all, so it is never summed as if it were empty: it is named as missing,
 // and the total is then "at least".
 
+import { wholeUnits } from "./amount.ts";
 import type { Balance } from "./protocol";
 
 /** One chain's part. `loading`: not read yet. `down`: it didn't answer (what it gave is not
@@ -32,7 +33,16 @@ export function everywhere(parts: readonly Part[], prices: boolean, staked: { he
     for (const b of p.balances) if (BigInt(b.amount) > 0n) holdings.push({ chain: p.chain, balance: b });
   }
   const value = (h: Holding) => (prices ? h.balance.usd : undefined);
-  holdings.sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1));
+  // Without a price, a chain's coin (it pays the fees), then the wallet's listed tokens, then
+  // the rest: anyone can send a token of billions, which would otherwise lead the list.
+  const rank = (b: Balance) => (b.denom === "inj" || b.denom === "sol" || b.denom.startsWith("native:") ? 0 : b.known ? 1 : 2);
+  // The most valuable first; what has no price after, by rank, the most of it first.
+  holdings.sort((a, b) => {
+    const x = value(a);
+    const y = value(b);
+    if (x === undefined && y === undefined) return rank(a.balance) - rank(b.balance) || wholeUnits(b.balance) - wholeUnits(a.balance);
+    return (y ?? -1) - (x ?? -1);
+  });
   const priced = holdings.map(value).filter((v): v is number => v !== undefined);
   if (prices && staked.held && staked.usd !== undefined) priced.push(staked.usd);
   const missing = parts.filter((p) => p.state === "down").map((p) => p.name);

@@ -211,6 +211,14 @@ try {
     const ok = await evalIn(`(() => { const t = ${JSON.stringify(t)}; const b = [...document.querySelectorAll("button")].find((b) => (b.textContent.trim() === t || b.getAttribute("aria-label") === t || b.querySelector(".setting-label")?.textContent === t) && !b.disabled); if (b) b.click(); return !!b; })()`);
     if (!ok) throw new Error(`no enabled button "${t}"`);
   };
+  /** Receive's list of networks is up. */
+  const waitRows = async () => {
+    for (let i = 0; i < 50; i++) {
+      if (await evalIn(`!!document.querySelector(".receive-row")`)) return;
+      await sleep(200);
+    }
+    throw new Error("Receive's list of networks didn't show");
+  };
   /** Out of any screen opened over the tabs (Settings, a picker), onto the Wallet tab's Tokens
    *  pane. */
   const toWallet = async () => {
@@ -482,7 +490,7 @@ try {
     await waitText("Balance");
     await fill('input[aria-label="To"]', 0, second);
     await fill('input[inputmode="decimal"]', 0, amount);
-    await click("Review");
+    await click("Continue");
     await waitText("Review send", 30000);
     if (!(await text()).includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
     await click("Confirm and send");
@@ -535,7 +543,7 @@ try {
       await waitText("Balance");
       await fill('input[aria-label="To"]', 0, second);
       await fill("input[inputmode=decimal]", 0, "1");
-      await click("Review");
+      await click("Continue");
       await waitText("Review send", 30000);
       if (!(await text()).includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
       await click("Confirm and send");
@@ -820,7 +828,7 @@ try {
       await waitText("Live contact, from your address book");
       await fill('input[aria-label="Memo"]', 0, memo);
       await fill("input[inputmode=decimal]", 0, amount);
-      await click("Review");
+      await click("Continue");
       await waitText("Review send", 30000);
       if (!(await text()).includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
     };
@@ -905,7 +913,7 @@ try {
     await waitText("Balance");
     await fill('input[aria-label="To"]', 0, rescuer);
     await click("Max");
-    await click("Review");
+    await click("Continue");
     await waitText("Review send", 30000);
     if (!(await text()).includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
     await click("Confirm and send");
@@ -991,7 +999,7 @@ try {
     await waitText("Balance");
     await fill('input[aria-label="To"]', 0, me);
     await click("Max");
-    await click("Review");
+    await click("Continue");
     await waitText("Review send", 30000);
     await click("Confirm and send");
     await landed();
@@ -1498,11 +1506,15 @@ try {
     await sleep(1500);
     await shot("live-sol1-home");
     await click("Receive");
-    // Section heads are uppercase on screen, and in innerText.
+    // The list puts the chain Home shows first.
+    await waitRows();
+    await evalIn(`document.querySelectorAll(".receive-row")[0].querySelector("[aria-label^='Show QR code for']").click()`);
     await waitText("Solana Devnet address");
     const me = await evalIn(`document.querySelector("code.address").textContent.trim()`);
     console.log("Solana address", me);
     await shot("live-sol2-receive");
+    await click("Back");
+    await waitRows();
     await click("Back");
     await waitSol();
     const lamports = BigInt(Math.round(Number(amount) * 1e9));
@@ -1672,7 +1684,7 @@ try {
     await waitText("Balance");
     await fill('input[aria-label="To"]', 0, recipient);
     await fill("input[inputmode=decimal]", 0, amount);
-    await click("Review");
+    await click("Continue");
     await waitText("Review send", 30000);
     let review = await text();
     if (!review.includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
@@ -1747,16 +1759,19 @@ try {
     if (!symbol) throw new Error("the added token isn't on the home list");
     // The sender's 0x address, from Receive, before the send starts.
     await click("Receive");
-    await waitText("Both addresses are the same account.");
-    await click("EVM (0x)");
+    await waitRows();
+    await evalIn(`document.querySelectorAll(".receive-row")[1].querySelector("[aria-label^='Show QR code for']").click()`);
+    await waitText("The same account as your inj address.");
     const sender = (await evalIn(`document.querySelector(".address").textContent`)).trim();
+    await click("Back");
+    await waitRows();
     await click("Back");
     await waitText("Account 1");
     await evalIn(`[...document.querySelectorAll(".token")].find((t) => t.title === "evm:${tokenContract.toLowerCase()}").click()`);
     await waitText("Balance");
     await fill('input[aria-label="To"]', 0, recipient);
     await fill("input[inputmode=decimal]", 0, amount);
-    await click("Review");
+    await click("Continue");
     await waitText("Review send", 30000);
     const review = await text();
     if (!review.includes("Injective testnet (EVM)")) throw new Error("the review is not for Injective testnet's EVM side; stopping");
@@ -1796,7 +1811,7 @@ try {
   await waitText("Balance");
   await fill('input[aria-label="To"]', 0, recipient);
   await fill("input[inputmode=decimal]", 0, amount);
-  await click("Review");
+  await click("Continue");
   await waitText("Review send", 30000);
   const review = await text();
   if (!review.includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");

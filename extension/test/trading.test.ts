@@ -5,6 +5,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { knownToken } from "@choice-wallet/chain";
+
+import { positionDenom } from "../src/host/inventory";
 import { chain, code, INJ, INJ_PERP, ME, ME_EVM, ok, USDC, wallet } from "./fake";
 
 type Review = { digest: string; display: { messages: Record<string, unknown>[] }; risk: { level: string; findings: { rule: string; message: string }[] }; tokens: Record<string, { symbol: string; decimals: number }> };
@@ -122,4 +125,25 @@ test("a token someone else deposited into a trading account is hidden as the tok
   assert.deepEqual(ok<Inv>(await service.handle({ type: "inventory", part: "trading" })).subaccounts.map((s) => s.nonce), [1, 2]);
   assert.deepEqual(ok<Inv>(await service.handle({ type: "inventory", part: "liquidity" })).subaccounts, []);
   assert.equal(code(await service.handle({ type: "inventory", part: "everything" } as never)), "bad_request");
+});
+
+// A WINJ/USDC position in Choice's EVM pools (as #77 is): the EVM gives its currencies'
+// addresses in lowercase, and the list's keys are checksummed. Both show as listed, whatever
+// the LCD's pairs say, or with none.
+test("a WINJ/USDC position in Choice's EVM pools names both tokens by their listed keys", () => {
+  const WINJ = "0x0000000088827d2d103ee2d9a6b781773ae03ffb";
+  const USDC_EVM = "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a";
+  const OTHER = "0x5555555555555555555555555555555555555555";
+  for (const pairs of [new Map<string, string>(), new Map([["factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq/winj", "0x0000000088827D2D103EE2D9A6B781773AE03FFB"]])]) {
+    const denomOf = positionDenom("mainnet", pairs);
+    for (const [a, symbol] of [[WINJ, "WINJ"], [USDC_EVM, "USDC"]] as const) {
+      const t = knownToken("mainnet", denomOf(a));
+      assert.deepEqual([t?.symbol, t?.known], [symbol, true], a);
+    }
+  }
+  // The zero address is INJ; an unlisted token takes the LCD's pair, else its `evm:` key.
+  const denomOf = positionDenom("mainnet", new Map([["factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq/x", "0x5555555555555555555555555555555555555555"]]));
+  assert.equal(denomOf("0x0000000000000000000000000000000000000000"), "inj");
+  assert.equal(denomOf(OTHER), "factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq/x");
+  assert.equal(positionDenom("mainnet", new Map())(OTHER), `evm:${OTHER}`);
 });

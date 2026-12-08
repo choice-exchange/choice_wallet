@@ -52,6 +52,14 @@ export const CopyIcon = (p: P) => (
     <path d="M15 9V6.5A2.5 2.5 0 0 0 12.5 4h-6A2.5 2.5 0 0 0 4 6.5v6A2.5 2.5 0 0 0 6.5 15H9" />
   </Icon>
 );
+export const QrIcon = (p: P) => (
+  <Icon {...p}>
+    <rect x="4" y="4" width="6" height="6" rx="1.2" />
+    <rect x="14" y="4" width="6" height="6" rx="1.2" />
+    <rect x="4" y="14" width="6" height="6" rx="1.2" />
+    <path d="M14 14h2.5v2.5M20 14v.01M14 20h.01M17 20h3v-3" />
+  </Icon>
+);
 export const CheckIcon = (p: P) => (
   <Icon {...p}>
     <path d="m5 12.5 4.5 4.5L19 7.5" />
@@ -265,5 +273,12 @@ export const TrendIcon = (p: P) => (
   <Icon {...p}>
     <path d="M4 17l5-5 3.5 3.5L20 8" />
     <path d="M15 8h5v5" />
+  </Icon>
+);
+
+export const SearchIcon = (p: P) => (
+  <Icon {...p}>
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="m16 16 4 4" />
   </Icon>
 );

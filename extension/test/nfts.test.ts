@@ -5,7 +5,9 @@ import test from "node:test";
 
 import type { NftList } from "../../ui/src/protocol";
 
-import { chain, code, ME_EVM, ok, THEM_EVM, wallet } from "./fake";
+import { talisCw721 } from "@choice-wallet/chain";
+
+import { chain, code, ME_EVM, ok, serviceOn, THEM_EVM, wallet } from "./fake";
 
 test("an ERC1155 send: how many, checked as held, read by the vault as that send", async () => {
   const net = chain();
@@ -62,4 +64,35 @@ test("NFTs added by hand: by contract when the collection lists what is held, el
   assert.deepEqual(kept["mainnet"], { [CATS]: { standard: "erc721", ids: ["7"] }, [EDITIONS]: { standard: "erc1155", ids: ["5"] } });
   const send = ok<{ nft?: { standard: string } }>(await service.handle({ type: "prepare_nft_send", standard: "erc721", collection: CATS, tokenId: "7", to: THEM_EVM }));
   assert.equal(send.nft?.standard, "erc721");
+});
+
+// Talis's CW721s are each asked whether the account holds one, at most once an hour: a
+// collection that didn't answer isn't taken as holding none, and the hour survives the
+// service worker stopping (it does, after 30 s idle).
+test("Talis's CW721s: asked once an hour across a restart; one that fails is asked again and said", async () => {
+  const net = chain();
+  const talis = talisCw721("mainnet");
+  const BROKEN = talis[3]!;
+  net.state.cw721Down = [BROKEN];
+  const { service, local, session } = await wallet(net);
+  const asked = () => net.state.cw721Asked.filter((c) => talis.includes(c));
+  const list = async (s = service) => ok<NftList>(await s.handle({ type: "nfts" }));
+
+  assert.equal((await list()).incomplete, true);
+  assert.equal(asked().length, talis.length);
+  // Within the hour, only the one that failed, still failing: still said.
+  assert.equal((await list()).incomplete, true);
+  assert.deepEqual(asked().slice(talis.length), [BROKEN]);
+  // It answers: no longer said, and none is asked again, by this worker or a restarted one.
+  net.state.cw721Down = [];
+  assert.equal((await list()).incomplete, undefined);
+  assert.equal(asked().length, talis.length + 2);
+  assert.equal((await list()).incomplete, undefined);
+  assert.equal((await list(serviceOn(net, local, session))).incomplete, undefined);
+  assert.equal(asked().length, talis.length + 2);
+  // An hour on, every one again.
+  const scans = local.data.get("talis_scans") as Record<string, { at: number }>;
+  for (const s of Object.values(scans)) s.at -= 60 * 60 * 1000;
+  await list(serviceOn(net, local, session));
+  assert.equal(asked().length, 2 * talis.length + 2);
 });

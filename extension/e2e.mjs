@@ -149,15 +149,16 @@ const lcd = createServer((req, res) => {
         window.__ask = (method, params) => { const w = window.__wallets.find((d) => d.info.rdns === "exchange.choice.wallet"); window.__r = w.provider.request({ method, params }).then((r) => ({ ok: r }), (e) => ({ code: e.code, message: e.message })); };
       </script>`);
     }
-    if (req.method === "POST" && p === "/") {
+    if (req.method === "POST" && (p === "/" || p === "/base")) {
       // EVM JSON-RPC, for the swap step: 5 INJ, no allowances until the wallet sends them.
+      // At /base it says it is Base (5 ETH), for a token on another chain.
       const rpc = (r) => {
         const ok = (result) => ({ jsonrpc: "2.0", id: r.id, result });
         const w = (n) => BigInt(n).toString(16).padStart(64, "0");
         const sent = evmRaw.join(" ").toLowerCase();
         switch (r.method) {
           case "eth_chainId":
-            return ok("0x6f0");
+            return ok(p === "/base" ? "0x2105" : "0x6f0");
           case "eth_blockNumber":
             return ok("0x1");
           case "eth_getTransactionCount":
@@ -671,13 +672,29 @@ try {
     console.log("QR decodes to", read);
   }
   async function addresses() {
+    // Receive lists every network's address; Injective's two forms come first, each a QR code.
     await p.click("Receive");
-    await p.waitText("Both addresses are the same account.");
+    await p.waitSel(".receive-row");
+    // Before any address is taken: the wrong network can lose what's sent.
+    await p.waitText("Tokens sent on another network can be lost.");
+    await p.shot("06-receive-list");
+    // Copied from its row, an address says which one chain it is for.
+    await p.eval(`document.querySelectorAll(".receive-row")[0].querySelector("[aria-label^='Copy ']").click()`);
+    await p.waitText("Copied · ");
+    const copiedRow = await p.eval(`document.querySelectorAll(".receive-row")[0].querySelector(".receive-row-address").textContent`);
+    if (!/^Copied · .+ only$/.test(copiedRow)) throw new Error(`a row's copy doesn't name its chain: ${copiedRow}`);
+    await p.eval(`document.querySelectorAll(".receive-row")[0].querySelector("[aria-label^='Show QR code for']").click()`);
+    await p.waitText("The same account as your EVM (0x) address.");
     const a = [await p.eval(`document.querySelector(".address").textContent`)];
     await checkQr(await p.shot("06-receive"), a[0]);
-    await p.click("EVM (0x)");
+    await p.click("Back");
+    await p.waitSel(".receive-row");
+    await p.eval(`document.querySelectorAll(".receive-row")[1].querySelector("[aria-label^='Show QR code for']").click()`);
+    await p.waitText("The same account as your inj address.");
     a.push(await p.eval(`document.querySelector(".address").textContent`));
     await checkQr(await p.shot("06b-receive-evm"), a[1]);
+    await p.click("Back");
+    await p.waitSel(".receive-row");
     await p.click("Back");
     await p.waitText("Account 1");
     return a;
@@ -760,11 +777,14 @@ try {
   await p.waitText("Hidden tokens stay in your account.");
   if (await p.eval(`document.body.innerText.toLowerCase().includes("unlisted")`)) throw new Error("the token is still hidden");
   await p.click("Back");
-  await p.waitText("factory/inj1");
+  await p.waitSel(`.token-list .token[title="${SCAM}"]`);
   await p.close();
   p = await openPopup();
-  await p.waitText("factory/inj1");
+  await p.waitSel(`.token-list .token[title="${SCAM}"]`);
   if ((await homeTokens()).length !== 3) throw new Error("the shown token didn't stay shown");
+  // Both say USDT: the real one, on the wallet's list, has the check; the look-alike doesn't.
+  const checked = await p.eval(`[${JSON.stringify(USDT)}, ${JSON.stringify(SCAM)}].map((d) => !!document.querySelector('.token-list .token[title="' + d + '"] .listed-check'))`);
+  if (JSON.stringify(checked) !== "[true,false]") throw new Error(`the listed check: real USDT, look-alike: ${JSON.stringify(checked)}`);
   await p.click("More");
   await p.click("Manage tokens");
   await p.waitText("Hidden tokens stay in your account.");
@@ -927,7 +947,7 @@ try {
   await p.click("Send");
   await p.waitSel('input[aria-label="Search for an asset to send"]');
   await p.shot("10-token-picker");
-  await p.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
+  await p.eval(`[...document.querySelectorAll(".pick-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
   await p.waitText("5 INJ available");
   await p.fill('input[aria-label="To"]', 0, THEM_EVM);
   await p.fill("input[inputmode=decimal]", 0, "1.5");
@@ -970,7 +990,7 @@ try {
   // 6. Max: the review shows the risk rules' amber finding. Cancel sends nothing.
   await p.click("Send");
   await p.waitSel('input[aria-label="Search for an asset to send"]');
-  await p.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
+  await p.eval(`[...document.querySelectorAll(".pick-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
   await p.waitText("5 INJ available");
   await p.fill('input[aria-label="To"]', 0, THEM_EVM);
   await p.click("Max");
@@ -1319,7 +1339,7 @@ try {
   await p.waitSel('button[aria-label="Sort tokens"]', 15000);
   await p.click("Send");
   await p.waitSel('input[aria-label="Search for an asset to send"]');
-  await p.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
+  await p.eval(`[...document.querySelectorAll(".pick-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
   await p.waitText("available");
   await p.click("Contacts");
   await p.waitText("Address book");
@@ -1349,13 +1369,17 @@ try {
   // The memo that came with the contact (kept over the cancel) goes with it.
   for (let t = 0; t < 3000 && (await p.eval(`document.querySelector('input[aria-label="Memo"]')?.value`)) !== "101234567"; t += 100) await sleep(100);
   await p.fill('input[aria-label="To"]', 0, "");
-  await p.waitText("My exchange");
-  await p.shot("16n2-send-quick");
+  await sleep(100);
   if (await p.eval(`document.querySelector('input[aria-label="Memo"]')?.value`)) throw new Error("a contact's memo stayed for another recipient");
-  // Offered under an empty To: a tap brings the address and its memo.
-  await p.click("My exchange");
+  // Picked again from the address book sheet: the address and its memo come together.
+  await p.click("Contacts");
+  await p.waitSel('[role="dialog"][aria-label="Select recipient"]');
+  await p.waitText("My exchange");
+  await p.shot("16n2-send-contacts");
+  await p.eval(`[...document.querySelectorAll(".recipient-row")].find((b) => b.querySelector(".symbol")?.textContent === "My exchange").click()`);
+  await p.waitText("My exchange, from your address book");
   const quick = await p.eval(`[document.querySelector('input[aria-label="To"]').value, document.querySelector('input[aria-label="Memo"]').value].join(" ")`);
-  if (quick !== `${EXCHANGE} 101234567`) throw new Error(`the contact offered filled in: ${quick}`);
+  if (quick !== `${EXCHANGE} 101234567`) throw new Error(`the contact picked filled in: ${quick}`);
   // Through a review and back, the wallet's memo still leaves with its recipient.
   await p.fill("input[inputmode=decimal]", 0, "0.5");
   await p.click("Continue");
@@ -1447,12 +1471,18 @@ try {
   const catCard = await p.eval(`[...document.querySelectorAll(".nft-card")].map((c) => c.querySelector(".nft-card-name").textContent + " / " + c.querySelector(".nft-card-sub").textContent).join(", ")`);
   if (catCard !== "#7 / Test Cats") throw new Error(`NFT card: ${catCard}`);
   await p.shot("16h5-nfts-by-token-id");
-  // Its screen: Token ID, Contract and Standard, then Send opens the recipient form.
+  // Its screen: Token ID, Contract and Standard, then Send opens the recipient form, whose
+  // Contacts opens the recipient sheet over it (the address typed is kept).
   await p.eval(`document.querySelector(".nft-card").click()`);
   for (const t of ["Token ID", "Contract", "Standard", "ERC721"]) await p.waitText(t);
   await p.click("Send");
-  await p.waitSel('input[aria-label="Recipient"]');
+  await p.fill('input[aria-label="Recipient"]', 0, THEM_EVM);
   await p.shot("16h6-nft-send");
+  await p.click("Contacts");
+  await p.waitSel('[role="dialog"][aria-label="Select recipient"]');
+  await p.shot("16h7-nft-recipient-sheet");
+  await p.click("Close");
+  if ((await p.eval(`document.querySelector('input[aria-label="Recipient"]')?.value`)) !== THEM_EVM) throw new Error("the recipient sheet lost the address typed");
   await p.click("Cancel");
   await p.click("Back");
   await p.waitSel(".nft-card");
@@ -1626,7 +1656,11 @@ try {
   // named and the total says "At least"; Receive asks which network.
   {
     const pickRow = async (name) => {
-      await p.eval(`document.querySelector(".chain-pill").click()`);
+      // A click while Home redraws can be lost: again until the sheet is open.
+      for (let t = 0; t < 25 && !(await p.eval(`!!document.querySelector('[role="dialog"][aria-label="Chains"]')`)); t++) {
+        await p.eval(`document.querySelector(".chain-pill")?.click()`);
+        await sleep(200);
+      }
       await p.waitText("Select network");
       await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === ${JSON.stringify(name)}).click()`);
     };
@@ -1646,15 +1680,52 @@ try {
     if (await p.eval(`!!document.querySelector("[aria-label='Copy address']")`)) throw new Error("one address offered for every network");
     await p.waitText("My addresses");
     await p.click("Receive");
-    await p.waitText("Which network?");
+    await p.waitSel(".receive-row");
     await p.shot("16zb3-receive-which");
-    await p.eval(`[...document.querySelectorAll(".token")].find((b) => b.textContent === "Base").click()`);
+    await p.click("Show QR code for Base");
     await p.waitText("Base address");
     if (!(await p.eval(`document.querySelector(".address").textContent`)).startsWith("0x")) throw new Error("Receive on Base doesn't show the 0x address");
     await p.click("Back");
-    await p.waitText("Which network?");
+    await p.waitSel(".receive-row");
     await p.click("Back");
     await p.waitSel("[aria-label='Chain: All networks. Change chain']", 15000);
+    // Send's Back goes to the token list. A recipient typed there for one chain's token stays
+    // for another on that chain, never for one on another chain (an exchange's Injective 0x
+    // deposit address may be nobody's on an EVM chain).
+    {
+      // Every chain's balances come in apart from Injective's: wait for the row.
+      const pick = async (symbol) => {
+        await p.waitSel('input[aria-label="Search for an asset to send"]');
+        let found = 0;
+        for (let t = 0; t < 15000 && !found; t += 100) {
+          found = await p.eval(`(() => { const rows = [...document.querySelectorAll(".pick-list .token")].filter((b) => b.querySelector(".symbol")?.textContent === ${JSON.stringify(symbol)}); if (rows[0]) rows[0].click(); return rows.length; })()`);
+          if (!found) await sleep(100);
+        }
+        if (!found) throw new Error(`no ${symbol} in Send's token list: ${await p.eval(`[...document.querySelectorAll(".pick-list .token .symbol")].map((s) => s.textContent).join(", ")`)}`);
+      };
+      const to = () => p.eval(`document.querySelector('input[aria-label="To"]').value`);
+      // Base on the fake endpoint, holding 5 ETH: a token on another chain to pick.
+      await p.eval(`chrome.runtime.sendMessage({ type: "save_settings", network: "mainnet", chain: { key: "base", rpc: [${JSON.stringify(`${lcdUrl}/base`)}] } })`);
+      await pickRow("Base");
+      // Home's amounts leave the symbol to the row's left: the exact amount is on hover.
+      await p.waitSel('.token-list .token[title="native:eip155:8453"] .value[title="5 ETH"]', 30000);
+      await pickRow("All networks");
+      await p.waitText("Staked INJ", 30000);
+      await p.click("Send");
+      await pick("INJ");
+      await p.fill('input[aria-label="To"]', 0, "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F");
+      await p.click("Back");
+      await pick("INJ");
+      if ((await to()) !== "0x9d8A62f656a8d1615C1294fd71e9CFb3E4855A4F") throw new Error("Back and the same chain's token lost the recipient");
+      await p.click("Back");
+      await pick("ETH");
+      if ((await to()) !== "") throw new Error("a recipient typed for an Injective token stayed for an EVM chain's coin");
+      await p.shot("16zb3b-send-other-chain");
+      await p.click("Back");
+      await p.waitSel('input[aria-label="Search for an asset to send"]');
+      await p.click("Back");
+      await p.waitSel("[aria-label='Chain: All networks. Change chain']", 15000);
+    }
     // Base answers nothing.
     await p.eval(`chrome.runtime.sendMessage({ type: "save_settings", network: "mainnet", chain: { key: "base", rpc: ["http://127.0.0.1:9"] } })`);
     await pickRow("Base");
@@ -2041,7 +2112,7 @@ try {
     const before = broadcasts.length;
     await lp.click("Send");
     await lp.waitSel('input[aria-label="Search for an asset to send"]');
-    await lp.eval(`[...document.querySelectorAll(".token-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
+    await lp.eval(`[...document.querySelectorAll(".pick-list .token")].find((b) => b.querySelector(".symbol")?.textContent === "INJ").click()`);
     await lp.waitText("5 INJ available");
     await lp.fill('input[aria-label="To"]', 0, SENT_TO);
     await lp.fill("input[inputmode=decimal]", 0, "0.25");

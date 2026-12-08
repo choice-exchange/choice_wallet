@@ -37,6 +37,21 @@ test("what has no price is counted apart, never as nothing", () => {
   assert.equal(everywhere([part("injective", [bal("ODD", "7")])], true, none).usd, undefined);
 });
 
+test("what has no price comes after the priced, the most of it first", () => {
+  const e = everywhere([part("injective", [bal("AAPLs", "7289"), bal("INJ", "5", 30), bal("SWEEP", "46481506000000"), bal("SPCXs", "1")])], true, none);
+  assert.deepEqual(e.holdings.map((h) => h.balance.symbol), ["INJ", "SWEEP", "AAPLs", "SPCXs"]);
+});
+
+test("with no prices, a chain's coin, then listed tokens, then the most of the rest", () => {
+  const junk = (symbol: string, amount: string): Balance => ({ ...bal(symbol, amount), denom: `factory/inj1x/${symbol}`, known: false });
+  const list = [junk("SWEEP", "46481506000000"), bal("USDT", "3"), junk("AIR", "9000"), { ...bal("INJ", "1"), denom: "inj" }, { ...bal("ETH", "2"), denom: "native:eip155:8453" }, bal("USDC", "40")];
+  const off = everywhere([part("injective", list)], false, none);
+  assert.deepEqual(off.holdings.map((h) => h.balance.symbol), ["ETH", "INJ", "USDC", "USDT", "SWEEP", "AIR"]);
+  // Priced, the value leads; the unpriced follow in the same order.
+  const on = everywhere([part("injective", [...list.slice(0, 3), { ...bal("WINJ", "1", 5) }])], true, none);
+  assert.deepEqual(on.holdings.map((h) => h.balance.symbol), ["WINJ", "USDT", "SWEEP", "AIR"]);
+});
+
 test("prices off: no total at all", () => {
   const e = everywhere([part("injective", [bal("INJ", "5", 30)])], false, { held: true, usd: 12 });
   assert.deepEqual([e.usd, e.unpriced, e.holdings.length], [undefined, 0, 1]);

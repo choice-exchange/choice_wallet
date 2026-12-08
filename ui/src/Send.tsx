@@ -2,18 +2,18 @@
 
 import { chainByCaip2, closePnl, positionAt, plainPrice, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
 import { amountToUsd, feeInMax, inputText, parseEntered, sendMax, usdToAmount } from "./amount";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { useBackend } from "./backend";
 import { RecipientPicker } from "./Contacts";
-import { ArrowDownIcon, ArrowRightIcon, BookIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon } from "./icons";
+import { chainKey, keepsRecipient, UNKNOWN_CHAIN } from "./sendChain";
+import { ArrowDownIcon, ArrowRightIcon, BookIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon, PlusIcon, SearchIcon } from "./icons";
 import { ChainMark, chainName } from "./Chains";
 import { Dropdown } from "./Dropdown";
-import { HoldingValue } from "./Home";
-import { BackBar, Callout, formatUsd, Screen, shortAddress, tokenSub } from "./kit";
+import { BackBar, Callout, compactAmount, formatUsd, ListedCheck, Screen, shortAddress, tokenWhere } from "./kit";
 import { DeviceStep } from "./Ledger";
 import { BridgeCard, MintCard } from "./Bridge";
-import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, PerpReviewMarket, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState } from "./protocol";
+import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, PerpReviewMarket, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState, WalletInfo } from "./protocol";
 import { useRequest } from "./request";
 import { permissionName } from "./permissions";
 import { tradingName } from "./positions";
@@ -27,8 +27,6 @@ export type SendDraft = { denom: string; to: string; memo: string; amount: strin
 
 /** Shaped like an Injective address: an account's, a contract's, or a 0x one. */
 const INJECTIVE_LIKE = /^(inj1([02-9ac-hj-np-z]{38}|[02-9ac-hj-np-z]{58})|0x[0-9a-f]{40})$/i;
-/** People offered under an empty To. */
-const MAX_QUICK = 4;
 
 /** An address worth asking the host about. */
 const ADDRESS = /^(inj1[02-9ac-hj-np-z]{38}|0x[0-9a-fA-F]{40})$/;
@@ -38,6 +36,7 @@ export function SendForm({
   network,
   prices,
   accounts,
+  wallets,
   denom: initial,
   draft,
   chain: chainFilter,
@@ -51,6 +50,8 @@ export function SendForm({
   prices: boolean;
   /** The user's other accounts, to send to. */
   accounts: AccountInfo[];
+  /** Their wallets, to group them by. */
+  wallets?: WalletInfo[] | undefined;
   denom?: string | undefined;
   /** What was typed before a review that was cancelled. */
   draft?: SendDraft | undefined;
@@ -77,8 +78,15 @@ export function SendForm({
   const [usdText, setUsdText] = useState("");
   const [contacts, setContacts] = useState<Contact[] | null>(null);
   const [check, setCheck] = useState<RecipientCheck | null>(null);
+  const formId = useId();
   const { run, error, busy } = useRequest();
   const token = balances.find((b) => b.denom === denom);
+  // The chain the recipient (To, a memo) was entered for: a token picked on another chain
+  // drops it. A draft's token the balances no longer hold names none, so any pick drops it.
+  const enteredFor = useRef<string | null>(draft && (draft.to || draft.memo) ? (token ? chainKey(token) : UNKNOWN_CHAIN) : null);
+  const noteEntered = () => {
+    enteredFor.current = token ? chainKey(token) : UNKNOWN_CHAIN;
+  };
   /** Which chain a token is on: said wherever the same symbol could be on another. */
   const on = (b: Balance) => (b.chain ? chainByCaip2(network, b.chain)?.name : undefined) ?? NETWORKS[network].name;
   const several = new Set(balances.map((b) => b.chain ?? "")).size > 1;
@@ -117,23 +125,6 @@ export function SendForm({
     };
   }, [to]);
 
-  if (choosing) {
-    return (
-      <RecipientPicker
-        accounts={accounts}
-        contacts={contacts}
-        onBack={() => setChoosing(false)}
-        onPick={(address, m) => {
-          // One of the user's accounts, for a Solana token: its Solana address.
-          const own = token?.chain ? accounts.find((a) => Object.values(a.addresses).includes(address))?.addresses[token.chain] : undefined;
-          setTo(own ?? address);
-          setMemo(token?.chain ? "" : m);
-          filled.current = !token?.chain && m ? { to: own ?? address, memo: m } : null;
-          setChoosing(false);
-        }}
-      />
-    );
-  }
 
   if (picking || !token) {
     return (
@@ -142,13 +133,15 @@ export function SendForm({
         network={network}
         prices={prices}
         chain={chainFilter}
-        onBack={() => (token ? setPicking(false) : onBack())}
+        // Opened from the form's token: back to the form. The first step (Home's Send): Home.
+        onBack={() => (picking && token ? setPicking(false) : onBack())}
         onPick={(b) => {
           // Another chain: an address meant for one may be nobody's on the other.
-          if (token && b.chain !== token.chain) {
+          if (!keepsRecipient(enteredFor.current, b)) {
             setTo("");
             setMemo("");
             filled.current = null;
+            enteredFor.current = null;
           }
           setDenom(b.denom);
           setMax(false);
@@ -177,14 +170,6 @@ export function SendForm({
   const unlike = entered !== "" && !solana && !elsewhere && !INJECTIVE_LIKE.test(entered);
   const typedUsd = prices && parsed && token.priceUsd ? usdValue(max ? sendMax(token) : parsed, token.decimals, token.priceUsd) : undefined;
   const memoShown = !evmOnly && (memoOpen || memo !== "" || check?.takesMemo === true || Boolean(check?.contact?.memo));
-  // The user's own accounts, then contacts. A contact is an Injective address (an exchange's,
-  // often): its 0x form on another chain may be nobody's, so it's offered on Injective only.
-  const quick = [
-    ...accounts.map((a) => ({ key: `a${a.name}`, name: a.name, address: a.addresses[token.chain ?? "cosmos:injective-1"] ?? "", memo: "" })),
-    ...(token.chain ? [] : (contacts ?? []).map((c) => ({ key: c.id, name: c.name, address: c.address, memo: c.memo }))),
-  ]
-    .filter((q) => q.address)
-    .slice(0, MAX_QUICK);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -193,38 +178,72 @@ export function SendForm({
     if (review) onReview(review, entered, { denom: token.denom, to, memo, amount, max, filled: filled.current });
   }
 
+  // The form holds the body only: the recipient sheet sits outside it, so Enter in its search
+  // can't send the form. Continue, in the foot, belongs to it by its id.
   return (
-    <form onSubmit={(e) => void submit(e)} style={{ height: "100%" }}>
-      <Screen
-        top={<BackBar title="Send" onBack={initial || draft ? onBack : () => setPicking(true)} />}
-        foot={
-          <>
-            {error && <Callout level="amber">{error}</Callout>}
-            <button className="btn btn-gold" type="submit" disabled={!parsed || !to.trim() || badAddress || busy}>
-              {busy ? "Checking…" : "Continue"}
-            </button>
-          </>
-        }
-      >
+    <Screen
+      overlay={
+        choosing && (
+          <RecipientPicker
+            accounts={accounts}
+            wallets={wallets}
+            contacts={contacts}
+            chain={token.chain}
+            onBack={() => setChoosing(false)}
+            onPick={(address, m) => {
+              // One of the user's accounts, for a Solana token: its Solana address.
+              const own = token.chain ? accounts.find((a) => Object.values(a.addresses).includes(address))?.addresses[token.chain] : undefined;
+              setTo(own ?? address);
+              noteEntered();
+              setMemo(token.chain ? "" : m);
+              filled.current = !token.chain && m ? { to: own ?? address, memo: m } : null;
+              setChoosing(false);
+            }}
+          />
+        )
+      }
+      // Reached through the picker: back to it, and from there to Home.
+      top={<BackBar title="Send" onBack={initial || draft ? onBack : () => setDenom("")} />}
+      foot={
+        <>
+          {error && <Callout level="amber">{error}</Callout>}
+          <button className="btn btn-gold" type="submit" form={formId} disabled={!parsed || !to.trim() || badAddress || busy}>
+            {busy ? "Checking…" : "Continue"}
+          </button>
+        </>
+      }
+    >
+      <form id={formId} className="contents" onSubmit={(e) => void submit(e)}>
         <button type="button" className="send-asset" onClick={() => setPicking(true)} aria-label={`Sending ${token.symbol}${several || solana || elsewhere ? ` on ${on(token)}` : ""}. Choose another token`}>
           <OnChain b={token} network={network} big />
-          <span className="send-asset-name">{token.symbol}</span>
-          <span className="meta">
-            {/* Off Injective, always which network it leaves from. */}
-            {several || solana || elsewhere ? `On ${on(token)}` : tokenSub(token)} <ChevronDownIcon size={12} />
+          <span className="send-asset-name">
+            {token.symbol}
+            {token.known && <ListedCheck />}
+            <ChevronDownIcon size={14} />
           </span>
+          {/* Off Injective, always which network it leaves from. An unlisted token: said, with
+              where it lives (its denom in full on hover), since its symbol proves nothing. */}
+          {(several || solana || elsewhere || token.known) && <span className="meta">{several || solana || elsewhere ? `On ${on(token)}` : token.name}</span>}
+          {!token.known && (
+            <span className="meta send-unlisted" title={token.denom}>
+              Unlisted · {tokenWhere(token)}
+            </span>
+          )}
         </button>
         <div className="field">
-          <span className="eyebrow">To</span>
+          <span className="field-label">To</span>
           <div className="input-with">
             <input
-              className="input mono"
+              className={to ? "input mono" : "input"}
               placeholder={solana ? "Paste a Solana address" : elsewhere ? `Paste an address on ${elsewhere.name}` : "Enter or paste an address"}
               aria-label="To"
               autoComplete="off"
               spellCheck={false}
               value={to}
-              onChange={(e) => setTo(e.target.value)}
+              onChange={(e) => {
+                setTo(e.target.value);
+                noteEntered();
+              }}
             />
             <button type="button" className="icon-btn" aria-label="Contacts" onClick={() => setChoosing(true)}>
               <BookIcon />
@@ -232,29 +251,19 @@ export function SendForm({
           </div>
           {badAddress && <span className="error">{solana ? "That isn't a Solana address." : `That isn't an address on ${elsewhere?.name ?? "this chain"}.`}</span>}
           {unlike && <span className="meta warn">That doesn&apos;t look like an Injective address. They start with inj1 or 0x.</span>}
-          {entered === "" && quick.length > 0 && (
-            <div className="quick-people">
-              {quick.map((q) => (
-                <button
-                  key={q.key}
-                  type="button"
-                  className="pill"
-                  onClick={() => {
-                    setTo(q.address);
-                    setMemo(q.memo);
-                    filled.current = q.memo ? { to: q.address, memo: q.memo } : null;
-                  }}
-                >
-                  {q.name}
-                </button>
-              ))}
-            </div>
+          {check?.mine && (
+            <span className="meta send-known">
+              <CheckIcon size={14} /> Your account {check.mine}
+            </span>
           )}
-          {check?.mine && <span className="meta">Your account {check.mine}</span>}
-          {check?.contact && <span className="meta">{check.contact.name}, from your address book</span>}
+          {check?.contact && (
+            <span className="meta send-known">
+              <CheckIcon size={14} /> {check.contact.name}, from your address book
+            </span>
+          )}
         </div>
         <div className="field">
-          <span className="eyebrow">Amount</span>
+          <span className="field-label">Amount</span>
           <div className="input-with">
             {usdMode && <span className="input-prefix">$</span>}
             <input
@@ -297,8 +306,8 @@ export function SendForm({
           </div>
           <div className="amount-under">
             <span className="meta num">{!price ? "" : usdMode ? `≈ ${parsed ? formatShort(parsed === "max" ? sendMax(token) : parsed, token.decimals) : "0"} ${token.symbol}` : formatUsd(typedUsd ?? 0)}</span>
-            <span className="meta">
-              {formatShort(token.amount, token.decimals, 6)} {token.symbol} available
+            <span className="meta num send-available" title={`${formatUnits(token.amount, token.decimals)} ${token.symbol}`}>
+              {compactAmount(token.amount, token.decimals)} {token.symbol} available
             </span>
             <button
               type="button"
@@ -314,7 +323,6 @@ export function SendForm({
           </div>
           {problem && <span className="error">{problem}</span>}
           {max && feeInMax(token) && <span className="meta">The network fee comes out of this. The review shows the exact amount.</span>}
-          {!token.known && <span className="meta mono">{token.denom}</span>}
         </div>
         {check?.takesMemo && evmOnly && !solana && !elsewhere && (
           <Callout level="red">This address needs a memo, which an EVM-only token&apos;s send can&apos;t carry.</Callout>
@@ -324,6 +332,7 @@ export function SendForm({
         )}
         {!evmOnly && !memoShown && (
           <button type="button" className="link add-memo" onClick={() => setMemoOpen(true)}>
+            <PlusIcon size={14} />
             Add a memo (exchanges often need one)
           </button>
         )}
@@ -340,13 +349,14 @@ export function SendForm({
               onChange={(e) => {
                 setMemoOpen(true);
                 setMemo(e.target.value);
+                noteEntered();
               }}
             />
             {check?.contact?.memo && memo.trim() === check.contact.memo && <span className="meta">The memo saved for {check.contact.name}.</span>}
           </label>
         )}
-      </Screen>
-    </form>
+      </form>
+    </Screen>
   );
 }
 
@@ -387,17 +397,29 @@ function AssetPicker({ balances, network, prices, chain, onPick, onBack }: { bal
       ) : shownList.length === 0 ? (
         <p className="empty">No tokens match.</p>
       ) : (
-        <div className="token-list">
-          {shownList.map((b) => (
-            <button key={`${b.chain ?? ""} ${b.denom}`} className="token" title={b.denom} onClick={() => onPick(b)}>
-              <OnChain b={b} network={network} />
-              <span className="name">
-                <span className="symbol">{b.symbol}</span>
-                <span className={b.known ? "sub" : "sub denom"}>{b.known ? b.name : tokenSub(b)}</span>
-              </span>
-              <HoldingValue amount={formatShort(b.amount, b.decimals)} symbol={b.symbol} usd={b.usd} prices={prices} />
-            </button>
-          ))}
+        <div className="pick-list">
+          {shownList.map((b) => {
+            const amount = compactAmount(b.amount, b.decimals);
+            const usd = prices ? b.usd : undefined;
+            return (
+              <button key={`${b.chain ?? ""} ${b.denom}`} className="token pick-row" title={b.denom} onClick={() => onPick(b)}>
+                <OnChain b={b} network={network} />
+                <span className="pick-name">
+                  <span className="symbol pick-symbol">
+                    {b.symbol}
+                    {b.known && <ListedCheck />}
+                  </span>
+                  {/* Unlisted: said, in the warning colour, with where it lives, since its symbol proves nothing. */}
+                  <span className={b.known ? "pick-sub" : "pick-sub unlisted"}>{b.known ? b.name : `Unlisted · ${tokenWhere(b)}`}</span>
+                </span>
+                <span className="pick-value num">
+                  {/* The symbol is on the left already. */}
+                  <span className="pick-main" title={`${formatUnits(b.amount, b.decimals)} ${b.symbol}`}>{usd !== undefined ? formatUsd(usd) : amount}</span>
+                  {usd !== undefined && <span className="pick-sub">{amount}</span>}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
     </Screen>
@@ -416,14 +438,6 @@ function SwitchIcon() {
   );
 }
 
-function SearchIcon() {
-  return (
-    <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" aria-hidden="true">
-      <circle cx="11" cy="11" r="6.5" />
-      <path d="m16 16 4 4" />
-    </svg>
-  );
-}
 
 /** The approval screen. Everything on it comes from the vault's decode of the transaction
  *  that will be signed, not from what the form asked for. */

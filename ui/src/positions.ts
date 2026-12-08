@@ -104,13 +104,24 @@ export type ClmmRange = {
   high: number;
   /** The pool's price now, or null if not given. */
   now: number | null;
+  /** Over every price the pool allows: shown as 0 to ∞, the price now mid-bar. */
+  full?: true;
   /** Where `now` sits on a bar whose range spans 20% to 80% (log scale), 2% to 98%. */
   marker: number | null;
 };
 
+/** Uniswap v3's ticks end at ±887272: a pool's whole range ends at the last tick its spacing
+ *  allows (±887270 at 10, ±887200 at 200). */
+const MAX_TICK = 887_272;
+/** Where the pool's spacing isn't known (Choice's CosmWasm CLMM gives none): a range past
+ *  this tick is whole, as it is for any spacing up to 272. */
+const FULL_TICK = 887_000;
+/** The highest tick a pool with `spacing` allows (its lowest is the same, negative). */
+export const lastTick = (spacing?: number): number => (spacing !== undefined && Number.isInteger(spacing) && spacing > 0 ? Math.floor(MAX_TICK / spacing) * spacing : FULL_TICK);
+
 /** A CLMM position's range and the pool's price in whole tokens, quoted in the pair's dollar
  *  token or INJ when it has one, else in token1. Null when either token is undescribed. */
-export function clmmRange(c: Pick<Clmm, "token0" | "token1" | "tickLower" | "tickUpper"> & { sqrtPrice?: string }, tokens: Tokens): ClmmRange | null {
+export function clmmRange(c: Pick<Clmm, "token0" | "token1" | "tickLower" | "tickUpper" | "tickSpacing"> & { sqrtPrice?: string }, tokens: Tokens): ClmmRange | null {
   const t0 = tokens[c.token0];
   const t1 = tokens[c.token1];
   if (!t0 || !t1) return null;
@@ -131,7 +142,14 @@ export function clmmRange(c: Pick<Clmm, "token0" | "token1" | "tickLower" | "tic
     [base, quote] = [quote, base];
   }
   if (![low, high].every((v) => Number.isFinite(v) && v > 0) || !(high > low)) return null;
+  // A full-range position sits on the first and last ticks its pool's spacing allows.
+  const edge = lastTick(c.tickSpacing);
+  const full = c.tickLower <= -edge && c.tickUpper >= edge;
   let marker: number | null = null;
+  if (full) {
+    if (now === null || !Number.isFinite(now) || !(now > 0)) now = null;
+    return { base, quote, low, high, now, marker: now === null ? null : 50, full: true };
+  }
   if (now !== null && Number.isFinite(now) && now > 0) {
     const f = (Math.log(now) - Math.log(low)) / (Math.log(high) - Math.log(low));
     marker = Math.min(98, Math.max(2, 20 + f * 60));

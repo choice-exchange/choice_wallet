@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { alignmentPositions, capacity, encodeQr, qrPath, rsDivisor, rsRemainder } from "../src/qr.ts";
+import { alignmentPositions, badgeDrop, capacity, encodeQr, qrPath, qrPixels, QUIET, rsDivisor, rsRemainder } from "../src/qr.ts";
 
 test("capacities match the standard's byte-mode table at level M", () => {
   assert.deepEqual(
@@ -132,4 +132,19 @@ test("the SVG path draws each dark run once, inside the quiet zone", () => {
     assert.ok(Number(m[1]) >= 4 && Number(m[2]) >= 4);
   }
   assert.equal(dark, q.modules.flat().filter(Boolean).length);
+});
+
+test("Receive's chain mark never covers a module: one module of the quiet zone stays clear", () => {
+  // The mark reaches 33 px up from its bottom (30 px and a 3 px ring). Every version up to
+  // the longest a code here takes, and the addresses Receive shows: inj1 and 0x (version 3,
+  // 5 px modules) and Solana's 43 or 44 characters (version 4, 4 px modules).
+  const reach = 33;
+  const sizes = [...Array.from({ length: 10 }, (_, i) => 21 + 4 * i), ...["inj1".padEnd(42, "q"), "0x".padEnd(42, "a"), "1".repeat(43), "1".repeat(44)].map((t) => encodeQr(t).size)];
+  for (const size of sizes) {
+    const { module, px } = qrPixels(size);
+    const top = px + badgeDrop(size, reach) - reach;
+    // The last row of modules ends at (QUIET + size) modules from the top.
+    assert.ok(top >= (QUIET + size + 1) * module, `size ${size}: mark at ${top}px, modules end at ${(QUIET + size) * module}px`);
+  }
+  assert.equal(qrPixels(encodeQr("1".repeat(44)).size).module, 4);
 });

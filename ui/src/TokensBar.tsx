@@ -7,6 +7,7 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 
 import { CheckIcon, RefreshIcon, SettingsIcon } from "./icons";
 import { IconMenu, MenuItem, MoreIcon } from "./Menu";
+import { wholeUnits } from "./amount";
 import type { Balance } from "./protocol";
 
 export type HoldingKey = "token" | "price" | "change" | "volume" | "value";
@@ -28,7 +29,8 @@ export function priceOf(b: Balance): number | null {
 }
 
 /** `list` in `sort`'s order (stable: ties, and items without the figure, last either way, keep
- *  the order given). With dollar values off only the name sorts. */
+ *  the order given, except the balance sort, which orders those by amount). With dollar
+ *  values off only the name sorts. */
 export function sortHoldings<T>(list: readonly T[], sort: HoldingSort, prices: boolean, balance: (t: T) => Balance): readonly T[] {
   if (!sort || (!prices && sort.key !== "token")) return list;
   const by = (b: Balance): number | null => (sort.key === "price" ? priceOf(b) : sort.key === "change" ? (b.change24h ?? null) : sort.key === "volume" ? (b.volume24hUsd ?? null) : sort.key === "value" ? (b.usd ?? null) : null);
@@ -38,7 +40,9 @@ export function sortHoldings<T>(list: readonly T[], sort: HoldingSort, prices: b
     if (sort.key === "token") return (sort.desc ? -1 : 1) * a.symbol.localeCompare(b.symbol);
     const x = by(a);
     const y = by(b);
-    if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+    // Neither has the figure: by balance, the most first, for the balance sort; else as given.
+    if (x === null && y === null) return sort.key === "value" ? (sort.desc ? 1 : -1) * (wholeUnits(b) - wholeUnits(a)) : 0;
+    if (x === null || y === null) return x === null ? 1 : -1;
     return sort.desc ? y - x : x - y;
   });
 }

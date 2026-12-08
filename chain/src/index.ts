@@ -72,6 +72,7 @@ export { contractNames, explorerTxUrl, isNetworkId, MIN_GAS_PRICE, NETWORKS, SEA
 export { Budget, Busy, ChainError, Down, isObject, Pool, readAtMost, siteBudget, TooLarge, Unconfirmed, Unreachable, type Fetch } from "./pool.ts";
 export { fetchKeplrList, fetchMetaMaskList, KEPLR_LIST, listedHost, METAMASK_LIST, parseKeplr, parseMetaMask, siteBlocked, type Blocklists, type HostList, type MetaMaskList } from "./blocklist.ts";
 export { CHART_RANGES, CHOICE_PRICES, CLIENT, fetchJupiterPrices, fetchLlamaChanges, fetchLlamaChart, LLAMA_CHART, fetchLlamaPrices, fetchPrices, JUPITER_PRICES, LLAMA_PRICES, priceAddress, SOLANA_USDT, usdValue, valueLost, WRAPPED_SOL, type ChartRange, type PriceList, type PricePoint } from "./prices.ts";
+export { clPositions, feeGrowthInside, feesOwed, MAX_CL_POSITIONS, type ClPosition } from "./clpositions.ts";
 export { clmmAmounts, clmmPositions, decFloor, injHex, limit, ownNonce, READS_AT_ONCE, subaccountDeposits, subaccountId, subaccountPositions, subaccounts, SUBACCOUNTS, xykPositions, type ClmmPosition, type Deposit, type Limit, type Position, type Subaccount, type XykPosition } from "./inventory.ts";
 export { closePnl, closePrice, fetchPerpActivity, fetchPerpStats, fillPrice, fromE18, fundingEstimate, maxLeverageOf, parseMarket, PERP_STATS, perpBase, perpBook, perpMarkets, perpQuote, planClose, planLimit, planOpen, planTrigger, feeDiscount, discountedFees, fundingOwed, mostRemovable, openPerpOrders, openPerpTriggers, marketsWithOrders, splitQuantity, liquidationDistance, liquidationPrice, triggerKind, positionAt, toE18, cancelRefund, entryGuardProblem, leftToFill, marginRemovable, plainPrice, planStopLimit, type BookLevel, type FeeDiscount, type OpenOrder, type OrderPlan, type PerpActivity, type OrderProblem, type PerpBook, type PerpDay, type PerpMarket } from "./perps.ts";
 export { parseSpotMarket, perpMarket, spotMarket, type SpotMarketRead } from "./markets.ts";
@@ -79,6 +80,7 @@ export {
   cw721Candidates,
   cw721CandidatesRead,
   cw721Collections,
+  cw721Holding,
   cw721Info,
   cw721Tokens,
   CW721_PAGE,
@@ -94,6 +96,7 @@ export {
   type NftCollection,
   type NftStandard,
 } from "./nfts.ts";
+export { talisCollection, talisCw721, type TalisCollection } from "./talis.ts";
 export { grantedMsg, type AuthzGrant, type Cw20Allowance, type FeeGrant } from "./grants.ts";
 export { floorDecimal, type Delegation, type Unbonding, type Validator } from "./staking.ts";
 export { bondedTokens, currentTally, proposal, proposalOf, proposals, voteOf, VOTE_OPTIONS, type Proposal, type ProposalStatus, type Tally, type VoteCast, type VoteOptionName } from "./gov.ts";
@@ -111,7 +114,9 @@ export {
   isContractAddress,
   knownToken,
   knownTokens,
+  listedDenomAt,
   otherForm,
+  sameCoin,
   shortDenom,
   type Token,
 } from "./tokens.ts";

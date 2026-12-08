@@ -335,7 +335,14 @@ export function AccountMark({ a, index }: { a: AccountInfo; index: number }) {
       </span>
     );
   }
-  const m = identicon(markSeed(a));
+  return <SeedMark seed={markSeed(a)} id={id} />;
+}
+
+/** The drawn mark for any address: an account's, or a contact's. */
+export function SeedMark({ seed, id: given }: { seed: string; id?: string }) {
+  const own = useId();
+  const id = given ?? own;
+  const m = identicon(seed);
   const g = `${id}-g`;
   const r = (m.angle * Math.PI) / 180;
   const dx = Math.cos(r) / 2;

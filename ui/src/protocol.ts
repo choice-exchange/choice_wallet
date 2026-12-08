@@ -736,7 +736,19 @@ export type InventoryView = {
     owed1: string;
     /** The pool's price now, a Q96 square root (token1 per token0, base units). */
     sqrtPrice: string;
+    /** A position in Choice's EVM pools: the pool's fee in hundredths of a basis point
+     *  (500 = 0.05%), whether the pool's hook sets it, and its tick spacing. */
+    fee?: number;
+    dynamicFee?: true;
+    tickSpacing?: number;
   }[];
+  /** Choice's EVM pools couldn't be read (an EVM endpoint, or the LCD naming their tokens,
+   *  didn't answer): positions there may be missing. */
+  evmDown?: true;
+  /** Some of the account's positions in Choice's EVM pools weren't read: the transfer index
+   *  didn't give them all, the chain wouldn't describe one, or there are more than the wallet
+   *  shows. */
+  evmIncomplete?: true;
   tokens: Record<string, TokenInfo>;
 };
 

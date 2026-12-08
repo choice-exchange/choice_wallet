@@ -5,6 +5,7 @@
 
 import {
   cw721Collections,
+  cw721Holding,
   cw721Info,
   erc1155Collections,
   erc721Collections,
@@ -14,6 +15,8 @@ import {
   isTokenId,
   NETWORKS,
   notHeld,
+  talisCollection,
+  talisCw721,
   type AddedIds,
   type NetworkId,
   type NftCollection,
@@ -33,6 +36,12 @@ const MAX_ADDED = 50;
 const MAX_IDS = 100;
 const CONTRACT = /^inj1[02-9ac-hj-np-z]{38,58}$/;
 const EVM = /^0x[0-9a-fA-F]{40}$/;
+/** How long a scan of Talis's CW721s stands for an account. */
+const TALIS_SCAN_MS = 60 * 60 * 1000;
+
+/** A scan of Talis's CW721s for one account: when, which hold one of its NFTs, and which
+ *  didn't answer. */
+type TalisScan = { at: number; held: string[]; failed: string[] };
 
 /** Token IDs added by hand: per network, by lowercase collection address. */
 type AddedTokens = Record<string, { standard: "erc721" | "erc1155"; ids: string[] }>;
@@ -66,6 +75,63 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
     return out;
   }
 
+  /** Which of Talis's CW721s hold one of `owner`'s. All of them are asked at most once an
+   *  hour per account (about 200 queries, some 5 s), the answer kept in storage so a worker
+   *  that restarts doesn't ask again; in between, only the index and the collections found
+   *  then. One that didn't answer is asked again next time, and until it does the list says
+   *  NFTs may be missing (`seen`). */
+  const talisScans = new Map<string, Promise<{ held: string[]; failed: number }>>();
+  async function talisHeld(lcd: Awaited<ReturnType<Sender["lcd"]>>, network: NetworkId, owner: string, seen: { incomplete?: boolean }): Promise<string[]> {
+    if (!owner || talisCw721(network).length === 0) return [];
+    const key = `${network} ${owner}`;
+    // Two lists at once share one scan.
+    let scan = talisScans.get(key);
+    if (!scan) {
+      scan = talisScan(lcd, network, owner, key).finally(() => talisScans.delete(key));
+      talisScans.set(key, scan);
+    }
+    const { held, failed } = await scan;
+    if (failed > 0) seen.incomplete = true;
+    return held;
+  }
+
+  async function talisScan(lcd: Awaited<ReturnType<Sender["lcd"]>>, network: NetworkId, owner: string, key: string): Promise<{ held: string[]; failed: number }> {
+    const now = Date.now();
+    const fresh = (s: TalisScan) => s.at <= now && now - s.at < TALIS_SCAN_MS;
+    const kept = (await talisScansKept())[key];
+    if (kept && fresh(kept) && kept.failed.length === 0) return { held: kept.held, failed: 0 };
+    // Within the hour, only those that failed; else every one.
+    const again = kept && fresh(kept);
+    const all = talisCw721(network);
+    const asked = await cw721Holding(lcd, again ? kept.failed : all, owner);
+    const heldNow = new Set([...(again ? kept.held : []), ...asked.held]);
+    const scan: TalisScan = { at: again ? kept.at : now, held: all.filter((c) => heldNow.has(c)), failed: asked.failed };
+    // Read again just before writing: another account's scan may have finished meanwhile.
+    const stored = Object.fromEntries(Object.entries(await talisScansKept()).filter(([, s]) => fresh(s)));
+    await d.local.set({ talis_scans: { ...stored, [key]: scan } });
+    return { held: scan.held, failed: scan.failed.length };
+  }
+
+  /** The Talis scans in storage, each well formed. */
+  async function talisScansKept(): Promise<Record<string, TalisScan>> {
+    const { talis_scans } = (await d.local.get(["talis_scans"])) as { talis_scans?: unknown };
+    const out: Record<string, TalisScan> = {};
+    if (!isObject(talis_scans)) return out;
+    const contracts = (v: unknown) => Array.isArray(v) && v.length <= 1000 && v.every((c) => typeof c === "string" && CONTRACT.test(c));
+    for (const [k, s] of Object.entries(talis_scans)) {
+      if (isObject(s) && typeof s["at"] === "number" && Number.isFinite(s["at"]) && contracts(s["held"]) && contracts(s["failed"])) {
+        out[k] = { at: s["at"], held: s["held"] as string[], failed: s["failed"] as string[] };
+      }
+    }
+    return out;
+  }
+
+  /** A collection marked as Talis lists it, named by Talis when its contract gives no name. */
+  function onTalis(network: NetworkId, c: NftCollection): NftCollection {
+    const t = talisCollection(network, c.address);
+    return t ? { ...c, name: c.name || t.name, talis: t.verified ? "verified" : "listed" } : c;
+  }
+
   /** Every collection the account holds an NFT in. Either side failing leaves the other to
    *  show, with a note; only both failing fails the list. */
   async function list(network: NetworkId, account: AccountInfo): Promise<Result<NftList>> {
@@ -81,7 +147,9 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
       try {
         const [rpc, index, owner] = [await d.sender.evm(network), await d.sender.evmIndex(network), account.addresses[net.evm] ?? ""];
         const [erc721, erc1155] = await Promise.all([erc721Collections(rpc, index, owner, mine, seen, idsOf("erc721")), erc1155Collections(rpc, index, owner, seen, idsOf("erc1155"))]);
-        return { evm: [...erc721, ...erc1155], evmDown: false };
+        // Choice's liquidity positions are ERC721s: they show, valued, under Positions.
+        const positions = net.choice.clPositionManager?.toLowerCase();
+        return { evm: [...erc721.filter((c) => c.address.toLowerCase() !== positions), ...erc1155], evmDown: false };
       } catch {
         return { evm: [], evmDown: true };
       }
@@ -89,7 +157,9 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
     let cw: NftCollection[] = [];
     let cwFailure: unknown;
     try {
-      cw = await cw721Collections(await d.sender.lcd(network), account.addresses[net.cosmos] ?? "", mine, seen);
+      const lcd = await d.sender.lcd(network);
+      const owner = account.addresses[net.cosmos] ?? "";
+      cw = await cw721Collections(lcd, owner, mine, seen, await talisHeld(lcd, network, owner, seen));
     } catch (e) {
       // One side's failure doesn't take the other's collections with it (run-5).
       cwFailure = e;
@@ -98,7 +168,7 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
     if (cwFailure !== undefined && evmDown) return d.sender.chainFailure(cwFailure);
     return {
       ok: true,
-      result: { collections: [...cw, ...evm], ...(seen.incomplete ? { incomplete: true as const } : {}), ...(evmDown ? { evmDown: true as const } : {}), ...(cwFailure !== undefined ? { cwDown: true as const } : {}) },
+      result: { collections: [...cw, ...evm].map((c) => onTalis(network, c)), ...(seen.incomplete ? { incomplete: true as const } : {}), ...(evmDown ? { evmDown: true as const } : {}), ...(cwFailure !== undefined ? { cwDown: true as const } : {}) },
     };
   }
 

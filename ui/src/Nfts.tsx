@@ -11,7 +11,7 @@ import { useKept } from "./kept";
 import { RecipientPicker } from "./Contacts";
 import { CheckIcon, CopyIcon, ImageIcon, PlusIcon } from "./icons";
 import { BackBar, Callout, Screen, shortAddress } from "./kit";
-import type { AccountInfo, Contact, Nft, NftCollection, SendReview } from "./protocol";
+import type { AccountInfo, Contact, Nft, NftCollection, SendReview, WalletInfo } from "./protocol";
 import { useRequest } from "./request";
 import { visible } from "./review";
 
@@ -65,6 +65,9 @@ function CollectionCard({ c, onOpen }: { c: NftCollection; onOpen: () => void })
 /** Its name, else its ID (a CW721 ID is the creator's text: shown with visible()). */
 export const nftLabel = (n: Nft) => n.name || `#${visible(n.tokenId)}`;
 const standardName = { cw721: "CW721", erc721: "ERC721", erc1155: "ERC1155" } as const;
+/** Its standard, and Talis's word when Talis lists it: plain text, never the listed check
+ *  (that is the wallet's word, for tokens). */
+const standardText = (c: NftCollection) => (c.talis ? `${c.talis === "verified" ? "Verified on Talis" : "Talis"} · ${standardName[c.standard]}` : standardName[c.standard]);
 
 /** The NFTs screen, opened from the every-chain Home. */
 export function NftsView({ canSign, onOpen, onCollection, onBack }: { canSign: boolean; onOpen: (c: NftCollection, n: Nft) => void; onCollection: (c: NftCollection) => void; onBack: () => void }) {
@@ -209,7 +212,7 @@ export function NftCollectionView({ collection: c, onOpen, onBack }: { collectio
     <Screen top={<BackBar title={collectionName(c)} onBack={onBack} />}>
       <div className="nft-collection-head">
         <span className="meta">
-          {standardName[c.standard]} · {countText(c)}
+          {standardText(c)} · {countText(c)}
         </span>
         <CopyAddress address={c.address} />
       </div>
@@ -232,6 +235,7 @@ export function NftView({
   nft,
   canSign,
   accounts,
+  wallets,
   onReview,
   onBack,
 }: {
@@ -239,6 +243,7 @@ export function NftView({
   nft: Nft;
   canSign: boolean;
   accounts: AccountInfo[];
+  wallets?: WalletInfo[] | undefined;
   onReview: (review: SendReview, entered: string) => void;
   onBack: () => void;
 }) {
@@ -258,20 +263,6 @@ export function NftView({
     void backend.send({ type: "contacts" }).then((r) => r.ok && setContacts(r.result));
   }, []);
 
-  if (choosing) {
-    return (
-      <RecipientPicker
-        accounts={accounts}
-        contacts={contacts}
-        onBack={() => setChoosing(false)}
-        onPick={(address) => {
-          setTo(address);
-          setChoosing(false);
-        }}
-      />
-    );
-  }
-
   async function review(e: FormEvent) {
     e.preventDefault();
     const r = await run({ type: "prepare_nft_send", standard: collection.standard, collection: collection.address, tokenId: nft.tokenId, to: to.trim(), ...(collection.standard === "erc1155" ? { amount: many ? count : "1" } : {}) });
@@ -280,7 +271,23 @@ export function NftView({
 
   const held = heldText(nft);
   return (
-    <Screen top={<BackBar title={collectionName(collection)} onBack={onBack} />}>
+    <Screen
+      top={<BackBar title={collectionName(collection)} onBack={onBack} />}
+      overlay={
+        choosing && (
+          <RecipientPicker
+            accounts={accounts}
+            wallets={wallets}
+            contacts={contacts}
+            onBack={() => setChoosing(false)}
+            onPick={(address) => {
+              setTo(address);
+              setChoosing(false);
+            }}
+          />
+        )
+      }
+    >
       <div className="nft-show">
         <span className="nft-art">
           <Tile text={nft.name || collection.name || "?"} seed={`${collection.address}#${nft.tokenId}`} big />
@@ -301,7 +308,7 @@ export function NftView({
         </div>
         <div className="row">
           <span>Standard</span>
-          <span>{standardName[collection.standard]}</span>
+          <span>{standardText(collection)}</span>
         </div>
         {nft.uri && (
           <div className="row">
