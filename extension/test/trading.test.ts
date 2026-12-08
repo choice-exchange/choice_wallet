@@ -185,7 +185,7 @@ test("a position in Choice's EVM pools: its fees collected, or part of it taken 
   assert.deepEqual(net.state.unhandled, []);
 });
 
-test("adding to a position: each token's two approvals for its cap exactly, then the add", async () => {
+test("adding to a position: each token's two approvals for what the add may pull exactly, then the add", async () => {
   const WINJ = "0x0000000088827d2d103ee2d9a6b781773ae03ffb";
   const PM = "0x97bd3c29ad3826bca9f548847f3734b10751841f";
   const permit2 = PERMIT2.toLowerCase();
@@ -193,35 +193,58 @@ test("adding to a position: each token's two approvals for its cap exactly, then
   net.state.erc20Extra[WINJ] = { symbol: "WINJ", name: "Wrapped INJ", decimals: 18 };
   net.state.cl77 = ME_EVM.toLowerCase();
   const { service } = await wallet(net);
+  // Position #77 has earned 982529534809293 WINJ and 6055 USDC in fees, which the add collects.
+  const [OWED0, OWED1] = [982_529_534_809_293n, 6055n];
+  // 0.1 WINJ and 0.6 USDC: more USDC than 0.1 WINJ pairs with at #77's price, so WINJ sets the
+  // liquidity and USDC's cap is its cost plus the room, not the 0.6 typed.
   const add = { type: "prepare_cl_add", id: "77", amount0: (10n ** 17n).toString(), amount1: "600000" } as const;
   const step = async () => ok<EvmReview>(await service.handle(add));
-  // WINJ: Permit2 allowed 0.1 WINJ, then Permit2 lets the manager take it; then USDC's two.
+  const adding = (r: EvmReview) => r.position?.["adding"] as Record<string, string | number>;
   let r = await step();
-  assert.deepEqual([r.display.to.toLowerCase(), r.display.call["type"], r.display.call["spender"]?.toLowerCase(), r.display.call["amount"]], [WINJ, "approve", permit2, "100000000000000000"]);
-  assert.deepEqual([(r.position?.["adding"] as Record<string, unknown>)["step"], (r.position?.["adding"] as Record<string, unknown>)["left"]], ["approve", 3]);
-  net.state.erc20Allowance[`${WINJ} ${permit2}`] = 10n ** 17n;
+  const [cap0, cap1] = [BigInt(adding(r)["max0"]!), BigInt(adding(r)["max1"]!)];
+  const [e0, e1] = [BigInt(String(r.position?.["expected0"])), BigInt(String(r.position?.["expected1"]))];
+  const roomy = (v: bigint) => (v * 10_000n + 9_899n) / 9_900n;
+  // WINJ's cost is 99% of what was typed, so its cap comes back to the 0.1 typed (a hair under,
+  // as the liquidity rounds down); USDC's is its own cost plus the room.
+  assert.equal(cap0, roomy(e0) < 10n ** 17n ? roomy(e0) : 10n ** 17n);
+  assert.ok(cap0 <= 10n ** 17n && cap0 > 99_999_000_000_000_000n, String(cap0));
+  assert.equal(cap1, roomy(e1));
+  assert.ok(cap1 < 560_000n && cap1 > 500_000n, String(cap1));
+  // WINJ: Permit2 allowed its cap less its fees, then Permit2 lets the manager take as much;
+  // then USDC's two.
+  const [pull0, pull1] = [cap0 - OWED0, cap1 - OWED1];
+  assert.deepEqual([r.display.to.toLowerCase(), r.display.call["type"], r.display.call["spender"]?.toLowerCase(), r.display.call["amount"]], [WINJ, "approve", permit2, pull0.toString()]);
+  assert.deepEqual([adding(r)["step"], adding(r)["left"]], ["approve", 3]);
+  net.state.erc20Allowance[`${WINJ} ${permit2}`] = pull0;
   r = await step();
-  assert.deepEqual([r.display.call["type"], r.display.call["spender"]?.toLowerCase(), r.display.call["amount"]], ["permit2_approve", PM, "100000000000000000"]);
+  assert.deepEqual([r.display.call["type"], r.display.call["spender"]?.toLowerCase(), r.display.call["amount"]], ["permit2_approve", PM, pull0.toString()]);
   assert.deepEqual(r.risk.findings.map((f) => f.rule), ["permit2_limited"]);
-  net.state.permit2[`${WINJ} ${PM}`] = { amount: 10n ** 17n, expiration: 4_000_000_000 };
+  net.state.permit2[`${WINJ} ${PM}`] = { amount: pull0, expiration: 4_000_000_000 };
   r = await step();
-  assert.deepEqual([r.display.to.toLowerCase(), r.display.call["amount"]], [USDC_ERC20, "600000"]);
-  net.state.erc20Allowance[`${USDC_ERC20} ${permit2}`] = 600_000n;
+  assert.deepEqual([r.display.to.toLowerCase(), r.display.call["amount"]], [USDC_ERC20, pull1.toString()]);
+  net.state.erc20Allowance[`${USDC_ERC20} ${permit2}`] = pull1;
   r = await step();
-  assert.deepEqual([r.display.call["type"], r.display.call["amount"]], ["permit2_approve", "600000"]);
-  net.state.permit2[`${USDC_ERC20} ${PM}`] = { amount: 600_000n, expiration: 4_000_000_000 };
-  // The add: liquidity that 99% of each buys, capped at what was asked.
+  assert.deepEqual([r.display.call["type"], r.display.call["amount"]], ["permit2_approve", pull1.toString()]);
+  // One that ends before the add's deadline is asked again.
+  net.state.permit2[`${USDC_ERC20} ${PM}`] = { amount: pull1, expiration: Math.floor(Date.now() / 1000) + 600 };
+  r = await step();
+  assert.deepEqual([r.display.call["type"], adding(r)["left"]], ["permit2_approve", 0]);
+  net.state.permit2[`${USDC_ERC20} ${PM}`] = { amount: pull1, expiration: 4_000_000_000 };
+  // The add: liquidity that 99% of each buys, each capped at its cost plus the room.
   r = await step();
   const c = r.display.call;
-  assert.deepEqual([c["type"], c["token_id"], c["amount0_max"], c["amount1_max"]], ["cl_increase", "77", "100000000000000000", "600000"]);
+  assert.deepEqual([c["type"], c["token_id"], c["amount0_max"], c["amount1_max"]], ["cl_increase", "77", cap0.toString(), cap1.toString()]);
   assert.ok(BigInt(c["liquidity"]!) > 200_000_000_000n && BigInt(c["liquidity"]!) < 240_000_000_000n, c["liquidity"]);
-  const [e0, e1] = [BigInt(String(r.position?.["expected0"])), BigInt(String(r.position?.["expected1"]))];
   assert.ok(e0 <= 99_000_000_000_000_000n && e1 <= 594_000n, `${e0} ${e1}`);
   assert.deepEqual(r.risk.findings.map((f) => f.rule), ["position_increase"]);
   assert.equal(r.risk.level, "info");
   ok(await service.handle({ type: "confirm_send", digest: r.digest }));
+  // Fees owed that cover the cost: nothing to approve, the add straight away.
+  const small = ok<EvmReview>(await service.handle({ ...add, amount0: (10n ** 14n).toString() }));
+  assert.deepEqual([small.display.call["type"], adding(small)["left"]], ["cl_increase", 0]);
+  assert.ok(BigInt(adding(small)["max0"]!) < OWED0 && BigInt(adding(small)["max1"]!) < OWED1);
   // More than the account holds, or nothing at all.
-  assert.equal(code(await service.handle({ ...add, amount1: "6000000" })), "insufficient");
+  assert.equal(code(await service.handle({ ...add, amount0: (2n * 10n ** 18n).toString(), amount1: "20000000" })), "insufficient");
   assert.equal(code(await service.handle({ ...add, amount0: "0", amount1: "0" })), "bad_request");
   assert.equal(code(await service.handle({ ...add, amount0: "1e18" })), "bad_request");
   assert.deepEqual(net.state.unhandled, []);

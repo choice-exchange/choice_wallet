@@ -7,7 +7,7 @@
 // a position. The ticket previews the order as `planOpen` works it out; the host works it out
 // again from the chain before the vault builds and grades it.
 
-import { closePnl, closePrice, fillableWithin, mostMargin, quantityForMargin, discountedFees, entryGuardProblem, formatUnits, leftToFill, liquidationPrice, marginRemovable, maxLeverageOf, parseUnits, perpQuote, fundingOwed, mostRemovable, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, splitQuantity, triggerKind, type OpenOrder, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
+import { closePnl, closePrice, fillableWithin, fitToMargin, mostMargin, quantityForMargin, discountedFees, entryGuardProblem, formatUnits, leftToFill, liquidationPrice, marginRemovable, maxLeverageOf, parseUnits, perpQuote, fundingOwed, mostRemovable, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, splitQuantity, triggerKind, type OpenOrder, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
@@ -916,9 +916,13 @@ function SizePanel({
   const [margin, setMargin] = useState("");
   const [part, setPart] = useState("");
 
-  // Increase: the size the margin buys at the leverage, and its plan.
-  const adds = more && Number(margin) > 0 ? quantityForMargin(m, { long: p.long, margin: margin.trim(), leverage: lev, slippage }) : null;
-  const open = adds && adds !== "0" ? planOpen(m, { long: p.long, quantity: adds, leverage: lev, slippage }) : adds === "0" ? { problem: `Too little for the smallest size, ${m.minQuantityTick} ${m.base}.` } : null;
+  // Increase: the size the margin buys at the leverage, made smaller where the chain asks more
+  // margin than the leverage does (near the most leverage), as the order ticket does; and its plan.
+  const plan = (quantity: string) => planOpen(m, { long: p.long, quantity, leverage: lev, slippage });
+  const bought = more && Number(margin) > 0 ? quantityForMargin(m, { long: p.long, margin: margin.trim(), leverage: lev, slippage }) : null;
+  const first = bought && bought !== "0" ? plan(bought) : null;
+  const adds = bought && first && !("problem" in first) ? fitToMargin(m, bought, first.margin, margin.trim()) : bought;
+  const open = adds && adds !== "0" ? plan(adds) : adds === "0" ? { problem: `Too little for the smallest size, ${m.minQuantityTick} ${m.base}.` } : null;
   const opened = open && !("problem" in open) ? open : null;
   const short = opened && free !== null && BigInt(free) < opened.spend;
   const maxMargin = free !== null ? mostMargin(m, BigInt(free), lev) : null;
@@ -978,8 +982,16 @@ function SizePanel({
               </span>
             </div>
             <div className="row">
+              <span>Margin</span>
+              <span className="num">{opened ? formatUsd(Number(opened.margin)) : "—"}</span>
+            </div>
+            <div className="row">
               <span>Fee, at most</span>
               <span className="num">{opened ? formatUsd(opened.fee) : "—"}</span>
+            </div>
+            <div className="row">
+              <span>Price protection</span>
+              <span className="num">{slippageText(Math.round(slippage * 10_000))}</span>
             </div>
           </div>
         </>
@@ -1017,6 +1029,10 @@ function SizePanel({
             <div className="row">
               <span>PnL, after fee</span>
               <span className={`num ${realised === null ? "" : realised >= 0 ? "up" : "down"}`}>{realised === null ? "—" : `≈ ${signedUsd(realised)}`}</span>
+            </div>
+            <div className="row">
+              <span>Price protection</span>
+              <span className="num">{slippageText(Math.round(slippage * 10_000))}</span>
             </div>
           </div>
         </>
@@ -1218,6 +1234,7 @@ function TriggerPanel({
       {problem && <p className="error">{problem}</p>}
       {/* Levels behave unlike a single take profit: worth one line. */}
       {several && <p className="meta trigger-note">Each level rests at its own price once reached, and may not fill if the price turns back.</p>}
+      <p className="meta trigger-note">Once reached, {several ? "the stop loss fills" : "it fills"} within your {slippageText(Math.round(slippage * 10_000))} price protection.</p>
       <button type="button" className="btn btn-gold" disabled={busy || held || !ready} onClick={() => onSubmit(changedTake ? takes.map((t) => ({ price: t.price.trim(), percent: several ? t.percent : 100 })) : null, changedStop ? stop.trim() : null)}>
         {busy ? "Checking…" : !changedTake && !changedStop ? "Set a price" : "Review TP / SL"}
       </button>
@@ -1674,8 +1691,7 @@ export function PerpOrderView({
     const at = (margin: string) => quantityForMargin(market, { long, margin, leverage: lev, slippage, ...(limit ? { price: price.trim() } : {}) });
     const first = at(marginText.trim());
     const p = first && first !== "0" ? planFor(first) : null;
-    const over = p && !("problem" in p) ? Number(p.margin) / typed : 1;
-    return over > 1.000001 ? at(String(typed / over)) : first;
+    return p && !("problem" in p) ? fitToMargin(market, first!, p.margin, marginText.trim()) : first;
   })();
   const quantity = unit === "quote" ? (byMargin ?? "") : size.trim();
   const entered = unit === "quote" ? marginText.trim() !== "" : size.trim() !== "";

@@ -68,11 +68,13 @@ export function liquidityForAmounts(sqrt: bigint, lower: bigint, upper: bigint, 
 }
 
 /** What `liquidity` over [lower, upper) costs in each token at price `sqrt`, rounded up as a
- *  pool charges for liquidity added. */
-export function amountsForLiquidity(sqrt: bigint, lower: bigint, upper: bigint, liquidity: bigint): { amount0: bigint; amount1: bigint } {
+ *  pool charges for liquidity added; with `up` false, rounded down as it pays out liquidity
+ *  taken away. */
+export function amountsForLiquidity(sqrt: bigint, lower: bigint, upper: bigint, liquidity: bigint, up = true): { amount0: bigint; amount1: bigint } {
   const [a, b] = order(lower, upper);
-  const delta0 = (lo: bigint, hi: bigint) => (hi <= lo ? 0n : divUp(divUp((liquidity << 96n) * (hi - lo), hi), lo));
-  const delta1 = (lo: bigint, hi: bigint) => (hi <= lo ? 0n : divUp(liquidity * (hi - lo), Q96));
+  const div = up ? divUp : (x: bigint, y: bigint) => x / y;
+  const delta0 = (lo: bigint, hi: bigint) => (hi <= lo ? 0n : div(div((liquidity << 96n) * (hi - lo), hi), lo));
+  const delta1 = (lo: bigint, hi: bigint) => (hi <= lo ? 0n : div(liquidity * (hi - lo), Q96));
   if (sqrt <= a) return { amount0: delta0(a, b), amount1: 0n };
   if (sqrt >= b) return { amount0: 0n, amount1: delta1(a, b) };
   return { amount0: delta0(sqrt, b), amount1: delta1(a, sqrt) };

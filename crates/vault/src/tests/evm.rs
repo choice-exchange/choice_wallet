@@ -456,6 +456,19 @@ fn own_position_decreases_pay_the_sender() {
         ),
         "bad_request"
     );
+    // A removal without a floor, or a pool of one token twice.
+    assert_eq!(
+        code(
+            "build_evm",
+            evm_params("eip155:1776", me, pm, "0", dec("1000", "0", "0"))
+        ),
+        "bad_request"
+    );
+    let same = json!({ "type": "cl_decrease", "token_id": "77", "liquidity": "0", "amount0_min": "0", "amount1_min": "0", "currency0": usdc, "currency1": usdc, "deadline": 1_893_456_000u64 });
+    assert_eq!(
+        code("build_evm", evm_params("eip155:1776", me, pm, "0", same)),
+        "bad_request"
+    );
 }
 
 #[test]

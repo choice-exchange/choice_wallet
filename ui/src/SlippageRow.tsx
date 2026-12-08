@@ -28,8 +28,20 @@ export function SlippageRow({
   const typed = custom ? parseSlippage(text, range) : null;
   const bad = typed !== null && "problem" in typed;
   useEffect(() => onBad(bad), [bad]);
-  // Gone: nothing of its own is waiting.
-  useEffect(() => () => onBad(false), []);
+  // The value set before this typing began. Typing commits each good value on the way ("4" of
+  // "45"), so closed while what's typed isn't a value, the edit is dropped and this comes back:
+  // what's sent is never a keystroke on the way to something refused.
+  const before = useRef(value);
+  const latest = useRef({ bad, onChange, onBad });
+  latest.current = { bad, onChange, onBad };
+  useEffect(
+    () => () => {
+      const l = latest.current;
+      if (l.bad) l.onChange(before.current);
+      l.onBad(false);
+    },
+    [],
+  );
   const field = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -60,6 +72,7 @@ export function SlippageRow({
             onFocus={() => {
               // Starts from what's set, ready to type over.
               if (!custom) {
+                before.current = value;
                 setCustom(true);
                 setText(String(value / 100));
                 requestAnimationFrame(() => field.current?.select());

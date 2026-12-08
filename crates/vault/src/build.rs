@@ -937,6 +937,13 @@ fn own_call(
                 recipient: *from,
                 deadline: U256::from_u128(u128::from(deadline.0)),
             };
+            if d.currency0 == d.currency1 {
+                return Err(VaultError::bad("a pool has two different tokens"));
+            }
+            // The wallet's own removal always has a floor, as its own swap does.
+            if !d.collects_only() && d.amount0_min.is_zero() && d.amount1_min.is_zero() {
+                return Err(VaultError::bad("taking liquidity out needs a minimum"));
+            }
             let data = positions::decrease_calldata(&d).ok_or_else(|| VaultError::bad("a minimum out of range"))?;
             Ok(Eip1559Tx::contract_call(chain_id, to, U256::ZERO, data))
         }
@@ -958,6 +965,9 @@ fn own_call(
                 return Err(VaultError::bad(format!("adding liquidity here sends no {coin}")));
             }
             let (c0, c1) = (parse(currency0)?, parse(currency1)?);
+            if c0 == c1 {
+                return Err(VaultError::bad("a pool has two different tokens"));
+            }
             let zero = choice_wallet_core::EthAddress::from_bytes([0; 20]);
             if c0 == zero || c1 == zero {
                 return Err(VaultError::bad(format!(

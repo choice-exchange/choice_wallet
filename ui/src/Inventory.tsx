@@ -2,8 +2,9 @@
 // balance. INJ orderbook trading accounts with their positions (funds move in, out and between
 // them from here, and one is picked to trade from), and Choice XYK shares and CLMM positions,
 // each read from the chain.
-// Liquidity is shown, not managed: adding and removing it happens on Choice. What each card
-// shows is worked out in positions.ts.
+// A position in Choice's EVM pools has its fees collected, liquidity added and taken out here;
+// other liquidity is shown, not managed (adding and removing it happens on Choice). What each
+// card shows is worked out in positions.ts.
 
 import { formatUnits, pairedAmount, parseUnits, positionAt, shortDenom, sqrtAtTick, SUBACCOUNTS, type PerpMarket } from "@choice-wallet/chain";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -580,7 +581,8 @@ export function LiquidityPane({ onOpen }: { onOpen: (key: LiquidityKey) => void 
 
 /** One liquidity position, whole: its range and price, what it holds of each token, and the
  *  fees it has earned. Read from the same answer the Liquidity tab showed. */
-export function LiquidityView({ which, canSign, held, onReview, onAdd, onBack }: { which: LiquidityKey; canSign: boolean; held: Record<string, string>; onReview: (r: SendReview, done: string) => void; onAdd: (r: SendReview, ask: { id: string; amount0: string; amount1: string }) => void; onBack: () => void }) {
+/** `note`: why the user is back here, if an add stopped part way. */
+export function LiquidityView({ which, canSign, held, note, onReview, onAdd, onBack }: { which: LiquidityKey; canSign: boolean; held: Record<string, string>; note?: string; onReview: (r: SendReview, done: string) => void; onAdd: (r: SendReview, ask: { id: string; amount0: string; amount1: string }) => void; onBack: () => void }) {
   const { value: inv, error: problem } = useKept({ type: "inventory", part: "liquidity" });
   const t = inv?.tokens ?? {};
   const x = inv?.xyk.find((p) => xykKey(p) === which);
@@ -588,6 +590,7 @@ export function LiquidityView({ which, canSign, held, onReview, onAdd, onBack }:
   const title = x ? x.assets.map((a) => symbolOf(t, a.denom)).join(" / ") : c ? `${symbolOf(t, c.token0)} / ${symbolOf(t, c.token1)}` : "Position";
   return (
     <Screen top={<BackBar title={title} onBack={onBack} />}>
+      {note && <Callout level="amber">{note}</Callout>}
       {problem && <Callout level="amber">{problem}</Callout>}
       {!inv && !problem && skeleton}
       {inv && !x && !c && <p className="empty">This position isn&apos;t held any more.</p>}

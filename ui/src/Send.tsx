@@ -454,7 +454,8 @@ function PositionCard({ line, info, tokens, network, from, usd }: { line: Positi
   const fees = named ? pair(info.owed0, info.owed1) : null;
   const freed = named && !collect ? pair(info.expected0, info.expected1) : null;
   const shownCoins = collect ? fees : freed;
-  const toSelf = line.recipient.toLowerCase() === from.toLowerCase();
+  // 0x…01 is Infinity's "whoever calls the manager": this account.
+  const toSelf = line.recipient.toLowerCase() === from.toLowerCase() || /^0x0{39}1$/.test(line.recipient);
   return (
     <div className="surface-hero">
       <div className="eyebrow">{collect ? "You collect about" : named && info.percent > 0 ? `You take out ${info.percent}%, about` : "You take out"}</div>

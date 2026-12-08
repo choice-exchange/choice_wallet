@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Lcd } from "../src/lcd.ts";
-import { cancelRefund, closePnl, mostMargin, quantityForMargin, closePrice, entryGuardProblem, fetchPerpStats, fillPrice, fillableWithin, fromE18, fundingEstimate, leftToFill, liquidationPrice, marginRemovable, openPerpOrders, openPerpTriggers, parseMarket, PERP_STATS, perpBase, perpBook, perpQuote, plainPrice, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, toE18, triggerKind, mostRemovable, fundingOwed, splitQuantity, discountedFees, feeDiscount, marketsWithOrders } from "../src/perps.ts";
+import { cancelRefund, closePnl, fitToMargin, maxLeverageOf, mostMargin, quantityForMargin, closePrice, entryGuardProblem, fetchPerpStats, fillPrice, fillableWithin, fromE18, fundingEstimate, leftToFill, liquidationPrice, marginRemovable, openPerpOrders, openPerpTriggers, parseMarket, PERP_STATS, perpBase, perpBook, perpQuote, plainPrice, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, toE18, triggerKind, mostRemovable, fundingOwed, splitQuantity, discountedFees, feeDiscount, marketsWithOrders } from "../src/perps.ts";
 
 // INJ/USDC PERP on mainnet as the chain gave it (2026-12-03), trimmed to what is read.
 const INJ = {
@@ -556,4 +556,30 @@ test("sized by margin: its value at the worst (or limit) price, down to the size
   assert.equal(mostMargin(m, 12_473_105n, 5), "12.44");
   assert.equal(mostMargin(m, 0n, 5), "0");
   assert.equal(mostMargin({ ...m, takerFee: 0 }, 5_000_000n, 2), "5");
+});
+
+test("sized by margin near the most leverage: made smaller so the plan's margin is what was typed, never more", () => {
+  const m = parseMarket(INJ, 1796270032)!;
+  const most = maxLeverageOf(m);
+  let trimmed = 0;
+  // At the most leverage the chain asks more margin than the leverage does: the first size's
+  // plan asks more than typed, the fitted one at most what was typed, and at most one size
+  // step under it.
+  for (const typed of ["99", "97.56", "12.44", "1000"]) {
+    const first = quantityForMargin(m, { long: true, margin: typed, leverage: most, slippage: 0.01 })!;
+    const p1 = planOpen(m, { long: true, quantity: first, leverage: most, slippage: 0.01 });
+    assert.ok(!("problem" in p1), typed);
+    const fitted = fitToMargin(m, first, p1.margin, typed)!;
+    if (fitted !== first) trimmed++;
+    const p2 = planOpen(m, { long: true, quantity: fitted, leverage: most, slippage: 0.01 });
+    assert.ok(!("problem" in p2), typed);
+    assert.ok(Number(p2.margin) <= Number(typed) + 1e-9, `${typed}: ${p2.margin}`);
+    const step = Number(m.minQuantityTick);
+    const next = planOpen(m, { long: true, quantity: String(Number(fitted) + step), leverage: most, slippage: 0.01 });
+    assert.ok(!("problem" in next) && Number(next.margin) > Number(typed) - 1e-9 || Number(p1.margin) <= Number(typed), `${typed}: not the biggest that fits`);
+  }
+  assert.ok(trimmed > 0, "no size was trimmed");
+  // Already within what was typed: the same size.
+  assert.equal(fitToMargin(m, "10", "12.442", "12.442"), "10");
+  assert.equal(fitToMargin(m, "10", "x", "12"), null);
 });

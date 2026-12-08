@@ -53,7 +53,7 @@ export function rowAmount(amount: string, decimals: number): string {
   return (n >= 1e6 ? BIG : n >= 1 ? MID : SMALL).format(whole as Intl.StringNumericLiteral);
 }
 
-const VENUES: Record<string, string> = { "pumex-v2": "Pumex V2", pumex: "Pumex", choice: "Choice", helix: "Orderbook", orderbook: "Orderbook" };
+const VENUES: Record<string, string> = { "pumex-v2": "Pumex V2", pumex: "Pumex", choice: "Choice", helix: "INJ orderbook", orderbook: "INJ orderbook" };
 export const venueName = (v: string) => VENUES[v] ?? v.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
 
 /** The route as stops: a venue named once however many legs it takes in a row ("×2"), and its

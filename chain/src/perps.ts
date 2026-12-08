@@ -427,6 +427,17 @@ export function quantityForMargin(m: PerpMarket, o: { long: boolean; margin: str
   return fromE18(down((value * E18) / p, toE18(m.minQuantityTick) ?? 0n));
 }
 
+/** `quantity`, whose plan asked `margin`, made smaller in proportion so the margin is `typed` at
+ *  most (margin grows with the size, so this fits in one step), down to the size step: where
+ *  the chain asks more margin than the leverage does, near the most leverage. `quantity` itself
+ *  when it already fits. */
+export function fitToMargin(m: PerpMarket, quantity: string, margin: string, typed: string): string | null {
+  const [q, asked, want] = [toE18(quantity), toE18(margin), toE18(typed)];
+  if (q === null || asked === null || want === null) return null;
+  if (asked <= want || asked === 0n) return quantity;
+  return fromE18(down((q * want) / asked, toE18(m.minQuantityTick) ?? 0n));
+}
+
 /** The most margin `free` (the quote token's base units) pays for at `leverage`, its taker fee
  *  on the value taken out too, in the quote token, down to a cent. */
 export function mostMargin(m: PerpMarket, free: bigint, leverage: number): string {

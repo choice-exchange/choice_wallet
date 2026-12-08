@@ -486,8 +486,8 @@ pub fn evm_transaction(req: &TxRequest, chain: &EvmSide<'_>, ctx: &Context) -> A
         }
         (_, _, Some(read), _, Some((c, local))) => bridge::receive(c, local, &req.from, read, &mut out),
         _ => match (&decreased, tx.call_kind()) {
-            (Some(d), _) => position_decrease(d, &req.from, &mut out),
-            (None, _) if let Some(i) = &increased => position_increase(i, &mut out, &mut outflows),
+            (Some(d), _) => position_decrease(d, &req.from, ctx, &mut out),
+            (None, _) if let Some(i) = &increased => position_increase(i, ctx, &mut out, &mut outflows),
             (None, Call::Transfer) => recipient(ctx, &to, None, &mut out),
             (None, Call::Erc20Transfer { to: r, amount }) => {
                 recipient(ctx, &r.to_checksum_hex(), None, &mut out);
@@ -561,9 +561,19 @@ pub fn evm_transaction(req: &TxRequest, chain: &EvmSide<'_>, ctx: &Context) -> A
     Assessment::from(out)
 }
 
+/// Infinity's stand-in recipient for whoever calls the position manager
+/// (`ActionConstants.MSG_SENDER`): PancakeSwap's own planner pays a removal to it. `0x…02`, the
+/// manager itself (`ADDRESS_THIS`), leaves the tokens for anyone to sweep, and stays red.
+const MSG_SENDER: [u8; 20] = {
+    let mut a = [0u8; 20];
+    a[19] = 1;
+    a
+};
+
 /// Findings about liquidity (or only fees) taken out of a position in Choice's EVM pools: who
-/// gets it, and the floor on what a removal frees. Nothing leaves the account itself.
-fn position_decrease(d: &positions::Decrease, from: &EthAddress, out: &mut Vec<Finding>) {
+/// gets it, and the floor on what a removal frees. Nothing leaves the account itself. A site's
+/// minimums can't be weighed against the price, so its removal is a warning.
+fn position_decrease(d: &positions::Decrease, from: &EthAddress, ctx: &Context, out: &mut Vec<Finding>) {
     let id = d.token_id.to_string();
     out.push(finding(
         "position_decrease",
@@ -575,7 +585,7 @@ fn position_decrease(d: &positions::Decrease, from: &EthAddress, out: &mut Vec<F
         },
         json!({ "token_id": id, "liquidity": d.liquidity.to_string() }),
     ));
-    if d.recipient != *from {
+    if d.recipient != *from && d.recipient != EthAddress::from_bytes(MSG_SENDER) {
         let r = d.recipient.to_checksum_hex();
         out.push(finding(
             "position_recipient",
@@ -591,12 +601,20 @@ fn position_decrease(d: &positions::Decrease, from: &EthAddress, out: &mut Vec<F
             format!("Taking liquidity out of position #{id} has no minimum: a price moved against you first could leave you less."),
             json!({}),
         ));
+    } else if !d.collects_only() && ctx.origin.is_some() {
+        out.push(finding(
+            "position_site_minimums",
+            Level::Amber,
+            format!("The site set the minimums for position #{id}. The wallet can't check them against the price: low ones let a price moved against you first leave you less."),
+            json!({}),
+        ));
     }
 }
 
 /// Findings about liquidity added to a position in Choice's EVM pools: at most its caps leave
-/// this account, to the pool, counted against what it holds.
-fn position_increase(i: &positions::Increase, out: &mut Vec<Finding>, outflows: &mut Outflows) {
+/// this account, to the pool, counted against what it holds. A site's caps can't be weighed
+/// against the price, so its add is a warning.
+fn position_increase(i: &positions::Increase, ctx: &Context, out: &mut Vec<Finding>, outflows: &mut Outflows) {
     let id = i.token_id.to_string();
     out.push(finding(
         "position_increase",
@@ -604,6 +622,14 @@ fn position_increase(i: &positions::Increase, out: &mut Vec<Finding>, outflows: 
         format!("Adds liquidity to position #{id} in Choice's pools: at most the amounts shown leave this account, and its fees are collected."),
         json!({ "token_id": id, "liquidity": i.liquidity.to_string() }),
     ));
+    if ctx.origin.is_some() {
+        out.push(finding(
+            "position_site_caps",
+            Level::Amber,
+            format!("The site set the most this add to position #{id} may take of each token. The wallet can't check that against the price: high caps let a price moved against you first take more."),
+            json!({}),
+        ));
+    }
     outflows.add(&i.currency0.to_checksum_hex(), i.amount0_max);
     outflows.add(&i.currency1.to_checksum_hex(), i.amount1_max);
 }
@@ -3594,6 +3620,39 @@ mod tests {
         let a = grade(&elsewhere);
         assert!(rules_of(&a).contains(&"position_recipient"));
         assert_eq!(a.level, Level::Red);
+        // Infinity's "whoever calls" is this account; the manager itself is anyone's to sweep.
+        let mut one = [0u8; 20];
+        one[19] = 1;
+        let caller = Decrease {
+            recipient: EthAddress::from_bytes(one),
+            ..removal.clone()
+        };
+        assert_eq!(rules_of(&grade(&caller)), ["position_decrease"]);
+        let mut two = [0u8; 20];
+        two[19] = 2;
+        let manager = Decrease {
+            recipient: EthAddress::from_bytes(two),
+            ..removal.clone()
+        };
+        assert_eq!(grade(&manager).level, Level::Red);
+
+        // A site's removal: its minimums are the site's word, so a warning; its collect isn't.
+        let site = Context {
+            origin: Some("https://app.example".into()),
+            origin_known: true,
+            ..Context::default()
+        };
+        let from_site = |d: &Decrease| {
+            evm_transaction(
+                &req(pm, decrease_calldata(d).unwrap()),
+                &EvmSide::injective(&MAINNET),
+                &site,
+            )
+        };
+        let a = from_site(&removal);
+        assert!(rules_of(&a).contains(&"position_site_minimums"), "{:?}", rules_of(&a));
+        assert_eq!(a.level, Level::Amber);
+        assert!(!rules_of(&from_site(&base)).contains(&"position_site_minimums"));
 
         // The same bytes to another contract, or another plan at the manager: unread, as before.
         let other = evm_transaction(
@@ -3630,6 +3689,19 @@ mod tests {
         );
         assert_eq!(rules_of(&a), ["position_increase"]);
         assert_eq!(a.level, Level::Info);
+        // A site's: its caps are the site's word, so a warning.
+        let site = Context {
+            origin: Some("https://app.example".into()),
+            origin_known: true,
+            ..Context::default()
+        };
+        let a = evm_transaction(
+            &req(pm, increase_calldata(&add).unwrap()),
+            &EvmSide::injective(&MAINNET),
+            &site,
+        );
+        assert!(rules_of(&a).contains(&"position_site_caps"), "{:?}", rules_of(&a));
+        assert_eq!(a.level, Level::Amber);
         let named = crate::swap::permit2_approve(
             Some(&MAINNET.choice),
             &add.currency0,

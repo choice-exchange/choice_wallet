@@ -25,7 +25,8 @@ export type SwapDraft = { from: string; to: string; amount: string; max: boolean
 /** Price protection, in basis points: these, or a value of one's own from 0.01% to 50% (the
  *  host's bounds). Past 3%, the picker says what it lets you lose. */
 const SLIPPAGE_PRESETS: readonly number[] = [10, 50, 100, 300];
-const SLIPPAGE_RANGE = { min: 1, max: 5000 };
+/** A value of one's own: 0.01% to 5%, as the host allows. */
+const SLIPPAGE_RANGE = { min: 1, max: 500 };
 const SLIPPAGE_WARN = 300;
 /** A quote this old is asked for again before review (the host refuses at two minutes). */
 const FRESH_MS = 60_000;

@@ -19,7 +19,7 @@ export function slippageText(bps: number): string {
 }
 
 /** A typed percentage ("1.5", "0.25") as basis points, or what's wrong with it. Perps' bounds
- *  unless others are given (Swap's are wider). */
+ *  unless others are given (Swap has its own). */
 export function parseSlippage(text: string, range: { min: number; max: number } = { min: SLIPPAGE_MIN, max: SLIPPAGE_MAX }): { bps: number } | { problem: string } {
   const t = text.trim().replace(/%$/, "").trim();
   if (!/^(\d+\.?\d*|\.\d+)$/.test(t) || !(Number(t) > 0)) return { problem: "Enter a percentage." };

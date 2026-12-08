@@ -8,7 +8,7 @@
 
 import { keccak_256 } from "@noble/hashes/sha3";
 
-import { amountsForLiquidity, ChainError, knownToken, shortDenom, clmmAmounts, clmmPositions, clPosition, clPositions, limit, liquidityForAmounts, sqrtAtTick, listedDenomAt, NETWORKS, READS_AT_ONCE, SUBACCOUNTS, subaccountDeposits, subaccountId, subaccounts, xykPositions, type ClPosition, type NetworkId } from "@choice-wallet/chain";
+import { amountsForLiquidity, ChainError, knownToken, shortDenom, clmmPositions, clPosition, clPositions, limit, liquidityForAmounts, sqrtAtTick, listedDenomAt, NETWORKS, READS_AT_ONCE, SUBACCOUNTS, subaccountDeposits, subaccountId, subaccounts, xykPositions, type ClPosition, type NetworkId } from "@choice-wallet/chain";
 import { INJ_RESERVE } from "@choice-wallet/ui/amount";
 import type { AccountInfo, InventoryView, Result, SendReview, TokenFilter } from "@choice-wallet/ui/protocol";
 import { hiddenWhy } from "@choice-wallet/ui/token-filter";
@@ -195,7 +195,7 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
     const me = account.addresses[net.evm];
     if (!manager || !me) return fail("bad_request", "Choice's EVM pools aren't on this network.");
     if (typeof id !== "string" || !/^[0-9]{1,78}$/.test(id)) return fail("bad_request", "Which position?");
-    if (typeof percent !== "number" || !Number.isInteger(percent) || percent < 0 || percent > 100) return fail("bad_request", "Take out 1% to 100%.");
+    if (typeof percent !== "number" || !Number.isInteger(percent) || percent < 0 || percent > 100) return fail("bad_request", "Take out 1% to 100%, or only the fees.");
     let p: ClPosition | null;
     try {
       const [rpc, pairs] = await Promise.all([d.sender.evm(network), d.sender.pairs(network)]);
@@ -209,7 +209,9 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
     // All of it, exactly, at 100%: no dust left behind by rounding.
     const liquidity = collect ? 0n : percent === 100 ? p.liquidity : (p.liquidity * BigInt(percent)) / 100n;
     if (!collect && liquidity === 0n) return fail("bad_request", "That's too little to take out.");
-    const expected = clmmAmounts(liquidity, p.tickLower, p.tickUpper, p.sqrtPrice);
+    // What the liquidity frees, rounded down as the pool pays it out (exact, so a price sitting
+    // on a range's edge doesn't make a minimum of a token the removal can't pay).
+    const expected = amountsForLiquidity(p.sqrtPrice, sqrtAtTick(p.tickLower), sqrtAtTick(p.tickUpper), liquidity, false);
     const floor = (v: bigint) => (v * (10_000n - CL_REMOVE_FLOOR_BPS)) / 10_000n;
     const [min0, min1] = collect ? [0n, 0n] : [floor(expected.amount0), floor(expected.amount1)];
     const same = (a: unknown, b: string) => String(a).toLowerCase() === b.toLowerCase();
@@ -261,8 +263,9 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
 
   /** Add to position `id` at most `amount0` and `amount1` of its tokens (base units): its next
    *  step. Each token needs Permit2 allowed it (`approve`), and Permit2 to let the position
-   *  manager take it (`permit2`), each for its cap exactly; then the add. Read fresh each time,
-   *  so asked again after each step lands, it gives the next one. */
+   *  manager take it (`permit2`), each for what the add may pull exactly (its cap less the fees
+   *  it collects); then the add. Read fresh each time, so asked again after each step lands, it
+   *  gives the next one. */
   async function prepareClAdd(network: NetworkId, account: AccountInfo, r: { id?: unknown; amount0?: unknown; amount1?: unknown }): Promise<Result<SendReview>> {
     const net = NETWORKS[network];
     const manager = net.choice.clPositionManager;
@@ -282,25 +285,37 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
       const liquidity = liquidityForAmounts(p.sqrtPrice, sa, sb, room(want0), room(want1));
       if (liquidity === 0n) return fail("bad_request", "That's too little to add.");
       const cost = amountsForLiquidity(p.sqrtPrice, sa, sb, liquidity);
-      // Each cap is what was asked, and only for a token the add takes now.
-      const caps: [string, string, bigint][] = [
-        [p.currency0, p.token0, cost.amount0 > 0n ? want0 : 0n],
-        [p.currency1, p.token1, cost.amount1 > 0n ? want1 : 0n],
-      ];
-      const held = await rpc.erc20Balances(caps.map(([c]) => c), me);
-      for (const [i, [, denom, cap]] of caps.entries()) {
-        if (cap > (held[i] ?? 0n)) return fail("insufficient", `That's more ${knownToken(network, denom)?.symbol ?? shortDenom(denom)} than this account holds.`);
+      // Each cap is what the add costs today with the same room on top (a price moved a little
+      // still fits), never more than was asked: the caps are the add's only price protection,
+      // so one far above the cost would let a moved price take all of it. Zero for a token the
+      // add doesn't take now.
+      const capOf = (c: bigint, want: bigint) => {
+        if (c === 0n) return 0n;
+        const roomy = (c * 10_000n + (10_000n - CL_ADD_ROOM_BPS) - 1n) / (10_000n - CL_ADD_ROOM_BPS);
+        return roomy < want ? roomy : want;
+      };
+      // What's pulled from the account is the cost less the fees the position has earned, which
+      // the add collects and nets: approved and checked against the balance as the cap less
+      // those fees (they only grow, so it never comes up short).
+      const owed = [p.owed0, p.owed1];
+      const caps = [
+        { currency: p.currency0, denom: p.token0, cap: capOf(cost.amount0, want0) },
+        { currency: p.currency1, denom: p.token1, cap: capOf(cost.amount1, want1) },
+      ].map((c, i) => ({ ...c, pull: c.cap > owed[i]! ? c.cap - owed[i]! : 0n }));
+      const held = await rpc.erc20Balances(caps.map((c) => c.currency), me);
+      for (const [i, { denom, pull }] of caps.entries()) {
+        if (pull > (held[i] ?? 0n)) return fail("insufficient", `That's more ${knownToken(network, denom)?.symbol ?? shortDenom(denom)} than this account holds.`);
       }
-      // The first approval still missing, if any.
+      // The first approval still missing, if any: each for what the add may pull, exactly.
       const nowS = Math.floor(Date.now() / 1000);
       const steps: { step: "approve" | "permit2"; currency: string; denom: string; cap: bigint }[] = [];
-      for (const [currency, denom, cap] of caps) {
-        if (cap === 0n) continue;
+      for (const { currency, denom, pull } of caps) {
+        if (pull === 0n) continue;
         const [toPermit2] = await rpc.erc20Allowances([{ token: currency, spender: net.choice.permit2 }], me);
-        if (toPermit2 === null || toPermit2 === undefined || toPermit2 < cap) steps.push({ step: "approve", currency, denom, cap });
+        if (toPermit2 === null || toPermit2 === undefined || toPermit2 < pull) steps.push({ step: "approve", currency, denom, cap: pull });
         const via = await rpc.permit2Allowance(net.choice.permit2, me, currency, manager);
-        // One that ends within five minutes may end before the add lands.
-        if (via.amount < cap || via.expiration < nowS + 300) steps.push({ step: "permit2", currency, denom, cap });
+        // One that ends before the add's deadline may end before the add lands.
+        if (via.amount < pull || via.expiration < nowS + CL_DEADLINE_S) steps.push({ step: "permit2", currency, denom, cap: pull });
       }
       const info = {
         id: p.id,
@@ -315,7 +330,7 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
         owed0: p.owed0.toString(),
         owed1: p.owed1.toString(),
       };
-      const adding = { max0: caps[0]![2].toString(), max1: caps[1]![2].toString(), left: steps.length };
+      const adding = { max0: caps[0]!.cap.toString(), max1: caps[1]!.cap.toString(), left: steps.length };
       const tokens = [p.token0, p.token1];
       const next = steps[0];
       if (next?.step === "approve") {

@@ -253,7 +253,10 @@ test("refusals: no route, an answer for another pair, an old quote, more than he
   const asked = net.state.routeAsks.length;
   assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: "erc20:0x0000000088827d2d103ee2d9A6b781773AE03FfB", amount: "1" })), "bad_request");
   assert.equal(net.state.routeAsks.length, asked);
+  // Price protection is 0.01% to 5%: 5% is taken, a hair more isn't.
+  assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: INJ.toString(), slippageBps: 501 })), "bad_request");
   assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: INJ.toString(), slippageBps: 9000 })), "bad_request");
+  assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: INJ.toString(), slippageBps: 0 })), "bad_request");
   // Choice answers with another output token than asked.
   const key = `0x0000000000000000000000000000000000000000 ${USDT_ERC20} ${INJ}`;
   const real = net.state.routes[key]!;

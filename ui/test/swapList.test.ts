@@ -53,10 +53,10 @@ test("swap picker amounts are cut, never rounded up", () => {
 });
 
 test("the route: a venue named once for legs in a row, its share when split", () => {
-  assert.deepEqual(routeStops([{ venue: "orderbook", portionBps: 10_000 }, { venue: "orderbook", portionBps: 10_000 }]), [{ name: "Orderbook", legs: 2, share: null }]);
+  assert.deepEqual(routeStops([{ venue: "orderbook", portionBps: 10_000 }, { venue: "orderbook", portionBps: 10_000 }]), [{ name: "INJ orderbook", legs: 2, share: null }]);
   assert.deepEqual(routeStops([{ venue: "pumex-v2", portionBps: 6_000 }, { venue: "helix", portionBps: 4_000 }]), [
     { name: "Pumex V2", legs: 1, share: "60%" },
-    { name: "Orderbook", legs: 1, share: "40%" },
+    { name: "INJ orderbook", legs: 1, share: "40%" },
   ]);
   assert.deepEqual(routeStops([{ venue: "new-dex", portionBps: 10_000 }]), [{ name: "New dex", legs: 1, share: null }]);
   assert.deepEqual(routeStops([]), []);

@@ -1546,6 +1546,33 @@ try {
   await p.waitText("1 INJ ≈");
   await p.waitText("Price protection");
   await p.shot("16p-swap-quote");
+  // Price protection of one's own, 5% at most. Typed "4" on the way to "45": closed while "45"
+  // is refused, the "4" isn't what's sent, the value from before the typing comes back.
+  const OWN = 'input[aria-label="Price protection of your own, percent"]';
+  const protect = () => p.eval(`document.querySelector("button.swap-protect").click()`);
+  const protection = () => p.eval(`document.querySelector("button.swap-protect").textContent.trim()`);
+  const pillIs = async (want) => {
+    for (let t = 0; t < 5000 && (await protection()) !== want; t += 100) await sleep(100);
+    if ((await protection()) !== want) throw new Error(`price protection reads ${await protection()}, not ${want}`);
+  };
+  await protect();
+  await p.waitSel(OWN);
+  await p.eval(`document.querySelector(${JSON.stringify(OWN)}).focus()`);
+  await p.fill(OWN, 0, "4");
+  await p.waitText("You could get up to 4% less than quoted.");
+  await p.fill(OWN, 0, "45");
+  await p.waitText("At most 5%.");
+  await p.waitText("Check price protection");
+  await protect();
+  await pillIs("0.5%");
+  if (await p.eval(`document.body.innerText.includes("Check price protection")`)) throw new Error("the swap still waits on a value no longer typed");
+  // 2% for this swap; the next one starts from the default again.
+  await protect();
+  await p.waitSel(OWN);
+  await p.eval(`document.querySelector(${JSON.stringify(OWN)}).focus()`);
+  await p.fill(OWN, 0, "2");
+  await protect();
+  await pillIs("2%");
   // The two turned around, and back: what was typed was for the other token, so it goes.
   await p.click("Swap the two tokens around");
   await p.waitText("Enter an amount");
@@ -1576,6 +1603,8 @@ try {
   await pickToken("inj");
   await p.fill('input[aria-label="Amount to pay"]', 0, "1");
   await p.waitText("Review (3 steps)", 30000);
+  // The 2% of the last swap wasn't kept.
+  await pillIs("0.5%");
   await p.shot("16r-swap-usdt-quote");
   await p.click("Review (3 steps)");
   await p.waitText("Review approval", 30000);

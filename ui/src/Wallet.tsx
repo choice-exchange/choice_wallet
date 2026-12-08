@@ -72,7 +72,7 @@ type View =
   | { name: "rescue" }
   | { name: "contacts"; prefill?: Draft }
   | { name: "nfts" }
-  | { name: "liquidity"; which: LiquidityKey }
+  | { name: "liquidity"; which: LiquidityKey; note?: string }
   /** A perpetual market, from the Perps tab or a position. */
   /** `note`: why a step sent here didn't happen (a TP / SL with no position to set it on). */
   /** `position`: opened from a position (the trading account holding it), so it leads, with
@@ -251,14 +251,15 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   }, [address, status.network]);
 
   // Swap's tokens, read ahead a moment after the wallet opens: the Swap tab draws them at once
-  // instead of waiting on Choice's lists (kept, as the tab itself keeps them).
+  // instead of waiting on Choice's lists (kept, as the tab itself keeps them). Only with USD
+  // values on, which the host knows: off, Choice is asked once Swap is opened.
   useEffect(() => {
-    const req = { type: "swap_tokens" } as const;
+    const key = JSON.stringify({ type: "swap_tokens" });
     const t = setTimeout(() => {
-      if (kept.get(JSON.stringify(req))) return;
+      if (kept.get(key)) return;
       void backend
-        .send(req)
-        .then((r) => r.ok && !kept.get(JSON.stringify(req)) && kept.set(JSON.stringify(req), r.result))
+        .send({ type: "swap_tokens", ahead: true })
+        .then((r) => r.ok && !kept.get(key) && kept.set(key, r.result))
         .catch(() => {});
     }, 1500);
     return () => clearTimeout(t);
@@ -517,15 +518,16 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     setView({ name: "home" });
   }
 
-  /** Adding to a position: its next step, once the last one landed; back to the position if
-   *  the host refuses it now. */
+  /** Adding to a position: its next step, once the last one landed; back to the position,
+   *  saying why, if the host refuses it now. */
   async function nextAddStep(a: ClAdd) {
     const r = await backend.send({ type: "prepare_cl_add", id: a.id, amount0: a.amount0, amount1: a.amount1 });
     if (r.ok) {
       setView({ name: "review", review: r.result, entered: "", back: a.back, done: r.result.position?.adding?.step === "add" ? "Liquidity added" : "Approved" });
       return;
     }
-    setView(a.back);
+    const note = `The add stopped: ${r.error.message}`;
+    setView(a.back.name === "liquidity" ? { ...a.back, note } : a.back);
   }
 
   /** A bridge transfer's next step (the burn, after its approval landed); back to the form if
@@ -706,6 +708,9 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               const step = view.review.swap;
               const crossing = view.review.bridge;
               const add = view.review.position?.adding;
+              // A swap sent: the next starts from the default price protection again, so a wide
+              // one set for one token isn't kept for the next.
+              if (step?.step === "swap") setSwapDraft((d) => ({ ...d, slippage: newDraft(status.network).slippage }));
               setView({
                 name: "sent",
                 sent,
@@ -823,9 +828,10 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
           <LiquidityView
             which={view.which}
             canSign={!watch}
+            {...(view.note ? { note: view.note } : {})}
             held={Object.fromEntries((balances ?? []).map((b) => [b.denom, b.amount]))}
-            onReview={(review, done) => setView({ name: "review", review, entered: "", back: view, done })}
-            onAdd={(review) => setView({ name: "review", review, entered: "", back: view, done: review.position?.adding?.step === "add" ? "Liquidity added" : "Approved" })}
+            onReview={(review, done) => setView({ name: "review", review, entered: "", back: { name: "liquidity", which: view.which }, done })}
+            onAdd={(review) => setView({ name: "review", review, entered: "", back: { name: "liquidity", which: view.which }, done: review.position?.adding?.step === "add" ? "Liquidity added" : "Approved" })}
             onBack={home}
           />
         );

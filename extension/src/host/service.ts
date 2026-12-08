@@ -42,7 +42,7 @@ import { settled as cachesSettled } from "./cache";
 import { createSnapshots, type Part } from "./snapshots";
 import { createLiquidationWatch, DEFAULT_LIQ, LIQ_CHOICES } from "./liquidation";
 import { createWatcher, DEFAULT_MODE, type Notice } from "./watch";
-import { addressKey, turns } from "./util";
+import { addressKey, fail, turns } from "./util";
 
 type UiResponse<T = unknown> = Result<T>;
 
@@ -988,7 +988,11 @@ export function createService(d: Deps) {
         if (r.type === "governance") return gov.summary(a.net, a.account);
         if (r.type === "prepare_vote") return gov.prepareVote(a.net, a.account, r);
         if (r.type === "approvals") return approvals.summary(a.net, a.account, r.chain);
-        if (r.type === "swap_tokens") return swaps.tokens(a.net, a.account);
+        if (r.type === "swap_tokens") {
+          // Read ahead only with USD values on: off, Choice is asked once Swap is opened.
+          if (r.ahead === true && !(await showPrices())) return fail("not_asked", "Read once Swap is opened.");
+          return swaps.tokens(a.net, a.account);
+        }
         if (r.type === "swap_quote") return swaps.quote(a.net, a.account, r);
         if (r.type === "prepare_swap") return swaps.prepare(a.net, a.account, r.quote);
         if (r.type === "bridge_routes") return bridge.routes(a.net, a.account);

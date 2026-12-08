@@ -178,7 +178,9 @@ export type UiRequest =
    *  accounts, or an address whose deposits carry a memo (an exchange's). */
   | { type: "check_recipient"; to: string }
   /** Tokens to swap into: held ones, the wallet's list, and ones added by address. */
-  | { type: "swap_tokens" }
+  /** `ahead`: read before the Swap tab is opened, which with USD values off isn't (Choice's
+   *  lists are asked only once the user opens Swap). */
+  | { type: "swap_tokens"; ahead?: boolean }
   /** A quote for `amount` (base units, or "max") of `from` into `to`. */
   | { type: "swap_quote"; from: string; to: string; amount: string; slippageBps?: number }
   /** The next step of a quoted swap, for review: an approval, or the swap itself. */
