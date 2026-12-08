@@ -1034,6 +1034,12 @@ try {
   if (titles[0] !== sha(broadcasts[0])) throw new Error("the sent row isn't the broadcast tx");
   if (titles[1] !== evmHash(860)) throw new Error("the LUMA row isn't named by its EVM hash");
   await p.shot("15-activity");
+  // A row opens its details in a sheet, not the explorer: what moved, to whom, the fee, the hash.
+  await p.eval(`document.querySelector(".activity").click()`);
+  await p.waitSel('[role="dialog"][aria-label="Transaction"]');
+  for (const t of ["Sent", "-1.5 INJ", "Network fee", "View on explorer"]) await p.waitText(t);
+  await p.shot("15a-activity-tx");
+  await p.click("Close");
   await p.click("1 from hidden tokens");
   if ((await rows()).length !== 5) throw new Error("the hidden row didn't open");
   await settings(p);

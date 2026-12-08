@@ -1014,6 +1014,7 @@ export type ActivityKind =
   | "unstake"
   | "redelegate"
   | "rewards"
+  | "liquidation"
   | "other";
 
 /** One transaction as it touched this account (choice-wallet-chain `summarize`). */
@@ -1045,6 +1046,23 @@ export type ActivityItem = {
   /** A Solana transaction: its cluster (CAIP-2). The hash is its signature, its explorer
    *  Solana's. */
   chain?: string;
+  /** For kind "liquidation": one of the account's perp positions, closed by a liquidator
+   *  (whose transaction `hash` is, unless `unknownTx`). */
+  liquidation?: {
+    marketId: string;
+    market: string;
+    base: string;
+    long: boolean;
+    /** Size, a plain decimal of the base asset. */
+    quantity: string;
+    /** Where it closed, a plain decimal in the quote token. */
+    price: string;
+    /** The margin it held, all lost. */
+    margin?: Coin;
+    /** Which trading account held it. */
+    account: number;
+    unknownTx?: true;
+  };
 };
 
 export type ActivityPage = {
@@ -1062,6 +1080,8 @@ export type ActivityPage = {
   filter: TokenFilter;
   /** Blockscout didn't answer: ERC20s others sent may be missing. */
   evmIndexDown?: true;
+  /** Injective's indexer didn't answer: perp liquidations may be missing. */
+  liquidationsDown?: true;
 };
 
 export type Settings = {

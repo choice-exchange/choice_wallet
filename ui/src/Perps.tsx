@@ -7,11 +7,12 @@
 // a position. The ticket previews the order as `planOpen` works it out; the host works it out
 // again from the chain before the vault builds and grades it.
 
+import { PanelSheet } from "./Sheet";
 import { closePnl, closePrice, fillableWithin, fitToMargin, mostMargin, quantityForMargin, discountedFees, entryGuardProblem, formatUnits, leftToFill, liquidationPrice, marginRemovable, maxLeverageOf, parseUnits, perpQuote, fundingOwed, mostRemovable, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, splitQuantity, triggerKind, type OpenOrder, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
-import { BackIcon, CheckIcon, ChevronRightIcon, CloseIcon, SettingsIcon } from "./icons";
+import { BackIcon, CheckIcon, ChevronRightIcon, SettingsIcon } from "./icons";
 import { IconMenu, MenuItem } from "./Menu";
 import { SortIcon } from "./TokensBar";
 import { useKept } from "./kept";
@@ -849,33 +850,6 @@ function CloseFailed({
   );
 }
 
-function PanelSheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const sheet = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    sheet.current?.focus({ preventScroll: true });
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      // Escape would otherwise close the extension's popup.
-      e.preventDefault();
-      onClose();
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, []);
-  return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div ref={sheet} className="sheet panel-sheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-head">
-          <span className="title">{title}</span>
-          <button type="button" className="icon-btn sheet-close" aria-label="Close" onClick={onClose}>
-            <CloseIcon size={18} />
-          </button>
-        </div>
-        <div className="panel-sheet-body">{children}</div>
-      </div>
-    </div>
-  );
-}
 
 /** More of a position, or less of it, from its own screen. Increase: margin in the quote token
  *  at a leverage (the position's, to start), on the same side. Reduce: part of it, by a share

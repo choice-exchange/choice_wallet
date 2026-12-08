@@ -25,6 +25,8 @@ export type ActivityState = {
   more: boolean;
   cutoff: string | null;
   indexDown: boolean;
+  /** Injective's indexer didn't answer: liquidations may be missing. */
+  liquidationsDown?: boolean;
   /** When the first page was last read (ms); 0 when it is the saved copy from disk, or
    *  something has happened since. */
   at: number;
@@ -40,7 +42,7 @@ const byHeight = (a: ActivityItem, b: ActivityItem) => (BigInt(b.height) > BigIn
  *  again. Read again, the first page goes on top of what further pages showed, when the two
  *  meet; past a gap (more new rows than a page holds), it starts over. */
 export function merge(prev: ActivityState | null, r: ActivityPage, p: number, at: number): ActivityState {
-  const base = { filter: r.filter, indexDown: r.evmIndexDown === true, validators: { ...(prev?.validators ?? {}), ...(r.validators ?? {}) } };
+  const base = { filter: r.filter, indexDown: r.evmIndexDown === true, liquidationsDown: r.liquidationsDown === true, validators: { ...(prev?.validators ?? {}), ...(r.validators ?? {}) } };
   if (p > 1 && prev) {
     const seen = new Set(prev.items.map((a) => a.hash));
     return { ...prev, ...base, items: [...prev.items, ...r.items.filter((a) => !seen.has(a.hash))].sort(byHeight), tokens: { ...prev.tokens, ...r.tokens }, page: p, more: r.more, cutoff: r.cutoff };

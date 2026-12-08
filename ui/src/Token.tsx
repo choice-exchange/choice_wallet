@@ -6,12 +6,12 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import { useBackend } from "./backend";
 import { changeText } from "./change";
-import { ActivityRow, txUrl } from "./Activity";
+import { ActivityRow, TxSheet } from "./Activity";
 import { QuickAction } from "./Home";
 import { BackIcon, CheckIcon, ClockIcon, CopyIcon, GlobeIcon, ReceiveIcon, SendIcon, StakeIcon, SwapIcon } from "./icons";
 import { BackBar, Callout, formatUsd, Screen } from "./kit";
 import { pointTime, PriceChart, usdPrice } from "./PriceChart";
-import type { ActivityPage, Balance, NetworkId, SendReview } from "./protocol";
+import type { ActivityItem, ActivityPage, Balance, NetworkId, SendReview } from "./protocol";
 import { useRequest } from "./request";
 import { TokenMark } from "./TokenMark";
 
@@ -63,6 +63,8 @@ export function TokenView({
   const backend = useBackend();
   const [copied, setCopied] = useState(false);
   const [range, setRange] = useState<ChartRange>("1D");
+  /** A transaction of its own, open in a sheet. */
+  const [tx, setTx] = useState<ActivityItem | null>(null);
   const [chart, setChart] = useState<PricePoint[] | null | undefined>(() => CHARTS.get(`${token.denom} ${range}`));
   const [at, setAt] = useState<number | null>(null);
   const [activity, setActivity] = useState<ActivityPage | null>(null);
@@ -280,10 +282,11 @@ export function TokenView({
       ) : (
         <div className="activity-list">
           {mine.map((a) => (
-            <ActivityRow key={a.hash} a={a} tokens={activity!.tokens} validators={activity!.validators ?? {}} network={network} dim={false} onOpen={() => backend.openLink(txUrl(network, a))} />
+            <ActivityRow key={a.hash} a={a} tokens={activity!.tokens} validators={activity!.validators ?? {}} network={network} dim={false} onOpen={() => setTx(a)} />
           ))}
         </div>
       )}
+      {tx && activity && <TxSheet a={tx} tokens={activity.tokens} validators={activity.validators ?? {}} network={network} onClose={() => setTx(null)} />}
     </Screen>
   );
 }

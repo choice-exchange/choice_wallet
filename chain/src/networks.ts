@@ -202,6 +202,11 @@ export function explorerTxUrl(network: Network, hash: string): string {
   return (hash.startsWith("0x") ? network.evmExplorerTx : network.explorerTx).replace("{hash}", hash);
 }
 
+/** The explorer page for a block (injscan's), for a row with no transaction of its own. */
+export function explorerBlockUrl(network: Network, height: string): string {
+  return `${new URL(network.explorerTx).origin}/block/${height}`;
+}
+
 /** Seaport 1.6, at its canonical address on every chain: Talis lists through it, and an NFT
  *  approved to it moves only for an order its owner signed. */
 export const SEAPORT = "0x0000000000000068F116a894984e2DB1123eB395";
