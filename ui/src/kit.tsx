@@ -1,9 +1,9 @@
 // Layout and small controls every screen uses.
 
 import { cw20Address, evmAddress, formatShort, formatUnits, shortDenom } from "@choice-wallet/chain";
-import type { ReactNode } from "react";
+import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from "react";
 
-import { BackIcon, InfoIcon, WarningIcon } from "./icons";
+import { BackIcon, EyeIcon, EyeOffIcon, InfoIcon, WalletIcon, WarningIcon } from "./icons";
 import type { Level } from "./protocol";
 
 /** A screen: a top bar, a scrolling body, a foot holding its action, and the tab bar on
@@ -180,4 +180,84 @@ const COMPACT_USD = new Intl.NumberFormat("en-US", { style: "currency", currency
 /** `$1.23M`, for turnover. */
 export function compactUsd(v: number): string {
   return COMPACT_USD.format(v);
+}
+
+
+/** A figure with more to it, such as the exact fee and the endpoint that checked it: its
+ *  title on hover, and under it on a tap or a key press, so touch and keyboard see it too. */
+export function Detailed({ children, more }: { children: ReactNode; more: readonly string[] }) {
+  const [open, setOpen] = useState(false);
+  const lines = more.filter(Boolean);
+  if (lines.length === 0) return <span className="num">{children}</span>;
+  return (
+    <span className="num detailed">
+      <button type="button" className="detailed-toggle" title={lines.join("\n")} aria-expanded={open} onClick={() => setOpen(!open)}>
+        {children}
+      </button>
+      {open && lines.map((l) => (
+        <span key={l} className="detailed-more">
+          {l}
+        </span>
+      ))}
+    </span>
+  );
+}
+/** What you hold, beside an amount field: a little wallet in place of the word "Balance" (read
+ *  out as the word) and the amount short (77.94K), no symbol (the field's token says it). The
+ *  exact amount on hover. */
+export function WalletAmount({ amount, decimals }: { amount: string | bigint; decimals: number }) {
+  const a = amount.toString();
+  return (
+    <span className="held" title={formatUnits(a, decimals)}>
+      <WalletIcon size={13} />
+      <span className="visually-hidden">Balance </span>
+      {compactAmount(a, decimals)}
+    </span>
+  );
+}
+
+/** Seconds until `at` (unix ms), counting down each second; 0 once it's passed or with none. */
+export function useCountdown(at: number | null | undefined): number {
+  const left = () => (at ? Math.max(0, Math.ceil((at - Date.now()) / 1000)) : 0);
+  const [s, setS] = useState(left);
+  useEffect(() => {
+    setS(left());
+    if (!at) return;
+    const t = setInterval(() => {
+      const n = left();
+      setS(n);
+      if (n === 0) clearInterval(t);
+    }, 250);
+    return () => clearInterval(t);
+  }, [at]);
+  return s;
+}
+
+/** A wait as a clock: "0:27", "14:05". */
+export const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+/** A password field with an eye that shows what's typed. `shown` and `onShow` share one
+ *  eye between a password and its repeat; without them the field keeps its own. */
+export function PasswordInput({ shown, onShow, className = "input", ...rest }: Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & { shown?: boolean; onShow?: (v: boolean) => void }) {
+  const [own, setOwn] = useState(false);
+  const show = shown ?? own;
+  const eye = onShow !== undefined || shown === undefined;
+  return (
+    <span className="password-field">
+      <input {...rest} className={className} type={show ? "text" : "password"} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+      {eye && (
+        <button
+          type="button"
+          className="icon-btn password-eye"
+          aria-label={show ? "Hide password" : "Show password"}
+          aria-pressed={show}
+          // Keeps the caret in the field.
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => (onShow ? onShow(!show) : setOwn(!show))}
+        >
+          {show ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
+        </button>
+      )}
+    </span>
+  );
 }

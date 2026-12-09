@@ -17,11 +17,11 @@ export type { Backend, LedgerHost, LedgerStep } from "./backend";
 
 /** Render the wallet UI into `root`: the wallet, or (with `approve`) the approval window
  *  for that site request, or (with `ledger`) the page that adds a Ledger's accounts. */
-export function mount(root: HTMLElement | null, backend: Backend, opts: { approve?: string; ledger?: "add" | "solana" } = {}): void {
+export function mount(root: HTMLElement | null, backend: Backend, opts: { approve?: string; fit?: (height: number) => void; ledger?: "add" | "solana" } = {}): void {
   if (!root) throw new Error("mount: no root element");
   createRoot(root).render(
     <StrictMode>
-      <BackendContext value={withAddedChains(backend)}>{opts.approve ? <ApproveView id={opts.approve} /> : opts.ledger ? <LedgerAddView start={opts.ledger} /> : <App />}</BackendContext>
+      <BackendContext value={withAddedChains(backend)}>{opts.approve ? <ApproveView id={opts.approve} {...(opts.fit ? { fit: opts.fit } : {})} /> : opts.ledger ? <LedgerAddView start={opts.ledger} /> : <App />}</BackendContext>
     </StrictMode>,
   );
 }

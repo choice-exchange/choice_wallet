@@ -1,6 +1,8 @@
 // Perpetual futures on the INJ orderbook (the exchange module's derivative markets), read from
 // the chain on the user's own endpoints: no indexer, nothing asked about the account but its
-// own positions. Display only: nothing here reaches a transaction.
+// own positions. Display only: nothing here reaches a transaction. (The one exception is the
+// account's liquidations, which no query of the chain lists: ./liquidations.ts asks
+// Injective's indexer for them, and confirms each on the user's endpoints.)
 //
 // The exchange module's v2 queries give market prices and a position's quantity, entry price
 // and margin as plain decimals ("6.1591" USDC, "350.16" INJ), not in base units. Trading
@@ -370,7 +372,10 @@ export type OrderPlan = {
   liquidation: number | null;
 };
 
-export type OrderProblem = { problem: string };
+/** `snapTo`: for a take profit or stop loss on the wrong side of the mark, or a stop
+ *  liquidation would beat, the nearest trigger that isn't, a tick inside (what its field turns
+ *  to); `above`, whether good ones are above it (else below). */
+export type OrderProblem = { problem: string; snapTo?: string; above?: boolean };
 
 /** The largest leverage the market allows, a whole number: 1 / 0.019231 is 51.9997, and the
  *  chain rounds its ratios, so near a whole number counts as it. */
@@ -822,6 +827,23 @@ export function planClose(m: PerpMarket, position: ClosingPosition, slippage: nu
   };
 }
 
+/** A take profit or stop loss field as it's typed: on the wrong side of the mark, or past
+ *  liquidation, it turns to `plan.snapTo` once no more digits could bring it back. Typing
+ *  only makes a number larger, so one that must be lower turns at once; one that must be
+ *  higher only once what's typed so far ends below `snapTo` however it goes on ("5.1" with
+ *  liquidation near 5.23, never "5", which could become 5.3). */
+export function triggerAsTyped(typed: string, plan: { snapTo?: string; above?: boolean } | null): string {
+  if (!plan?.snapTo) return typed;
+  if (!plan.above) return plan.snapTo;
+  const v = typed.trim();
+  const dot = v.indexOf(".");
+  const k = dot < 0 ? -1 : v.length - dot - 1;
+  const t = toE18(v);
+  const s = toE18(plan.snapTo);
+  if (k < 0 || k > 18 || t === null || s === null) return typed;
+  return t + 10n ** BigInt(18 - k) <= s ? plan.snapTo : typed;
+}
+
 /** A take profit or stop loss on `position`, all of it or (`quantity`) part: when the mark
  *  reaches `trigger`, a market order on the other side at no worse than `slippage` past the
  *  trigger, and never past where the chain lets the position close (`closingBound`). A long
@@ -841,7 +863,10 @@ export function planTrigger(
   if (mark === null || mark === 0n) return { problem: "The market has no price." };
   // A long's take profit fires above the mark, its stop below; a short's the other way.
   const above = position.long === o.take;
-  if (above ? t <= mark : t >= mark) return { problem: `A ${name} on a ${position.long ? "long" : "short"} goes ${above ? "above" : "below"} the mark price, ${m.markPrice}.` };
+  if (above ? t <= mark : t >= mark) {
+    const s = above ? (up(mark, tick) > mark ? up(mark, tick) : mark + (tick || 1n)) : down(mark, tick) < mark ? down(mark, tick) : mark - (tick || 1n);
+    return { problem: `A ${name} on a ${position.long ? "long" : "short"} goes ${above ? "above" : "below"} the mark price, ${plainPrice(m.markPrice)}.`, ...(s > 0n ? { snapTo: fromE18(s), above } : {}) };
+  }
   const full = toE18(position.quantity);
   if (full === null || full === 0n) return { problem: "There's no position to close." };
   const q = o.quantity === undefined ? full : toE18(o.quantity.trim());
@@ -854,7 +879,13 @@ export function planTrigger(
     // Where liquidation starts as the chain counts it: with the funding the position owes.
     const liq = liquidationPrice(m, position);
     const at = Number(fromE18(t));
-    if (liq !== null && (position.long ? at <= liq : at >= liq)) return { problem: `Liquidation comes first, near ${plainPrice(liq)}: set the stop ${position.long ? "above" : "below"} it.` };
+    if (liq !== null && (position.long ? at <= liq : at >= liq)) {
+      const l = toE18(liq);
+      const s = l === null ? null : position.long ? (up(l, tick) > l ? up(l, tick) : l + (tick || 1n)) : down(l, tick) < l ? down(l, tick) : l - (tick || 1n);
+      // Only a stop still on its side of the mark: past it, there's no room for one.
+      const fits = s !== null && s > 0n && (position.long ? s < mark : s > mark);
+      return { problem: `Liquidation comes first, near ${plainPrice(liq)}: set the stop ${position.long ? "above" : "below"} it.`, ...(fits ? { snapTo: fromE18(s!), above: position.long } : {}) };
+    }
   }
   const ppm = BigInt(Math.round(o.slippage * 1e6));
   if (ppm < 0n || ppm >= 1_000_000n) return { problem: "The price protection can't be read." };
@@ -1000,4 +1031,26 @@ export function discountedFees(m: Pick<PerpMarket, "id" | "quoteDenom" | "makerF
   const applies = d.quoteDenoms.includes(m.quoteDenom) && !d.disqualified.includes(m.id.toLowerCase());
   const off = (rate: number, by: number) => (applies && rate > 0 ? rate * (1 - by) : rate);
   return { maker: off(m.makerFee, d.maker), taker: off(m.takerFee, d.taker), applies };
+}
+
+/** A failed transaction's log in a line the user can act on. The chain checks a trigger
+ *  against the mark when the transaction lands, not when it was reviewed, so a trigger set
+ *  close to the mark can end up on its wrong side meanwhile. */
+/** Which kind of trigger order the chain refused because the mark had passed its price by
+ *  the time it landed, if that's why it failed. */
+export function triggerPassed(log: string): "take" | "stop" | null {
+  const t = /order type (TAKE|STOP)_(BUY|SELL) incompatible with trigger price/i.exec(log);
+  return t ? (t[1]!.toUpperCase() === "TAKE" ? "take" : "stop") : null;
+}
+
+export function plainChainLog(log: string): string {
+  const why = log.replace(/^failed to execute message; message index: \d+:\s*/i, "");
+  const t = /order type (TAKE|STOP)_(BUY|SELL) incompatible with trigger price ([\d.]+) and markPrice ([\d.]+)/i.exec(why);
+  if (t) {
+    const name = t[1]!.toUpperCase() === "TAKE" ? "take profit" : "stop loss";
+    return `The mark moved to ${plainPrice(Number(t[4]))} before this landed, past your ${name} at ${plainPrice(Number(t[3]))}. Nothing changed: set it a little further from the mark.`;
+  }
+  if (/orderbook liquidity cannot satisfy/i.test(why)) return "The order book can't fill this within your price protection. Raise the protection, or trade a smaller size.";
+  const line = why.length > 200 ? `${why.slice(0, 199)}…` : why;
+  return line ? `${line[0]!.toUpperCase()}${line.slice(1)}` : "It failed on chain.";
 }

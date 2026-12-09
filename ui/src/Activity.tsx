@@ -1,9 +1,10 @@
 // Activity (a pane of the Wallet tab): what each recent transaction did to this account, newest first, from
 // the user's own endpoints (Blockscout only finds EVM transfers others made; the LCD has
 // the say). Junk (not signed here, and only tokens the filter hides, in or out) sits behind
-// a row, like on the home screen. A row opens the explorer: Blockscout for an EVM one.
+// a row, like on the home screen. A row opens its details in a sheet, the explorer (Blockscout
+// for an EVM one) one tap further.
 
-import { chainByCaip2, chainByKey, explorerTxUrl, formatShort, NETWORKS } from "@choice-wallet/chain";
+import { chainByCaip2, chainByKey, explorerBlockUrl, explorerTxUrl, formatShort, formatUnits, NETWORKS } from "@choice-wallet/chain";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
@@ -12,6 +13,7 @@ import {
   ChartIcon,
   CheckIcon,
   ChevronDownIcon,
+  CopyIcon,
   CodeIcon,
   EyeOffIcon,
   GiftIcon,
@@ -26,11 +28,14 @@ import {
 } from "./icons";
 import { Callout, shortAddress } from "./kit";
 import { Dropdown } from "./Dropdown";
+import { PanelSheet } from "./Sheet";
 import { spenderName } from "./review";
+import { txNote } from "./txNotes";
 import type { ActivityItem, ActivityKind, ActivityPage, Balance, ChainView, Coin, NetworkId, Replies } from "./protocol";
 import { useRequest } from "./request";
-import { ACTIVITY_FRESH_MS, merge, rowSymbol, type ActivityState } from "./activityState";
+import { ACTIVITY_FRESH_MS, liquidationValue, merge, rowSymbol, type ActivityState } from "./activityState";
 import { hiddenWhy } from "./tokenFilter";
+import { accountName } from "./tradingAccounts";
 import { TokenMark } from "./TokenMark";
 
 const TITLE: Record<ActivityKind, string> = {
@@ -48,6 +53,7 @@ const TITLE: Record<ActivityKind, string> = {
   unstake: "Unstaked",
   redelegate: "Stake moved",
   rewards: "Rewards claimed",
+  liquidation: "Liquidated",
   other: "Transaction",
 };
 
@@ -66,6 +72,7 @@ const ICON: Record<ActivityKind, (p: { size?: number }) => ReactNode> = {
   unstake: StakeIcon,
   redelegate: StakeIcon,
   rewards: GiftIcon,
+  liquidation: WarningIcon,
   other: InfoIcon,
 };
 
@@ -81,6 +88,7 @@ const GROUP: Record<ActivityKind, Exclude<ActivityFilter, "all">> = {
   swap: "swaps",
   convert: "swaps",
   orderbook: "trading",
+  liquidation: "trading",
   stake: "staking",
   unstake: "staking",
   redelegate: "staking",
@@ -101,6 +109,8 @@ const FILTERS: readonly (readonly [ActivityFilter, string])[] = [
 
 /** Where a transaction opens: its chain's explorer. */
 export function txUrl(network: NetworkId, a: ActivityItem): string {
+  // A liquidation: the liquidator's transaction, or its block when the node didn't confirm one.
+  if (a.liquidation) return a.liquidation.tx ? explorerTxUrl(NETWORKS[network], a.liquidation.tx) : explorerBlockUrl(NETWORKS[network], a.height);
   return a.chain?.startsWith("eip155:")
     ? (chainByCaip2(network, a.chain)?.explorerTx ?? "").replace("{hash}", a.hash)
     : a.chain
@@ -128,6 +138,8 @@ export function ActivityPane({
   const [st, setSt] = useState<ActivityState | null>(kept ?? null);
   const [showHidden, setShowHidden] = useState(false);
   const [only, setOnly] = useState<ActivityFilter>("all");
+  /** The transaction whose details are open, in a sheet. */
+  const [open, setOpen] = useState<ActivityItem | null>(null);
   /** The account's Solana history (its own key), when that's the chain shown. */
   const [sol, setSol] = useState<Replies["solana_activity"] | null>(null);
   const onSolana = chain === "solana";
@@ -185,6 +197,7 @@ export function ActivityPane({
   const more = st?.more ?? false;
   const cutoff = st?.cutoff ?? null;
   const indexDown = st?.indexDown ?? false;
+  const liquidationsDown = st?.liquidationsDown ?? false;
 
   const fee = NETWORKS[network].feeDenom;
   /** Junk: not signed here, and every token it moved is one the filter hides. Out counts
@@ -248,7 +261,7 @@ export function ActivityPane({
                     validators={validators}
                     network={network}
                     dim={junk(a)}
-                    onOpen={() => backend.openLink(txUrl(network, a))}
+                    onOpen={() => setOpen(a)}
                   />
                 ))}
               </div>
@@ -269,58 +282,61 @@ export function ActivityPane({
         </>
       )}
       {!other && indexDown && <p className="footnote">Blockscout didn't answer, so some EVM transfers may be missing.</p>}
+      {!other && liquidationsDown && <p className="footnote">Injective&apos;s indexer didn&apos;t answer, so perp liquidations may be missing.</p>}
       {evmChain && evm?.indexDown && <p className="footnote">The index didn&apos;t answer: only what this wallet sent shows.</p>}
       {evmChain && evm && !evm.indexed && (
         <p className="footnote">Only what this wallet sent on {evmChain.name}. Add an index in Settings for the rest.</p>
       )}
+      {open && <TxSheet a={open} tokens={tokens} validators={validators} network={network} onClose={() => setOpen(null)} />}
     </>
   );
 }
 
 /** One transaction, as the Activity pane and a token's screen show it. */
 export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a: ActivityItem; tokens: Tokens; validators: Record<string, string>; /** To name the wallet's own contracts (Permit2, Choice's, Circle's). */ network?: NetworkId; dim: boolean; onOpen: () => void }) {
+  if (a.liquidation) return <LiquidationRow a={a} liq={a.liquidation} tokens={tokens} onOpen={onOpen} />;
   const Icon = a.ok ? ICON[a.kind] : WarningIcon;
   const incoming = a.ok && a.changes.length > 0 && a.changes.every((c) => !c.amount.startsWith("-"));
   const revoked = a.approval?.amount === "0";
-  const title = a.kind === "other" || a.kind === "orderbook" ? (a.label ?? TITLE[a.kind]) : revoked ? "Approval removed" : a.kind === "bridge" && a.bridge?.chain ? `Bridged ${a.bridge.incoming ? "from" : "to"} ${a.bridge.chain}` : TITLE[a.kind];
-  const preposition = a.kind === "receive" ? "from" : a.kind === "approve" ? "for" : a.kind === "stake" || a.kind === "unstake" ? "with" : "to";
-  // A validator by its name when the active set has it (the name is the validator's own).
-  const party = a.counterparty === undefined ? "" : (validators[a.counterparty] ?? (network && spenderName(network, a.counterparty)) ?? shortAddress(a.counterparty));
+  const title = rowTitle(a);
+  const preposition = prepositionOf(a);
+  const party = a.counterparty === undefined ? "" : partyName(a.counterparty, validators, network);
   const who = a.bridge?.recipient && !a.bridge.incoming ? ` · to ${shortAddress(a.bridge.recipient)}` : a.counterparty === undefined ? "" : ` · ${preposition} ${party}`;
-  const lines = a.changes.slice(0, 2);
-  // The token it's about, on the icon's corner: what came in (a swap's buy), else what moved.
-  const badge = (a.changes.find((c) => !c.amount.startsWith("-")) ?? a.changes[0] ?? a.moved?.[0])?.denom ?? a.approval?.denom;
+  const lines = rowLines(a.changes, tokens);
+  // A perp order in its side's colour (closing one in neither); a close shows what it made.
+  const side = a.ok && a.perp && !a.perp.close ? (a.perp.long ? " long" : " short") : "";
+  const pnl = a.ok ? a.perp?.fill?.pnl : undefined;
   return (
     <button className={dim ? "activity is-hidden" : "activity"} data-hash={a.evmHash ?? a.hash} onClick={onOpen}>
-      <span className={`activity-icon${!a.ok ? " failed" : incoming ? " in" : ""}`}>
+      <span className={`activity-icon${!a.ok ? " failed" : side || (incoming ? " in" : "")}`}>
         <Icon size={18} />
-        {badge && (
-          <span className="activity-badge">
-            <TokenMark denom={badge} symbol={rowSymbol(badge, tokens[badge])} known={tokens[badge]?.known ?? false} small />
-          </span>
-        )}
       </span>
       <span className="name">
         <span className="title-line">
-          {title}
+          <span className="title-text">{title}</span>
           {!a.ok && <span className="flag red">Failed</span>}
         </span>
         <span className="sub">
+          {/* A close says so where a liquidation does, in its PnL's colour. */}
+          {a.ok && a.perp?.close && a.perp.base && (
+            <>
+              <span className={pnl ? (pnl.amount.startsWith("-") ? "sub-flag" : "sub-flag up") : undefined}>Closed</span> ·{" "}
+            </>
+          )}
           {timeLabel(a.time)}
           {who}
         </span>
       </span>
       <span className="value">
-        {lines.map((c, i) => (
+        {lines.map((c) => (
           <span key={c.denom} className={c.amount.startsWith("-") ? "amount" : "amount in"}>
             {/* A token off the wallet's list keeps its address, under the amount so the row
                 doesn't squeeze. */}
             {amountLabel(c, tokens).split(" · ")[0]}
             {amountLabel(c, tokens).includes(" · ") && <span className="amount-addr">{amountLabel(c, tokens).split(" · ")[1]}</span>}
-            {/* More than two tokens: a count beside the last, not a line of its own. */}
-            {i === lines.length - 1 && a.changes.length > 2 && <span className="amount-more">+{a.changes.length - 2}</span>}
           </span>
         ))}
+        {pnl && lines.length === 0 && <span className={pnl.amount.startsWith("-") ? "amount down" : "amount in"}>{amountLabel(pnl, tokens)}</span>}
         {/* Between two of its trading accounts: still the account's, so no sign. */}
         {lines.length === 0 &&
           (a.moved ?? []).slice(0, 2).map((c) => (
@@ -334,6 +350,227 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
     </button>
   );
 }
+
+/** What a row shows of what moved: what went out and what came in, one of each (the
+ *  largest, by value where both are priced, else by whole tokens). The rest, such as dust a
+ *  swap's route handed back, is in the details. */
+function rowLines(changes: readonly Coin[], tokens: Tokens): Coin[] {
+  if (changes.length <= 2) return [...changes];
+  const priced = changes.every((c) => tokens[c.denom]?.priceUsd);
+  const size = (c: Coin) => {
+    const t = tokens[c.denom];
+    const whole = Number(c.amount.replace("-", "")) / 10 ** (t?.decimals ?? 0);
+    return priced ? whole * Number(t!.priceUsd) : whole;
+  };
+  const top = (xs: Coin[]) => xs.reduce<Coin | undefined>((m, c) => (!m || size(c) > size(m) ? c : m), undefined);
+  const out = top(changes.filter((c) => c.amount.startsWith("-")));
+  const got = top(changes.filter((c) => !c.amount.startsWith("-")));
+  return [out, got].filter((c): c is Coin => c !== undefined);
+}
+
+/** Kinds the chain's index names loosely, where the wallet's own word for what it sent
+ *  (txNotes) says more. */
+const NOTED = new Set<ActivityKind>(["orderbook", "contract", "evm", "other", "approve"]);
+
+function rowTitle(a: ActivityItem): string {
+  const revoked = a.approval?.amount === "0";
+  const note = NOTED.has(a.kind) && !a.perp?.base && !revoked ? txNote([a.hash, a.evmHash]) : undefined;
+  if (note) return note;
+  // A perp order by its market and the position's side: "ZETA short"; closing a long is a sell.
+  if (a.perp?.base) return `${a.perp.base} ${a.perp.long !== a.perp.close ? "long" : "short"}`;
+  return a.kind === "other" || a.kind === "orderbook" ? (a.label ?? TITLE[a.kind]) : revoked ? "Approval removed" : a.kind === "bridge" && a.bridge?.chain ? `Bridged ${a.bridge.incoming ? "from" : "to"} ${a.bridge.chain}` : TITLE[a.kind];
+}
+
+function prepositionOf(a: ActivityItem): string {
+  return a.kind === "receive" ? "from" : a.kind === "approve" ? "for" : a.kind === "stake" || a.kind === "unstake" ? "with" : "to";
+}
+
+/** A validator by its name when the active set has it (the name is the validator's own), the
+ *  wallet's own contracts by theirs, anyone else by a short address. */
+function partyName(address: string, validators: Record<string, string>, network?: NetworkId): string {
+  return validators[address] ?? (network && spenderName(network, address)) ?? shortAddress(address);
+}
+
+/** A transaction's details, in a sheet over Activity: what moved, with whom, the fee, and its
+ *  hash, with the explorer one tap further. */
+export function TxSheet({ a, tokens, validators, network, onClose }: { a: ActivityItem; tokens: Tokens; validators: Record<string, string>; network: NetworkId; onClose: () => void }) {
+  const backend = useBackend();
+  const [copied, setCopied] = useState<string | null>(null);
+  const copy = (key: string, v: string) =>
+    void backend.copy(v).then(() => {
+      setCopied(key);
+      setTimeout(() => setCopied(null), 1500);
+    });
+  // A liquidation row's own hash is only its key: the liquidator's transaction, when the
+  // user's node confirmed it.
+  const hash = a.liquidation ? a.liquidation.tx : (a.evmHash ?? a.hash);
+  const when = new Date(a.time);
+  const loss = a.liquidation ? liquidationValue(a) : null;
+  const exact = (c: Coin) => {
+    const t = tokens[c.denom];
+    const neg = c.amount.startsWith("-");
+    return `${neg ? "-" : "+"}${formatUnits(neg ? c.amount.slice(1) : c.amount, t?.decimals ?? 0)}`;
+  };
+  const coins = a.changes.length > 0 ? a.changes : (a.moved ?? []);
+  const Icon = a.ok ? ICON[a.kind] : WarningIcon;
+  const incoming = a.ok && a.changes.length > 0 && a.changes.every((c) => !c.amount.startsWith("-"));
+  const title = a.liquidation ? `${a.liquidation.base} ${a.liquidation.long ? "long" : "short"} liquidated` : a.perp?.close && a.perp.base ? `${rowTitle(a)} closed` : rowTitle(a);
+  return (
+    <PanelSheet title="Transaction" onClose={onClose}>
+      <div className="tx-head">
+        <span className={`activity-icon${!a.ok || a.liquidation ? " failed" : a.perp && !a.perp.close ? (a.perp.long ? " long" : " short") : incoming ? " in" : ""}`}>
+          <Icon size={18} />
+        </span>
+        <span className="tx-head-text">
+          <span className="tx-title">
+            {title}
+            {!a.ok && <span className="flag red">Failed</span>}
+          </span>
+          <span className="meta">
+            {when.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}, {timeLabel(a.time)}
+          </span>
+        </span>
+      </div>
+      {coins.length > 0 && (
+        <div className="tx-coins">
+          {coins.map((c) => {
+            const t = tokens[c.denom];
+            const moved = a.changes.length === 0;
+            return (
+              <div key={c.denom} className="tx-coin">
+                <TokenMark denom={c.denom} symbol={rowSymbol(c.denom, t)} known={t?.known ?? false} small />
+                <span className="tx-coin-name">{rowSymbol(c.denom, t)}</span>
+                <span className={`num ${moved ? "" : c.amount.startsWith("-") ? "" : "up"}`}>{moved ? exact(c).replace(/^[-+]/, "") : exact(c)}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div className="rows tx-rows">
+        {a.liquidation && (
+          <>
+            <div className="row">
+              <span>Market</span>
+              <span>{a.liquidation.market}</span>
+            </div>
+            <div className="row">
+              <span>Position</span>
+              <span className="num">
+                {a.liquidation.long ? "Long" : "Short"} {QTY.format(Number(a.liquidation.quantity))} {a.liquidation.base}
+              </span>
+            </div>
+            <div className="row">
+              <span>Closed at</span>
+              <span className="num">{a.liquidation.price}</span>
+            </div>
+            {loss?.lost && (
+              <div className="row">
+                <span>{loss.label}</span>
+                <span className="num down">{amountLabel(loss.lost, tokens).replace(/^[-+]/, "")}</span>
+              </div>
+            )}
+            {a.liquidation.account !== 0 && (
+              <div className="row">
+                <span>Trading account</span>
+                <span className="num">{accountName(a.liquidation.account) ? `${accountName(a.liquidation.account)} (${a.liquidation.account})` : a.liquidation.account}</span>
+              </div>
+            )}
+          </>
+        )}
+        {a.perp?.fill && (
+          <>
+            <div className="row">
+              <span>{a.perp.close ? "Closed" : "Position"}</span>
+              <span className="num">
+                {(a.perp.long ? !a.perp.close : a.perp.close) ? "Long" : "Short"} {QTY.format(Number(a.perp.fill.quantity))} {a.perp.base}
+              </span>
+            </div>
+            <div className="row">
+              <span>Filled at</span>
+              <span className="num">{a.perp.fill.price}</span>
+            </div>
+            {a.perp.fill.pnl && (
+              <div className="row">
+                <span>PnL</span>
+                <span className={`num ${a.perp.fill.pnl.amount.startsWith("-") ? "down" : "up"}`}>{amountLabel(a.perp.fill.pnl, tokens)}</span>
+              </div>
+            )}
+          </>
+        )}
+        {a.counterparty !== undefined && (
+          <div className="row">
+            <span>{prepositionOf(a).replace(/^./, (x) => x.toUpperCase())}</span>
+            <button type="button" className="tx-copy" title={a.counterparty} onClick={() => copy("party", a.counterparty!)}>
+              {copied === "party" ? "Copied" : partyName(a.counterparty, validators, network)}
+              {copied === "party" ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+            </button>
+          </div>
+        )}
+        {a.approval && (
+          <div className="row">
+            <span>Allowance</span>
+            <span className="num">{a.approval.amount === "0" ? "Removed" : allowanceLabel(a.approval, tokens)}</span>
+          </div>
+        )}
+        {a.fee.length > 0 && (
+          <div className="row">
+            <span>Network fee</span>
+            <span className="num">{exact(a.fee[0]!).replace(/^[-+]/, "")} {rowSymbol(a.fee[0]!.denom, tokens[a.fee[0]!.denom])}</span>
+          </div>
+        )}
+        {hash && (
+          <div className="row">
+            <span>Transaction</span>
+            <button type="button" className="tx-copy" title={hash} onClick={() => copy("hash", hash)}>
+              {copied === "hash" ? "Copied" : shortAddress(hash)}
+              {copied === "hash" ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+            </button>
+          </div>
+        )}
+        <div className="row">
+          <span>{a.chain ? "Slot" : "Block"}</span>
+          <span className="num">{Number(a.height).toLocaleString()}</span>
+        </div>
+      </div>
+      {a.liquidation && !a.liquidation.tx && <p className="footnote">From Injective&apos;s indexer. Your node didn&apos;t confirm it.</p>}
+      {a.perp?.fill && <p className="footnote">Fill and PnL from Injective&apos;s indexer.</p>}
+      <button type="button" className="btn" onClick={() => backend.openLink(txUrl(network, a))}>
+        <GlobeIcon size={16} />
+        View on explorer
+      </button>
+    </PanelSheet>
+  );
+}
+
+/** A perp position a liquidator closed: its market and side, and what it lost. Its size and
+ *  price are in the details. One the user's node didn't confirm is the indexer's word alone,
+ *  and says so. */
+function LiquidationRow({ a, liq, tokens, onOpen }: { a: ActivityItem; liq: NonNullable<ActivityItem["liquidation"]>; tokens: Tokens; onOpen: () => void }) {
+  const side = liq.long ? "long" : "short";
+  const { lost } = liquidationValue(a);
+  return (
+    <button className="activity" data-hash={liq.tx ?? `block:${a.height}`} onClick={onOpen}>
+      <span className="activity-icon failed">
+        <WarningIcon size={18} />
+      </span>
+      <span className="name">
+        <span className="title-line">
+          <span className="title-text">
+            {liq.base} {side}
+          </span>
+          {!liq.tx && <span className="flag quiet">Unconfirmed</span>}
+        </span>
+        <span className="sub">
+          <span className="sub-flag">Liquidated</span> · {timeLabel(a.time)}
+          {liq.account === 0 ? "" : ` · ${accountName(liq.account) ?? `account ${liq.account}`}`}
+        </span>
+      </span>
+      <span className="value">{lost && <span className="amount down">-{amountLabel(lost, tokens).replace(/^[-+]/, "")}</span>}</span>
+    </button>
+  );
+}
+
+const QTY = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
 
 function amountLabel(c: Coin, tokens: Tokens): string {
   const t = tokens[c.denom];

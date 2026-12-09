@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Lcd } from "../src/lcd.ts";
-import { cancelRefund, closePnl, fitToMargin, maxLeverageOf, mostMargin, quantityForMargin, closePrice, entryGuardProblem, fetchPerpStats, fillPrice, fillableWithin, fromE18, fundingEstimate, leftToFill, liquidationPrice, marginRemovable, openPerpOrders, openPerpTriggers, parseMarket, PERP_STATS, perpBase, perpBook, perpQuote, plainPrice, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, toE18, triggerKind, mostRemovable, fundingOwed, splitQuantity, discountedFees, feeDiscount, marketsWithOrders } from "../src/perps.ts";
+import { cancelRefund, closePnl, fitToMargin, maxLeverageOf, mostMargin, quantityForMargin, closePrice, entryGuardProblem, fetchPerpStats, fillPrice, fillableWithin, fromE18, fundingEstimate, leftToFill, liquidationPrice, marginRemovable, openPerpOrders, openPerpTriggers, parseMarket, PERP_STATS, perpBase, perpBook, perpQuote, plainPrice, planClose, planLimit, planOpen, planStopLimit, planTrigger, plainChainLog, triggerPassed, positionAt, triggerAsTyped, toE18, triggerKind, mostRemovable, fundingOwed, splitQuantity, discountedFees, feeDiscount, marketsWithOrders } from "../src/perps.ts";
 
 // INJ/USDC PERP on mainnet as the chain gave it (2026-12-03), trimmed to what is read.
 const INJ = {
@@ -330,8 +330,8 @@ test("take profit and stop loss: the right side of the mark, the worst price pas
   const sl = planTrigger(m, long, { take: false, trigger: "5", slippage: 0.01 });
   assert.ok(!("problem" in sl));
   assert.deepEqual([sl.side, sl.price], ["sell", "4.95"]);
-  assert.deepEqual(planTrigger(m, long, { take: true, trigger: "6", slippage: 0.01 }), { problem: "A take profit on a long goes above the mark price, 6.15132556564531." });
-  assert.deepEqual(planTrigger(m, long, { take: false, trigger: "6.2", slippage: 0.01 }), { problem: "A stop loss on a long goes below the mark price, 6.15132556564531." });
+  assert.deepEqual(planTrigger(m, long, { take: true, trigger: "6", slippage: 0.01 }), { problem: "A take profit on a long goes above the mark price, 6.15133.", snapTo: "6.1514", above: true });
+  assert.deepEqual(planTrigger(m, long, { take: false, trigger: "6.2", slippage: 0.01 }), { problem: "A stop loss on a long goes below the mark price, 6.15133.", snapTo: "6.1513", above: false });
   assert.deepEqual(planTrigger(m, long, { take: false, trigger: "5.00005", slippage: 0.01 }), { problem: "Prices go in steps of 0.0001." });
   // 20 of margin on 10 at 6 is liquidated near 4.0609: a stop under it never fires first.
   assert.match((planTrigger(m, long, { take: false, trigger: "4", slippage: 0.01 }) as { problem: string }).problem, /^Liquidation comes first, near 4\.0609/);
@@ -436,8 +436,29 @@ test("liquidation comes first counts the funding the position owes, as the chain
   assert.ok(Math.abs(liquidationPrice(m, long)! - 5.2287) < 1e-4);
   assert.ok(Math.abs(liquidationPrice({ ...m, cumulativeFunding: "0" }, long)! - 5.1378) < 1e-4);
   assert.ok(Math.abs(liquidationPrice(m, long, 30)! - (30 - 8.91 - 530) / -98) < 1e-9, "another margin, less the funding");
-  assert.deepEqual(planTrigger(m, long, { take: false, trigger: "5.18", slippage: 0.01 }), { problem: "Liquidation comes first, near 5.22867: set the stop above it." });
+  // The field turns to the nearest stop liquidation doesn't beat, a tick above it, and that one plans.
+  assert.deepEqual(planTrigger(m, long, { take: false, trigger: "5.18", slippage: 0.01 }), { problem: "Liquidation comes first, near 5.22867: set the stop above it.", snapTo: "5.2287", above: true });
+  assert.ok(!("problem" in planTrigger(m, long, { take: false, trigger: "5.2287", slippage: 0.01 })));
+  // A short's goes a tick below; none when the mark is past where it would go.
+  const short = { long: false, quantity: "100", entryPrice: "5.3", margin: "26.5", cumulativeFundingEntry: "0" };
+  const ms = { ...m, cumulativeFunding: "0", markPrice: 5.3 };
+  const sl = planTrigger(ms, short, { take: false, trigger: "9", slippage: 0.01 }) as { problem: string; snapTo?: string };
+  assert.ok(sl.snapTo !== undefined && Number(sl.snapTo) < liquidationPrice(ms, short)!);
+  assert.ok(!("problem" in planTrigger(ms, short, { take: false, trigger: sl.snapTo!, slippage: 0.01 })));
+  assert.equal((planTrigger({ ...m, markPrice: 5.2 }, long, { take: false, trigger: "5.1", slippage: 0.01 }) as { snapTo?: string }).snapTo, undefined);
   assert.ok(!("problem" in planTrigger(m, long, { take: false, trigger: "5.24", slippage: 0.01 })));
+});
+
+test("a trigger as it's typed turns to the nearest one liquidation doesn't beat once no digits could save it", () => {
+  const plan = { snapTo: "5.2287", above: true };
+  // A long: "5" could become 5.3, "5.2" 5.25, "5.228" 5.2289; "5.1" and "5.2286" can't.
+  for (const v of ["5", "5.", "5.2", "5.22", "5.228"]) assert.equal(triggerAsTyped(v, plan), v);
+  for (const v of ["5.1", "4.9", "5.2286"]) assert.equal(triggerAsTyped(v, plan), "5.2287");
+  // A short's only grows as it's typed: at once.
+  assert.equal(triggerAsTyped("0.2", { snapTo: "0.130025", above: false }), "0.130025");
+  // Nothing to turn to: as typed.
+  assert.equal(triggerAsTyped("5.1", {}), "5.1");
+  assert.equal(triggerAsTyped("5.1", null), "5.1");
 });
 
 test("prices in sentences are plain decimals, never exponents", () => {
@@ -582,4 +603,16 @@ test("sized by margin near the most leverage: made smaller so the plan's margin 
   // Already within what was typed: the same size.
   assert.equal(fitToMargin(m, "10", "12.442", "12.442"), "10");
   assert.equal(fitToMargin(m, "10", "x", "12"), null);
+});
+
+test("a trigger the mark passed before it landed reads as that", () => {
+  const log = "failed to execute message; message index: 1: order type TAKE_BUY incompatible with trigger price 0.094752000000000000 and markPrice 0.094632032840420907: invalid trigger price";
+  assert.equal(plainChainLog(log), "The mark moved to 0.094632 before this landed, past your take profit at 0.094752. Nothing changed: set it a little further from the mark.");
+  assert.equal(plainChainLog("failed to execute message; message index: 0: out of gas"), "Out of gas");
+});
+
+test("a refused trigger names which kind the mark passed", () => {
+  assert.equal(triggerPassed("failed to execute message; message index: 1: order type TAKE_BUY incompatible with trigger price 0.0947 and markPrice 0.0946: invalid trigger price"), "take");
+  assert.equal(triggerPassed("order type STOP_SELL incompatible with trigger price 5 and markPrice 4.9"), "stop");
+  assert.equal(triggerPassed("out of gas"), null);
 });

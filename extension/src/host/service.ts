@@ -13,14 +13,14 @@
 
 import { CHART_RANGES, chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, type Fetch, type NetworkId } from "@choice-wallet/chain";
 import { ALL_CHAINS } from "@choice-wallet/ui/protocol";
-import type { AccountInfo, AccountPrefs, Balance, ChainHoldings, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
+import type { AccountInfo, AccountPrefs, DappRequest, Balance, ChainHoldings, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
 import { DEFAULT_FILTER } from "@choice-wallet/ui/token-filter";
 
 import { createDapps, type DappReply } from "./dapp";
 import { createAddedChains } from "./addedchains";
 import { createGov } from "./gov";
 import { createChanges, createCharts, priced as withPrice, withChange } from "./changes";
-import { createSpot, withSpot } from "./spot";
+import { createSpot, withSpot, withVolume } from "./spot";
 import { createEvmChains, evmChains as evmChainsOf, type ChainEndpoints } from "./evmchains";
 import { createSender, sourceOfChain } from "./send";
 import { createApprovals } from "./approvals";
@@ -41,6 +41,7 @@ import { createWallets, isWatch, safetyWordsOn } from "./wallets";
 import { settled as cachesSettled } from "./cache";
 import { createSnapshots, type Part } from "./snapshots";
 import { createLiquidationWatch, DEFAULT_LIQ, LIQ_CHOICES } from "./liquidation";
+import { TURBO_CHOICES, turboOn, turboUntil, type TurboChoice } from "@choice-wallet/ui/turbo";
 import { createWatcher, DEFAULT_MODE, type Notice } from "./watch";
 import { addressKey, fail, turns } from "./util";
 
@@ -63,8 +64,8 @@ export interface Deps {
   /** (Re)start the auto-lock timer. */
   scheduleLock(minutes: number): void;
   cancelLock(): void;
-  /** Open the approval window for a site's request; its window ID. */
-  openWindow(requestId: string): Promise<number | undefined>;
+  /** Open the approval window for a site's request (of `kind`); its window ID. */
+  openWindow(requestId: string, kind?: DappRequest["kind"]): Promise<number | undefined>;
   /** Tell connected sites' open pages that what they see (accounts, chain) may have
    *  changed; `also`, a site just disconnected, is told too. */
   notify(also?: string | readonly string[]): void;
@@ -183,6 +184,11 @@ export function createService(d: Deps) {
     return prices !== false;
   }
 
+  /** Turbo's end (unix seconds), 0 when off or past. */
+  async function turbo(): Promise<number> {
+    const { turbo_until } = await d.local.get(["turbo_until"]);
+    return typeof turbo_until === "number" && turboOn(turbo_until, Math.floor(Date.now() / 1000)) ? turbo_until : 0;
+  }
   /** How near liquidation (percent of the mark) a position is said to be; 0: off. */
   async function liqAlert(): Promise<number> {
     const { liq_alert } = await d.local.get(["liq_alert"]);
@@ -254,7 +260,7 @@ export function createService(d: Deps) {
   const permit2 = createPermit2(d.local, undefined, records);
   // The Seaport listings it signs, likewise (./seaport.ts).
   const seaport = createSeaport(d.local, undefined, records);
-  const swaps = createSwaps(sender, d.session, d.fetch, async (net) => (await tokenFilter(net)).shown, Date.now, permit2, (net) => logos.trust(net));
+  const swaps = createSwaps(sender, d.session, d.fetch, async (net) => (await tokenFilter(net)).shown, Date.now, permit2, (net) => logos.trust(net), turbo);
   const bridge = createBridge(sender, d.session, d.local, d.fetch, Date.now, solana, { turn: records, owned });
   const approvals = createApprovals(sender, {
     historyEndpoints: (n, key) => evmChains.historyEndpoints(n, key),
@@ -348,6 +354,7 @@ export function createService(d: Deps) {
     mode: notifyMode,
     threshold: liqAlert,
     show: async (n) => (d.showNotice ? d.showNotice(n) : false),
+    fetch: d.fetch,
   });
 
   /** After accounts went away: forget what was kept for them, in every per-account record,
@@ -380,11 +387,12 @@ export function createService(d: Deps) {
     if (isObject(got["seaport_overflow"])) next["seaport_overflow"] = only(got["seaport_overflow"], (k) => has(k.split(" ")[1]));
     if (Array.isArray(got["bridge_transfers"])) next["bridge_transfers"] = got["bridge_transfers"].filter((t: unknown) => isObject(t) && has(t["account"]));
     if (Array.isArray(got["solana_rent"])) next["solana_rent"] = got["solana_rent"].filter((t: unknown) => isObject(t) && has(t["owner"]));
-    // account_prefs {pinned, hidden}: inj1 addresses; liq_watch.alerted["<network> <0x> <nonce> <market>"].
+    // account_prefs {pinned, hidden}: inj1 addresses; liq_watch.alerted["<network> <0x> <nonce> <market>"]
+    // and liq_watch.liquidated["<network> <0x>"].
     const prefs = got["account_prefs"];
     if (isObject(prefs)) next["account_prefs"] = { pinned: (Array.isArray(prefs["pinned"]) ? prefs["pinned"] : []).filter(has), hidden: (Array.isArray(prefs["hidden"]) ? prefs["hidden"] : []).filter(has) };
     const liq = got["liq_watch"];
-    if (isObject(liq) && isObject(liq["alerted"])) next["liq_watch"] = { ...liq, alerted: only(liq["alerted"], (k) => has(k.split(" ")[1])) };
+    if (isObject(liq)) next["liq_watch"] = { ...liq, alerted: only(liq["alerted"], (k) => has(k.split(" ")[1])), liquidated: only(liq["liquidated"], (k) => has(k.split(" ")[1])) };
     if (Object.keys(next).length > 0) await d.local.set(next);
     });
     await snapshots.keepOnly(left);
@@ -536,6 +544,7 @@ export function createService(d: Deps) {
         liqAlert: await liqAlert(),
         words: await wallets.wordsForSettings(),
         safetyWords: safetyWordsOn(await d.local.get(["safety_words", "anti_phishing"])),
+        turbo: await turbo(),
       },
     };
   }
@@ -581,7 +590,8 @@ export function createService(d: Deps) {
     return next;
   }
 
-  async function saveSettings(net: unknown, lcd: unknown, evm: unknown, evmIndex: unknown, prices: unknown, autoLock: unknown, notify?: unknown, solana?: unknown, chain?: unknown, safetyWords?: unknown, liq?: unknown): Promise<UiResponse<Settings>> {
+  async function saveSettings(net: unknown, lcd: unknown, evm: unknown, evmIndex: unknown, prices: unknown, autoLock: unknown, notify?: unknown, solana?: unknown, chain?: unknown, safetyWords?: unknown, liq?: unknown, turboChoice?: unknown): Promise<UiResponse<Settings>> {
+    if (turboChoice !== undefined && !TURBO_CHOICES.includes(turboChoice as TurboChoice)) return err("bad_request", `turbo must be one of ${TURBO_CHOICES.join(", ")}.`);
     if (safetyWords !== undefined && typeof safetyWords !== "boolean") return err("bad_request", "safetyWords must be true or false.");
     if (liq !== undefined && !(typeof liq === "number" && LIQ_CHOICES.includes(liq))) return err("bad_request", `liqAlert must be one of ${LIQ_CHOICES.join(", ")}.`);
     // A switch tapped in Settings names no network: it saves on the one in use now, so a
@@ -640,15 +650,18 @@ export function createService(d: Deps) {
       ...(notify === undefined ? {} : { notify }),
       ...(liq === undefined ? {} : { liq_alert: liq }),
       ...(safetyWords === undefined ? {} : { safety_words: safetyWords }),
+      ...(turboChoice === undefined ? {} : { turbo_until: turboUntil(turboChoice as TurboChoice, Math.floor(Date.now() / 1000)) }),
     });
     if (autoLock !== undefined && (await unlockKey()) !== undefined) await touch();
     if (notify !== undefined || liq !== undefined) d.scheduleWatch?.(await watchOn());
     if (liq === 0) await liquidation.forget();
     if (notify !== undefined) {
-      // Off forgets what was seen, so turning it on later starts from what is there then.
+      // Off forgets what was seen, so turning it on later starts from what is there then (and
+      // liquidation alerts don't replay what happened while it was off).
       if (notify === "off") {
         await watcher.forget(null);
         await watcher.seen();
+        await liquidation.forget();
       }
     }
     if (net !== before) d.notify();
@@ -864,7 +877,7 @@ export function createService(d: Deps) {
         return setAccountPref(r);
       }
       case "save_settings":
-        return saveSettings(r.network, r.lcd, r.evm, r.evmIndex, r.prices, r.autoLock, r.notify, r.solana, r.chain, r.safetyWords, r.liqAlert);
+        return saveSettings(r.network, r.lcd, r.evm, r.evmIndex, r.prices, r.autoLock, r.notify, r.solana, r.chain, r.safetyWords, r.liqAlert, r.turbo);
       case "seen":
         await watcher.seen();
         return { ok: true, result: null };
@@ -991,7 +1004,8 @@ export function createService(d: Deps) {
         if (r.type === "swap_tokens") {
           // Read ahead only with USD values on: off, Choice is asked once Swap is opened.
           if (r.ahead === true && !(await showPrices())) return fail("not_asked", "Read once Swap is opened.");
-          return swaps.tokens(a.net, a.account);
+          const [got, spot] = await Promise.all([swaps.tokens(a.net, a.account), spotDay(a.net)]);
+          return got.ok && spot ? { ok: true, result: got.result.map((t) => withVolume(t, spot)) } : got;
         }
         if (r.type === "swap_quote") return swaps.quote(a.net, a.account, r);
         if (r.type === "prepare_swap") return swaps.prepare(a.net, a.account, r.quote);

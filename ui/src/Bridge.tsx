@@ -17,7 +17,7 @@ import { useBackend } from "./backend";
 import { ChainMark } from "./Chains";
 import { ChevronDownIcon, SwapIcon } from "./icons";
 import { useKept } from "./kept";
-import { BackBar, Callout, formatUsd, Screen, shortAddress, Switch } from "./kit";
+import { BackBar, Callout, formatUsd, Screen, shortAddress, Switch, WalletAmount } from "./kit";
 import type { BridgeEnd, BridgePending, BridgeQuote, BridgeStatus, BridgeStepInfo, Coin, NetworkId, SendReview, TokenInfo } from "./protocol";
 import { errorText, useRequest } from "./request";
 import type { BridgeLine, MintLine } from "./review";
@@ -237,7 +237,7 @@ export function BridgeView({ network, canSign, prices, draft, onDraft, onReview,
           </div>
           <div className="swap-line meta num">
             <span>{entryUsd}</span>
-            <span>{!from ? "" : r === null ? "Checking…" : from.usdc === null ? "Balance unknown" : `Balance ${formatShort(from.usdc, USDC_DECIMALS, 6)} USDC`}</span>
+            <span>{!from ? "" : r === null ? "Checking…" : from.usdc === null ? "Balance unknown" : <WalletAmount amount={from.usdc} decimals={USDC_DECIMALS} />}</span>
           </div>
         </section>
         <button

@@ -200,6 +200,11 @@ export const ClockIcon = (p: P) => (
     <path d="M12 7v5l3 2" />
   </Icon>
 );
+export const BoltIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M13 3 5 13.5h6L10 21l8-10.5h-6z" />
+  </Icon>
+);
 export const ArrowDownIcon = (p: P) => (
   <Icon {...p}>
     <path d="M12 5v14M6 13l6 6 6-6" />

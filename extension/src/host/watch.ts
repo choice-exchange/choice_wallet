@@ -121,6 +121,7 @@ const DONE: Record<ActivityKind, string> = {
   unstake: "Unstaking",
   redelegate: "Stake moved",
   rewards: "Rewards claimed",
+  liquidation: "Liquidated",
   other: "Transaction",
 };
 

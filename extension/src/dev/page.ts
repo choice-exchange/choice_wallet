@@ -14,7 +14,9 @@ setInterval(() => {
       // saw: a worker rebuilt while no wallet page was open is caught too.
       const { dev_worker } = await chrome.storage.local.get(["dev_worker"]);
       if (now.worker !== dev_worker) {
-        if (await chrome.tabs.getCurrent()) await chrome.storage.local.set({ dev_reopen: location.href });
+        // Not an approval window: its request goes with the worker, and reopened in a tab it
+        // would only say so.
+        if ((await chrome.tabs.getCurrent()) && !new URLSearchParams(location.search).has("approve")) await chrome.storage.local.set({ dev_reopen: location.href });
         chrome.runtime.reload();
       } else if (last && now.page !== last.page) {
         location.reload();

@@ -506,7 +506,7 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
     const quote = perpQuote(m.ticker);
     return {
       context: { perp_markets: { [m.id]: { ticker: m.ticker, mark: String(m.markPrice), quote, maintenance_margin_ratio: String(m.maintenanceMarginRatio), quote_denom: m.quoteDenom, quote_decimals: m.quoteDecimals, taker_fee: String(Math.max(0, m.takerFee)) } } },
-      perp: { id: m.id, ticker: m.ticker, base: m.base, quote, quoteDecimals: m.quoteDecimals, takerFee: Math.max(0, m.takerFee), makerFee: m.makerFee },
+      perp: { id: m.id, ticker: m.ticker, base: m.base, quote, quoteDecimals: m.quoteDecimals, takerFee: Math.max(0, m.takerFee), makerFee: m.makerFee, mark: m.markPrice },
     };
   }
 

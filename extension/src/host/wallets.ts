@@ -20,7 +20,7 @@ import type { AccountInfo, NewSecret, Result, Status, WalletInfo } from "@choice
 import type { Store } from "./service";
 
 type UiResponse<T = unknown> = Result<T>;
-const err = (code: string, message: string): UiResponse<never> => ({ ok: false, error: { code, message } });
+const err = (code: string, message: string, retryAt?: number): UiResponse<never> => ({ ok: false, error: { code, message, ...(retryAt ? { retry_at: retryAt } : {}) } });
 
 /** A wallet as stored: its sealed secret never leaves the host. */
 export type Wallet = WalletInfo & { secret: string };
@@ -34,6 +34,19 @@ const MAX_NAME = 24;
 /** A phrase's indexes looked at for history when it is imported (0 is always added). */
 const DISCOVER = 10;
 const WATCH = "watch";
+/** Wrong passwords allowed in a row before the wallet makes you wait. */
+const FREE_TRIES = 4;
+/** The waits after each further wrong one, the last repeating. */
+const WAITS_S = [30, 60, 300, 900];
+/** Where the wrong tries in a row, and the end of the wait, are kept (across restarts). */
+const TRIES_KEY = "password_tries";
+type Tries = { count: number; until: number };
+
+/** The wait after `count` wrong tries in a row, in seconds (0 for none). */
+export function passwordWait(count: number): number {
+  return count < FREE_TRIES ? 0 : WAITS_S[Math.min(count - FREE_TRIES, WAITS_S.length - 1)]!;
+}
+const waitText = (s: number) => (s >= 90 ? `${Math.ceil(s / 60)} minutes` : `${s} seconds`);
 
 /** Chains every account has an address on, beside Injective's two sides: each EVM chain (any
  *  secp256k1 key, or a watched 0x), from the registry, which matches the vault's list. Solana
@@ -152,6 +165,49 @@ export function createWallets(h: WalletsHost) {
   async function unlockKey(): Promise<string | undefined> {
     const { unlock_key } = await h.session.get(["unlock_key"]);
     return typeof unlock_key === "string" ? unlock_key : undefined;
+  }
+
+  /** Wrong tries so far and the end of the wait. Kept in local storage, so neither closing
+   *  the browser nor reloading the extension starts the count again. */
+  async function tries(): Promise<Tries> {
+    const { [TRIES_KEY]: t } = (await h.local.get([TRIES_KEY])) as { [TRIES_KEY]?: Partial<Tries> };
+    const count = typeof t?.count === "number" && t.count >= 0 ? t.count : 0;
+    const until = typeof t?.until === "number" ? t.until : 0;
+    return { count, until };
+  }
+  /** Every check of the password, one at a time: two at once can't both slip in before a
+   *  wrong one is counted. A wrong one counts, a right one clears the count, and while a wait
+   *  runs nothing reaches the vault. A clock set back can't end a wait early: one that ends
+   *  further out than the longest wait from now is cut to that, not ignored. */
+  let checking: Promise<unknown> = Promise.resolve();
+  function withPassword<T>(attempt: () => Promise<Result<T>>): Promise<Result<T> | UiResponse<never>> {
+    const run = checking.then(async (): Promise<Result<T> | UiResponse<never>> => {
+      const now = Date.now();
+      const t = await tries();
+      const longest = WAITS_S[WAITS_S.length - 1]! * 1000;
+      let until = t.until;
+      if (until > now + longest) {
+        until = now + longest;
+        await h.local.set({ [TRIES_KEY]: { count: t.count, until } });
+      }
+      if (until > now) {
+        const left = Math.ceil((until - now) / 1000);
+        return err("too_many_tries", `Too many wrong tries. Try again in ${waitText(left)}.`, until);
+      }
+      const r = await attempt();
+      if (!r.ok && r.error.code === "wrong_password") {
+        const count = t.count + 1;
+        const wait = passwordWait(count);
+        const end = wait ? Date.now() + wait * 1000 : 0;
+        await h.local.set({ [TRIES_KEY]: { count, until: end } });
+        return wait ? err("wrong_password", `Wrong password. Try again in ${waitText(wait)}.`, end) : err("wrong_password", "Wrong password.");
+      } else if (r.ok && t.count > 0) {
+        await h.local.remove([TRIES_KEY]);
+      }
+      return r;
+    });
+    checking = run.catch(() => {});
+    return run;
   }
 
   /** The chain picked on Home, if the network has it (Injective otherwise); every chain
@@ -322,7 +378,7 @@ export function createWallets(h: WalletsHost) {
   async function unlock(password: string): Promise<UiResponse<Status>> {
     const s = await stored();
     if (s.vault) {
-      const r = await h.vault<{ unlock_key: string }>("unlock", { vault: s.vault, password });
+      const r = await withPassword(() => h.vault<{ unlock_key: string }>("unlock", { vault: s.vault!, password }));
       if (!r.ok) return r;
       await h.session.set({ unlock_key: r.result.unlock_key });
       // Best effort, and never between the unlock and the auto-lock: a failure here (a full
@@ -332,7 +388,7 @@ export function createWallets(h: WalletsHost) {
       // From before vaults: move the keystore into one, and read every account again from
       // the moved secret (so the list matches it, whatever it said before).
       const id = crypto.randomUUID();
-      const m = await h.vault<{ vault: string; unlock_key: string; secret: string; kind: Wallet["type"] }>("migrate", { keystore: s.keystore, password, wallet: id });
+      const m = await withPassword(() => h.vault<{ vault: string; unlock_key: string; secret: string; kind: Wallet["type"] }>("migrate", { keystore: s.keystore, password, wallet: id }));
       if (!m.ok) return m;
       const w: Wallet = { id, type: m.result.kind, name: `${walletPrefix(m.result.kind)} 1`, secret: m.result.secret };
       const owned = s.accounts.filter((a) => !isWatch(a) && (w.type === "mnemonic" ? a.account.derivation !== "imported" : a.account.derivation === "imported"));
@@ -521,8 +577,8 @@ export function createWallets(h: WalletsHost) {
 
   async function checkPassword(vault: string, password: unknown): Promise<UiResponse<never> | null> {
     if (typeof password !== "string" || !password) return err("bad_request", "Enter your password.");
-    const r = await h.vault("unlock", { vault, password });
-    if (!r.ok) return r.error.code === "wrong_password" ? err("wrong_password", "Wrong password.") : r;
+    const r = await withPassword(() => h.vault("unlock", { vault, password }));
+    if (!r.ok) return r;
     return null;
   }
 
@@ -561,8 +617,9 @@ export function createWallets(h: WalletsHost) {
     }
     if (!w) return err("bad_request", "No such wallet.");
     if (w.type === "ledger") return err("ledger", "A Ledger's keys never leave it.");
-    const r = await h.vault<{ phrase?: string; private_key?: string }>("reveal", { vault: s.vault, password, secret: w.secret, wallet: w.id, ...(account ? { account } : {}) });
-    if (!r.ok && r.error.code === "wrong_password") return err("wrong_password", "Wrong password.");
+    const secret = w.secret;
+    const id = w.id;
+    const r = await withPassword(() => h.vault<{ phrase?: string; private_key?: string }>("reveal", { vault: s.vault, password, secret, wallet: id, ...(account ? { account } : {}) }));
     if (!r.ok) return r;
     // Only what the screen shows goes to the page: not the account's Solana key as well.
     const { phrase, private_key } = r.result;
@@ -589,8 +646,8 @@ export function createWallets(h: WalletsHost) {
     // secrets until LevelDB compacts them, which the old password still opens (run-6): the
     // screen says to move funds to a new phrase if someone learned it.
     const secrets = Object.fromEntries(s.wallets.filter((w) => w.secret).map((w) => [w.id, w.secret]));
-    const r = await h.vault<{ vault: string; unlock_key: string; secrets: Record<string, string> }>("change_password", { vault: s.vault, password, new_password: next, secrets });
-    if (!r.ok) return r.error.code === "wrong_password" ? err("wrong_password", "Wrong password.") : r;
+    const r = await withPassword(() => h.vault<{ vault: string; unlock_key: string; secrets: Record<string, string> }>("change_password", { vault: s.vault, password, new_password: next, secrets }));
+    if (!r.ok) return r;
     const wallets = s.wallets.map((w) => (w.secret ? { ...w, secret: r.result.secrets[w.id] ?? "" } : w));
     if (wallets.some((w, i) => s.wallets[i]!.secret && !w.secret)) return err("internal", "A wallet's secret didn't come back. Nothing changed.");
     await h.local.set({ vault: r.result.vault, wallets });

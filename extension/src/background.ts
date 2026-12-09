@@ -15,6 +15,7 @@ import { createService, dappOrigin, fromOwnPage, type Store } from "./host/servi
 import { callVault } from "./host/vault";
 import { MAX_REQUEST } from "./limits";
 import { notifyConnected } from "./notify";
+import { APPROVAL, APPROVAL_CONNECT_HEIGHT, APPROVAL_LOCKED_HEIGHT } from "./approvalSize";
 
 /** Set by build.mjs: true only in a build for testing sites on this machine (`--local-sites`,
  *  `--dev`), whose manifest also runs the content scripts on http://localhost and 127.0.0.1. */
@@ -29,8 +30,6 @@ const vaultReady = () => (ready ??= init({ module_or_path: chrome.runtime.getURL
 const AUTO_LOCK = "auto-lock";
 const WATCH = "watch";
 const CLEAR_CLIPBOARD = "clear-clipboard";
-/** The approval window: the popup's own size, plus the window's frame. */
-const APPROVAL = { width: 376, height: 668 };
 
 function store(area: chrome.storage.StorageArea): Store {
   return {
@@ -78,7 +77,7 @@ const service = createService({
   cancelLock() {
     void chrome.alarms.clear(AUTO_LOCK);
   },
-  async openWindow(id) {
+  async openWindow(id, kind) {
     // Top right of the window the user is in, like the toolbar popup, a little off each
     // time, so a page can't count on where the main button will be (it spans the window's
     // width, so this only blurs its height; ui/src/arm.ts is the defence).
@@ -88,7 +87,11 @@ const service = createService({
       near?.left !== undefined && near.top !== undefined && near.width !== undefined
         ? { left: Math.max(0, near.left + near.width - APPROVAL.width - 16 - (dx! % 49)), top: near.top + 72 + (dy! % 65) }
         : {};
-    const w = await chrome.windows.create({ url: chrome.runtime.getURL(`popup.html?approve=${id}`), type: "popup", focused: true, ...APPROVAL, ...place });
+    // About as tall as what it will show (its page then fits it): the unlock screen while
+    // locked, a connect's short screen; anything else the most.
+    const locked = typeof (await chrome.storage.session.get(["unlock_key"]))["unlock_key"] !== "string";
+    const size = { ...APPROVAL, height: locked ? APPROVAL_LOCKED_HEIGHT : kind === "connect" ? APPROVAL_CONNECT_HEIGHT : APPROVAL.height };
+    const w = await chrome.windows.create({ url: chrome.runtime.getURL(`popup.html?approve=${id}`), type: "popup", focused: true, ...size, ...place });
     return w?.id;
   },
   notify(also) {

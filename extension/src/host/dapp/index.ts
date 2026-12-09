@@ -17,6 +17,7 @@
 import { boundErc20, chainByCaip2, ChainError, evmAddress, evmDenom, isObject, knownToken, knownTokens, NETWORKS, Unreachable, valueLost, type Coin, type NetworkId } from "@choice-wallet/chain";
 import type { AccountInfo, Connection, CosmosDisplay, DappRequest, DappReview, DeviceRequest, Result, Risk } from "@choice-wallet/ui/protocol";
 
+import { permitsOf } from "../permit2";
 import { displayDenoms } from "../send";
 import { fail, randomId, turns, type Turn } from "../util";
 import { createCosmosSite } from "./cosmos";
@@ -113,7 +114,7 @@ export function createDapps(h: DappHost) {
     const failed = () => settle(entry.req.id, no(INTERNAL, "The wallet couldn't open its approval window."));
     // A request whose window can't be told apart is ended, never left holding the site's
     // queue: one with no window ID, or whose window already closed.
-    h.openWindow(entry.req.id).then((windowId) => {
+    h.openWindow(entry.req.id, entry.req.kind).then((windowId) => {
       if (windowId === undefined) return failed();
       if (closedEarly.includes(windowId)) return settle(entry.req.id, no(USER_REJECTED, "The user closed the request."));
       entry.windowId = windowId;
@@ -643,6 +644,11 @@ function reviewDenoms(network: NetworkId, display: DappReview["display"], change
     for (const k of keys) if (k) out.add(k);
     // A precompile sale's tokens, as the host named them.
     if (c["type"] === "orderbook_swap") for (const k of [c["token_in_denom"], c["token_out_denom"]]) if (typeof k === "string") out.add(k);
+  }
+  // A Permit2 signature's tokens, for its card to name them.
+  if (d["kind"] === "evm_typed_data" && !isObject(d["injective_tx"])) {
+    const permits = permitsOf({ domain: d["domain"], primaryType: d["primary_type"], message: d["message"] });
+    if (permits && permits !== "unreadable") for (const p of permits.permits) out.add(`evm:${p.token}`);
   }
   const injTx = d["injective_tx"];
   if (isObject(injTx) && Array.isArray(injTx["messages"])) {

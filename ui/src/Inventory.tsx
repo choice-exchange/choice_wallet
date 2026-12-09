@@ -6,19 +6,18 @@
 // other liquidity is shown, not managed (adding and removing it happens on Choice). What each
 // card shows is worked out in positions.ts.
 
-import { formatUnits, pairedAmount, parseUnits, positionAt, shortDenom, sqrtAtTick, SUBACCOUNTS, type PerpMarket } from "@choice-wallet/chain";
+import { formatUnits, pairedAmount, parseUnits, positionAt, shortDenom, sqrtAtTick, SUBACCOUNTS, type OpenOrder, type PerpMarket } from "@choice-wallet/chain";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { useBackend } from "./backend";
 import { Dropdown } from "./Dropdown";
-import { MoveIcon, PencilIcon, TrendIcon } from "./icons";
-import { BackBar, Callout, formatUsd, ListedCheck, Screen, Segmented, shortAddress, signedUsd } from "./kit";
-import { OrderSummary, PositionCard, PositionRow, useMarkets } from "./Perps";
+import { CloseIcon, MoveIcon, PencilIcon, TrendIcon } from "./icons";
+import { BackBar, Callout, formatUsd, ListedCheck, Screen, Segmented, shortAddress, signedUsd, WalletAmount } from "./kit";
+import { exitsOf, OrderRow, PositionCard, PositionRow, useMarkets } from "./Perps";
 import { useKept } from "./kept";
 import { NameEdit } from "./Accounts";
 import { accountName, accountTitle, nameAccount, nextFree, tradingShort } from "./tradingAccounts";
 import { accountValue, clmmRange, openPnl, poolShare, price, readable, readableOf, total, usdOf, type ClmmRange } from "./positions";
-import type { InventoryView, Replies, SendReview, TokenInfo } from "./protocol";
+import type { InventoryView, SendReview, TokenInfo } from "./protocol";
 import { useRequest } from "./request";
 import { TokenMark } from "./TokenMark";
 
@@ -117,50 +116,46 @@ export type MovePrefill = { from?: number; to?: number; denom?: string };
 /** How often the orders across markets are read again while the pane is open. */
 const ORDERS_REFRESH_MS = 20_000;
 
-/** Every order the account has waiting on a perp market, in one list: read from each trading
- *  account's order counts, then the markets that have any. A row opens its market. */
-function AllOrders({ canSign, busy, markets, only, onMarket, onCancel }: { canSign: boolean; busy: boolean; markets: PerpMarket[] | null | undefined; /** One trading account's alone. */ only?: number | undefined; onMarket?: ((id: string) => void) | undefined; onCancel: (market: string, nonce: number, hash: string) => void }) {
-  const backend = useBackend();
-  const [all, setAll] = useState<Replies["perp_all_orders"] | null>(null);
+/** Every order the account has waiting on a perp market, read from each trading account's
+ *  order counts, then the markets that have any. Kept while the popup is open, like the
+ *  positions, so coming back draws both at once; read again every 20 s while it's open.
+ *  `ready` once the first read is in (or failed). */
+function useAllOrders(): { orders: (OpenOrder & { nonce: number; market: string })[] | null; ready: boolean } {
+  const { value: all, error, reload } = useKept({ type: "perp_all_orders" });
   useEffect(() => {
-    let live = true;
-    const read = () =>
-      void backend.send({ type: "perp_all_orders" }).then((r) => {
-        if (live && r.ok) setAll(r.result);
-      });
-    read();
     const t = setInterval(() => {
-      if (document.visibilityState === "visible") read();
+      if (document.visibilityState === "visible") void reload();
     }, ORDERS_REFRESH_MS);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, [backend]);
-  const rows = (all ?? []).flatMap((s) => {
-    if (only !== undefined && s.nonce !== only) return [];
-    const m = markets?.find((x) => x.id === s.market);
-    return m ? s.orders.map((o) => ({ ...o, nonce: s.nonce, m })) : [];
+    return () => clearInterval(t);
+  }, []);
+  const orders = useMemo(() => (all ? all.flatMap((s) => s.orders.map((o) => ({ ...o, nonce: s.nonce, market: s.market }))) : null), [all]);
+  return { orders, ready: all !== null || error !== null };
+}
+
+/** The orders that aren't a held position's exits: ones that would open or add to a position,
+ *  and exits whose position is gone. A row opens its market; the × cancels. */
+function OrderList({ rows, markets, canSign, busy, onMarket, onCancel }: { rows: (OpenOrder & { nonce: number; market: string })[]; markets: PerpMarket[] | null | undefined; canSign: boolean; busy: boolean; onMarket?: ((id: string) => void) | undefined; onCancel: (market: string, nonce: number, hash: string) => void }) {
+  const shown = rows.flatMap((o) => {
+    const m = markets?.find((x) => x.id === o.market);
+    return m ? [{ o, m }] : [];
   });
-  if (rows.length === 0) return null;
-  rows.sort((a, b) => a.m.base.localeCompare(b.m.base) || (a.trigger === undefined ? 0 : 1) - (b.trigger === undefined ? 0 : 1));
+  if (shown.length === 0) return null;
+  shown.sort((a, b) => a.m.base.localeCompare(b.m.base) || (a.o.trigger === undefined ? 0 : 1) - (b.o.trigger === undefined ? 0 : 1));
   return (
     <>
       <div className="section-head">
-        <span className="eyebrow">{rows.length === 1 ? "1 open order" : `${rows.length} open orders`}</span>
+        <span className="eyebrow">Orders</span>
       </div>
-      <div className="open-orders">
-        {rows.map((o) => (
-          <div key={o.hash} className="open-order">
-            <button type="button" className="open-order-go" onClick={() => onMarket?.(o.m.id)} disabled={!onMarket} title={o.m.ticker}>
-              <OrderSummary order={o} market={o.m} named />
+      <div className="order-list">
+        {shown.map(({ o, m }) => (
+          <div key={o.hash} className="order-row">
+            <button type="button" className="order-row-go" onClick={() => onMarket?.(m.id)} disabled={!onMarket} title={m.ticker}>
+              <OrderRow order={o} market={m} {...(o.nonce === 0 ? {} : { account: tradingShort(o.nonce) })} />
             </button>
             {canSign && (
-              <span className="open-order-tools">
-                <button type="button" className="pill" disabled={busy} onClick={() => onCancel(o.m.id, o.nonce, o.hash)}>
-                  Cancel
-                </button>
-              </span>
+              <button type="button" className="icon-btn order-row-cancel" aria-label={`Cancel this ${m.base} order`} title="Cancel" disabled={busy} onClick={() => onCancel(m.id, o.nonce, o.hash)}>
+                <CloseIcon size={16} />
+              </button>
             )}
           </div>
         ))}
@@ -175,6 +170,7 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
   // Names, mark prices and margin ratios for the positions, kept fresh while it's open.
   const { value: markets } = useMarkets();
   const marketOf = (id: string) => markets?.find((m) => m.id === id);
+  const { orders, ready: ordersReady } = useAllOrders();
 
   async function withdraw(nonce: number) {
     const r = await run({ type: "prepare_subaccount_withdraw", nonce });
@@ -266,12 +262,15 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
         />
       )}
       {!inv && !problem && skeleton}
-      {held.length > 0 && (
+      {/* The positions wait for the first read of the orders (a moment, once), so their take
+          profits and stop losses draw with them. */}
+      {held.length > 0 && !ordersReady && skeleton}
+      {held.length > 0 && ordersReady && (
         <>
           {!wide && (
             // The popup: the order, boxed: by value, by PnL from the most made, or from the most lost.
             <div className="section-head">
-              <span className="eyebrow">{held.length === 1 ? "1 position" : `${held.length} positions`}</span>
+              <span className="eyebrow">Positions</span>
               {held.length > 1 && (
                 <span className="unit-switch" role="group" aria-label="Order positions by">
                   {(
@@ -313,7 +312,7 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
               {held.map((h) => (
                 <button key={`${h.nonce} ${h.p.marketId}`} type="button" className="position-open" onClick={() => onMarket?.(h.p.marketId, h.nonce)} disabled={!onMarket} title={h.p.marketId}>
                   {/* Which account holds it, once more than one holds any. */}
-                  <PositionCard position={h.p} market={h.m} {...(accounts > 1 ? { tag: tradingShort(h.nonce) } : {})} />
+                  <PositionCard position={h.p} market={h.m} {...(accounts > 1 ? { tag: tradingShort(h.nonce) } : {})} {...(h.m && orders ? { exits: exitsOf(orders, h.nonce, h.m, h.p) } : {})} />
                 </button>
               ))}
             </div>
@@ -321,17 +320,30 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
             <div className="position-list">
               {held.map((h) => (
                 <button key={`${h.nonce} ${h.p.marketId}`} type="button" className="position-list-item" onClick={() => onMarket?.(h.p.marketId, h.nonce)} disabled={!onMarket} title={h.p.marketId}>
-                  <PositionRow position={h.p} market={h.m} {...(accounts > 1 ? { tag: tradingShort(h.nonce) } : {})} />
+                  <PositionRow position={h.p} market={h.m} {...(accounts > 1 ? { tag: tradingShort(h.nonce) } : {})} {...(h.m && orders ? { exits: exitsOf(orders, h.nonce, h.m, h.p) } : {})} />
                 </button>
               ))}
             </div>
           )}
         </>
       )}
-      <AllOrders canSign={canSign} busy={busy} markets={markets} only={scope === "all" ? undefined : scope} onMarket={onMarket ? (m) => onMarket(m) : undefined} onCancel={async (market, nonce, hash) => {
-        const r = await run({ type: "prepare_perp_cancel", market, nonce, hash });
-        if (r) onReview(r);
-      }} />
+      <OrderList
+        rows={(orders ?? []).filter((o) => {
+          if (scope !== "all" && o.nonce !== scope) return false;
+          // A held position's take profits and stop losses are on its card (and its TP / SL
+          // sheet, to change or cancel); a plain closing order stays here too.
+          const h = held.find((x) => x.nonce === o.nonce && x.p.marketId === o.market);
+          return !(h?.m && exitsOf([o], h.nonce, h.m, h.p).some((e) => e.kind !== "close"));
+        })}
+        markets={markets}
+        canSign={canSign}
+        busy={busy}
+        onMarket={onMarket ? (m) => onMarket(m) : undefined}
+        onCancel={async (market, nonce, hash) => {
+          const r = await run({ type: "prepare_perp_cancel", market, nonce, hash });
+          if (r) onReview(r);
+        }}
+      />
       {/* Nothing open: the way to open something. Perps trade from the balance itself, so a
           trading account of its own isn't a step to get there. */}
       {inv && held.length === 0 && (
@@ -693,7 +705,7 @@ function AddPanel({ t, c, held, onAdd }: { t: Tokens; c: Clmm; held: Record<stri
               <span>{takes[i] ? (over === i ? <span className="error-text">More than you hold</span> : "") : "Not taken while the price is out of range"}</span>
               {has !== undefined && dec[i] !== undefined && takes[i] && (
                 <button type="button" className="link" onClick={() => type(i, fieldText(BigInt(has), dec[i]!))}>
-                  Balance {fieldText(BigInt(has), dec[i]!)}
+                  <WalletAmount amount={has} decimals={dec[i]!} />
                 </button>
               )}
             </div>

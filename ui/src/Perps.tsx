@@ -7,16 +7,17 @@
 // a position. The ticket previews the order as `planOpen` works it out; the host works it out
 // again from the chain before the vault builds and grades it.
 
-import { closePnl, closePrice, fillableWithin, fitToMargin, mostMargin, quantityForMargin, discountedFees, entryGuardProblem, formatUnits, leftToFill, liquidationPrice, marginRemovable, maxLeverageOf, parseUnits, perpQuote, fundingOwed, mostRemovable, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, splitQuantity, triggerKind, type OpenOrder, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { PanelSheet } from "./Sheet";
+import { closePnl, closePrice, fillableWithin, fitToMargin, mostMargin, quantityForMargin, discountedFees, entryGuardProblem, formatUnits, leftToFill, liquidationPrice, marginRemovable, maxLeverageOf, parseUnits, perpQuote, fundingOwed, mostRemovable, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, triggerAsTyped, splitQuantity, triggerKind, type OpenOrder, type OrderProblem, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
 import { BackIcon, CheckIcon, ChevronRightIcon, CloseIcon, SettingsIcon } from "./icons";
 import { IconMenu, MenuItem } from "./Menu";
 import { SortIcon } from "./TokensBar";
 import { useKept } from "./kept";
-import { BackBar, Callout, compactUsd, dayDir, dayText, formatUsd, Screen, signedUsd } from "./kit";
-import type { Balance, SendReview } from "./protocol";
+import { BackBar, Callout, compactAmount, compactUsd, dayDir, dayText, formatUsd, Screen, signedUsd, WalletAmount } from "./kit";
+import type { Balance, SendReview, UiRequest } from "./protocol";
 import { useRequest } from "./request";
 import { usdPrice } from "./PriceChart";
 import { marketLogo } from "./marketLogos";
@@ -133,7 +134,13 @@ const MARKET_SORTS: readonly { label: string; key: SortKey; desc: boolean }[] = 
   { label: "Name (A–Z)", key: "market", desc: false },
 ];
 
-/** The Perps tab: every active market, searchable, the biggest 24h movers first. */
+/** A market with orders in its book, on either side. */
+function tradeable(m: PerpMarket): boolean {
+  return (m.bid ?? 0) > 0 || (m.ask ?? 0) > 0;
+}
+
+/** The Perps tab: every active market with orders in its book (any, searched for), the
+ *  biggest 24h movers first. */
 export function PerpsView({ tabs, onMarket, trading, onTrading, onMove }: { tabs: ReactNode; onMarket: (id: string) => void; trading: number; onTrading: (n: number) => void; onMove?: (to: number) => void }) {
   const { value: markets, error } = useMarkets();
   const [find, setFind] = useState("");
@@ -154,7 +161,8 @@ export function PerpsView({ tabs, onMarket, trading, onTrading, onMove }: { tabs
       if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
       return sort.desc ? y - x : x - y;
     };
-    return (markets ?? []).filter((m) => !q || m.ticker.toUpperCase().includes(q)).sort((a, b) => cmp(a, b) || rank(a) - rank(b) || a.ticker.localeCompare(b.ticker));
+    // A market with no orders on either side can't be traded: listed only when searched for.
+    return (markets ?? []).filter((m) => (q ? m.ticker.toUpperCase().includes(q) : tradeable(m))).sort((a, b) => cmp(a, b) || rank(a) - rank(b) || a.ticker.localeCompare(b.ticker));
   }, [markets, find, sort]);
   const head = (key: SortKey, label: string) => (
     <button
@@ -208,7 +216,7 @@ export function PerpsView({ tabs, onMarket, trading, onTrading, onMove }: { tabs
               )}
             </IconMenu>
           </span>
-          {head("market", find.trim() ? `${shown.length} of ${markets.length} markets` : `${markets.length} markets`)}
+          {head("market", find.trim() ? `${shown.length} of ${markets.length} markets` : `${shown.length} markets`)}
           <span className="market-cols">
             {head("price", "Price")}
             {head("change", "24h")}
@@ -272,7 +280,7 @@ function Stat({ label, aside, value, sub, title }: { label: string; aside?: stri
 /** A market. From the markets: the market, and a line for a position held there. From a
  *  position (`focus`, the trading account holding it): the position first, its actions (close,
  *  TP / SL, margin, add) in place of Long and Short. */
-export function PerpMarketView({ id, canSign, note, focus: startFocus, balances, onBack, onOrder, onReview }: { id: string; canSign: boolean; note?: string; focus?: number; /** The wallet's balances: what the default account spends on Increase. */ balances?: Balance[] | null; onBack: () => void; /** `from`: an order from a position (its trading account), to come back to. */ onOrder: (long: boolean, from?: number, close?: LimitClose) => void; onReview: (r: SendReview, done?: string) => void }) {
+export function PerpMarketView({ id, canSign, note, focus: startFocus, balances, onBack, onOrder, onReview }: { id: string; canSign: boolean; note?: string; focus?: number; /** The wallet's balances: what the default account spends on Increase. */ balances?: Balance[] | null; onBack: () => void; /** `from`: an order from a position (its trading account), to come back to. */ onOrder: (long: boolean, from?: number, close?: LimitClose) => void; onReview: (r: SendReview, done?: string, /** The request it came from, built again by Try again if the chain refuses it (a trigger the mark passed meanwhile). */ again?: UiRequest) => void }) {
   const [focus, setFocus] = useState<number | undefined>(startFocus);
   /** The position's sheet open over the screen. */
   const [sheet, setSheet] = useState<"tpsl" | "margin" | "size" | "failed" | "protection" | null>(null);
@@ -284,6 +292,9 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
   const [book, setBook] = useState<PerpBook | null>(null);
   /** Orders resting on this market, per trading account: read with the book. */
   const [orders, setOrders] = useState<{ nonce: number; orders: OpenOrder[] }[] | null>(null);
+  /** The book and the orders have each answered once, read or not: the position's card waits
+   *  for them, so its take profit, its track and what closing makes don't shift in after it. */
+  const [first, setFirst] = useState({ book: false, orders: false });
   const [now, setNow] = useState(Date.now());
   const [slippage, setSlippageNow] = useState(() => storedSlippage(id));
   const setSlippage = (bps: number) => {
@@ -298,13 +309,18 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
 
   useEffect(() => {
     let live = true;
+    setFirst({ book: false, orders: false });
     const read = () =>
       void backend.send({ type: "perp_book", market: id }).then((r) => {
-        if (live && r.ok) setBook(r.result);
+        if (!live) return;
+        if (r.ok) setBook(r.result);
+        setFirst((f) => (f.book ? f : { ...f, book: true }));
       });
     const listed = () =>
       void backend.send({ type: "perp_orders", market: id }).then((r) => {
-        if (live && r.ok) setOrders(r.result);
+        if (!live) return;
+        if (r.ok) setOrders(r.result);
+        setFirst((f) => (f.orders ? f : { ...f, orders: true }));
       });
     read();
     listed();
@@ -324,7 +340,8 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
   const mine = inv?.subaccounts.flatMap((s) => s.positions.filter((p) => p.marketId === id).map((p) => ({ ...p, nonce: s.nonce }))) ?? [];
   // The position in view; none once it's closed (or before the inventory is read).
   const focused = focus === undefined ? null : (mine.find((p) => p.nonce === focus) ?? null);
-  const spread = market?.bid && market.ask ? market.ask - market.bid : null;
+  /** The spread, a percent of the price between the best bid and ask. */
+  const spread = market?.bid && market.ask ? spreadPercent(market.bid, market.ask) : null;
   const px = market ? tickPrice(market.minPriceTick) : usdPrice;
   async function close(nonce: number) {
     const r = await run({ type: "prepare_perp_close", market: id, nonce, slippage: Number(slippage) / 10_000 });
@@ -337,7 +354,12 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
     if (r) onReview(r, "Cancelled");
   }
   // With a position in view, its own trading account's orders; else every one's here.
-  const resting = (orders ?? []).filter((s) => !focused || s.nonce === focused.nonce).flatMap((s) => s.orders.map((o) => ({ ...o, nonce: s.nonce })));
+  const resting = (orders ?? []).filter((s) => !focused || s.nonce === focused.nonce).flatMap((s) => s.orders.map((o) => ({ ...o, nonce: s.nonce, market: id })));
+  // The position in view's exits go on its card; its take profits and stop losses are changed
+  // or cancelled in the TP / SL sheet, so the list below has the rest (what would open or add
+  // to a position, a plain closing order, and exits whose position is gone).
+  const exits = focused && market ? exitsOf(resting, focused.nonce, market, focused) : [];
+  const listed = resting.filter((o) => !mine.some((p) => market && exitsOf([o], p.nonce, market, p).some((e) => e.kind !== "close")));
   const free = focused && market ? (focused.nonce === 0 ? (balances ? (balances.find((b) => b.denom === market.quoteDenom)?.amount ?? "0") : null) : (inv?.subaccounts.find((x) => x.nonce === focused.nonce)?.deposits.find((d) => d.denom === market.quoteDenom)?.available ?? "0")) : null;
   // A sheet's error goes with it.
   const shut = () => {
@@ -409,9 +431,11 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
                 slippage={Number(slippage) / 10_000}
                 busy={busy}
                 held={slippageBad}
+                onCancel={(hash) => void cancel(focused.nonce, hash)}
                 onSubmit={async (takes, stop) => {
-                  const r = await run({ type: "prepare_perp_trigger", market: id, nonce: focused.nonce, slippage: Number(slippage) / 10_000, ...(takes ? { takes } : {}), ...(stop ? { stop } : {}) });
-                  if (r) onReview(r, "TP / SL set");
+                  const ask: UiRequest = { type: "prepare_perp_trigger", market: id, nonce: focused.nonce, slippage: Number(slippage) / 10_000, ...(takes ? { takes } : {}), ...(stop ? { stop } : {}) };
+                  const r = await run(ask);
+                  if (r) onReview(r, "TP / SL set", ask);
                 }}
               />
             ) : (
@@ -497,7 +521,11 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
         <>
           {closing && !sheet && <Callout level="red">{closing}</Callout>}
           <div className="position-with-close">
-            <PositionHero position={focused} market={market} book={book} />
+            {first.book && first.orders ? (
+              <PositionHero position={focused} market={market} book={book} exits={exits} {...(canSign ? { onExits: () => setSheet("tpsl") } : {})} />
+            ) : (
+              <div className="skeleton pos-hero-wait" />
+            )}
           </div>
           <h2 className="token-section">Market</h2>
           {/* The market, briefly: the position is the point here. */}
@@ -591,11 +619,11 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
       )}
       {market && (
         <>
-          {resting.length > 0 && (
+          {listed.length > 0 && (
             <>
               <div className="token-section-row">
                 <h2 className="token-section">Open orders</h2>
-                {canSign && resting.length > 1 && (
+                {canSign && listed.length > 1 && (
                   <button
                     type="button"
                     className="link"
@@ -610,39 +638,40 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
                 )}
               </div>
               {closing && !focused && <Callout level="red">{closing}</Callout>}
-              <div className="open-orders">
-                {resting.map((o) => (
-                  <div key={o.hash} className="open-order-wrap">
-                  <div className="open-order">
-                    <OrderSummary order={o} market={market} />
-                    {canSign && (
-                      <span className="open-order-tools">
-                        {/* A stop-limit's margin was worked out at its trigger: cancel and place again. */}
-                        {(o.trigger === undefined || o.reduce) && (
-                          <button type="button" className={editing === o.hash ? "pill on" : "pill"} aria-expanded={editing === o.hash} onClick={() => setEditing(editing === o.hash ? null : o.hash)}>
-                            Edit
+              <div className="order-list">
+                {listed.map((o) => {
+                  // A stop-limit's margin was worked out at its trigger: cancel and place again.
+                  const editable = canSign && (o.trigger === undefined || o.reduce);
+                  return (
+                    <Fragment key={o.hash}>
+                      <div className="order-row">
+                        <button type="button" className="order-row-go" disabled={!editable} aria-expanded={editable ? editing === o.hash : undefined} title={editable ? "Change this order" : undefined} onClick={() => setEditing(editing === o.hash ? null : o.hash)}>
+                          <OrderRow order={o} market={market} {...(o.nonce === 0 ? {} : { account: tradingShort(o.nonce) })} />
+                        </button>
+                        {canSign && (
+                          <button type="button" className="icon-btn order-row-cancel" aria-label={`Cancel this ${market.base} order`} title="Cancel" disabled={busy} onClick={() => void cancel(o.nonce, o.hash)}>
+                            <CloseIcon size={16} />
                           </button>
                         )}
-                        <button type="button" className="pill" disabled={busy} onClick={() => void cancel(o.nonce, o.hash)}>
-                          Cancel
-                        </button>
-                      </span>
-                    )}
-                  </div>
-                  {canSign && editing === o.hash && (
-                    <EditOrder
-                      market={market}
-                      order={o}
-                      busy={busy}
-                      held={slippageBad}
-                      onSubmit={async (change) => {
-                        const r = await run({ type: "prepare_perp_edit", market: id, nonce: o.nonce, hash: o.hash, slippage: Number(slippage) / 10_000, ...change });
-                        if (r) onReview(r, "Order changed");
-                      }}
-                    />
-                  )}
-                  </div>
-                ))}
+                      </div>
+                      {editable && editing === o.hash && (
+                        <div className="order-row-edit">
+                          <EditOrder
+                            market={market}
+                            order={o}
+                            busy={busy}
+                            held={slippageBad}
+                            onSubmit={async (change) => {
+                              const ask: UiRequest = { type: "prepare_perp_edit", market: id, nonce: o.nonce, hash: o.hash, slippage: Number(slippage) / 10_000, ...change };
+                              const r = await run(ask);
+                              if (r) onReview(r, "Order changed", ask);
+                            }}
+                          />
+                        </div>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </div>
             </>
           )}
@@ -849,33 +878,6 @@ function CloseFailed({
   );
 }
 
-function PanelSheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const sheet = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    sheet.current?.focus({ preventScroll: true });
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      // Escape would otherwise close the extension's popup.
-      e.preventDefault();
-      onClose();
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, []);
-  return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div ref={sheet} className="sheet panel-sheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-head">
-          <span className="title">{title}</span>
-          <button type="button" className="icon-btn sheet-close" aria-label="Close" onClick={onClose}>
-            <CloseIcon size={18} />
-          </button>
-        </div>
-        <div className="panel-sheet-body">{children}</div>
-      </div>
-    </div>
-  );
-}
 
 /** More of a position, or less of it, from its own screen. Increase: margin in the quote token
  *  at a leverage (the position's, to start), on the same side. Reduce: part of it, by a share
@@ -1098,15 +1100,19 @@ function TriggerPanel({
   busy,
   held,
   onSubmit,
+  onCancel,
 }: {
   market: PerpMarket;
   position: { long: boolean; quantity: string; entryPrice: string; margin: string; cumulativeFundingEntry: string };
-  waiting: OpenOrder[];
+  waiting: (OpenOrder & { nonce: number })[];
   slippage: number;
   busy: boolean;
   /** The price protection typed isn't one: Review waits (without "Checking…"). */
   held?: boolean;
   onSubmit: (takes: TakeLevel[] | null, stop: string | null) => void;
+  /** Cancels one of the position's take profits or stop losses waiting (they aren't in the
+   *  open orders list). */
+  onCancel: (hash: string) => void;
 }) {
   const kindOf = (o: OpenOrder) => triggerKind({ long: o.long, trigger: o.trigger! }, m.markPrice, Number(p.entryPrice));
   const q = Number(p.quantity);
@@ -1172,8 +1178,30 @@ function TriggerPanel({
       ))}
     </span>
   );
+  // What's waiting now, each to cancel on its own: take profits first, each nearest the mark.
+  const set = waiting
+    .filter((o) => o.reduce)
+    .map((o) => ({ o, take: kindOf(o) === "take" }))
+    .sort((a, b) => Number(b.take) - Number(a.take) || Math.abs(a.o.trigger! - m.markPrice) - Math.abs(b.o.trigger! - m.markPrice));
   return (
     <div className="order-card trigger-panel">
+      {set.length > 0 && (
+        <div className="trigger-field">
+          <span className="eyebrow">Waiting</span>
+          <div className="order-list">
+            {set.map(({ o, take }) => (
+              <div key={o.hash} className="order-row">
+                <span className="order-row-go">
+                  <OrderRow order={o} market={m} />
+                </span>
+                <button type="button" className="icon-btn order-row-cancel" aria-label={`Cancel this ${m.base} ${take ? "take profit" : "stop loss"}`} title="Cancel" disabled={busy} onClick={() => onCancel(o.hash)}>
+                  <CloseIcon size={16} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="trigger-field">
         {head(
           several ? "Take profit levels" : "Take profit",
@@ -1197,7 +1225,10 @@ function TriggerPanel({
         )}
         {takes.map((t, i) => (
           <div key={i} className="trigger-line">
-            <input className="num" inputMode="decimal" autoComplete="off" placeholder="Price" aria-label={several ? `Take profit ${i + 1} price` : "Take profit price"} value={t.price} onFocus={() => setFocus(i)} onChange={(e) => setLevel(i, { price: e.target.value })} />
+            <input className="num" inputMode="decimal" autoComplete="off" placeholder="Price" aria-label={several ? `Take profit ${i + 1} price` : "Take profit price"} value={t.price} onFocus={() => setFocus(i)} onChange={(e) => setLevel(i, { price: triggerAsTyped(e.target.value, planTrigger(m, p, { take: true, trigger: e.target.value, slippage }) as OrderProblem) })} onBlur={() => {
+                const plan = t.price.trim() ? (planTrigger(m, p, { take: true, trigger: t.price, slippage }) as OrderProblem) : null;
+                if (plan?.snapTo) setLevel(i, { price: plan.snapTo });
+              }} />
             {several ? (
               <>
                 <span className="trigger-share">
@@ -1227,7 +1258,7 @@ function TriggerPanel({
       <div className="trigger-field">
         {head("Stop loss", pnl(stop), "stop")}
         <div className="trigger-line">
-          <input className="num" inputMode="decimal" autoComplete="off" placeholder="Price" aria-label="Stop loss price" value={stop} onChange={(e) => setStop(e.target.value)} />
+          <input className="num" inputMode="decimal" autoComplete="off" placeholder="Price" aria-label="Stop loss price" value={stop} onChange={(e) => setStop(triggerAsTyped(e.target.value, planTrigger(m, p, { take: false, trigger: e.target.value, slippage }) as OrderProblem))} onBlur={() => stopPlan && "snapTo" in stopPlan && stopPlan.snapTo && setStop(stopPlan.snapTo)} />
           {picks("Stop loss", [-0.25, -0.5, -0.75], setStop)}
         </div>
       </div>
@@ -1266,55 +1297,9 @@ function fee(f: number): string {
   return `${FEE.format(f * 100)}%`;
 }
 
-/** An open order's kind and what it does, as the open-orders lists show it. `named`: the
- *  market's name leads, for a list across markets. */
-export function OrderSummary({ order: o, market, named = false }: { order: OpenOrder & { nonce: number }; market: PerpMarket; named?: boolean }) {
-  const px = tickPrice(market.minPriceTick);
-  const where = o.nonce === 0 ? "" : ` · trading account ${o.nonce}`;
-  const name = named ? `${market.base} · ` : "";
-  if (o.trigger !== undefined) {
-    // Waiting for the mark: which kind it is, from which side it waits on.
-    const take = triggerKind({ long: o.long, trigger: o.trigger }, market.markPrice) === "take";
-    // A stop-limit opens a position (it holds margin); the others close one.
-    const opens = !o.reduce;
-    return (
-      <>
-        <span className={`open-order-side ${(opens ? o.long : take) ? "up" : "down"}`}>{opens ? `${o.long ? "Long" : "Short"} · stop` : take ? "Take profit" : "Stop loss"}</span>
-        <span className="open-order-what num">
-          <span>
-            {name}Mark {o.trigger > market.markPrice ? "≥" : "≤"} {px(o.trigger)}
-          </span>
-          <span className="meta">
-            {o.long ? "Buys" : "Sells"} {QTY.format(o.quantity)} {market.base}
-            {o.limit ? ` at ${px(o.price)}, ${o.long ? "or under" : "or over"}` : `, ${o.long ? "at most" : "at least"} ${px(o.price)}`}
-            {where}
-          </span>
-        </span>
-      </>
-    );
-  }
-  return (
-    <>
-      <span className={`open-order-side ${o.long ? "up" : "down"}`}>{o.reduce ? (o.long ? "Buy · reduce" : "Sell · reduce") : o.long ? "Long" : "Short"}</span>
-      <span className="open-order-what num">
-        <span>
-          {name}
-          {QTY.format(o.quantity)}
-          {named ? "" : ` ${market.base}`} at {px(o.price)}
-        </span>
-        <span className="meta">
-          {o.filled > 0 ? `${QTY.format(o.filled)} filled · ` : ""}
-          {o.reduce ? "no margin" : `${QTY.format(o.margin)} ${perpQuote(market.ticker)} margin`}
-          {where}
-        </span>
-      </span>
-    </>
-  );
-}
-
 /** Prices to the market's tick: INJ's 0.0001 shows $6.1513, so levels a tick apart stay
  *  apart. */
-function tickPrice(tick: number): (v: number) => string {
+export function tickPrice(tick: number): (v: number) => string {
   const places = tick > 0 ? Math.min(6, Math.max(2, Math.ceil(-Math.log10(tick) - 1e-9))) : 2;
   const f = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: places, maximumFractionDigits: places });
   return (v) => f.format(v);
@@ -1327,7 +1312,11 @@ const QTY = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 function OrderBook({ book, spread, px }: { book: PerpBook | null; spread: number | null; px: (v: number) => string }) {
   if (!book) return <div className="skeleton" style={{ height: 200 }} />;
   if (book.bids.length === 0 && book.asks.length === 0) return <p className="empty">No orders in the book.</p>;
-  const most = Math.max(...book.bids.map((l) => l.quantity), ...book.asks.map((l) => l.quantity), 1);
+  // A level whose size shows as 0 (dust left at a price) says nothing.
+  const shown = (l: { quantity: number }) => QTY.format(l.quantity) !== "0";
+  const asks = book.asks.filter(shown);
+  const bids = book.bids.filter(shown);
+  const most = Math.max(...bids.map((l) => l.quantity), ...asks.map((l) => l.quantity), 1);
   const row = (side: "ask" | "bid") => (l: { price: number; quantity: number }) => (
     <div key={`${side}${l.price}`} className={`book-row ${side}`}>
       <span className="book-bar" style={{ width: `${(l.quantity / most) * 100}%` }} />
@@ -1341,18 +1330,33 @@ function OrderBook({ book, spread, px }: { book: PerpBook | null; spread: number
         <span>Price</span>
         <span>Size</span>
       </div>
-      {[...book.asks].reverse().map(row("ask"))}
-      <div className="book-spread">{spread !== null ? `Spread ${px(spread)}` : "—"}</div>
-      {book.bids.map(row("bid"))}
+      {[...asks].reverse().map(row("ask"))}
+      <div className="book-spread">{spreadLabel(book, spread)}</div>
+      {bids.map(row("bid"))}
     </div>
   );
+}
+
+/** The gap between a bid and an ask, as a percent of the price between them. */
+function spreadPercent(bid: number, ask: number): number | null {
+  const mid = (ask + bid) / 2;
+  return mid > 0 && ask >= bid ? ((ask - bid) / mid) * 100 : null;
+}
+
+/** "Spread 0.06%": the market's own best prices, else the book's. */
+function spreadLabel(book: PerpBook, spread: number | null): string {
+  const ask = book.asks[0]?.price;
+  const bid = book.bids[0]?.price;
+  const pct = spread ?? (ask !== undefined && bid !== undefined ? spreadPercent(bid, ask) : null);
+  if (pct === null) return "—";
+  return `Spread ${pct < 0.01 ? "<0.01" : pct.toFixed(2)}%`;
 }
 
 /** What closing now would make or lose: through the book, after the taker fee. */
 /** A position in view, as one card: its side and leverage; its PnL, large, and what closing now
  *  makes after the fee; a track from liquidation to past the mark, with entry and mark on it;
  *  then its size, margin and the funding not yet settled. */
-function PositionHero({ position: p, market, book }: { position: { long: boolean; quantity: string; entryPrice: string; margin: string; cumulativeFundingEntry: string; nonce: number }; market: PerpMarket; book: PerpBook | null }) {
+function PositionHero({ position: p, market, book, exits = [], onExits }: { position: { long: boolean; quantity: string; entryPrice: string; margin: string; cumulativeFundingEntry: string; nonce: number }; market: PerpMarket; book: PerpBook | null; /** Its take profits and stop losses (exitsOf). */ exits?: readonly Exit[]; /** Opens the TP / SL sheet. */ onExits?: () => void }) {
   const q = Number(p.quantity);
   const entry = Number(p.entryPrice);
   const margin = Number(p.margin);
@@ -1365,16 +1369,17 @@ function PositionHero({ position: p, market, book }: { position: { long: boolean
   const near = liq !== null && mark > 0 && (p.long ? mark - liq : liq - mark) / mark < LIQUIDATION_NEAR;
   const px = tickPrice(market.minPriceTick);
   // The track: liquidation at one end (the left for a long, the right for a short), a little
-  // room past the further of entry and mark at the other.
+  // room past the furthest of entry, mark and a take profit at the other.
   const track = (() => {
     if (liq === null) return null;
-    const far = p.long ? Math.max(entry, mark) : Math.min(entry, mark);
+    const out = [entry, mark, ...exits.map((e) => e.price).filter((x) => x > 0)];
+    const far = p.long ? Math.max(...out) : Math.min(...out);
     const span = Math.abs(far - liq);
     if (!(span > 0)) return null;
     const lo = p.long ? liq : far - span * 0.15;
     const hi = p.long ? far + span * 0.15 : liq;
     const at = (x: number) => Math.min(100, Math.max(0, ((x - lo) / (hi - lo)) * 100));
-    return { liq: at(liq), entry: at(entry), mark: at(mark) };
+    return { liq: at(liq), entry: at(entry), mark: at(mark), exits: exits.filter((e) => e.kind !== "close").map((e) => ({ kind: e.kind, at: at(e.price), hash: e.hash })) };
   })();
   const ends = track ? [
     { key: "liq", label: "Liquidation", value: px(liq!), at: track.liq, cls: near ? "near" : "liq" },
@@ -1406,6 +1411,9 @@ function PositionHero({ position: p, market, book }: { position: { long: boolean
           <div className="pos-track-line">
             <span className={`pos-track-run ${up ? "up" : "down"}`} style={{ left: `${Math.min(track.entry, track.mark)}%`, width: `${Math.abs(track.mark - track.entry)}%` }} />
             <span className={`pos-track-liq${near ? " near" : ""}`} style={{ left: `${track.liq}%` }} />
+            {track.exits.map((e) => (
+              <span key={e.hash} className={`pos-track-exit ${e.kind}`} style={{ left: `${e.at}%` }} />
+            ))}
             <span className="pos-track-entry" style={{ left: `${track.entry}%` }} />
             <span className="pos-track-mark" style={{ left: `${track.mark}%` }} />
           </div>
@@ -1438,13 +1446,24 @@ function PositionHero({ position: p, market, book }: { position: { long: boolean
           <span>{owed > 0 ? "paid, unsettled" : "unsettled"}</span>
         </span>
       </div>
+      {exits.length > 0 &&
+        (onExits ? (
+          <button type="button" className="pos-hero-exits" aria-haspopup="dialog" title="Change or cancel" onClick={onExits}>
+            <PositionExits exits={exits} market={market} />
+            <ChevronRightIcon size={16} />
+          </button>
+        ) : (
+          <span className="pos-hero-exits">
+            <PositionExits exits={exits} market={market} />
+          </span>
+        ))}
     </section>
   );
 }
 
 /** A position, at the market's mark price when it's known: side, size, entry, mark, where
  *  liquidation starts, and its profit or loss. */
-export function PositionCard({ position, market, tag }: { position: { long: boolean; quantity: string; entryPrice: string; margin: string; marketId: string; cumulativeFundingEntry?: string }; market: PerpMarket | null | undefined; tag?: string }) {
+export function PositionCard({ position, market, tag, exits }: { position: { long: boolean; quantity: string; entryPrice: string; margin: string; marketId: string; cumulativeFundingEntry?: string }; market: PerpMarket | null | undefined; tag?: string; /** Its take profits and stop losses (exitsOf). */ exits?: Exit[] }) {
   // Funding since the position last changed, not yet taken from (or added to) its margin:
   // the chain settles it then. Shown as what it makes: paid is below zero.
   const owed = market && position.cumulativeFundingEntry !== undefined ? fundingOwed(market, { long: position.long, quantity: position.quantity, cumulativeFundingEntry: position.cumulativeFundingEntry }) : null;
@@ -1507,7 +1526,69 @@ export function PositionCard({ position, market, tag }: { position: { long: bool
           <span className={`num ${owed > 0 ? "down" : owed < 0 ? "up" : ""}`}>{Math.abs(owed) < 0.01 ? (owed === 0 ? formatUsd(0) : "<$0.01") : signedUsd(-owed)}</span>
         </div>
       )}
+      {market && exits && exits.length > 0 && <PositionExits exits={exits} market={market} px={usdPrice} />}
     </div>
+  );
+}
+
+/** A take profit, stop loss or plain closing order waiting on a position: what it is and the
+ *  price it's at (the mark it fires at; a plain one's limit). */
+export type Exit = { kind: "take" | "stop" | "close"; price: number; hash: string };
+
+/** The orders that only close the position on `market` held in trading account `nonce`, as
+ *  its exits, take profits first, each kind nearest the mark first. */
+export function exitsOf(orders: readonly (OpenOrder & { nonce: number; market: string })[], nonce: number, market: PerpMarket, position: { long: boolean; entryPrice: string }): Exit[] {
+  const entry = Number(position.entryPrice);
+  const mine = orders.filter((o) => o.nonce === nonce && o.market === market.id && o.reduce && o.long !== position.long);
+  const out: Exit[] = mine.map((o) => (o.trigger !== undefined ? { kind: triggerKind({ long: o.long, trigger: o.trigger }, market.markPrice, entry), price: o.trigger, hash: o.hash } : { kind: "close" as const, price: o.price, hash: o.hash }));
+  const order = { take: 0, stop: 1, close: 2 } as const;
+  return out.sort((a, b) => order[a.kind] - order[b.kind] || Math.abs(a.price - market.markPrice) - Math.abs(b.price - market.markPrice));
+}
+
+/** "TP $0.0600 · SL $0.1250": a position's exits, on one line under it, priced as the card
+ *  around it prices (`px`; the market's tick by default). */
+function PositionExits({ exits, market, px = tickPrice(market.minPriceTick) }: { exits: readonly Exit[]; market: PerpMarket; px?: (v: number) => string }) {
+  const groups = (["take", "stop", "close"] as const).map((k) => [k, exits.filter((e) => e.kind === k)] as const).filter(([, xs]) => xs.length > 0);
+  const label = { take: "TP", stop: "SL", close: "Close at" } as const;
+  return (
+    <span className="position-exits">
+      {groups.map(([k, xs], i) => (
+        <Fragment key={k}>
+          {i > 0 && <span className="sep"> · </span>}
+          <span className={k === "take" ? "up" : k === "stop" ? "down" : undefined}>
+            {label[k]} <span className="num">{xs.map((e) => px(e.price)).join(", ")}</span>
+          </span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+/** One order waiting on a perp market, as a row of the Orders list: the market and what it
+ *  would open (or, its position gone, close), and on a second line how and where. */
+export function OrderRow({ order: o, market, account }: { order: OpenOrder & { nonce: number }; market: PerpMarket; /** Its trading account, named, when it isn't the default. */ account?: string }) {
+  const px = tickPrice(market.minPriceTick);
+  const qty = `${QTY.format(o.quantity - o.filled)} ${market.base}`;
+  const opens = !o.reduce;
+  // A reduce-only order closes the side it isn't: a buy closes a short.
+  const title = opens ? `${market.base} ${o.long ? "long" : "short"}` : o.trigger !== undefined ? `${market.base} ${triggerKind({ long: o.long, trigger: o.trigger }, market.markPrice) === "take" ? "take profit" : "stop loss"}` : `Close ${market.base} ${o.long ? "short" : "long"}`;
+  const tone = opens ? (o.long ? "up" : "down") : o.trigger !== undefined ? (triggerKind({ long: o.long, trigger: o.trigger }, market.markPrice) === "take" ? "up" : "down") : "";
+  const mark = o.trigger !== undefined ? `mark ${o.trigger > market.markPrice ? "≥" : "≤"} ${px(o.trigger)}` : null;
+  const how = opens ? (mark ? `Stop · ${mark} · ${qty}` : `Limit · ${qty} at ${px(o.price)}`) : mark ? `${mark.replace(/^m/, "M")} · ${o.long ? "buys" : "sells"} ${qty}` : `${qty} at ${px(o.price)}`;
+  return (
+    <>
+      <MarketMark market={market} small />
+      <span className="order-row-text">
+        <span className="order-row-title">
+          <span className={tone}>{title}</span>
+          {account && <span className="order-row-account"> · {account}</span>}
+        </span>
+        <span className="order-row-how num">
+          {how}
+          {o.filled > 0 ? ` · ${QTY.format(o.filled)} filled` : ""}
+        </span>
+      </span>
+    </>
   );
 }
 
@@ -1519,7 +1600,7 @@ const LIQUIDATION_NEAR = 0.1;
  *  about what closing returns, before the fee, not the size leverage borrowed) and the PnL.
  *  The whole of it is on the market's own screen. `tag`: which trading account holds it, once
  *  several do. */
-export function PositionRow({ position, market, tag }: { position: { long: boolean; quantity: string; entryPrice: string; margin: string; marketId: string; cumulativeFundingEntry?: string }; market: PerpMarket | null | undefined; tag?: string }) {
+export function PositionRow({ position, market, tag, exits }: { position: { long: boolean; quantity: string; entryPrice: string; margin: string; marketId: string; cumulativeFundingEntry?: string }; market: PerpMarket | null | undefined; tag?: string; /** Its take profits and stop losses (exitsOf). */ exits?: Exit[] }) {
   const q = Number(position.quantity);
   const entry = Number(position.entryPrice);
   const at = market ? positionAt({ long: position.long, quantity: q, entryPrice: entry, margin: Number(position.margin) }, market.markPrice, market.maintenanceMarginRatio) : null;
@@ -1568,6 +1649,7 @@ export function PositionRow({ position, market, tag }: { position: { long: boole
           <span className="num">{liquidation !== null ? usdPrice(liquidation) : at ? "None" : "—"}</span>
         </span>
       </span>
+      {market && exits && exits.length > 0 && <PositionExits exits={exits} market={market} px={usdPrice} />}
     </span>
   );
 }
@@ -1805,7 +1887,7 @@ export function PerpOrderView({
                     Max {marginMax}
                   </button>
                 ) : free !== null && !limit ? (
-                  <span className="meta num">{trading === 0 ? `Balance ${formatUnits(free, market.quoteDecimals)}` : `${readable(free, market.quoteDecimals)} free`}</span>
+                  <span className="meta num">{trading === 0 ? <WalletAmount amount={free} decimals={market.quoteDecimals} /> : `${compactAmount(free.toString(), market.quoteDecimals)} free`}</span>
                 ) : null}
               </div>
             </section>
@@ -1968,7 +2050,10 @@ export function PerpOrderView({
                     <section key={kind} className="order-card" aria-label={label}>
                       <span className="eyebrow">{label}</span>
                       <span className="trigger-row">
-                        <input className="trigger-input num" inputMode="decimal" autoComplete="off" placeholder={long === (kind === "take") ? "Above entry" : "Below entry"} aria-label={`${label} price`} value={v} onChange={(e) => set(e.target.value)} />
+                        <input className="trigger-input num" inputMode="decimal" autoComplete="off" placeholder={long === (kind === "take") ? "Above entry" : "Below entry"} aria-label={`${label} price`} value={v} onChange={(e) => set(triggerAsTyped(e.target.value, triggerPlan(e.target.value, kind === "take") as OrderProblem | null))} onBlur={() => {
+                          const plan = kind === "take" ? takePlan : stopPlan;
+                          if (plan && "snapTo" in plan && plan.snapTo) set(plan.snapTo);
+                        }} />
                         {pnl !== null && <span className={`trigger-pnl num ${pnl >= 0 ? "up" : "down"}`}>{signedUsd(pnl)}</span>}
                       </span>
                     </section>

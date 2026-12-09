@@ -36,6 +36,7 @@ export type ActivityKind =
   | "unstake"
   | "redelegate"
   | "rewards"
+  | "liquidation"
   | "other";
 
 export interface Activity {
@@ -69,6 +70,54 @@ export interface Activity {
   /** A Solana transaction: its cluster's CAIP-2 ID. Its hash is the signature (base58), its
    *  height the slot, and its denoms `sol` and `spl:<mint>`. */
   chain?: string;
+  /** For kind "liquidation": one of the account's perp positions, closed by a liquidator
+   *  (see ./liquidations.ts). `hash` is the row's own key (`liquidation:<trade ID>`), not a
+   *  transaction's; `changes` are what the liquidator's transaction moved in the bank
+   *  balance, when it moved any there. */
+  liquidation?: LiquidationInfo;
+  /** For kind "orderbook": a perp order, one market and side. `close`: it carried no margin,
+   *  so it only closed (reduce-only). `base` ("ZETA") once the wallet has read the market;
+   *  `fill`, what it did, once the indexer said (see ./liquidations.ts `PerpFill`). */
+  perp?: PerpOrder;
+}
+
+export interface PerpOrder {
+  marketId: string;
+  subaccountId: string;
+  long: boolean;
+  close: boolean;
+  base?: string;
+  fill?: {
+    /** A plain decimal of the base asset, all its fills together. */
+    quantity: string;
+    /** The average price, a plain decimal in the quote token. */
+    price: string;
+    /** What a close made or lost (quote token, base units, signed). */
+    pnl?: Coin;
+  };
+}
+
+export interface LiquidationInfo {
+  marketId: string;
+  /** "ZETA/USDC PERP", and its base, "ZETA". */
+  market: string;
+  base: string;
+  /** The position's side. */
+  long: boolean;
+  /** Its size, a plain decimal of the base asset. */
+  quantity: string;
+  /** Where it was closed, a plain decimal in the quote token. */
+  price: string;
+  /** The margin it held, all lost (quote token, base units). */
+  margin?: Coin;
+  /** The loss went past the margin: the most the chain also took from the trading account's
+   *  free balance (quote token, base units). */
+  shortfall?: Coin;
+  /** Which of the account's trading accounts held it. */
+  account: number;
+  /** The liquidator's transaction, as the user's LCD confirmed it. Absent when it couldn't
+   *  be: the row is then Injective's indexer's word alone. */
+  tx?: string;
 }
 
 /** `depositForBurn` and `depositForBurnWithHook` (TokenMessengerV2). */
@@ -219,12 +268,16 @@ const ORDER_LABELS: Record<string, string> = {
   MsgBatchUpdateOrders: "Orders updated",
   MsgIncreasePositionMargin: "Margin added",
   MsgDecreasePositionMargin: "Margin removed",
+  // Someone's liquidation (a liquidator's transaction); one of this account's positions
+  // comes in as its own row, from ./liquidations.ts.
+  MsgLiquidatePosition: "Liquidation",
+  MsgBatchLiquidatePositions: "Liquidation",
 };
 
 /** What an orderbook transaction did, when all its messages do one thing: a move between the
  *  balance and a trading account, or between two of them (with what moved), or an order. A
  *  trading account is named by its number only when it is this account's own. */
-function orderbook(messages: readonly Record<string, unknown>[], address: string): { label?: string; moved?: Coin[] } {
+function orderbook(messages: readonly Record<string, unknown>[], address: string): { label?: string; moved?: Coin[]; perp?: PerpOrder } {
   const names = messages.map((m) => EXCHANGE_MSG.exec(String(m["@type"] ?? ""))?.[1] ?? "");
   const kind = names.every((n) => n === names[0]) ? names[0] : undefined;
   /** A subaccount's number when it is this account's, else null. */
@@ -258,8 +311,33 @@ function orderbook(messages: readonly Record<string, unknown>[], address: string
     const label = typeof from === "number" && typeof to === "number" ? `Trading account ${from} to ${to}` : "Moved between trading accounts";
     return { label, ...(moved.length ? { moved } : {}) };
   }
+  // Perp orders that only close and fire on a trigger: take profits and stop losses; with a
+  // cancel beside them (or any order with one), an edit.
+  const creates = names.every((n) => /^MsgCreateDerivative(Market|Limit)Order$/.test(n) || /^MsgCancelDerivativeOrder$/.test(n));
+  const made = messages.filter((_, i) => /^MsgCreateDerivative/.test(names[i]!)).map((m) => m["order"]);
+  const exits = made.length > 0 && made.every((o) => isObject(o) && /^0+(?:\.0+)?$/.test(String(o["margin"] ?? "")) && /^(STOP|TAKE)_(BUY|SELL)$/.test(String(o["order_type"] ?? "")));
+  if (creates && made.length > 0 && names.some((n) => n === "MsgCancelDerivativeOrder")) return { label: exits ? "TP / SL changed" : "Order changed" };
+  if (creates && exits) return { label: "TP / SL set" };
   const label = kind ? ORDER_LABELS[kind] : undefined;
+  if ((kind === "MsgCreateDerivativeMarketOrder" || kind === "MsgCreateDerivativeLimitOrder") && messages.length === 1) {
+    const perp = perpOrder(messages[0]!["order"]);
+    if (perp) return { label: label!, perp };
+  }
   return label ? { label } : {};
+}
+
+/** A derivative order's market and side ("BUY", "SELL_PO", "STOP_BUY"…), and whether it only
+ *  closes: no margin, which the chain allows only for reduce-only orders. */
+function perpOrder(order: unknown): PerpOrder | null {
+  if (!isObject(order)) return null;
+  const info = order["order_info"];
+  const marketId = typeof order["market_id"] === "string" ? order["market_id"].toLowerCase() : "";
+  const type = String(order["order_type"] ?? "");
+  const margin = order["margin"];
+  const subaccountId = isObject(info) && typeof info["subaccount_id"] === "string" ? info["subaccount_id"].toLowerCase() : "";
+  if (!/^0x[0-9a-f]{64}$/.test(marketId) || !/^0x[0-9a-f]{64}$/.test(subaccountId) || !/(^|_)(BUY|SELL)(_|$)/.test(type)) return null;
+  if (typeof margin !== "string" || !/^[0-9]+(?:\.[0-9]+)?$/.test(margin)) return null;
+  return { marketId, subaccountId, long: /(^|_)BUY(_|$)/.test(type), close: /^0+(?:\.0+)?$/.test(margin) };
 }
 
 /** A contract call's message: an object in wasmd's `MsgExecuteContract`, a JSON string in
@@ -377,6 +455,10 @@ export function summarize(tx: IndexedTx, address: string, evm?: EvmView): Activi
         if (outs.length === 0 && call?.to && call.input === "0x" && changes[0]!.denom === "inj") return kindOf("send", call.to);
       }
     }
+    // Through Choice's aggregator or router, one token for another: a swap, with whatever
+    // dust the route handed back beside what was bought.
+    const choice = Object.values(NETWORKS).some((n) => [n.choice.aggregator, n.choice.universalRouter].some((c) => c !== null && call?.to === c.toLowerCase()));
+    if (signed && base.ok && choice && downs === 1 && ups >= 1) return kindOf("swap");
     if (ups === 1 && downs === 1) {
       // INJ wrapped into (or out of) the contract called, one for one: wINJ.
       const [a, b] = changes as [Coin, Coin];

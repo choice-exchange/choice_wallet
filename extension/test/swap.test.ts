@@ -136,6 +136,45 @@ test("USDT in: approve Permit2, then Permit2 for the aggregator, then the swap; 
   assert.deepEqual(ok<Quote>(await service.handle({ type: "swap_quote", from: USDT, to: "inj", amount: "5000000" })).steps, ["permit2", "swap"]);
 });
 
+// Turbo: the first swap of a token approves all of it to Permit2, and Permit2's allowance for
+// the aggregator runs to the setting's end, said plainly only up to that end. When the wallet
+// can't check who else Permit2 lets spend the token, or Turbo is about to end, it's exact.
+test("Turbo: all of it, until the setting ends; exact when Permit2's spenders can't be checked or Turbo is ending", async () => {
+  const net = chain({ balances: { inj: 3n * INJ, [USDT]: 10_000_000n } });
+  const { service, local } = await wallet(net);
+  ok(await service.handle({ type: "save_settings", turbo: "7d" }));
+  const end = local.data.get("turbo_until") as number;
+  assert.ok(Math.abs(end - (Date.now() / 1000 + 7 * 86_400)) < 60, String(end));
+  const q = ok<Quote>(await service.handle({ type: "swap_quote", from: USDT, to: "inj", amount: "5000000" }));
+  const approve = ok<Review & { swap?: { turbo?: number } }>(await service.handle({ type: "prepare_swap", quote: q.id }));
+  assert.deepEqual(approve.display.call, { type: "approve", spender: PERMIT2, amount: (2n ** 256n - 1n).toString() });
+  assert.deepEqual([approve.risk.level, approve.risk.findings[0]?.rule], ["info", "turbo_allowance"]);
+  assert.equal(approve.swap?.turbo, end);
+  ok(await service.handle({ type: "confirm_send", digest: approve.digest }));
+  net.state.erc20Allowance[`${USDT_ERC20} ${PERMIT2.toLowerCase()}`] = 2n ** 256n - 1n;
+
+  const permit = ok<Review>(await service.handle({ type: "prepare_swap", quote: q.id }));
+  assert.equal(permit.display.call["amount"], (2n ** 160n - 1n).toString());
+  assert.equal(Number(permit.display.call["expiration"]), end);
+  assert.deepEqual([permit.risk.level, rules(permit)], ["info", ["permit2_turbo"]]);
+
+  // Ending in five minutes: exact, for thirty.
+  local.data.set("turbo_until", Math.floor(Date.now() / 1000) + 300);
+  const ending = ok<Review>(await service.handle({ type: "prepare_swap", quote: q.id }));
+  assert.equal(ending.display.call["amount"], "5000000");
+  assert.deepEqual(rules(ending), ["permit2_limited"]);
+
+  // On, but the EVM index is down, so other Permit2 spenders can't be checked: the approve
+  // step gives Permit2 this swap's amount only.
+  local.data.set("turbo_until", end);
+  net.state.erc20Allowance[`${USDT_ERC20} ${PERMIT2.toLowerCase()}`] = 0n;
+  net.state.blockscout = "down";
+  const unchecked = ok<Review & { swap?: { turbo?: number; permit2Unchecked?: boolean } }>(await service.handle({ type: "prepare_swap", quote: q.id }));
+  assert.deepEqual(unchecked.display.call, { type: "approve", spender: PERMIT2, amount: "5000000" });
+  assert.deepEqual([unchecked.swap?.permit2Unchecked, unchecked.swap?.turbo], [true, undefined]);
+  assert.notEqual(unchecked.risk.findings[0]?.rule, "turbo_allowance");
+});
+
 // Run-4: the approve step gives Permit2 the swap's amount, and any spender Permit2 already
 // lets spend that token could take it before the swap does. Such a spender is revoked first.
 test("the approve step waits while Permit2 lets another spender spend the token", async () => {

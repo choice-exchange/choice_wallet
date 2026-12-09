@@ -6,9 +6,10 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import mark from "./assets/choice-mark.svg";
 import { useBackend } from "./backend";
 import { CheckIcon, EyeIcon, EyeOffIcon, GlobeIcon, LockIcon, SwapIcon, WarningIcon } from "./icons";
-import { BackBar, Callout, Phrase, Screen, Segmented } from "./kit";
+import { BackBar, Callout, clock, PasswordInput, Phrase, Screen, Segmented, useCountdown } from "./kit";
 import type { NewSecret, Reply, Result, Status, UiRequest } from "./protocol";
 import { prune } from "./tradingAccounts";
+import { forgetTxNotes } from "./txNotes";
 import { Wallet } from "./Wallet";
 
 const UNREACHABLE = "The wallet didn't answer. Try again.";
@@ -37,6 +38,8 @@ export function App() {
    *  a reply landing in between must already see it. */
   const at = useRef<View["name"]>("loading");
   const [error, setError] = useState<string | null>(null);
+  /** When a refused password may be tried again (unix ms), if the host said. */
+  const [retryAt, setRetryAt] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
 
   function move(v: View) {
@@ -45,9 +48,12 @@ export function App() {
   }
   function show(s: Status) {
     setError(null);
-    // The page's own record of each account's trading account goes with the accounts.
-    if (!s.hasWallet) prune(null);
-    else if (s.unlocked) prune(new Set(s.accounts.map((a) => a.addresses["cosmos:injective-1"] ?? "")));
+    // The page's own records (each account's trading account, what the wallet sent) go with
+    // the accounts.
+    if (!s.hasWallet) {
+      prune(null);
+      forgetTxNotes();
+    } else if (s.unlocked) prune(new Set(s.accounts.map((a) => a.addresses["cosmos:injective-1"] ?? "")));
     move(s.unlocked ? { name: "home", status: s } : s.hasWallet ? { name: "unlock", phrase: s.phrase } : { name: "welcome" });
   }
   function go(v: View) {
@@ -70,7 +76,8 @@ export function App() {
     if (r.ok) then(r.result);
     else {
       const said = failed?.(r.error.code);
-      setError(said ? said : r.error.code === "wrong_password" ? "Wrong password." : r.error.message);
+      setRetryAt(r.error.retry_at ?? null);
+      setError(said ? said : r.error.code === "wrong_password" && !r.error.retry_at ? "Wrong password." : r.error.message);
     }
   }
 
@@ -199,7 +206,7 @@ export function App() {
     case "done":
       return <Done status={view.status} created={view.created} onOpen={() => show(view.status)} />;
     case "unlock":
-      return <Unlock busy={busy} error={error} phrase={view.phrase} onForgot={() => go({ name: "forgot", phrase: view.phrase })} onSubmit={(password) => void run({ type: "unlock", password }, show)} />;
+      return <Unlock busy={busy} error={error} retryAt={retryAt} phrase={view.phrase} onForgot={() => go({ name: "forgot", phrase: view.phrase })} onSubmit={(password) => void run({ type: "unlock", password }, show)} />;
     case "forgot":
       return (
         <Forgot
@@ -503,7 +510,6 @@ function SetPassword({
   const ok = length >= MIN_PASSWORD && a === b;
   const mismatch = b.length > 0 && a !== b && b.length >= a.length;
   const short = MIN_PASSWORD - length;
-  const type = shown ? "text" : "password";
   return (
     <form
       style={{ height: "100%" }}
@@ -526,16 +532,13 @@ function SetPassword({
         <Steps at={created ? 3 : 2} of={created ? 3 : 2} />
         <h1 className="page-title">Set a password</h1>
         <p className="lead">It unlocks Choice on this device. If you forget it, only your {created ? "recovery phrase" : "recovery phrase or private key"} gets you back in.</p>
-        <input className="input" type={type} aria-label="Password" autoComplete="off" spellCheck={false} autoFocus placeholder="Password" value={a} onChange={(e) => setA(e.target.value)} />
+        <PasswordInput aria-label="Password" autoFocus placeholder="Password" shown={shown} onShow={setShown} value={a} onChange={(e) => setA(e.target.value)} />
         <div className="entry-row">
           <span className={length >= MIN_PASSWORD ? "meta good" : "meta"} role="status">
             {length === 0 ? `At least ${MIN_PASSWORD} characters` : short > 0 ? `${short} more ${short === 1 ? "character" : "characters"}` : length < 16 ? "Long enough. Longer is safer" : "Great length"}
           </span>
-          <button type="button" className="link" onClick={() => setShown(!shown)}>
-            {shown ? "Hide" : "Show"}
-          </button>
         </div>
-        <input className="input" type={type} aria-label="Repeat the password" autoComplete="off" spellCheck={false} placeholder="Type it again" value={b} onChange={(e) => setB(e.target.value)} />
+        <PasswordInput aria-label="Repeat the password" placeholder="Type it again" shown={shown} value={b} onChange={(e) => setB(e.target.value)} />
         {mismatch && <p className="error">The passwords don&apos;t match yet.</p>}
         <span className="meta">Tip: a few random words are strong and easy to remember.</span>
       </Screen>
@@ -614,60 +617,72 @@ function Forgot({ busy, error, onBack, onErase }: { busy: boolean; error: string
   );
 }
 
-function Unlock({ busy, error, phrase, onForgot, onSubmit }: { busy: boolean; error: string | null; phrase: string; onForgot: () => void; onSubmit: (password: string) => void }) {
+function Unlock({ busy, error, retryAt, phrase, onForgot, onSubmit }: { busy: boolean; error: string | null; retryAt: number | null; phrase: string; onForgot: () => void; onSubmit: (password: string) => void }) {
+  return (
+    <Screen foot={<p className="footnote">{FOOTNOTE}</p>}>
+      <div className="welcome">
+        <span className="logo-glow">
+          <img className="logo" src={mark} alt="" />
+        </span>
+        <h1 className="page-title">Welcome back</h1>
+        <Phrase phrase={phrase} />
+        <UnlockForm busy={busy} error={error} retryAt={retryAt} onForgot={onForgot} onSubmit={onSubmit} />
+      </div>
+    </Screen>
+  );
+}
+
+/** The password, its errors and the wait after wrong tries: the toolbar popup's unlock
+ *  screen, and the approval window's when a site asks while the wallet is locked.
+ *  `error` "Wrong password." says so in the button; anything else, under the field. */
+/** `focus`: the field takes focus as it opens; not in an approval window, which a site opens
+ *  while the user may be typing on its page (each Enter there would spend a try). */
+export function UnlockForm({ busy, error, retryAt, onForgot, onSubmit, focus = true }: { busy: boolean; error: string | null; retryAt: number | null; onForgot?: () => void; onSubmit: (password: string) => void; focus?: boolean }) {
   const [p, setP] = useState("");
   /** Typing again puts the last error away; the next try shows its own. */
   const [typed, setTyped] = useState(false);
-  const wrong = error !== null && !typed;
+  /** Too many wrong tries: the button counts down the wait, and says so whatever is typed. */
+  const wait = useCountdown(error ? retryAt : null);
+  const wrong = (error !== null && !typed) || wait > 0;
   /** A wrong password says so in the button itself; anything else (the wallet unreachable)
    *  goes under the field, where a longer sentence fits. */
-  const inButton = wrong && error === "Wrong password.";
+  const inButton = wrong && wait === 0 && error === "Wrong password.";
   return (
     <form
-      style={{ height: "100%" }}
+      className="unlock-form"
       onSubmit={(e) => {
         e.preventDefault();
         setTyped(false);
         onSubmit(p.normalize("NFC"));
       }}
     >
-      <Screen foot={<p className="footnote">{FOOTNOTE}</p>}>
-        <div className="welcome">
-          <span className="logo-glow">
-            <img className="logo" src={mark} alt="" />
-          </span>
-          <h1 className="page-title">Welcome back</h1>
-          <Phrase phrase={phrase} />
-          <div className="unlock-form">
-            <input
-              className={wrong ? "input invalid" : "input"}
-              type="password"
-              autoFocus
-              placeholder="Password"
-              aria-label="Password"
-              aria-invalid={wrong}
-              {...(wrong && !inButton ? { "aria-describedby": "unlock-error" } : {})}
-              value={p}
-              onChange={(e) => {
-                setP(e.target.value);
-                setTyped(true);
-              }}
-            />
-            {wrong && !inButton && (
-              <p className="field-error" id="unlock-error" role="alert">
-                <WarningIcon size={14} />
-                {error}
-              </p>
-            )}
-            <button className={inButton ? "btn btn-danger" : "btn btn-gold"} type="submit" disabled={!p || busy}>
-              {busy ? "Unlocking…" : inButton ? <span role="alert">Wrong password</span> : "Unlock"}
-            </button>
-            <button className="btn btn-quiet" type="button" disabled={busy} onClick={onForgot}>
-              Forgot password?
-            </button>
-          </div>
-        </div>
-      </Screen>
+      <PasswordInput
+        className={wrong ? "input invalid" : "input"}
+        autoFocus={focus}
+        placeholder="Password"
+        aria-label="Password"
+        aria-invalid={wrong}
+        {...(wrong && !inButton ? { "aria-describedby": "unlock-error" } : {})}
+        value={p}
+        onChange={(e) => {
+          setP(e.target.value);
+          setTyped(true);
+        }}
+      />
+      {wrong && !inButton && (
+        <p className="field-error" id="unlock-error" role="alert">
+          <WarningIcon size={14} />
+          {wait > 0 ? "Too many wrong tries. Wait, then try again." : error}
+        </p>
+      )}
+      <button className={inButton ? "btn btn-danger" : "btn btn-gold"} type="submit" disabled={!p || busy || wait > 0}>
+        {busy ? "Unlocking…" : wait > 0 ? `Try again in ${clock(wait)}` : inButton ? <span role="alert">Wrong password</span> : "Unlock"}
+      </button>
+      {onForgot && (
+        <button className="btn btn-quiet" type="button" disabled={busy} onClick={onForgot}>
+          Forgot password?
+        </button>
+      )}
     </form>
   );
 }

@@ -6,6 +6,7 @@
 import { formatShort } from "@choice-wallet/chain";
 import { useState } from "react";
 
+import { ShieldIcon } from "./icons";
 import { useKept } from "./kept";
 import { BackBar, Callout, Screen, shortAddress } from "./kit";
 import { allowanceLevel, canMoveFunds, feeAllowanceLevel, permissionName, UNLIMITED, whole } from "./permissions";
@@ -131,8 +132,18 @@ export function ApprovalsView({ canSign, onReview, onBack }: { canSign: boolean;
     >
       {chainTabs(s.chains)}
       {error && <Callout level="red">{error}</Callout>}
-      {nothing && <p className="empty">Nothing found.</p>}
-      {s.unchecked.length > 0 && <p className="meta warn">Not checked here: {s.unchecked.join(", ")}.</p>}
+      {s.evmIndexDown && <Callout level="amber">The EVM index didn&apos;t answer, so EVM permissions may be missing.</Callout>}
+      {s.evmDown && <Callout level="amber">No EVM endpoint answered, so EVM permissions weren&apos;t checked.</Callout>}
+      {nothing && (
+        <div className="empty-sites approvals-empty">
+          <span className="setting-icon">
+            <ShieldIcon size={22} />
+          </span>
+          <strong>Nothing found</strong>
+          <span>{s.unchecked.length > 0 ? "None in what was checked." : "No allowances or grants on this chain."}</span>
+        </div>
+      )}
+      <div className="approvals">
 
       {s.rewardsTo && (
         <Callout level="red">
@@ -377,9 +388,13 @@ export function ApprovalsView({ canSign, onReview, onBack }: { canSign: boolean;
         </>
       )}
 
-      {s.evmIndexDown && <p className="meta warn">The EVM index didn&apos;t answer, so EVM permissions may be missing.</p>}
-      {s.evmDown && <p className="meta warn">No EVM endpoint answered, so EVM permissions weren&apos;t checked.</p>}
-      <p className="footnote">EVM permissions are found through the chain&apos;s history index and checked on your endpoint. Each is its own transaction; a Permit2 revoke is two, its signed permits cancelled first.</p>
+      </div>
+      {/* What wasn't checked is said, never folded away: the list never says nothing stands. */}
+      {s.unchecked.length > 0 && <p className="meta">Not checked here: {s.unchecked.join(", ")}.</p>}
+      <details className="approvals-more">
+        <summary>How this list is found</summary>
+        <p>EVM permissions are found through the chain&apos;s history index and checked on your endpoint. Each is its own transaction; a Permit2 revoke is two, its signed permits cancelled first.</p>
+      </details>
     </Screen>
   );
 }

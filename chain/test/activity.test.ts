@@ -228,6 +228,31 @@ test("moves between the balance and trading accounts say which account, and what
   assert.equal(row([{ "@type": "/injective.exchange.v2.MsgCreateDerivativeMarketOrder" }]).label, "Perp order");
 });
 
+test("a perp order keeps its market and side; one with no margin only closes (7444F689… and 9E992313… on mainnet)", () => {
+  const market = "0x850d20ea50d8cc80416e668e01768d4344f21a95fbff1454e3e40b9d8720c8d2";
+  const order = (type: string, margin: string) => ({
+    "@type": "/injective.exchange.v2.MsgCreateDerivativeMarketOrder",
+    sender: ME,
+    order: { market_id: market, order_info: { subaccount_id: `0x${"00".repeat(32)}`, price: "0.117439000000000000", quantity: "2400.000000000000000000" }, order_type: type, margin },
+  });
+  const row = (m: Record<string, unknown>) => summarize(tx(130, [m], feePaidBy(ME)), ME);
+  assert.deepEqual(row(order("SELL", "60.650059000000000000")).perp, { marketId: market, subaccountId: `0x${"00".repeat(32)}`, long: false, close: false });
+  assert.deepEqual(row(order("BUY_PO", "2.023238000000000000")).perp, { marketId: market, subaccountId: `0x${"00".repeat(32)}`, long: true, close: false });
+  assert.deepEqual(row(order("SELL", "0.000000000000000000")).perp, { marketId: market, subaccountId: `0x${"00".repeat(32)}`, long: false, close: true });
+  assert.equal(row(order("SELL", "60.65")).label, "Perp order");
+  assert.equal(row(order("WHATEVER", "1")).perp, undefined);
+  // Take profits and stop losses: named so, and as an edit with the cancel beside them.
+  const rows = (ms: Record<string, unknown>[]) => summarize(tx(132, ms, feePaidBy(ME)), ME);
+  const cancel = { "@type": "/injective.exchange.v2.MsgCancelDerivativeOrder", sender: ME, market_id: market, subaccount_id: `0x${"00".repeat(32)}`, order_hash: `0x${"11".repeat(32)}` };
+  assert.equal(row(order("TAKE_BUY", "0")).label, "TP / SL set");
+  assert.equal(rows([order("TAKE_BUY", "0"), order("STOP_BUY", "0")]).label, "TP / SL set");
+  assert.equal(rows([cancel, order("TAKE_BUY", "0")]).label, "TP / SL changed");
+  assert.equal(rows([cancel, order("BUY", "5")]).label, "Order changed");
+  // Someone's liquidation, the liquidator's: named, never this account's own.
+  const liq = summarize(tx(131, [{ "@type": "/injective.exchange.v2.MsgBatchLiquidatePositions", sender: THEM, liquidations: [] }], feePaidBy(THEM)), ME);
+  assert.deepEqual([liq.kind, liq.label, liq.signed], ["orderbook", "Liquidation", false]);
+});
+
 test("two queries' pages merge: each tx once, newest first", () => {
   const a = summarize(tx(20, [send(ME, THEM, "1inj")], [...feePaidBy(ME), ...move(ME, THEM, "1inj")]), ME);
   const b = summarize(tx(25, [send(THEM, ME, "2inj")], [...feePaidBy(THEM), ...move(THEM, ME, "2inj")]), ME);
@@ -458,6 +483,26 @@ test("EVM: wrapping INJ into wINJ is a conversion; a swap through a router is a 
     { denom: "inj", amount: "-1000000000000000000" },
     { denom: `evm:${LUMA}`, amount: "42" },
   ]);
+});
+
+test("EVM: through Choice's aggregator, INJ for USDC with USDT dust handed back, is a swap (1FF76B92… on mainnet)", () => {
+  const aggregator = NETWORKS.mainnet.choice.aggregator!.toLowerCase();
+  const t = evmTx(211, {
+    from: ME_EVM,
+    fromInj: ME,
+    to: aggregator,
+    value: 10n ** 19n,
+    events: [
+      ev("coin_spent", { spender: ME, amount: "10000000000000000000inj" }),
+      ev("coin_received", { receiver: ME, amount: "52230000erc20:0xa00C59fF5a080D2b954d0c75e46E22a0c371235a" }),
+      ev("coin_received", { receiver: ME, amount: `9703${USDT}` }),
+    ],
+  });
+  const s = summarize(t, ME, view);
+  assert.equal(s.kind, "swap");
+  assert.equal(s.changes.length, 3);
+  // Anywhere else, two in for one out is still a contract call.
+  assert.equal(summarize({ ...t, messages: [ethMessage(ME_EVM, rawTx({ to: ROUTER, value: 10n ** 19n, input: "0x" }))] }, ME, view).kind, "contract");
 });
 
 test("EVM: a reverted send says what it tried; only the fee moved", () => {

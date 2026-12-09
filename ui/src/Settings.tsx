@@ -6,12 +6,13 @@ import { chainByKey } from "@choice-wallet/chain";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
-import { BellIcon, BookIcon, CheckIcon, ChevronRightIcon, ClockIcon, DollarIcon, ExpandIcon, GlobeIcon, KeyIcon, LifebuoyIcon, LockIcon, PanelIcon, PencilIcon, ServerIcon, ShieldIcon, TrashIcon, WalletIcon, WarningIcon, WordsIcon } from "./icons";
-import { BackBar, Screen } from "./kit";
+import { BellIcon, BoltIcon, BookIcon, CheckIcon, ChevronRightIcon, ClockIcon, DollarIcon, ExpandIcon, GlobeIcon, KeyIcon, LifebuoyIcon, LockIcon, PanelIcon, PencilIcon, ServerIcon, ShieldIcon, TrashIcon, WalletIcon, WordsIcon } from "./icons";
+import { BackBar, Screen, Segmented } from "./kit";
 import type { Connection, NotifyMode, Settings, Status } from "./protocol";
 import { useRequest } from "./request";
 import { ChangePasswordView, ResetView, RevealView, type SecurityView } from "./Security";
 import { ServersView } from "./Servers";
+import { TURBO_FOREVER, turboLeft, turboOn, turboUntil, type TurboChoice } from "./turbo";
 
 type Choice<T> = { key: T; label: string; sub?: string };
 
@@ -23,20 +24,42 @@ const LOCK_AFTER: readonly Choice<number>[] = [
 ];
 
 const NOTIFY: readonly Choice<NotifyMode>[] = [
-  { key: "active", label: "This account", sub: "Tokens in and out, checked each minute, even while locked." },
-  { key: "all", label: "All accounts", sub: "Every account, each minute, and each one's balance in Accounts. Your endpoint sees them together." },
-  { key: "off", label: "Off", sub: "No checks in the background." },
+  { key: "active", label: "This account", sub: "Tokens in and out" },
+  { key: "all", label: "All accounts", sub: "Your endpoint sees them together" },
+  { key: "off", label: "Off" },
 ];
 
 /** How near liquidation a perp position must come for an alert: a share of the mark price. */
-const LIQ: readonly Choice<number>[] = [
-  { key: 5, label: "Within 5%", sub: "Only when it's close: the mark within 5% of where liquidation starts." },
-  { key: 10, label: "Within 10%", sub: "The mark within 10% of liquidation, and again at 5%." },
-  { key: 20, label: "Within 20%", sub: "Early warning: within 20%, and again at 10%." },
-  { key: 0, label: "Off", sub: "No liquidation checks in the background." },
+const LIQ: readonly (readonly ["0" | "5" | "10" | "20", string])[] = [
+  ["0", "Off"],
+  ["5", "5%"],
+  ["10", "10%"],
+  ["20", "20%"],
+];
+const LIQ_SAYS: Record<number, string> = {
+  0: "No liquidation checks.",
+  5: "When the mark is within 5% of liquidation.",
+  10: "Within 10% of liquidation, and again at 5%.",
+  20: "Within 20% of liquidation, and again at 10%.",
+};
+
+/** Turbo: standing swap approvals, off or for a while (ui/src/turbo.ts). */
+const TURBO: readonly (readonly [TurboChoice, string])[] = [
+  ["off", "Off"],
+  ["1d", "1 day"],
+  ["7d", "7 days"],
+  ["30d", "30 days"],
+  ["forever", "No end"],
 ];
 
-type Page = "servers" | "sites" | "notify" | "liq" | "lock" | SecurityView;
+/** Turbo's state in a few words: off, its end date, or no end. */
+function turboLabel(until: number): string {
+  if (until === 0) return "Off";
+  if (until >= TURBO_FOREVER) return "On";
+  return `Until ${new Date(until * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+}
+
+type Page = "servers" | "sites" | "notify" | "lock" | "turbo" | SecurityView;
 
 /** How far down the list was when one of its screens was opened, for the way back. */
 let left = 0;
@@ -168,32 +191,62 @@ export function SettingsView({
     case "notify":
       if (!settings) break;
       return (
-        <ChoiceView
-          title="Notifications"
-          choices={NOTIFY}
-          value={settings.notify}
-          onPick={(notify) => {
-            change({ notify });
-            close();
-          }}
-          onBack={close}
-        />
+        <Screen top={<BackBar title="Notifications" onBack={close} />}>
+          <section className="setting-section">
+            <h2 className="eyebrow">Watch</h2>
+            <Choices label="Watch" choices={NOTIFY} value={settings.notify} onPick={(notify) => change({ notify })} />
+            <p className="meta setting-note">Checked each minute on your own endpoints, even while locked.</p>
+          </section>
+          <section className="setting-section">
+            <h2 className="eyebrow">Liquidation alerts</h2>
+            {settings.notify === "off" ? (
+              <p className="meta setting-note">Turn on Watch for alerts when a perp position nears liquidation.</p>
+            ) : (
+              <>
+                <Segmented label="Liquidation alerts" options={LIQ} value={String(settings.liqAlert) as (typeof LIQ)[number][0]} onChange={(v) => change({ liqAlert: Number(v) })} />
+                <p className="meta setting-note">{LIQ_SAYS[settings.liqAlert] ?? ""} Checked every 2 minutes.{settings.liqAlert > 0 ? " Liquidations are found through Injective's indexer, which sees the accounts watched." : ""}</p>
+              </>
+            )}
+          </section>
+        </Screen>
       );
-    case "liq":
+    case "turbo": {
       if (!settings) break;
+      const now = Math.floor(Date.now() / 1000);
+      const on = turboOn(settings.turbo, now);
+      const picked: TurboChoice = !on ? "off" : settings.turbo >= TURBO_FOREVER ? "forever" : turboLeft(settings.turbo, now);
       return (
-        <ChoiceView
-          title="Liquidation alerts"
-          lead={settings.notify === "off" ? "Notifications are off, so nothing is checked. Turn them on for these alerts." : "A notification when a perp position nears liquidation, checked every 2 minutes on your own endpoints, for the accounts Notifications follows."}
-          choices={LIQ}
-          value={settings.liqAlert}
-          onPick={(liqAlert) => {
-            change({ liqAlert });
-            close();
-          }}
-          onBack={close}
-        />
+        <Screen top={<BackBar title="Turbo" onBack={close} />}>
+          <p className="lead">Approve a token once, then swap it again in one step.</p>
+          <Segmented
+            label="Turbo"
+            options={TURBO}
+            value={picked}
+            onChange={(turbo) => {
+              setSettings({ ...settings, turbo: turboUntil(turbo, now) });
+              saving.current = saving.current.then(async () => {
+                const r = await run({ type: "save_settings", turbo });
+                if (r) setSettings(r);
+              });
+            }}
+          />
+          <p className="meta setting-note">
+            {!on ? "Off: each swap approves exactly what it spends." : settings.turbo >= TURBO_FOREVER ? "On, with no end date." : `On until ${new Date(settings.turbo * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.`}
+          </p>
+          <div className="setting-group turbo-terms">
+            <p>Each token&apos;s first swap approves all of it to Permit2, with no end, and lets Choice&apos;s swap contracts take it through Permit2 until Turbo ends.</p>
+            <p>Until you revoke it, a bug in Permit2 or those contracts could reach that token, and so could a Permit2 permit you sign later.</p>
+            <p>
+              Turning it off stops new approvals. Revoke the ones given in{" "}
+              <button type="button" className="link" onClick={away(onApprovals)}>
+                Approvals
+              </button>
+              .
+            </p>
+          </div>
+        </Screen>
       );
+    }
     case "lock":
       if (!settings) break;
       return (
@@ -231,7 +284,6 @@ export function SettingsView({
           <Group title="General">
             <SwitchRow icon={<DollarIcon />} label="Show USD values" checked={settings.prices} onChange={(prices) => change({ prices })} />
             <LinkRow icon={<BellIcon />} label="Notifications" value={NOTIFY.find((n) => n.key === settings.notify)?.label} onClick={() => open("notify")} />
-            <LinkRow icon={<WarningIcon />} label="Liquidation alerts" value={settings.notify === "off" ? "Off" : LIQ.find((n) => n.key === settings.liqAlert)?.label.replace("Within ", "")} onClick={() => open("liq")} />
           </Group>
           {backend.openView && backend.view !== undefined && (
             <Group title="View">
@@ -244,6 +296,7 @@ export function SettingsView({
             <LinkRow icon={<BookIcon />} label="Address book" onClick={away(onContacts)} />
           </Group>
           <Group title="Security">
+            <LinkRow icon={<BoltIcon />} label="Turbo" sub="Approve a token once for swaps" value={turboLabel(settings.turbo)} onClick={() => open("turbo")} />
             <LinkRow icon={<ClockIcon />} label="Auto-lock" value={LOCK_AFTER.find((l) => l.key === settings.autoLock)?.label} onClick={() => open("lock")} />
             <LinkRow icon={<PencilIcon />} label="Change password" onClick={() => open("password")} />
             <LinkRow icon={<ShieldIcon />} label="Approvals and grants" sub="Who can spend your tokens" onClick={away(onApprovals)} />
@@ -333,19 +386,26 @@ function SwitchRow({ icon, label, sub, checked, onChange, children }: { icon: Re
   );
 }
 
-/** One of a few, each with what it means. Picking one goes back. */
+/** One of a few, each with what it means, as rows with a check. */
+function Choices<T extends string | number>({ label, choices, value, onPick }: { label: string; choices: readonly Choice<T>[]; value: T; onPick: (v: T) => void }) {
+  return (
+    <div className="setting-group" role="radiogroup" aria-label={label}>
+      {choices.map((c) => (
+        <button key={c.key} type="button" role="radio" aria-checked={c.key === value} className="setting choice" onClick={() => onPick(c.key)}>
+          <RowText label={c.label} sub={c.sub} />
+          {c.key === value && <CheckIcon size={18} />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A screen of one choice. Picking one goes back. */
 function ChoiceView<T extends string | number>({ title, lead, choices, value, onPick, onBack }: { title: string; lead?: string; choices: readonly Choice<T>[]; value: T; onPick: (v: T) => void; onBack: () => void }) {
   return (
     <Screen top={<BackBar title={title} onBack={onBack} />}>
       {lead && <p className="lead">{lead}</p>}
-      <div className="setting-group" role="radiogroup" aria-label={title}>
-        {choices.map((c) => (
-          <button key={c.key} type="button" role="radio" aria-checked={c.key === value} className="setting choice" onClick={() => onPick(c.key)}>
-            <RowText label={c.label} sub={c.sub} />
-            {c.key === value && <CheckIcon size={18} />}
-          </button>
-        ))}
-      </div>
+      <Choices label={title} choices={choices} value={value} onPick={onPick} />
     </Screen>
   );
 }

@@ -117,6 +117,8 @@ let balancesDown = false;
 let incoming = false;
 /** Step 7f: 3 USDC held, to bridge. */
 let usdcHeld = false;
+/** Step 7b: a take profit waits on the default trading account's long. */
+let tpWaiting = false;
 /** Tx index searches asked (Activity's), to see a tab revisit ask nothing. */
 let txSearches = 0;
 const txSearchLog = [];
@@ -257,6 +259,15 @@ const lcd = createServer((req, res) => {
         ],
       });
     }
+    // The same market alone, as a liquidation's row reads it.
+    if (p === `/injective/exchange/v2/derivative/markets/0x${"ab".repeat(32)}`) {
+      return reply(200, {
+        market: {
+          market: { ticker: "INJ/USDT PERP", quote_denom: USDT, market_id: `0x${"ab".repeat(32)}`, initial_margin_ratio: "0.05", maintenance_margin_ratio: "0.02", maker_fee_rate: "-0.0001", taker_fee_rate: "0.001", isPerpetual: true, status: "Active", min_price_tick_size: "0.001", min_quantity_tick_size: "0.001", min_notional: "1", quote_decimals: 6 },
+          mark_price: "25.000000000000000000",
+        },
+      });
+    }
     if (p === `/injective/exchange/v2/derivative/orderbook/0x${"ab".repeat(32)}`) {
       return reply(200, { buys_price_level: [{ p: "24.99", q: "40" }, { p: "24.9", q: "120" }], sells_price_level: [{ p: "25.01", q: "35" }, { p: "25.1", q: "90" }] });
     }
@@ -264,6 +275,12 @@ const lcd = createServer((req, res) => {
     if (p === "/injective/exchange/v2/exchange/subaccountDeposits") {
       const mine = (url.searchParams.get("subaccount_id") ?? "").endsWith("0".repeat(24));
       return reply(200, { deposits: mine ? { [USDT]: { available_balance: "4000000", total_balance: "10000000" } } : {} });
+    }
+    // Step 7b: the long's take profit, waiting (a reduce-only sell once the mark reaches 27);
+    // otherwise the order reads aren't answered, as before.
+    if (tpWaiting && p.startsWith("/injective/exchange/v2/derivative/orders/")) {
+      const waiting = p.startsWith(`/injective/exchange/v2/derivative/orders/conditional/0x${"ab".repeat(32)}/`) && p.endsWith("0".repeat(24));
+      return reply(200, { orders: waiting ? [{ order_hash: `0x${"ef".repeat(32)}`, isBuy: false, price: "26.9", quantity: "2.5", margin: "0", triggerPrice: "27", isLimit: false }] : [] });
     }
     if (p.startsWith("/injective/exchange/v2/subaccount_positions/")) {
       const mine = p.endsWith("0".repeat(24));
@@ -368,6 +385,8 @@ const lcd = createServer((req, res) => {
         const t = evmTxs(meInj, now)[byHash[1]];
         return reply(200, { tx_responses: t ? [t] : [], total: t ? "1" : "0" });
       }
+      // A liquidator's transaction, asked by its block: this node doesn't have it.
+      if (q.startsWith("tx.height=")) return reply(200, { tx_responses: [], total: "0" });
       const me = /'([a-z0-9]+)'$/.exec(q)?.[1] ?? "";
       if (q.startsWith("coin_received.receiver=") && [SENT_TO, EXCHANGE, FOUND_EXCHANGE].includes(me)) {
         // A recipient, asked about before a send: what it received.
@@ -935,6 +954,9 @@ try {
   await settings(p);
   await p.click("Notifications");
   await p.click("Off");
+  // The screen stays, with liquidation alerts said to need Watch on; back to Settings.
+  await p.waitText("Turn on Watch for alerts");
+  await p.click("Back");
   await p.waitText("Lock now");
   await toWallet(p);
   await p.waitText("1 hidden token");
@@ -956,8 +978,11 @@ try {
   await p.waitText("Review send");
   await p.waitText("1.5 INJ");
   await p.waitText(`You entered ${THEM_EVM}`);
-  // The endpoint that simulated it shows without opening anything (SECURITY.md).
-  await p.waitText(`127.0.0.1:${lcd.address().port}`);
+  // The endpoint that simulated it is named on the fee (SECURITY.md): on hover, and on a tap,
+  // for touch and keyboard.
+  await p.waitSel(`[title*="Simulated on 127.0.0.1:${lcd.address().port}"]`);
+  await p.eval(`document.querySelector(".detailed-toggle").click()`);
+  await p.waitText(`Simulated on 127.0.0.1:${lcd.address().port}`);
   // The address is drawn in fours, but selecting it copies the address alone.
   const copies = await p.eval(`(() => { const r = document.querySelector(".recipient"); getSelection().selectAllChildren(r); const s = getSelection().toString(); getSelection().removeAllRanges(); return s === r.textContent; })()`);
   if (!copies) throw new Error("selecting the recipient copies more than the address");
@@ -969,7 +994,8 @@ try {
   await p.click("Continue");
   await p.waitText("Review send", 15000);
   // 82,771 gas simulated × 1.3 = 107,603 gas, at 160000000 inj per gas.
-  await p.waitText("0.00001721648 INJ");
+  // Shown short; exact on hover.
+  await p.waitSel(`[title*="0.00001721648 INJ"]`);
   const review = await p.eval("document.body.innerText");
   const to = (await p.eval(`document.querySelector(".recipient").textContent`)).trim();
   console.log("review to", to);
@@ -1034,6 +1060,12 @@ try {
   if (titles[0] !== sha(broadcasts[0])) throw new Error("the sent row isn't the broadcast tx");
   if (titles[1] !== evmHash(860)) throw new Error("the LUMA row isn't named by its EVM hash");
   await p.shot("15-activity");
+  // A row opens its details in a sheet, not the explorer: what moved, to whom, the fee, the hash.
+  await p.eval(`document.querySelector(".activity").click()`);
+  await p.waitSel('[role="dialog"][aria-label="Transaction"]');
+  for (const t of ["Sent", "-1.5 INJ", "Network fee", "View on explorer"]) await p.waitText(t);
+  await p.shot("15a-activity-tx");
+  await p.click("Close");
   await p.click("1 from hidden tokens");
   if ((await rows()).length !== 5) throw new Error("the hidden row didn't open");
   await settings(p);
@@ -1226,7 +1258,7 @@ try {
   await p.click("Trading");
   // The position's row, once its market is known (the markets load after the inventory): INJ,
   // a long.
-  await p.waitText("1 position", 15000);
+  await p.waitText("Positions", 15000);
   await p.waitSel(".position-row .side");
   {
     let row = "";
@@ -1267,7 +1299,6 @@ try {
   await p.waitText("Review order", 15000);
   await p.waitText("Expected PnL");
   await p.waitText("At worst, 23.74 USDT");
-  await p.waitText("Reduces a long on INJ/USDT PERP");
   await p.shot("16g2b-review-close");
   {
     const before = broadcasts.length;
@@ -1275,15 +1306,33 @@ try {
     await p.waitText("Closed", 15000);
     if (broadcasts.length !== before + 1 || !Buffer.from(broadcasts[before], "base64").includes(Buffer.from("/injective.exchange.v2.MsgCreateDerivativeMarketOrder"))) throw new Error("the close wasn't broadcast");
   }
+  // A take profit waits on the long from here: on its card, not in the orders list, and in
+  // its TP / SL sheet to cancel on its own.
+  tpWaiting = true;
   await p.click("Done");
-  // The fake chain still holds the long: back on it, its sheets over the position. TP / SL and
-  // margin, looked at and closed; Size: a reduce by half, looked at, then an increase of 1 USDT
-  // of margin at 5×, reviewed as a long and broadcast.
+  // The fake chain still holds the long: back on it, its sheets over the position. TP / SL
+  // (its take profit's cancel reviewed, then dropped) and margin, looked at and closed; Size: a
+  // reduce by half, looked at, then an increase of 1 USDT of margin at 5×, reviewed as a long
+  // and broadcast.
   await p.waitText("if closed now, after the fee", 15000);
+  await p.waitText("TP $27.000", 20000);
+  if (await p.eval(`!!document.querySelector(".order-list .order-row")`)) throw new Error("the long's take profit is in the orders list");
   await p.click("TP / SL");
   await p.waitSel('[role="dialog"][aria-label="Take profit and stop loss"]');
+  await p.waitText("Waiting");
+  await p.waitText("INJ take profit");
   await p.shot("16g2b2-sheet-tpsl");
-  await p.click("Close");
+  {
+    const before = broadcasts.length;
+    await p.eval(`document.querySelector('[aria-label="Cancel this INJ take profit"]').click()`);
+    await p.waitText("Take profit: sells 2.5 INJ when the mark rises to 27", 15000);
+    await p.shot("16g2b2b-review-cancel-tp");
+    await p.click("Cancel");
+    await p.waitText("if closed now, after the fee", 15000);
+    if (broadcasts.length !== before) throw new Error("a dropped cancel was broadcast");
+  }
+  tpWaiting = false;
+  if (await p.eval(`!!document.querySelector('[role="dialog"][aria-label="Take profit and stop loss"]')`)) await p.click("Close");
   await p.click("Margin");
   await p.waitSel('[role="dialog"][aria-label="Margin"]');
   await p.shot("16g2b3-sheet-margin");
@@ -1301,7 +1350,6 @@ try {
   await p.shot("16g2c-sheet-increase");
   await p.click("Review increase");
   await p.waitText("You open a long", 15000);
-  await p.waitText("Opens a long of");
   await p.shot("16g2d-review-order");
   {
     const before = broadcasts.length;
@@ -1325,6 +1373,59 @@ try {
   await p.click("Tokens");
   await p.waitSel('button[aria-label="Sort tokens"]');
   console.log("panes: Trading (a trading account, what's free, its long), its market: the long closed and a new one opened, each reviewed and broadcast; Liquidity (none), back to Tokens");
+
+  // 7b3. A liquidation Injective's indexer reports for trading account 1 (a liquidator's
+  // transaction, never the account's own): a row of its own in Activity, Unconfirmed while the
+  // node doesn't confirm it, its details saying it is the indexer's word. The indexer is
+  // answered inside the service worker; every other request goes where it went.
+  const liqSub = `${me0x.toLowerCase()}${"0".repeat(23)}1`;
+  const liqTrade = {
+    orderHash: `0x${"cd".repeat(32)}`,
+    subaccountId: liqSub,
+    marketId: `0x${"ab".repeat(32)}`,
+    tradeExecutionType: "market",
+    isLiquidation: true,
+    positionDelta: { tradeDirection: "sell", executionPrice: "20500000", executionQuantity: "2", executionMargin: "0" },
+    payout: "3000000",
+    fee: "0",
+    // Between the LUMA received (block 860, ten minutes ago) and the USDT transfer (855).
+    executedAt: Date.now() - 12 * 60_000,
+    tradeId: "858_1",
+    executionSide: "taker",
+    pnl: "-9200000",
+  };
+  await sw.eval(`(() => {
+    const real = self.fetch;
+    const trade = ${JSON.stringify(liqTrade)};
+    self.e2eRealFetch = real;
+    self.fetch = (input, init) => {
+      const u = String(input instanceof Request ? input.url : input);
+      if (u.startsWith("https://sentry.exchange.grpc-web.injective.network/api/exchange/derivative/v2/trades?")) {
+        const mine = new URL(u).searchParams.getAll("subaccountIds").includes(trade.subaccountId);
+        return Promise.resolve(new Response(JSON.stringify(mine ? { trades: [trade], paging: { total: 1, from: 1, to: 1 } } : { paging: { total: 0, from: 1, to: 0 } }), { headers: { "content-type": "application/json" } }));
+      }
+      return real(input, init);
+    };
+    return true;
+  })()`);
+  await p.click("Activity");
+  // Unconfirmed, it is keyed to its block.
+  await p.waitSel('.activity[data-hash="block:858"]', 30000);
+  const liqRow = await p.eval(`document.querySelector('.activity[data-hash="block:858"]').innerText.replace(/\\s+/g, " ")`);
+  for (const t of ["INJ long", "Unconfirmed", "Liquidated", "-12.2 USDT"]) if (!liqRow.includes(t)) throw new Error(`liquidation row: ${liqRow}`);
+  if (await p.eval(`document.body.innerText.includes("Injective's indexer didn't answer")`)) throw new Error("the indexer's answer read as no answer");
+  await p.shot("15b-activity-liquidation");
+  await p.eval(`document.querySelector('.activity[data-hash="block:858"]').click()`);
+  await p.waitSel('[role="dialog"][aria-label="Transaction"]');
+  for (const t of ["INJ long liquidated", "INJ/USDT PERP", "Long 2 INJ", "Margin lost", "Trading account", "From Injective's indexer. Your node didn't confirm it.", "View on explorer"]) await p.waitText(t);
+  // No transaction to copy: the node named none.
+  if (await p.eval(`document.querySelectorAll('[role="dialog"] .tx-copy').length`)) throw new Error("an unconfirmed liquidation shows a transaction");
+  await p.shot("15c-liquidation-details");
+  await p.click("Close");
+  await sw.eval(`(() => { self.fetch = self.e2eRealFetch; return true; })()`);
+  await toWallet(p);
+  await p.waitSel('button[aria-label="Sort tokens"]');
+  console.log("activity: a liquidation from Injective's indexer, its own row, Unconfirmed by the node, its details in a sheet");
 
   // 7c. Approvals and grants, from Settings: rewards redirected (red), a grant that can send
   // everything (red), a fee allowance and a SHROOM allowance; "Revoke all" takes all four back
@@ -1360,7 +1461,7 @@ try {
   // and saved from the sent screen.
   await settings(p);
   await p.click("Address book");
-  await p.waitText("No contacts yet.");
+  await p.waitText("No contacts yet");
   await p.click("Add contact");
   await p.fill('input[aria-label="Contact name"]', 0, "My exchange");
   await p.fill('input[aria-label="Contact address"]', 0, EXCHANGE);
@@ -1585,7 +1686,7 @@ try {
   await p.waitText("Minimum received", 30000);
   await p.click("Review swap");
   await p.waitText("Review swap", 30000);
-  for (const t of ["You swap", "You get at least", "Choice expects", "0.5 INJ", "A swap through Choice's aggregator"]) await p.waitText(t);
+  for (const t of ["You swap", "You get at least", "Expected", "0.5 INJ"]) await p.waitText(t);
   await p.shot("16q-review-swap");
   await p.click("Confirm swap");
   await p.waitText("Swapped", 15000);
@@ -1608,7 +1709,7 @@ try {
   await p.shot("16r-swap-usdt-quote");
   await p.click("Review (3 steps)");
   await p.waitText("Review approval", 30000);
-  for (const t of ["Approve for this swap", "Permit2 can take exactly this", "Then one more approval, and the swap."]) await p.waitText(t);
+  for (const t of ["APPROVE USDT FOR THIS SWAP", "Permit2 can take exactly this", "Then one more approval, and the swap."]) await p.waitText(t);
   await p.shot("16s-review-approve");
   await p.click("Approve");
   await p.waitText("Next step", 15000);
@@ -1639,7 +1740,7 @@ try {
   await toWallet(p);
   await p.click("Bridge");
   await p.waitText("Bridge USDC");
-  await p.waitText("Balance 3 USDC", 15000);
+  await p.waitText("Balance\n3", 15000); // the wallet icon, read by a screen reader as "Balance"
   await p.click("Choose the chain");
   await p.waitText("Bridge to");
   await p.eval(`[...document.querySelectorAll(".token")].find((b) => b.querySelector(".symbol")?.textContent === "Base").click()`);
@@ -1649,7 +1750,7 @@ try {
   await p.shot("16v-bridge-quote");
   await p.click("Review (2 steps)");
   await p.waitText("Review approval", 30000);
-  for (const t of ["Approve for this transfer", "Circle's bridge (CCTP) can take exactly this", "Then the transfer itself."]) await p.waitText(t);
+  for (const t of ["APPROVE USDC FOR THIS TRANSFER", "Circle's bridge (CCTP) can take exactly this", "Then the transfer itself."]) await p.waitText(t);
   await p.shot("16w-review-bridge-approve");
   await p.click("Approve");
   await p.waitText("Next step", 15000);
@@ -1674,7 +1775,7 @@ try {
   // its public endpoints by the service worker; picking Base turns the transfer toward
   // Injective, with Choice's INJ top-up offered.
   await p.click("Bridge");
-  await p.waitText("Balance 3 USDC", 15000);
+  await p.waitText("Balance\n3", 15000); // the wallet icon, read by a screen reader as "Balance"
   await p.click("Choose where it comes from");
   await p.waitText("Bridge from");
   for (const t of ["Base", "Arbitrum", "Ethereum", "Solana"]) await p.waitText(t);
@@ -1731,7 +1832,13 @@ try {
         await sleep(200);
       }
       await p.waitText("Select network");
-      await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === ${JSON.stringify(name)}).click()`);
+      // The sheet's rows may draw after its title: wait for the row, then click it.
+      let picked = false;
+      for (let t = 0; t < 50 && !picked; t++) {
+        picked = await p.eval(`(() => { const b = [...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === ${JSON.stringify(name)}); b?.click(); return !!b; })()`);
+        if (!picked) await sleep(200);
+      }
+      if (!picked) throw new Error(`no "${name}" in the network picker; page: ${await p.eval("document.body.innerText")}`);
     };
     await pickRow("All networks");
     await p.waitText("Staked INJ", 30000);
@@ -1915,7 +2022,8 @@ try {
   await ask("eth_requestAccounts");
   a = await approval();
   await a.waitText("wants to connect");
-  await a.waitText(addrs[0]);
+  // The account card shows its address short (the whole on hover, on the chain marks).
+  await a.waitText(`${addrs[0].slice(0, 10)}…${addrs[0].slice(-6)}`);
   if (await a.eval(`document.body.innerText.toLowerCase().includes("safety words")`)) throw new Error("an approval window shows safety words that are off");
   await a.shot("17-site-connect");
   await sleep(900); // the buttons wake after 800 ms in front
@@ -1941,6 +2049,36 @@ try {
     await wallet.close();
     await stranger.close();
   }
+  // A request while locked unlocks in its approval window (DESIGN.md): a connect, as a
+  // signature asked while locked is refused at once. The field doesn't take focus (the site
+  // opens the window while the user may be typing on its page), and the Enter that unlocks
+  // can't also answer: the review's button arms 800 ms after it shows, as always.
+  {
+    const wallet = await openPopup();
+    await wallet.waitText("Account");
+    await wallet.eval(`chrome.runtime.sendMessage({ type: "lock" })`);
+    await wallet.close();
+    await ask("eth_requestAccounts");
+    a = await approval();
+    await a.waitText("Unlock Choice Wallet to see the request.", 15000);
+    if (await a.eval(`document.activeElement?.tagName === "INPUT"`)) throw new Error("the approval window's password field took focus");
+    await a.shot("17z-site-locked");
+    await a.fill('input[aria-label="Password"]', 0, "correct horse battery staple");
+    await a.eval(`document.querySelector('input[aria-label="Password"]').focus()`);
+    await a.press("Enter");
+    for (let t = 0; (await a.eval(`document.body.innerText.includes("Unlock Choice Wallet to see the request.")`)) || !(await a.eval(`[...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Connect")`)); t += 100) {
+      if (t > 15000) throw new Error(`no request after unlocking in the window: ${await a.eval("document.body.innerText")}`);
+      await sleep(100);
+    }
+    await a.press("Enter");
+    const early = await site.eval(`Promise.race([window.__r.then(() => true), new Promise((r) => setTimeout(() => r(false), 600))])`);
+    if (early) throw new Error(`the Enter after unlocking answered the request: ${JSON.stringify(await answer())}`);
+    await a.shot("17z2-site-unlocked");
+    await sleep(900);
+    await a.click("Reject");
+    if ((await answer()).code !== 4001) throw new Error("the request asked while locked wasn't rejected");
+    console.log("site: a connect while locked unlocks in its window (field not focused), and the Enter that unlocks can't answer it");
+  }
   // A sale straight through Injective's swap precompile (run-6): shown as a swap on the INJ
   // orderbook, its market's tokens named, and its minimum of 1 base unit of USDT weighed red.
   {
@@ -1958,7 +2096,7 @@ try {
     const data = `0x8d90dc37${word(0n)}${word(192n)}${word(5n * 10n ** 17n)}${word(1n)}${"0".repeat(24)}${addrs[1].slice(2).toLowerCase()}${word(9_999_999_999n)}${word(BigInt(market.length))}${market.toString("hex").padEnd(192, "0")}`;
     await ask("eth_sendTransaction", [{ from: addrs[1], to: "0x0000000000000000000000000000000000000068", data }]);
     a = await approval();
-    for (const t of ["You swap", "0.5 INJ", "You get at least", "USDT", "INJ orderbook", "you could lose"]) await a.waitText(t, 30000);
+    for (const t of ["You pay", "0.5 INJ", "At least", "USDT", "INJ orderbook", "you could lose"]) await a.waitText(t, 30000);
     await a.shot("18a-site-orderbook-sale");
     await sleep(900);
     await a.click("Reject");

@@ -2,6 +2,7 @@
 // UI, talking to this extension's service worker.
 
 import { mount, type Backend, type LedgerHost } from "@choice-wallet/ui";
+import { APPROVAL_MAX_HEIGHT, APPROVAL_MIN_HEIGHT } from "./approvalSize";
 
 // The Ledger kit is most of this page's code, and most users never plug one in: it loads
 // (a separate file, ./ledger.ts and its packages) the first time a Ledger is asked for.
@@ -59,9 +60,29 @@ backend.openView = (to) => {
 
 const params = new URLSearchParams(location.search);
 const approve = params.get("approve");
+if (approve) document.documentElement.dataset["window"] = "approve";
 const ledgerStep = params.get("ledger");
 mount(
   document.getElementById("root"),
   backend,
-  approve && /^[0-9a-f]{32}$/.test(approve) ? { approve } : ledgerStep === "add" || ledgerStep === "solana" ? { ledger: ledgerStep } : {},
+  approve && /^[0-9a-f]{32}$/.test(approve)
+    ? {
+        approve,
+        // The window as tall as what it shows (its frame added), within the least and the most.
+        // Only the approval window the worker opened (a popup window, this page its one tab):
+        // the same page in a browser tab must never resize the user's browser.
+        fit: (inner: number) => {
+          // Never past the screen's bottom from where the window's top is, so its buttons stay
+          // on screen on a short display.
+          const top = Math.max(0, window.screenY - ((window.screen as Screen & { availTop?: number }).availTop ?? 0));
+          const most = Math.min(APPROVAL_MAX_HEIGHT, window.screen.availHeight - top - 8);
+          const height = Math.round(Math.min(most, Math.max(APPROVAL_MIN_HEIGHT, inner + window.outerHeight - window.innerHeight)));
+          if (Math.abs(height - window.outerHeight) <= 2) return;
+          void chrome.windows
+            .getCurrent({ populate: true })
+            .then((w) => (w.id === undefined || w.type !== "popup" || (w.tabs?.length ?? 0) > 1 ? undefined : chrome.windows.update(w.id, { height })))
+            .catch(() => undefined);
+        },
+      }
+    : ledgerStep === "add" || ledgerStep === "solana" ? { ledger: ledgerStep } : {},
 );

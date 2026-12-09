@@ -62,8 +62,9 @@ export interface DappHost {
   /** The user acted in an approval window: start the auto-lock timer again. A site's own
    *  requests never do. */
   touch(): Promise<void>;
-  /** Open the approval window for request `id`; its window ID, to notice it closing. */
-  openWindow(id: string): Promise<number | undefined>;
+  /** Open the approval window for request `id` (of `kind`, for the height it opens at); its
+   *  window ID, to notice it closing. */
+  openWindow(id: string, kind?: DappRequest["kind"]): Promise<number | undefined>;
   /** Tell connected sites' pages that their view (accounts, chain) may have changed;
    *  `also`, a site just disconnected, is told too. */
   notify(also?: string | readonly string[]): void;

@@ -32,6 +32,8 @@ import {
   type AnyChain,
   type Coin,
   type NetworkId,
+  plainChainLog,
+  triggerPassed,
 } from "@choice-wallet/chain";
 import { ARC_FEE_RESERVE } from "@choice-wallet/ui/amount";
 import type { AccountInfo, CosmosDisplay, DeviceRequest, Result, Risk, SendReview, Sent, TokenInfo, TxState } from "@choice-wallet/ui/protocol";
@@ -887,7 +889,9 @@ export function createSender(d: SendDeps) {
     try {
       const tx = await (await lcd(network)).tx(hash);
       if (!tx) return { ok: true, result: { state: "pending" } };
-      return { ok: true, result: tx.code === 0 ? { state: "success" } : { state: "failed", log: tx.log } };
+      if (tx.code === 0) return { ok: true, result: { state: "success" } };
+      const passed = triggerPassed(tx.log ?? "");
+      return { ok: true, result: { state: "failed", log: plainChainLog(tx.log ?? ""), ...(passed ? { passed } : {}) } };
     } catch (e) {
       return chainFailure(e);
     }

@@ -102,3 +102,10 @@ export function withSpot(b: Balance, day: SpotDay | null): Balance {
   const c = b.change24h ?? (b.priceUsd === undefined ? undefined : day.change.get(k));
   return { ...b, ...(v !== undefined ? { volume24hUsd: v } : {}), ...(c !== undefined ? { change24h: c } : {}) };
 }
+
+/** A token with its day's turnover across venues, when Choice has one for it: how Swap's "to"
+ *  list ranks what people trade. */
+export function withVolume<T extends { denom: string }>(t: T, day: SpotDay | null): T & { volume24hUsd?: number } {
+  const v = day?.volume.get(spotKey(t.denom, day.idOf));
+  return v === undefined ? t : { ...t, volume24hUsd: v };
+}
