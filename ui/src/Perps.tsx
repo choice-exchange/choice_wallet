@@ -8,7 +8,7 @@
 // again from the chain before the vault builds and grades it.
 
 import { PanelSheet } from "./Sheet";
-import { closePnl, closePrice, fillableWithin, fitToMargin, mostMargin, quantityForMargin, discountedFees, entryGuardProblem, formatUnits, leftToFill, liquidationPrice, marginRemovable, maxLeverageOf, parseUnits, perpQuote, fundingOwed, mostRemovable, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, splitQuantity, triggerKind, type OpenOrder, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
+import { closePnl, closePrice, fillableWithin, fitToMargin, mostMargin, quantityForMargin, discountedFees, entryGuardProblem, formatUnits, leftToFill, liquidationPrice, marginRemovable, maxLeverageOf, parseUnits, perpQuote, fundingOwed, mostRemovable, planClose, planLimit, planOpen, planStopLimit, planTrigger, positionAt, triggerAsTyped, splitQuantity, triggerKind, type OpenOrder, type OrderProblem, type PerpBook, type PerpMarket } from "@choice-wallet/chain";
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
@@ -16,8 +16,8 @@ import { BackIcon, CheckIcon, ChevronRightIcon, CloseIcon, SettingsIcon } from "
 import { IconMenu, MenuItem } from "./Menu";
 import { SortIcon } from "./TokensBar";
 import { useKept } from "./kept";
-import { BackBar, Callout, compactUsd, dayDir, dayText, formatUsd, Screen, signedUsd } from "./kit";
-import type { Balance, SendReview } from "./protocol";
+import { BackBar, Callout, compactAmount, compactUsd, dayDir, dayText, formatUsd, Screen, signedUsd, WalletAmount } from "./kit";
+import type { Balance, SendReview, UiRequest } from "./protocol";
 import { useRequest } from "./request";
 import { usdPrice } from "./PriceChart";
 import { marketLogo } from "./marketLogos";
@@ -280,7 +280,7 @@ function Stat({ label, aside, value, sub, title }: { label: string; aside?: stri
 /** A market. From the markets: the market, and a line for a position held there. From a
  *  position (`focus`, the trading account holding it): the position first, its actions (close,
  *  TP / SL, margin, add) in place of Long and Short. */
-export function PerpMarketView({ id, canSign, note, focus: startFocus, balances, onBack, onOrder, onReview }: { id: string; canSign: boolean; note?: string; focus?: number; /** The wallet's balances: what the default account spends on Increase. */ balances?: Balance[] | null; onBack: () => void; /** `from`: an order from a position (its trading account), to come back to. */ onOrder: (long: boolean, from?: number, close?: LimitClose) => void; onReview: (r: SendReview, done?: string) => void }) {
+export function PerpMarketView({ id, canSign, note, focus: startFocus, balances, onBack, onOrder, onReview }: { id: string; canSign: boolean; note?: string; focus?: number; /** The wallet's balances: what the default account spends on Increase. */ balances?: Balance[] | null; onBack: () => void; /** `from`: an order from a position (its trading account), to come back to. */ onOrder: (long: boolean, from?: number, close?: LimitClose) => void; onReview: (r: SendReview, done?: string, /** The request it came from, built again by Try again if the chain refuses it (a trigger the mark passed meanwhile). */ again?: UiRequest) => void }) {
   const [focus, setFocus] = useState<number | undefined>(startFocus);
   /** The position's sheet open over the screen. */
   const [sheet, setSheet] = useState<"tpsl" | "margin" | "size" | "failed" | "protection" | null>(null);
@@ -292,6 +292,9 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
   const [book, setBook] = useState<PerpBook | null>(null);
   /** Orders resting on this market, per trading account: read with the book. */
   const [orders, setOrders] = useState<{ nonce: number; orders: OpenOrder[] }[] | null>(null);
+  /** The book and the orders have each answered once, read or not: the position's card waits
+   *  for them, so its take profit, its track and what closing makes don't shift in after it. */
+  const [first, setFirst] = useState({ book: false, orders: false });
   const [now, setNow] = useState(Date.now());
   const [slippage, setSlippageNow] = useState(() => storedSlippage(id));
   const setSlippage = (bps: number) => {
@@ -306,13 +309,18 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
 
   useEffect(() => {
     let live = true;
+    setFirst({ book: false, orders: false });
     const read = () =>
       void backend.send({ type: "perp_book", market: id }).then((r) => {
-        if (live && r.ok) setBook(r.result);
+        if (!live) return;
+        if (r.ok) setBook(r.result);
+        setFirst((f) => (f.book ? f : { ...f, book: true }));
       });
     const listed = () =>
       void backend.send({ type: "perp_orders", market: id }).then((r) => {
-        if (live && r.ok) setOrders(r.result);
+        if (!live) return;
+        if (r.ok) setOrders(r.result);
+        setFirst((f) => (f.orders ? f : { ...f, orders: true }));
       });
     read();
     listed();
@@ -425,8 +433,9 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
                 held={slippageBad}
                 onCancel={(hash) => void cancel(focused.nonce, hash)}
                 onSubmit={async (takes, stop) => {
-                  const r = await run({ type: "prepare_perp_trigger", market: id, nonce: focused.nonce, slippage: Number(slippage) / 10_000, ...(takes ? { takes } : {}), ...(stop ? { stop } : {}) });
-                  if (r) onReview(r, "TP / SL set");
+                  const ask: UiRequest = { type: "prepare_perp_trigger", market: id, nonce: focused.nonce, slippage: Number(slippage) / 10_000, ...(takes ? { takes } : {}), ...(stop ? { stop } : {}) };
+                  const r = await run(ask);
+                  if (r) onReview(r, "TP / SL set", ask);
                 }}
               />
             ) : (
@@ -512,7 +521,11 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
         <>
           {closing && !sheet && <Callout level="red">{closing}</Callout>}
           <div className="position-with-close">
-            <PositionHero position={focused} market={market} book={book} exits={exits} {...(canSign ? { onExits: () => setSheet("tpsl") } : {})} />
+            {first.book && first.orders ? (
+              <PositionHero position={focused} market={market} book={book} exits={exits} {...(canSign ? { onExits: () => setSheet("tpsl") } : {})} />
+            ) : (
+              <div className="skeleton pos-hero-wait" />
+            )}
           </div>
           <h2 className="token-section">Market</h2>
           {/* The market, briefly: the position is the point here. */}
@@ -649,8 +662,9 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
                             busy={busy}
                             held={slippageBad}
                             onSubmit={async (change) => {
-                              const r = await run({ type: "prepare_perp_edit", market: id, nonce: o.nonce, hash: o.hash, slippage: Number(slippage) / 10_000, ...change });
-                              if (r) onReview(r, "Order changed");
+                              const ask: UiRequest = { type: "prepare_perp_edit", market: id, nonce: o.nonce, hash: o.hash, slippage: Number(slippage) / 10_000, ...change };
+                              const r = await run(ask);
+                              if (r) onReview(r, "Order changed", ask);
                             }}
                           />
                         </div>
@@ -1211,7 +1225,10 @@ function TriggerPanel({
         )}
         {takes.map((t, i) => (
           <div key={i} className="trigger-line">
-            <input className="num" inputMode="decimal" autoComplete="off" placeholder="Price" aria-label={several ? `Take profit ${i + 1} price` : "Take profit price"} value={t.price} onFocus={() => setFocus(i)} onChange={(e) => setLevel(i, { price: e.target.value })} />
+            <input className="num" inputMode="decimal" autoComplete="off" placeholder="Price" aria-label={several ? `Take profit ${i + 1} price` : "Take profit price"} value={t.price} onFocus={() => setFocus(i)} onChange={(e) => setLevel(i, { price: triggerAsTyped(e.target.value, planTrigger(m, p, { take: true, trigger: e.target.value, slippage }) as OrderProblem) })} onBlur={() => {
+                const plan = t.price.trim() ? (planTrigger(m, p, { take: true, trigger: t.price, slippage }) as OrderProblem) : null;
+                if (plan?.snapTo) setLevel(i, { price: plan.snapTo });
+              }} />
             {several ? (
               <>
                 <span className="trigger-share">
@@ -1241,7 +1258,7 @@ function TriggerPanel({
       <div className="trigger-field">
         {head("Stop loss", pnl(stop), "stop")}
         <div className="trigger-line">
-          <input className="num" inputMode="decimal" autoComplete="off" placeholder="Price" aria-label="Stop loss price" value={stop} onChange={(e) => setStop(e.target.value)} />
+          <input className="num" inputMode="decimal" autoComplete="off" placeholder="Price" aria-label="Stop loss price" value={stop} onChange={(e) => setStop(triggerAsTyped(e.target.value, planTrigger(m, p, { take: false, trigger: e.target.value, slippage }) as OrderProblem))} onBlur={() => stopPlan && "snapTo" in stopPlan && stopPlan.snapTo && setStop(stopPlan.snapTo)} />
           {picks("Stop loss", [-0.25, -0.5, -0.75], setStop)}
         </div>
       </div>
@@ -1870,7 +1887,7 @@ export function PerpOrderView({
                     Max {marginMax}
                   </button>
                 ) : free !== null && !limit ? (
-                  <span className="meta num">{trading === 0 ? `Balance ${formatUnits(free, market.quoteDecimals)}` : `${readable(free, market.quoteDecimals)} free`}</span>
+                  <span className="meta num">{trading === 0 ? <WalletAmount amount={free} decimals={market.quoteDecimals} /> : `${compactAmount(free.toString(), market.quoteDecimals)} free`}</span>
                 ) : null}
               </div>
             </section>
@@ -2033,7 +2050,10 @@ export function PerpOrderView({
                     <section key={kind} className="order-card" aria-label={label}>
                       <span className="eyebrow">{label}</span>
                       <span className="trigger-row">
-                        <input className="trigger-input num" inputMode="decimal" autoComplete="off" placeholder={long === (kind === "take") ? "Above entry" : "Below entry"} aria-label={`${label} price`} value={v} onChange={(e) => set(e.target.value)} />
+                        <input className="trigger-input num" inputMode="decimal" autoComplete="off" placeholder={long === (kind === "take") ? "Above entry" : "Below entry"} aria-label={`${label} price`} value={v} onChange={(e) => set(triggerAsTyped(e.target.value, triggerPlan(e.target.value, kind === "take") as OrderProblem | null))} onBlur={() => {
+                          const plan = kind === "take" ? takePlan : stopPlan;
+                          if (plan && "snapTo" in plan && plan.snapTo) set(plan.snapTo);
+                        }} />
                         {pnl !== null && <span className={`trigger-pnl num ${pnl >= 0 ? "up" : "down"}`}>{signedUsd(pnl)}</span>}
                       </span>
                     </section>

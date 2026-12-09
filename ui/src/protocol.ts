@@ -38,6 +38,7 @@ export type LedgerSolana = { path: string; public_key: string };
 export type NewSecret = { mnemonic: string } | { private_key: string };
 
 export type { FeeDiscount, Nft, NftCollection, NftStandard, OpenOrder, PerpBook, PerpMarket } from "@choice-wallet/chain";
+import type { TurboChoice } from "./turbo";
 import type { AddedChain, ChartRange, FeeDiscount, NftCollection, NftStandard, OpenOrder, PerpBook, PerpMarket, PricePoint, Proposal, VoteCast, VoteOptionName } from "@choice-wallet/chain";
 /** The account's NFTs by collection; `evmDown`: no EVM endpoint answered, so ERC721s may be
  *  missing. */
@@ -127,6 +128,8 @@ export type UiRequest =
       safetyWords?: boolean;
       /** Liquidation alerts: how near (percent of the mark), 0 for off. */
       liqAlert?: number;
+      /** Turbo's standing swap approvals: off, or on for a while (ui/src/turbo.ts). */
+      turbo?: TurboChoice;
     }
   | { type: "balances"; poll?: boolean; part?: "injective" }
   /** A token's USD price over `range`, for its screen. */
@@ -660,6 +663,9 @@ export type PerpReviewMarket = {
   takerFee: number;
   /** The maker fee, a fraction (below 0 a rebate): what a post-only order holds. */
   makerFee?: number;
+  /** The mark price when the review was built: a trigger close to it may be passed before
+   *  the transaction lands, and the chain then refuses it. */
+  mark?: number;
   /** A close: the position's entry price, and where the book says the close fills now. */
   close?: { entryPrice: number; expectedPrice: number };
   /** A take profit or stop loss: the position it closes, for the profit or loss at each trigger. */
@@ -844,6 +850,9 @@ export type SwapStepInfo = {
   /** The approve step: the wallet couldn't check who else Permit2 lets spend this token (its
    *  EVM history is off or didn't answer), so one may take what it approves (run-5). */
   permit2Unchecked?: true;
+  /** Turbo is on: the approvals are for all of the token, Permit2's until this (unix
+   *  seconds; TURBO_FOREVER, until revoked). */
+  turbo?: number;
 };
 
 export type SwapStep = "approve" | "permit2" | "swap";
@@ -874,7 +883,8 @@ export type SwapQuote = {
  *  flag it nor name it like another token (it may still have no route: the quote says).
  *  `shown`: the user added it or chose to show it. `usd`: a held amount's dollar value, when
  *  priced. */
-export type SwapToken = TokenInfo & { amount?: string; usd?: number; onChoice?: boolean; shown?: boolean };
+/** `volume24hUsd`: its day's turnover across venues, when known (mainnet, USD values on). */
+export type SwapToken = TokenInfo & { amount?: string; usd?: number; onChoice?: boolean; shown?: boolean; volume24hUsd?: number };
 
 /** A broadcast transaction. `chain` names the chain (its key) when it was signed on another
  *  chain than Injective. */
@@ -1135,6 +1145,9 @@ export type Settings = {
    *  the words. */
   safetyWords: boolean;
   words: string;
+  /** Turbo: when its standing swap approvals end (unix seconds; TURBO_FOREVER, until it's
+   *  turned off), 0 when off or ended. */
+  turbo: number;
 };
 
 /** What an account holds on one EVM chain (`chain` is its key). */
@@ -1153,7 +1166,13 @@ export type SnapshotView = {
   activity?: { at: number; value: ActivityPage };
 };
 
-export type TxState = { state: "pending" | "success" | "failed"; log?: string };
+export type TxState = {
+  state: "pending" | "success" | "failed";
+  log?: string;
+  /** Failed because the mark passed this kind of trigger order's price before it landed:
+   *  what it was set for is there now, so closing at the mark is offered. */
+  passed?: "take" | "stop";
+};
 
 /** What a site asked for, waiting for the user in an approval window. `origin` comes from
  *  the browser, never from the page. */

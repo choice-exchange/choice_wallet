@@ -6,12 +6,13 @@ import { chainByKey } from "@choice-wallet/chain";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
-import { BellIcon, BookIcon, CheckIcon, ChevronRightIcon, ClockIcon, DollarIcon, ExpandIcon, GlobeIcon, KeyIcon, LifebuoyIcon, LockIcon, PanelIcon, PencilIcon, ServerIcon, ShieldIcon, TrashIcon, WalletIcon, WarningIcon, WordsIcon } from "./icons";
+import { BellIcon, BoltIcon, BookIcon, CheckIcon, ChevronRightIcon, ClockIcon, DollarIcon, ExpandIcon, GlobeIcon, KeyIcon, LifebuoyIcon, LockIcon, PanelIcon, PencilIcon, ServerIcon, ShieldIcon, TrashIcon, WalletIcon, WarningIcon, WordsIcon } from "./icons";
 import { BackBar, Screen } from "./kit";
 import type { Connection, NotifyMode, Settings, Status } from "./protocol";
 import { useRequest } from "./request";
 import { ChangePasswordView, ResetView, RevealView, type SecurityView } from "./Security";
 import { ServersView } from "./Servers";
+import { TURBO_FOREVER, turboUntil, type TurboChoice } from "./turbo";
 
 type Choice<T> = { key: T; label: string; sub?: string };
 
@@ -36,7 +37,23 @@ const LIQ: readonly Choice<number>[] = [
   { key: 0, label: "Off", sub: "No liquidation checks in the background." },
 ];
 
-type Page = "servers" | "sites" | "notify" | "liq" | "lock" | SecurityView;
+/** Turbo: standing swap approvals, off or for a while (ui/src/turbo.ts). */
+const TURBO: readonly Choice<TurboChoice>[] = [
+  { key: "off", label: "Off", sub: "Each swap approves exactly what it spends." },
+  { key: "1d", label: "1 day" },
+  { key: "7d", label: "7 days" },
+  { key: "30d", label: "30 days" },
+  { key: "forever", label: "Until I turn it off", sub: "No end date: the approvals stay until you revoke them in Approvals and grants." },
+];
+
+/** Turbo's state in a few words: off, its end date, or no end. */
+function turboLabel(until: number): string {
+  if (until === 0) return "Off";
+  if (until >= TURBO_FOREVER) return "On";
+  return `Until ${new Date(until * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+}
+
+type Page = "servers" | "sites" | "notify" | "liq" | "lock" | "turbo" | SecurityView;
 
 /** How far down the list was when one of its screens was opened, for the way back. */
 let left = 0;
@@ -194,6 +211,33 @@ export function SettingsView({
           onBack={close}
         />
       );
+    case "turbo":
+      if (!settings) break;
+      return (
+        <ChoiceView
+          title="Turbo"
+          lead="Swap a token again without approving it again. The first swap of each token approves all of it to Permit2, and lets Choice's swap contract take it through Permit2 until Turbo ends. A bug in either could reach those tokens until then."
+          choices={TURBO}
+          value={settings.turbo === 0 ? "off" : settings.turbo >= TURBO_FOREVER ? "forever" : ("" as TurboChoice)}
+          onPick={(turbo) => {
+            setSettings({ ...settings, turbo: turboUntil(turbo, Math.floor(Date.now() / 1000)) });
+            saving.current = saving.current.then(async () => {
+              const r = await run({ type: "save_settings", turbo });
+              if (r) setSettings(r);
+            });
+            close();
+          }}
+          onBack={close}
+        >
+          <p className="meta">
+            Turning it off stops new ones. Approvals already given stay until they end or you revoke them in{" "}
+            <button type="button" className="link" style={{ margin: 0, padding: 0 }} onClick={away(onApprovals)}>
+              Approvals and grants
+            </button>
+            .
+          </p>
+        </ChoiceView>
+      );
     case "lock":
       if (!settings) break;
       return (
@@ -244,6 +288,7 @@ export function SettingsView({
             <LinkRow icon={<BookIcon />} label="Address book" onClick={away(onContacts)} />
           </Group>
           <Group title="Security">
+            <LinkRow icon={<BoltIcon />} label="Turbo" sub="Approve a token once for swaps" value={turboLabel(settings.turbo)} onClick={() => open("turbo")} />
             <LinkRow icon={<ClockIcon />} label="Auto-lock" value={LOCK_AFTER.find((l) => l.key === settings.autoLock)?.label} onClick={() => open("lock")} />
             <LinkRow icon={<PencilIcon />} label="Change password" onClick={() => open("password")} />
             <LinkRow icon={<ShieldIcon />} label="Approvals and grants" sub="Who can spend your tokens" onClick={away(onApprovals)} />
@@ -334,7 +379,7 @@ function SwitchRow({ icon, label, sub, checked, onChange, children }: { icon: Re
 }
 
 /** One of a few, each with what it means. Picking one goes back. */
-function ChoiceView<T extends string | number>({ title, lead, choices, value, onPick, onBack }: { title: string; lead?: string; choices: readonly Choice<T>[]; value: T; onPick: (v: T) => void; onBack: () => void }) {
+function ChoiceView<T extends string | number>({ title, lead, choices, value, onPick, onBack, children }: { title: string; lead?: string; choices: readonly Choice<T>[]; value: T; onPick: (v: T) => void; onBack: () => void; /** Under the choices. */ children?: ReactNode }) {
   return (
     <Screen top={<BackBar title={title} onBack={onBack} />}>
       {lead && <p className="lead">{lead}</p>}
@@ -346,6 +391,7 @@ function ChoiceView<T extends string | number>({ title, lead, choices, value, on
           </button>
         ))}
       </div>
+      {children}
     </Screen>
   );
 }

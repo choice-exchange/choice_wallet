@@ -311,6 +311,13 @@ function orderbook(messages: readonly Record<string, unknown>[], address: string
     const label = typeof from === "number" && typeof to === "number" ? `Trading account ${from} to ${to}` : "Moved between trading accounts";
     return { label, ...(moved.length ? { moved } : {}) };
   }
+  // Perp orders that only close and fire on a trigger: take profits and stop losses; with a
+  // cancel beside them (or any order with one), an edit.
+  const creates = names.every((n) => /^MsgCreateDerivative(Market|Limit)Order$/.test(n) || /^MsgCancelDerivativeOrder$/.test(n));
+  const made = messages.filter((_, i) => /^MsgCreateDerivative/.test(names[i]!)).map((m) => m["order"]);
+  const exits = made.length > 0 && made.every((o) => isObject(o) && /^0+(?:\.0+)?$/.test(String(o["margin"] ?? "")) && /^(STOP|TAKE)_(BUY|SELL)$/.test(String(o["order_type"] ?? "")));
+  if (creates && made.length > 0 && names.some((n) => n === "MsgCancelDerivativeOrder")) return { label: exits ? "TP / SL changed" : "Order changed" };
+  if (creates && exits) return { label: "TP / SL set" };
   const label = kind ? ORDER_LABELS[kind] : undefined;
   if ((kind === "MsgCreateDerivativeMarketOrder" || kind === "MsgCreateDerivativeLimitOrder") && messages.length === 1) {
     const perp = perpOrder(messages[0]!["order"]);

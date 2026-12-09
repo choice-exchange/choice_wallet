@@ -720,7 +720,7 @@ try {
       const acct = (await lcd(`/cosmos/auth/v1beta1/accounts/${key.address}`)).account;
       const base = acct.base_account ?? acct;
       await onSite(`(window.__signAndSend(${JSON.stringify({ from: key.address, to: KEYLESS, grants: true, pubKey: key.pubKey, accountNumber: base.account_number, sequence: base.sequence ?? "0" })}), true)`);
-      const grantReview = await approve("Simulated on", "Sign", "live-a2-grant", "GRANT");
+      const grantReview = await approve("Network fee", "Sign", "live-a2-grant", "GRANT");
       if (!grantReview.includes("could send ALL your tokens")) throw new Error(`the grant wasn't shown as red: ${grantReview}`);
       let sent;
       for (let n = 0; !(sent = await onSite("window.__sent")); n += 300) {
@@ -1090,7 +1090,7 @@ try {
       [me] = await reply();
       const wrapped = await balanceOf(WINJ, me);
       await ask("eth_sendTransaction", [{ from: me, to: WINJ, value: `0x${(10n ** 16n).toString(16)}`, data: "0xd0e30db0" }]);
-      await approve("Estimated on", "Confirm", "live-w2-wrap");
+      await approve("Network fee", "Confirm", "live-w2-wrap");
       const wrapHash = await reply();
       for (let n = 0; (await balanceOf(WINJ, me)) === wrapped; n += 1000) {
         if (n > 60000) throw new Error(`the wrap ${wrapHash} didn't land`);
@@ -1192,7 +1192,7 @@ try {
       if ((await balanceOf(USDC_T, me)) < amountIn) {
         const wrapped = await balanceOf(WINJ, me);
         await ask("eth_sendTransaction", [{ from: me, to: WINJ, value: `0x${(2n * 10n ** 17n).toString(16)}`, data: "0xd0e30db0" }]);
-        await approve("Estimated on", "Confirm", "live-b2-wrap");
+        await approve("Network fee", "Confirm", "live-b2-wrap");
         const wrapHash = await reply();
         for (let n = 0; (await balanceOf(WINJ, me)) === wrapped; n += 1000) {
           if (n > 60000) throw new Error(`the wrap ${wrapHash} didn't land`);
@@ -1526,7 +1526,7 @@ try {
     await click("Review");
     await waitText("More details", 30000);
     await evalIn(`document.querySelector("details.advanced").open = true`);
-    await waitText("Simulated on", 30000);
+    await waitText("Network fee", 30000);
     if (!(await text()).includes("Solana Devnet")) throw new Error("the review isn't for Solana Devnet");
     await shot("live-sol3-review");
     await click("Confirm and send");
@@ -1568,7 +1568,7 @@ try {
     const before = { me: BigInt((await sol("getBalance", [me])).value), to: BigInt((await sol("getBalance", [recipient])).value) };
     const { blockhash } = (await sol("getLatestBlockhash", [{ commitment: "confirmed" }])).value;
     await onSite(`window.__solSend(${JSON.stringify({ to: recipient, lamports: lamports.toString(), blockhash, v0: true })})`);
-    const body = await approve("Simulated on", "Sign", "live-ss2-solana-tx");
+    const body = await approve("Network fee", "Sign", "live-ss2-solana-tx");
     if (!body.includes("Solana Devnet")) throw new Error(`the approval isn't for Solana Devnet: ${body}`);
     console.log("approval:", body.split("\n").filter((l) => /SOL|Simulated|fee/i.test(l)).join(" | "));
     const signature = await reply();
@@ -1611,7 +1611,7 @@ try {
       const wei = BigInt(Math.round(Number(amount) * 1e6)) * 10n ** 12n;
       const before = { me: BigInt(await evmRpc("eth_getBalance", [me, "latest"])), to: BigInt(await evmRpc("eth_getBalance", [to, "latest"])) };
       await ask("eth_sendTransaction", [{ from: me, to, value: `0x${wei.toString(16)}` }]);
-      const evmReview = await approve("Estimated on", "Confirm", "live-s2-evm-tx");
+      const evmReview = await approve("Network fee", "Confirm", "live-s2-evm-tx");
       if (!evmReview.includes("Injective testnet (EVM)")) throw new Error("the review isn't for testnet's EVM side");
       const hash = await reply();
       let receipt = null;
@@ -1635,7 +1635,7 @@ try {
       const bankBefore = { me: await injOf(key.address), to: await injOf(recipient) };
       // Started, not awaited: it waits for the approval below.
       await onSite(`(window.__signAndSend(${JSON.stringify({ from: key.address, to: recipient, amount: wei.toString(), pubKey: key.pubKey, accountNumber: base.account_number, sequence: base.sequence ?? "0" })}), true)`);
-      const cosmosReview = await approve("Simulated on", "Sign", "live-s3-sign-direct");
+      const cosmosReview = await approve("Network fee", "Sign", "live-s3-sign-direct");
       if (!cosmosReview.includes("Simulated")) throw new Error("the Cosmos review has no simulation");
       let sent;
       for (let n = 0; !(sent = await onSite("window.__sent")); n += 300) {
@@ -1777,7 +1777,7 @@ try {
     if (!review.includes("Injective testnet (EVM)")) throw new Error("the review is not for Injective testnet's EVM side; stopping");
     const to = (await evalIn(`document.querySelector(".recipient").textContent`)).trim();
     const before = { from: await tokenOf(sender), to: await tokenOf(to), inj: BigInt(await evmRpc("eth_getBalance", [sender, "latest"])) };
-    console.log("review: to", to, "| from", sender, "| fee", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "network fee") + 1], "| estimated on", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "estimated on") + 1]);
+    console.log("review: to", to, "| from", sender, "| fee", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "network fee") + 1]);
     await shot("live-t2-review");
     await click("Confirm and send");
     for (let n = 0; ; n += 500) {
@@ -1817,7 +1817,7 @@ try {
   if (!review.includes("Injective testnet")) throw new Error("the review is not for Injective testnet; stopping");
   const to = (await evalIn(`document.querySelector(".recipient").textContent`)).trim();
   before.to = await injOf(to);
-  console.log("review: to", to, "| fee", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "network fee") + 1], "| simulated on", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "simulated on") + 1]);
+  console.log("review: to", to, "| fee", review.split("\n")[review.split("\n").findIndex((l) => l.toLowerCase() === "network fee") + 1]);
   await shot("live-2-review");
   await click("Confirm and send");
   for (let n = 0; ; n += 500) {

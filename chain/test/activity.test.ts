@@ -241,6 +241,13 @@ test("a perp order keeps its market and side; one with no margin only closes (74
   assert.deepEqual(row(order("SELL", "0.000000000000000000")).perp, { marketId: market, subaccountId: `0x${"00".repeat(32)}`, long: false, close: true });
   assert.equal(row(order("SELL", "60.65")).label, "Perp order");
   assert.equal(row(order("WHATEVER", "1")).perp, undefined);
+  // Take profits and stop losses: named so, and as an edit with the cancel beside them.
+  const rows = (ms: Record<string, unknown>[]) => summarize(tx(132, ms, feePaidBy(ME)), ME);
+  const cancel = { "@type": "/injective.exchange.v2.MsgCancelDerivativeOrder", sender: ME, market_id: market, subaccount_id: `0x${"00".repeat(32)}`, order_hash: `0x${"11".repeat(32)}` };
+  assert.equal(row(order("TAKE_BUY", "0")).label, "TP / SL set");
+  assert.equal(rows([order("TAKE_BUY", "0"), order("STOP_BUY", "0")]).label, "TP / SL set");
+  assert.equal(rows([cancel, order("TAKE_BUY", "0")]).label, "TP / SL changed");
+  assert.equal(rows([cancel, order("BUY", "5")]).label, "Order changed");
   // Someone's liquidation, the liquidator's: named, never this account's own.
   const liq = summarize(tx(131, [{ "@type": "/injective.exchange.v2.MsgBatchLiquidatePositions", sender: THEM, liquidations: [] }], feePaidBy(THEM)), ME);
   assert.deepEqual([liq.kind, liq.label, liq.signed], ["orderbook", "Liquidation", false]);

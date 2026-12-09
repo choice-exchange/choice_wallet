@@ -1,7 +1,7 @@
 // How the swap picker lays out its tokens (ui/src/Swap.tsx's TokenPicker): in which group each
-// sits, in what order, and its amount cut short enough for a row.
+// sits, and in what order.
 
-import { formatShort, formatUnits, usdValue } from "@choice-wallet/chain";
+import { usdValue } from "@choice-wallet/chain";
 
 import type { SwapToken } from "./protocol";
 
@@ -24,12 +24,6 @@ export function groupOf(t: SwapToken): Group {
   if (t.shown) return "shown";
   return t.onChoice ? "choice" : "other";
 }
-/** The flags beside a row's symbol: every token off the wallet's list says so, and one Choice
- *  trades (by the host's rule) says that too, quieter. */
-export function rowFlags(t: SwapToken): { text: string; quiet: boolean }[] {
-  if (t.known) return [];
-  return [{ text: "Unlisted", quiet: false }, ...(t.onChoice ? [{ text: "On Choice", quiet: true }] : [])];
-}
 /** The wallet's listed tokens first (an unlisted token's dollar value is its maker's pool's
  *  to say), then by dollar value, then by symbol. */
 export function byWorth(a: SwapToken, b: SwapToken): number {
@@ -39,18 +33,19 @@ export function byWorth(a: SwapToken, b: SwapToken): number {
   return a.symbol.localeCompare(b.symbol);
 }
 
-// Cut, never rounded up: a row never shows more than is held.
-const BIG = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2, roundingMode: "trunc" });
-const MID = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4, roundingMode: "trunc" });
-const SMALL = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4, roundingMode: "trunc" });
-/** An amount short enough for a row: 15.14M, 77,945.6216, 0.007289, <0.000001, each cut
- *  from the exact amount (a string, so no float rounds it first). Display only. */
-export function rowAmount(amount: string, decimals: number): string {
-  const exact = formatShort(amount, decimals);
-  if (exact.startsWith("<")) return exact;
-  const whole = formatUnits(amount, decimals);
-  const n = Number(whole);
-  return (n >= 1e6 ? BIG : n >= 1 ? MID : SMALL).format(whole as Intl.StringNumericLiteral);
+/** What you hold, by dollar value alone, then by symbol. */
+export function byValue(a: SwapToken, b: SwapToken): number {
+  const d = (worth(b) ?? -1) - (worth(a) ?? -1);
+  return d !== 0 ? d : a.symbol.localeCompare(b.symbol);
+}
+
+/** Swap's "to" list, most traded first: still the wallet's listed tokens before any other (an
+ *  unlisted token's turnover is its maker's to inflate), then by the day's volume, then as
+ *  byWorth. */
+export function byPopularity(a: SwapToken, b: SwapToken): number {
+  if (a.known !== b.known) return a.known ? -1 : 1;
+  const d = (b.volume24hUsd ?? -1) - (a.volume24hUsd ?? -1);
+  return d !== 0 ? d : byWorth(a, b);
 }
 
 const VENUES: Record<string, string> = { "pumex-v2": "Pumex V2", pumex: "Pumex", choice: "Choice", helix: "INJ orderbook", orderbook: "INJ orderbook" };

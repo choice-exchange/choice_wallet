@@ -975,8 +975,8 @@ try {
   await p.waitText("Review send");
   await p.waitText("1.5 INJ");
   await p.waitText(`You entered ${THEM_EVM}`);
-  // The endpoint that simulated it shows without opening anything (SECURITY.md).
-  await p.waitText(`127.0.0.1:${lcd.address().port}`);
+  // The endpoint that simulated it is named on the fee, on hover (SECURITY.md).
+  await p.waitSel(`[title*="Simulated on 127.0.0.1:${lcd.address().port}"]`);
   // The address is drawn in fours, but selecting it copies the address alone.
   const copies = await p.eval(`(() => { const r = document.querySelector(".recipient"); getSelection().selectAllChildren(r); const s = getSelection().toString(); getSelection().removeAllRanges(); return s === r.textContent; })()`);
   if (!copies) throw new Error("selecting the recipient copies more than the address");
@@ -988,7 +988,8 @@ try {
   await p.click("Continue");
   await p.waitText("Review send", 15000);
   // 82,771 gas simulated × 1.3 = 107,603 gas, at 160000000 inj per gas.
-  await p.waitText("0.00001721648 INJ");
+  // Shown short; exact on hover.
+  await p.waitSel(`[title*="0.00001721648 INJ"]`);
   const review = await p.eval("document.body.innerText");
   const to = (await p.eval(`document.querySelector(".recipient").textContent`)).trim();
   console.log("review to", to);
@@ -1292,7 +1293,6 @@ try {
   await p.waitText("Review order", 15000);
   await p.waitText("Expected PnL");
   await p.waitText("At worst, 23.74 USDT");
-  await p.waitText("Reduces a long on INJ/USDT PERP");
   await p.shot("16g2b-review-close");
   {
     const before = broadcasts.length;
@@ -1344,7 +1344,6 @@ try {
   await p.shot("16g2c-sheet-increase");
   await p.click("Review increase");
   await p.waitText("You open a long", 15000);
-  await p.waitText("Opens a long of");
   await p.shot("16g2d-review-order");
   {
     const before = broadcasts.length;
@@ -1681,7 +1680,7 @@ try {
   await p.waitText("Minimum received", 30000);
   await p.click("Review swap");
   await p.waitText("Review swap", 30000);
-  for (const t of ["You swap", "You get at least", "Choice expects", "0.5 INJ", "A swap through Choice's aggregator"]) await p.waitText(t);
+  for (const t of ["You swap", "You get at least", "Expected", "0.5 INJ"]) await p.waitText(t);
   await p.shot("16q-review-swap");
   await p.click("Confirm swap");
   await p.waitText("Swapped", 15000);
@@ -1704,7 +1703,7 @@ try {
   await p.shot("16r-swap-usdt-quote");
   await p.click("Review (3 steps)");
   await p.waitText("Review approval", 30000);
-  for (const t of ["Approve for this swap", "Permit2 can take exactly this", "Then one more approval, and the swap."]) await p.waitText(t);
+  for (const t of ["APPROVE USDT FOR THIS SWAP", "Permit2 can take exactly this", "Then one more approval, and the swap."]) await p.waitText(t);
   await p.shot("16s-review-approve");
   await p.click("Approve");
   await p.waitText("Next step", 15000);
@@ -1735,7 +1734,7 @@ try {
   await toWallet(p);
   await p.click("Bridge");
   await p.waitText("Bridge USDC");
-  await p.waitText("Balance 3 USDC", 15000);
+  await p.waitText("Balance\n3", 15000); // the wallet icon, read by a screen reader as "Balance"
   await p.click("Choose the chain");
   await p.waitText("Bridge to");
   await p.eval(`[...document.querySelectorAll(".token")].find((b) => b.querySelector(".symbol")?.textContent === "Base").click()`);
@@ -1745,7 +1744,7 @@ try {
   await p.shot("16v-bridge-quote");
   await p.click("Review (2 steps)");
   await p.waitText("Review approval", 30000);
-  for (const t of ["Approve for this transfer", "Circle's bridge (CCTP) can take exactly this", "Then the transfer itself."]) await p.waitText(t);
+  for (const t of ["APPROVE USDC FOR THIS TRANSFER", "Circle's bridge (CCTP) can take exactly this", "Then the transfer itself."]) await p.waitText(t);
   await p.shot("16w-review-bridge-approve");
   await p.click("Approve");
   await p.waitText("Next step", 15000);
@@ -1770,7 +1769,7 @@ try {
   // its public endpoints by the service worker; picking Base turns the transfer toward
   // Injective, with Choice's INJ top-up offered.
   await p.click("Bridge");
-  await p.waitText("Balance 3 USDC", 15000);
+  await p.waitText("Balance\n3", 15000); // the wallet icon, read by a screen reader as "Balance"
   await p.click("Choose where it comes from");
   await p.waitText("Bridge from");
   for (const t of ["Base", "Arbitrum", "Ethereum", "Solana"]) await p.waitText(t);

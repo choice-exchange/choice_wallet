@@ -37,7 +37,7 @@ test("past a gap (more new rows than a page holds), it starts over", () => {
 });
 
 // F19: an unlisted token with a listed token's symbol read as the listed one in Activity.
-test("a row names an unlisted token with where it lives", () => {
+test("a row names an unlisted token named like a listed one with where it lives", () => {
   const usdt = "peggy0xdAC17F958D2ee523a2206206994597C13D831ec7";
   const copy = "factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqe2hm49/usdt";
   assert.equal(rowSymbol(usdt, { symbol: "USDT", known: true }), "USDT");
@@ -45,6 +45,13 @@ test("a row names an unlisted token with where it lives", () => {
   assert.notEqual(unlisted, "USDT");
   assert.match(unlisted, /^USDT · factory\//);
   assert.equal(rowSymbol(copy, { symbol: "", known: false }), rowSymbol(copy, undefined));
+  // Spelled like it, or in another script's letters: still with where it lives.
+  assert.match(rowSymbol(copy, { symbol: "U5DT", known: false }), /^U5DT · /);
+  assert.match(rowSymbol(copy, { symbol: "USDТ", known: false }), /^USDТ · /);
+});
+
+test("a row names an unlisted token named like no listed one by its symbol alone", () => {
+  assert.equal(rowSymbol("erc20:0x503f2A7bAc1E2ff2800Aa92EdB82abeF0bFA631E", { symbol: "SPROUT", known: false }), "SPROUT");
 });
 
 const TX = "6EA996409AD31757FF2BFA2C427FFBFC3ECD28ED8AAE6208FAF5D94DEDC6BE21";

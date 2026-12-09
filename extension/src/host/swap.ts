@@ -5,7 +5,8 @@
 // 2. Steps, each reviewed and confirmed like a send:
 //    - an ERC20 input is pulled through Permit2, so the token must allow Permit2 the amount
 //      (`approve`), and Permit2 must allow Choice's contract the amount for a while
-//      (`permit2`). Both are for this swap's amount exactly, never unlimited;
+//      (`permit2`). Both are for this swap's amount exactly; with the user's Turbo setting on,
+//      for all of the token (Permit2's until Turbo ends), so the next swap skips them;
 //    - the swap: the API's calldata, which the vault reads and builds only if it pays this
 //      account, with a minimum, any fee to Choice's treasury and no unknown adapter.
 //    INJ in needs no approval: it is sent with the swap.
@@ -54,7 +55,12 @@ interface Stored {
 /** `shown`: the tokens the user chose to show on a network (the token filter), which
  *  includes tokens added by contract. `trustOf`: what Choice's lists say of tokens beyond
  *  their logos (host/logos.ts), null when they haven't been read whole lately. */
-export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown: (network: NetworkId) => Promise<string[]>, now: () => number = Date.now, permit2?: Permit2Records, trustOf?: (network: NetworkId) => Promise<ListTrust | null>) {
+/** All of a token, as an ERC20 allowance and as Permit2's (uint160). */
+const ALL_256 = 2n ** 256n - 1n;
+const ALL_160 = 2n ** 160n - 1n;
+
+/** `turbo`: when the user's Turbo setting ends (unix seconds), 0 when off. */
+export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown: (network: NetworkId) => Promise<string[]>, now: () => number = Date.now, permit2?: Permit2Records, trustOf?: (network: NetworkId) => Promise<ListTrust | null>, turbo?: () => Promise<number>) {
   /** The EVM token a wallet key trades as on Choice: native INJ, an ERC20 (an EVM-only
    *  token, a bank-backed `erc20:` denom, or a bank denom's ERC20 pair). */
   async function evmToken(network: NetworkId, denom: string): Promise<string | null> {
@@ -316,6 +322,11 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
       return typeof bound === "string" && bound.toLowerCase() === contract.toLowerCase() ? [] : [evmDenom(contract)];
     };
     const tokens = [q.from, q.to, ...pair(q.from, q.tokenIn), ...pair(q.to, q.tokenOut)];
+    // Turbo: all of the token, Permit2's until the setting ends. The vault builds these only
+    // to Permit2 and Choice's swap contracts, and says so in the review.
+    const until = (await turbo?.()) ?? 0;
+    const rules = until > 0 ? { turbo: true } : undefined;
+    if (until > 0) extra.swap = { ...extra.swap, turbo: until };
     if (step === "approve") {
       // What this gives Permit2, any spender Permit2 already lets spend this token, or that
       // holds a permit signed here, can take before the swap does (run-4, run-5). Such a
@@ -324,24 +335,28 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
       const other = others.spenders[0];
       if (other) return fail("permit2_spender", `Permit2 still lets ${other.slice(0, 6)}…${other.slice(-4)} spend this token. Revoke that in Approvals first.`);
       if (others.unchecked) extra.swap = { ...extra.swap, permit2Unchecked: true };
+      const all = until > 0 ? ALL_256 : amount;
       return sender.prepareEvmCall(network, account, {
         to: q.tokenIn,
-        amount,
-        call: { type: "approve" },
+        amount: all,
+        call: { type: "approve", ...(until > 0 ? { turbo: true } : {}) },
         erc20: q.tokenIn,
         tokens,
         extra,
-        expect: (d) => (d.call["type"] === "approve" && same(String(d.call["spender"]), net.choice.permit2) && d.call["amount"] === amount.toString() ? null : "The approval isn't the one asked for."),
+        ...(rules ? { rules } : {}),
+        expect: (d) => (d.call["type"] === "approve" && same(String(d.call["spender"]), net.choice.permit2) && d.call["amount"] === all.toString() ? null : "The approval isn't the one asked for."),
       });
     }
     if (step === "permit2") {
+      const all = until > 0 ? ALL_160 : amount;
       return sender.prepareEvmCall(network, account, {
         to: net.choice.permit2,
-        amount,
-        call: { type: "permit2_approve", token: q.tokenIn, spender: q.route.to, expiration: Math.floor(now() / 1000) + PERMIT2_FOR_S },
+        amount: all,
+        call: { type: "permit2_approve", token: q.tokenIn, spender: q.route.to, expiration: until > 0 ? until : Math.floor(now() / 1000) + PERMIT2_FOR_S, ...(until > 0 ? { turbo: true } : {}) },
         tokens,
         extra,
-        expect: (d) => (d.call["type"] === "permit2_approve" && same(String(d.call["spender"]), q.route.to) && d.call["amount"] === amount.toString() ? null : "The approval isn't the one asked for."),
+        ...(rules ? { rules } : {}),
+        expect: (d) => (d.call["type"] === "permit2_approve" && same(String(d.call["spender"]), q.route.to) && d.call["amount"] === all.toString() ? null : "The approval isn't the one asked for."),
       });
     }
     return sender.prepareEvmCall(network, account, {

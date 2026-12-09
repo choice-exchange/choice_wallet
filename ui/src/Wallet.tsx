@@ -29,11 +29,12 @@ import { LiquidityPane, LiquidityView, TradingPane, type LiquidityKey } from "./
 import { MoveView, useTradingAccount } from "./Trading";
 import { RescueView } from "./Rescue";
 import { ALL_CHAINS } from "./protocol";
-import type { ActivityPage, Balance, ChainHoldings, Coin, TokenInfo, ChainView, NetworkId, Nft, NftCollection, Replies, Result, SendReview, Sent, StakingSummary, Status, TokenFilter } from "./protocol";
+import type { ActivityPage, Balance, ChainHoldings, Coin, TokenInfo, ChainView, NetworkId, Nft, NftCollection, Replies, Result, SendReview, Sent, StakingSummary, Status, TokenFilter, UiRequest } from "./protocol";
 import { newDraft, SwapView, type SwapDraft } from "./Swap";
 import { Receive, type ReceiveOpen } from "./Receive";
 import { useRequest } from "./request";
 import { Review, SendForm, SentView, type SendDraft } from "./Send";
+import { noteTx, sentTitle } from "./txNotes";
 import { SettingsView } from "./Settings";
 import { StakingView } from "./Staking";
 import { ConvertForm, TokenView } from "./Token";
@@ -65,8 +66,8 @@ type View =
   | { name: "token"; denom: string }
   | { name: "send"; denom?: string; draft?: SendDraft }
   | { name: "convert"; denom: string }
-  | { name: "review"; review: SendReview; entered: string; back: View; validators?: Record<string, string>; rewards?: Record<string, string>; proposals?: Record<string, string>; quote?: string; bridgeQuote?: string; done?: string; triggers?: Triggers }
-  | { name: "sent"; sent: Sent; converting: boolean; summary?: { amount: string; to: string }; done?: string; save?: Draft; next?: string; nextBridge?: string; nextTriggers?: Triggers; nextAdd?: ClAdd; bridge?: { from: string; to: string; waitMs: number }; then?: View }
+  | { name: "review"; review: SendReview; entered: string; back: View; again?: UiRequest; validators?: Record<string, string>; rewards?: Record<string, string>; proposals?: Record<string, string>; quote?: string; bridgeQuote?: string; done?: string; triggers?: Triggers }
+  | { name: "sent"; sent: Sent; converting: boolean; again?: { ask: UiRequest; back: View; done?: string }; summary?: { amount: string; to: string }; done?: string; save?: Draft; next?: string; nextBridge?: string; nextTriggers?: Triggers; nextAdd?: ClAdd; bridge?: { from: string; to: string; waitMs: number }; then?: View }
   | { name: "settings" }
   | { name: "approvals" }
   | { name: "rescue" }
@@ -324,9 +325,12 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     // that one may have been read before what landed.
     const timer = poll && polled.current !== "landed";
     const quick = poll && polled.current === "quick";
+    // Something landed: the balances are read on any screen (a market's, Swap's), which show
+    // them too; the timer's reads are Home's alone.
+    const landed = polled.current === "landed";
     polled.current = null;
     shownFor.current = key;
-    if (view.name !== "home" || tab !== "wallet") return;
+    if ((view.name !== "home" || tab !== "wallet") && !landed) return;
     if (!quick) lastFull.current = Date.now();
     void reads.injective.read(timer, async (current) => {
       await saving.current;
@@ -503,9 +507,10 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   /** A market order's take profit and stop loss, once it has filled: their review, or back to
    *  the market saying why not (it filled nothing, or a price is now on the wrong side). */
   async function nextTriggers(t: Triggers) {
-    const r = await backend.send({ type: "prepare_perp_trigger", market: t.market, nonce: t.nonce, slippage: t.slippage, ...(t.take ? { take: t.take } : {}), ...(t.stop ? { stop: t.stop } : {}) });
+    const ask: UiRequest = { type: "prepare_perp_trigger", market: t.market, nonce: t.nonce, slippage: t.slippage, ...(t.take ? { take: t.take } : {}), ...(t.stop ? { stop: t.stop } : {}) };
+    const r = await backend.send(ask);
     if (r.ok) {
-      setView({ name: "review", review: r.result, entered: "", back: { name: "perp", market: t.market, position: t.nonce }, done: "TP / SL set" });
+      setView({ name: "review", review: r.result as SendReview, entered: "", back: { name: "perp", market: t.market, position: t.nonce }, done: "TP / SL set", again: ask });
       return;
     }
     setView({ name: "perp", market: t.market, position: t.nonce, note: `The take profit and stop loss weren't set: ${r.error.message}` });
@@ -700,6 +705,11 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             {...(view.proposals ? { proposals: view.proposals } : {})}
             onSent={(sent) => {
               activityStale();
+              // What it was, for Activity, which reads an edit or a Permit2 call as less.
+              const said = sentTitle(view.review, status.network);
+              if (said) noteTx(sent.hash, said);
+              // Home reads every few seconds while it lands, on the chain it was sent on.
+              setWaiting({ at: Date.now(), chain: sent.chain ?? "injective" });
               const back = view.back;
               // What a conversion makes is what the user asked for: show it, like a token added by hand.
               const made = back.name === "convert" ? balances?.find((b) => b.denom === back.denom)?.convertsTo : undefined;
@@ -734,6 +744,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                 ...(crossing?.step === "burn" ? { bridge: { from: crossing.fromKey, to: crossing.to, waitMs: crossing.toKey === "injective" && crossing.delivery === "anyone" && status.network === "mainnet" ? 60_000 : 0 } } : {}),
                 ...(crossing?.step === "receive" ? { done: "Minted" } : {}),
                 ...(save ? { save } : {}),
+                ...(view.again ? { again: { ask: view.again, back, ...(view.done ? { done: view.done } : {}) } } : {}),
                 ...(sentTo?.sends.length === 1 && sentTo.sends[0]!.coins.length === 1 ? { summary: summaryOf(sentTo.sends[0]!, view.review.tokens) } : {}),
               });
             }}
@@ -745,7 +756,38 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
           <SentView
             sent={view.sent}
             onDone={view.then ? () => setView(view.then!) : home}
+            onLanded={() => {
+              // Every screen reads what it changed again, the next time it shows.
+              activityStale();
+              polled.current = "landed";
+              setRefresh((n) => n + 1);
+            }}
             onSave={view.save ? () => setView({ name: "contacts", prefill: view.save! }) : undefined}
+            onRetry={
+              view.again
+                ? async () => {
+                    // Built again by the host on a fresh mark: a new review, or why it can't be.
+                    const { ask, back, done } = view.again!;
+                    const r = await backend.send(ask);
+                    if (!r.ok) return r.error.message;
+                    setView({ name: "review", review: r.result as SendReview, entered: "", back, again: ask, ...(done ? { done } : {}) });
+                    return null;
+                  }
+                : undefined
+            }
+            onCloseNow={
+              view.again && (view.again.ask.type === "prepare_perp_trigger" || view.again.ask.type === "prepare_perp_edit")
+                ? async () => {
+                    // The whole position, at the mark, within the same price protection.
+                    const { ask, back } = view.again!;
+                    const a = ask as { market: string; nonce: number; slippage?: number };
+                    const r = await backend.send({ type: "prepare_perp_close", market: a.market, nonce: a.nonce, ...(a.slippage === undefined ? {} : { slippage: a.slippage }) });
+                    if (!r.ok) return r.error.message;
+                    setView({ name: "review", review: r.result as SendReview, entered: "", back, done: "Closed" });
+                    return null;
+                  }
+                : undefined
+            }
             onNext={view.nextAdd ? () => void nextAddStep(view.nextAdd!) : view.next ? () => void nextSwapStep(view.next!) : view.nextBridge ? () => void nextBridgeStep(view.nextBridge!) : view.nextTriggers ? () => void nextTriggers(view.nextTriggers!) : undefined}
             {...(view.nextTriggers ? { nextLabel: "Set TP / SL" } : {})}
             {...(view.nextAdd ? { nextLabel: "Next step" } : {})}
@@ -790,7 +832,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             {...(view.note ? { note: view.note } : {})}
             {...(view.position !== undefined ? { focus: view.position } : {})}
             balances={balances}
-            onReview={(review, done) => setView({ name: "review", review, entered: "", back: view.position !== undefined ? { name: "perp", market, position: view.position } : { name: "perp", market }, done: done ?? "Closed" })}
+            onReview={(review, done, again) => setView({ name: "review", review, entered: "", back: view.position !== undefined ? { name: "perp", market, position: view.position } : { name: "perp", market }, done: done ?? "Closed", ...(again ? { again } : {}) })}
           />
         );
       }

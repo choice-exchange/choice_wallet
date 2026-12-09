@@ -3,7 +3,7 @@
 import { cw20Address, evmAddress, formatShort, formatUnits, shortDenom } from "@choice-wallet/chain";
 import type { ReactNode } from "react";
 
-import { BackIcon, InfoIcon, WarningIcon } from "./icons";
+import { BackIcon, InfoIcon, WalletIcon, WarningIcon } from "./icons";
 import type { Level } from "./protocol";
 
 /** A screen: a top bar, a scrolling body, a foot holding its action, and the tab bar on
@@ -180,4 +180,18 @@ const COMPACT_USD = new Intl.NumberFormat("en-US", { style: "currency", currency
 /** `$1.23M`, for turnover. */
 export function compactUsd(v: number): string {
   return COMPACT_USD.format(v);
+}
+
+/** What you hold, beside an amount field: a little wallet in place of the word "Balance" (read
+ *  out as the word) and the amount short (77.94K), no symbol (the field's token says it). The
+ *  exact amount on hover. */
+export function WalletAmount({ amount, decimals }: { amount: string | bigint; decimals: number }) {
+  const a = amount.toString();
+  return (
+    <span className="held" title={formatUnits(a, decimals)}>
+      <WalletIcon size={13} />
+      <span className="visually-hidden">Balance </span>
+      {compactAmount(a, decimals)}
+    </span>
+  );
 }

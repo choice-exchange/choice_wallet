@@ -88,7 +88,7 @@ test("the review names the market it was graded against, and margin is weighed a
   const net = chain({ balances: { inj: 5n * INJ, [USDC]: 100_000_000n } });
   const { service } = await wallet(net);
   const review = ok<Review>(await service.handle({ type: "prepare_perp_order", market: INJ_PERP, long: true, quantity: "10", leverage: 5 }));
-  assert.deepEqual(review.perp, { id: INJ_PERP, ticker: "INJ/USDC PERP", base: "INJ", quote: "USDC", quoteDecimals: 6, takerFee: 0.0005, makerFee: -0.00005 });
+  assert.deepEqual(review.perp, { id: INJ_PERP, ticker: "INJ/USDC PERP", base: "INJ", quote: "USDC", quoteDecimals: 6, takerFee: 0.0005, makerFee: -0.00005, mark: 6 });
   // At 1×, 60.701 of margin and up to 0.03035 of fee: more than half of the 100 USDC.
   const all = ok<Review>(await service.handle({ type: "prepare_perp_order", market: INJ_PERP, long: true, quantity: "10", leverage: 1 }));
   assert.deepEqual(all.risk.findings.map((f) => f.rule), ["most_of_balance", "derivative_order"]);

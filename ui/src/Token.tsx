@@ -1,6 +1,6 @@
 // One token: what it is, and what to do with it (send it, or convert it to its other form).
 
-import { CHART_RANGES, cw20Address, evmAddress, formatShort, formatUnits, type ChartRange, type PricePoint } from "@choice-wallet/chain";
+import { CHART_RANGES, cw20Address, evmAddress, formatShort, type ChartRange, type PricePoint } from "@choice-wallet/chain";
 import { inputText, parseEntered } from "./amount";
 import { useEffect, useState, type FormEvent } from "react";
 
@@ -9,7 +9,7 @@ import { changeText } from "./change";
 import { ActivityRow, TxSheet } from "./Activity";
 import { QuickAction } from "./Home";
 import { BackIcon, CheckIcon, ClockIcon, CopyIcon, GlobeIcon, ReceiveIcon, SendIcon, StakeIcon, SwapIcon } from "./icons";
-import { BackBar, Callout, formatUsd, Screen } from "./kit";
+import { BackBar, Callout, formatUsd, Screen, WalletAmount } from "./kit";
 import { pointTime, PriceChart, usdPrice } from "./PriceChart";
 import type { ActivityItem, ActivityPage, Balance, NetworkId, SendReview } from "./protocol";
 import { useRequest } from "./request";
@@ -360,7 +360,7 @@ export function ConvertForm({ token, onReview, onBack }: { token: Balance; onRev
             </button>
           </div>
           <div className="meta" style={{ marginTop: 6 }}>
-            Balance {formatUnits(token.amount, token.decimals)} {token.symbol}
+            <WalletAmount amount={token.amount} decimals={token.decimals} />
           </div>
         </div>
         {problem && <p className="error">{problem}</p>}

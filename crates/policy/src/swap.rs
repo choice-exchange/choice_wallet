@@ -206,6 +206,14 @@ pub(crate) fn swap(
     }
 }
 
+/// When a Permit2 allowance ends, in words: Permit2's largest expiry (2^48 − 1) never comes.
+pub(crate) fn until(expiration: u64) -> String {
+    if expiration >= (1 << 48) - 1 {
+        return "until you revoke it".to_owned();
+    }
+    i64::try_from(expiration).map_or_else(|_| "for good".to_owned(), |t| format!("until {}", date(t)))
+}
+
 /// Findings about `Permit2.approve(token, spender, amount, expiration)`.
 pub(crate) fn permit2_approve(
     choice: Option<&Choice>,
@@ -228,7 +236,7 @@ pub(crate) fn permit2_approve(
             params,
         );
     }
-    let until = i64::try_from(expiration).map_or_else(|_| "for good".to_owned(), |t| format!("until {}", date(t)));
+    let until = until(expiration);
     if amount >= UNLIMITED {
         finding(
             "permit2_allowance",

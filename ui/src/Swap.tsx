@@ -10,12 +10,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBackend } from "./backend";
 import { ChevronDownIcon, SwapIcon } from "./icons";
 import { useKept } from "./kept";
-import { BackBar, Callout, formatUsd, ListedCheck, Screen, tokenSub } from "./kit";
+import { BackBar, Callout, compactAmount, formatUsd, ListedCheck, Screen, tokenSub, WalletAmount } from "./kit";
 import { slippageText } from "./slippage";
 import { SlippageRow } from "./SlippageRow";
 import type { NetworkId, SendReview, SwapQuote, SwapToken } from "./protocol";
 import { errorText, useRequest } from "./request";
-import { byWorth, groupOf, GROUPS, isHeld, routeStops, rowAmount, rowFlags, worth } from "./swapList";
+import { byPopularity, byValue, byWorth, groupOf, GROUPS, isHeld, routeStops, worth } from "./swapList";
 import { LOST_WARN, ValueLost } from "./valueLost";
 import { TokenMark } from "./TokenMark";
 
@@ -141,6 +141,7 @@ export function SwapView({
       <TokenPicker
         title={picking === "from" ? "Swap from" : "Swap to"}
         prices={prices}
+        popular={picking === "to"}
         tokens={(list ?? []).filter((t) => (picking === "from" ? BigInt(t.amount ?? "0") > 0n : !sameCoin(network, t.denom, draft.from)))}
         onPick={(d) => {
           if (picking === "from") set({ from: d, to: sameCoin(network, d, draft.to) ? "" : draft.to, max: false, amount: "" });
@@ -206,13 +207,10 @@ export function SwapView({
           <div className="swap-line meta num">
             <span>{usd(from, paying)}</span>
             {from && (
-              <span>
-                Balance {formatShort(from.amount ?? "0", from.decimals, 6)} {from.symbol}
-              </span>
+              <WalletAmount amount={from.amount ?? "0"} decimals={from.decimals} />
             )}
           </div>
           {draft.max && from?.denom === "inj" && <div className="meta">Keeps 0.01 INJ for fees.</div>}
-          {from && !from.known && <div className="meta mono">{from.denom}</div>}
         </section>
         <button
           type="button"
@@ -239,7 +237,6 @@ export function SwapView({
               </span>
             )}
           </div>
-          {to && !to.known && <div className="meta mono">{to.denom}</div>}
         </section>
       </div>
       {problem && <p className="error">{problem}</p>}
@@ -328,64 +325,76 @@ function Chip({ token, placeholder, label, onClick }: { token: SwapToken | undef
   );
 }
 
-function TokenPicker({ title, prices, tokens, onPick, onBack }: { title: string; prices: boolean; tokens: SwapToken[]; onPick: (denom: string) => void; onBack: () => void }) {
+function TokenPicker({ title, prices, popular = false, tokens, onPick, onBack }: { title: string; prices: boolean; /** One list, most traded first ("to"), not grouped. */ popular?: boolean; tokens: SwapToken[]; onPick: (denom: string) => void; onBack: () => void }) {
   const [text, setText] = useState("");
   const [all, setAll] = useState(false);
   const find = text.trim().toLowerCase();
   // By symbol, name or the whole denom: an unlisted token's name is its maker's to choose, so
-  // its denom stays under it in the list.
+  // its contract finds it too.
   const matches = tokens.filter((t) => !find || t.symbol.toLowerCase().includes(find) || t.name.toLowerCase().includes(find) || t.denom.toLowerCase().includes(find));
   const sorted = [...matches].sort(byWorth);
   const others = sorted.filter((t) => groupOf(t) === "other");
-  const row = (t: SwapToken) => (
-    <button key={t.denom} className="token" title={t.denom} onClick={() => onPick(t.denom)}>
-      <TokenMark denom={t.denom} symbol={t.symbol} known={t.known} />
-      <span className="name">
-        <span className="symbol">
-          {t.symbol}
-          {t.known && <ListedCheck />}
-          {rowFlags(t).map((f) => (
-            <span key={f.text} className={f.quiet ? "flag quiet" : "flag"}>
-              {f.text}
-            </span>
-          ))}
+  const open = all || find !== "";
+  // As Send draws its picker: a listed token's name under its symbol, an unlisted one nothing
+  // (no check is the tell; its contract is on hover), and a held one's dollar value over its
+  // amount, cut short.
+  const row = (t: SwapToken) => {
+    const usd = prices && isHeld(t) ? worth(t) : undefined;
+    const amount = isHeld(t) ? compactAmount(t.amount!, t.decimals) : null;
+    return (
+      <button key={t.denom} className="token pick-row" title={t.denom} onClick={() => onPick(t.denom)}>
+        <TokenMark denom={t.denom} symbol={t.symbol} known={t.known} />
+        <span className="pick-name">
+          <span className="symbol pick-symbol">
+            {t.symbol}
+            {t.known && <ListedCheck />}
+          </span>
+          {t.known && <span className="pick-sub">{tokenSub(t)}</span>}
         </span>
-        <span className={t.known ? "sub" : "sub denom"}>{tokenSub(t)}</span>
-      </span>
-      {isHeld(t) && (
-        <span className="value">
-          <span className="amount">{rowAmount(t.amount!, t.decimals)}</span>
-          {prices && worth(t) !== undefined && <span className="usd">{formatUsd(worth(t)!)}</span>}
-        </span>
-      )}
-    </button>
-  );
+        {amount !== null && (
+          <span className="pick-value num">
+            <span className="pick-main" title={`${formatUnits(t.amount!, t.decimals)} ${t.symbol}`}>{usd !== undefined ? formatUsd(usd) : amount}</span>
+            {usd !== undefined && <span className="pick-sub">{amount}</span>}
+          </span>
+        )}
+      </button>
+    );
+  };
   return (
     <Screen top={<BackBar title={title} onBack={onBack} />}>
       {tokens.length > 4 && <input className="input" placeholder="Search tokens" aria-label="Search tokens" autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />}
       {tokens.length === 0 && <p className="empty">Nothing to swap here yet.</p>}
       {tokens.length > 0 && matches.length === 0 && <p className="empty">No token by that name.</p>}
-      {GROUPS.map(([g, label]) => {
-        const rows = sorted.filter((t) => groupOf(t) === g);
-        return rows.length === 0 ? null : (
-          <div key={g} className="token-group">
-            <span className="eyebrow">{label}</span>
-            <div className="token-list">{rows.map(row)}</div>
-          </div>
-        );
-      })}
-      {others.length > 0 &&
-        (all || find ? (
-          <div className="token-group">
-            <span className="eyebrow">Unlisted</span>
-            <div className="token-list">{others.map(row)}</div>
-          </div>
-        ) : (
-          <button type="button" className="link token-more" onClick={() => setAll(true)}>
-            Show {others.length} unlisted {others.length === 1 ? "token" : "tokens"}
-          </button>
-        ))}
-      <p className="footnote">Unlisted tokens name themselves: check the contract before you swap. Add a token by its contract in Home, Manage.</p>
+      {popular && sorted.some((t) => groupOf(t) !== "other") && (
+        <div className="token-group">
+          <span className="eyebrow">Popular</span>
+          <div className="pick-list">{[...sorted.filter((t) => groupOf(t) !== "other").sort(byPopularity), ...(open ? others : [])].map(row)}</div>
+        </div>
+      )}
+      {!popular &&
+        GROUPS.map(([g, label]) => {
+          // Shown, the folded tokens you hold close Your tokens; the rest get a group of their own.
+          // Your tokens by value alone, the shown unlisted ones among them.
+          const rows = g === "held" ? [...sorted.filter((t) => groupOf(t) === g), ...(open ? others.filter(isHeld) : [])].sort(byValue) : sorted.filter((t) => groupOf(t) === g);
+          return rows.length === 0 ? null : (
+            <div key={g} className="token-group">
+              <span className="eyebrow">{label}</span>
+              <div className="pick-list">{rows.map(row)}</div>
+            </div>
+          );
+        })}
+      {!popular && open && others.some((t) => !isHeld(t)) && (
+        <div className="token-group">
+          <span className="eyebrow">Unlisted</span>
+          <div className="pick-list">{others.filter((t) => !isHeld(t)).map(row)}</div>
+        </div>
+      )}
+      {/* A search shows them all already: nothing to fold. */}
+      {others.length > 0 && !find && (
+        <button type="button" className="link token-more" onClick={() => setAll(!all)}>
+          {all ? "Hide unlisted tokens" : `Show ${others.length} unlisted ${others.length === 1 ? "token" : "tokens"}`}
+        </button>
+      )}
     </Screen>
   );
 }

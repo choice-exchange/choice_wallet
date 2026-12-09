@@ -16,7 +16,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { arm, type ArmEnv } from "./arm";
 import { useBackend } from "./backend";
 import { ArrowDownIcon, CheckIcon, GlobeIcon, LockIcon } from "./icons";
-import { Callout, Phrase, Screen, shortAddress, tokenSub } from "./kit";
+import { Callout, compactAmount, Phrase, Screen, shortAddress, tokenSub } from "./kit";
 import { DeviceStep } from "./Ledger";
 import type { Coin, CosmosDisplay, DappRequest, DappReview, DeviceRequest, DeviceSignature, ListedChain, NetworkId, NewChain, Status, TokenInfo } from "./protocol";
 import { attached, shown, visible } from "./review";
@@ -465,7 +465,9 @@ export function SignBody({ review, network, typed, onTyped, account }: { review:
         {view && (
           <div className="row">
             <span>Network fee</span>
-            <span className="num">{view.fee.map(amount).join(" + ") || "None"}</span>
+            <span className="num" title={[view.fee.map(amount).join(" + "), review.checkedBy ? `${d["kind"] === "evm_transaction" ? "Estimated" : "Simulated"} on ${review.checkedBy}` : ""].filter(Boolean).join("\n") || undefined}>
+              {view.fee.map((c) => (tokens[c.denom] ? `${compactAmount(c.amount.replace("-", ""), tokens[c.denom]!.decimals)} ${tokens[c.denom]!.symbol}` : amount(c))).join(" + ") || "None"}
+            </span>
           </div>
         )}
         <div className="row">
@@ -492,12 +494,6 @@ export function SignBody({ review, network, typed, onTyped, account }: { review:
             <span>{visible(m)}</span>
           </div>
         ))}
-        {review.checkedBy && (
-          <div className="row">
-            <span>{d["kind"] === "evm_transaction" ? "Estimated on" : "Simulated on"}</span>
-            <span>{review.checkedBy}</span>
-          </div>
-        )}
       </div>
       {risk.confirm && (
         <label className="field">

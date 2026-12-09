@@ -8,6 +8,7 @@
     ".": "./src/index.tsx",
     "./protocol": "./src/protocol.ts",
     "./amount": "./src/amount.ts",
+    "./turbo": "./src/turbo.ts",
     "./token-filter": "./src/tokenFilter.ts"
   },
   "scripts": {

@@ -13,7 +13,7 @@ import { inputText } from "./amount";
 import { NameEdit } from "./Accounts";
 import { ArrowDownIcon, CheckIcon, ChevronDownIcon, MoveIcon, PencilIcon, PlusIcon } from "./icons";
 import { useKept } from "./kept";
-import { BackBar, Callout, formatUsd, Screen } from "./kit";
+import { BackBar, Callout, compactAmount, formatUsd, Screen, WalletAmount } from "./kit";
 import { readable } from "./positions";
 import type { Balance, SendReview } from "./protocol";
 import { useRequest } from "./request";
@@ -296,7 +296,7 @@ export function MoveView({ balances, from: startFrom, to: startTo, denom: startD
             />
             <div className="send-balance">
               <span className="meta num">
-                {from === 0 ? "Balance" : "Free"} {readable(token.amount, token.decimals)} {token.symbol}
+                {from === 0 ? <WalletAmount amount={token.amount} decimals={token.decimals} /> : `Free ${compactAmount(token.amount, token.decimals)}`}
               </span>
               <button
                 type="button"
