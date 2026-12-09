@@ -24,7 +24,7 @@ const LOCK_AFTER: readonly Choice<number>[] = [
 
 const NOTIFY: readonly Choice<NotifyMode>[] = [
   { key: "active", label: "This account", sub: "Tokens in and out, checked each minute, even while locked." },
-  { key: "all", label: "All accounts", sub: "Every account, each minute, and each one's balance in Accounts. Your endpoint sees them together." },
+  { key: "all", label: "All accounts", sub: "Every account, each minute, and each one's balance in Accounts. Your endpoint sees them together, and so does Injective's indexer with liquidation alerts on." },
   { key: "off", label: "Off", sub: "No checks in the background." },
 ];
 
@@ -184,7 +184,7 @@ export function SettingsView({
       return (
         <ChoiceView
           title="Liquidation alerts"
-          lead={settings.notify === "off" ? "Notifications are off, so nothing is checked. Turn them on for these alerts." : "A notification when a perp position nears liquidation, checked every 2 minutes on your own endpoints, for the accounts Notifications follows."}
+          lead={settings.notify === "off" ? "Notifications are off, so nothing is checked. Turn them on for these alerts." : "A notification when a perp position nears liquidation or is liquidated, for the accounts Notifications follows. Checked every 2 minutes on your own endpoints; liquidations are found through Injective's indexer, which sees the account."}
           choices={LIQ}
           value={settings.liqAlert}
           onPick={(liqAlert) => {

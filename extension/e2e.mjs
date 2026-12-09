@@ -257,6 +257,15 @@ const lcd = createServer((req, res) => {
         ],
       });
     }
+    // The same market alone, as a liquidation's row reads it.
+    if (p === `/injective/exchange/v2/derivative/markets/0x${"ab".repeat(32)}`) {
+      return reply(200, {
+        market: {
+          market: { ticker: "INJ/USDT PERP", quote_denom: USDT, market_id: `0x${"ab".repeat(32)}`, initial_margin_ratio: "0.05", maintenance_margin_ratio: "0.02", maker_fee_rate: "-0.0001", taker_fee_rate: "0.001", isPerpetual: true, status: "Active", min_price_tick_size: "0.001", min_quantity_tick_size: "0.001", min_notional: "1", quote_decimals: 6 },
+          mark_price: "25.000000000000000000",
+        },
+      });
+    }
     if (p === `/injective/exchange/v2/derivative/orderbook/0x${"ab".repeat(32)}`) {
       return reply(200, { buys_price_level: [{ p: "24.99", q: "40" }, { p: "24.9", q: "120" }], sells_price_level: [{ p: "25.01", q: "35" }, { p: "25.1", q: "90" }] });
     }
@@ -368,6 +377,8 @@ const lcd = createServer((req, res) => {
         const t = evmTxs(meInj, now)[byHash[1]];
         return reply(200, { tx_responses: t ? [t] : [], total: t ? "1" : "0" });
       }
+      // A liquidator's transaction, asked by its block: this node doesn't have it.
+      if (q.startsWith("tx.height=")) return reply(200, { tx_responses: [], total: "0" });
       const me = /'([a-z0-9]+)'$/.exec(q)?.[1] ?? "";
       if (q.startsWith("coin_received.receiver=") && [SENT_TO, EXCHANGE, FOUND_EXCHANGE].includes(me)) {
         // A recipient, asked about before a send: what it received.
@@ -1331,6 +1342,59 @@ try {
   await p.click("Tokens");
   await p.waitSel('button[aria-label="Sort tokens"]');
   console.log("panes: Trading (a trading account, what's free, its long), its market: the long closed and a new one opened, each reviewed and broadcast; Liquidity (none), back to Tokens");
+
+  // 7b3. A liquidation Injective's indexer reports for trading account 1 (a liquidator's
+  // transaction, never the account's own): a row of its own in Activity, Unconfirmed while the
+  // node doesn't confirm it, its details saying it is the indexer's word. The indexer is
+  // answered inside the service worker; every other request goes where it went.
+  const liqSub = `${me0x.toLowerCase()}${"0".repeat(23)}1`;
+  const liqTrade = {
+    orderHash: `0x${"cd".repeat(32)}`,
+    subaccountId: liqSub,
+    marketId: `0x${"ab".repeat(32)}`,
+    tradeExecutionType: "market",
+    isLiquidation: true,
+    positionDelta: { tradeDirection: "sell", executionPrice: "20500000", executionQuantity: "2", executionMargin: "0" },
+    payout: "3000000",
+    fee: "0",
+    // Between the LUMA received (block 860, ten minutes ago) and the USDT transfer (855).
+    executedAt: Date.now() - 12 * 60_000,
+    tradeId: "858_1",
+    executionSide: "taker",
+    pnl: "-9200000",
+  };
+  await sw.eval(`(() => {
+    const real = self.fetch;
+    const trade = ${JSON.stringify(liqTrade)};
+    self.e2eRealFetch = real;
+    self.fetch = (input, init) => {
+      const u = String(input instanceof Request ? input.url : input);
+      if (u.startsWith("https://sentry.exchange.grpc-web.injective.network/api/exchange/derivative/v2/trades?")) {
+        const mine = new URL(u).searchParams.getAll("subaccountIds").includes(trade.subaccountId);
+        return Promise.resolve(new Response(JSON.stringify(mine ? { trades: [trade], paging: { total: 1, from: 1, to: 1 } } : { paging: { total: 0, from: 1, to: 0 } }), { headers: { "content-type": "application/json" } }));
+      }
+      return real(input, init);
+    };
+    return true;
+  })()`);
+  await p.click("Activity");
+  // Unconfirmed, it is keyed to its block.
+  await p.waitSel('.activity[data-hash="block:858"]', 30000);
+  const liqRow = await p.eval(`document.querySelector('.activity[data-hash="block:858"]').innerText.replace(/\\s+/g, " ")`);
+  for (const t of ["INJ long", "Unconfirmed", "Liquidated", "-12.2 USDT"]) if (!liqRow.includes(t)) throw new Error(`liquidation row: ${liqRow}`);
+  if (await p.eval(`document.body.innerText.includes("Injective's indexer didn't answer")`)) throw new Error("the indexer's answer read as no answer");
+  await p.shot("15b-activity-liquidation");
+  await p.eval(`document.querySelector('.activity[data-hash="block:858"]').click()`);
+  await p.waitSel('[role="dialog"][aria-label="Transaction"]');
+  for (const t of ["INJ long liquidated", "INJ/USDT PERP", "Long 2 INJ", "Margin lost", "Trading account", "From Injective's indexer. Your node didn't confirm it.", "View on explorer"]) await p.waitText(t);
+  // No transaction to copy: the node named none.
+  if (await p.eval(`document.querySelectorAll('[role="dialog"] .tx-copy').length`)) throw new Error("an unconfirmed liquidation shows a transaction");
+  await p.shot("15c-liquidation-details");
+  await p.click("Close");
+  await sw.eval(`(() => { self.fetch = self.e2eRealFetch; return true; })()`);
+  await toWallet(p);
+  await p.waitSel('button[aria-label="Sort tokens"]');
+  console.log("activity: a liquidation from Injective's indexer, its own row, Unconfirmed by the node, its details in a sheet");
 
   // 7c. Approvals and grants, from Settings: rewards redirected (red), a grant that can send
   // everything (red), a fee allowance and a SHROOM allowance; "Revoke all" takes all four back

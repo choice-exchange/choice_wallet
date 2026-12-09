@@ -32,8 +32,9 @@ import { PanelSheet } from "./Sheet";
 import { spenderName } from "./review";
 import type { ActivityItem, ActivityKind, ActivityPage, Balance, ChainView, Coin, NetworkId, Replies } from "./protocol";
 import { useRequest } from "./request";
-import { ACTIVITY_FRESH_MS, merge, rowSymbol, type ActivityState } from "./activityState";
+import { ACTIVITY_FRESH_MS, liquidationValue, merge, rowSymbol, type ActivityState } from "./activityState";
 import { hiddenWhy } from "./tokenFilter";
+import { accountName } from "./tradingAccounts";
 import { TokenMark } from "./TokenMark";
 
 const TITLE: Record<ActivityKind, string> = {
@@ -107,8 +108,8 @@ const FILTERS: readonly (readonly [ActivityFilter, string])[] = [
 
 /** Where a transaction opens: its chain's explorer. */
 export function txUrl(network: NetworkId, a: ActivityItem): string {
-  // A liquidation whose transaction the node didn't have: its block.
-  if (a.liquidation?.unknownTx) return explorerBlockUrl(NETWORKS[network], a.height);
+  // A liquidation: the liquidator's transaction, or its block when the node didn't confirm one.
+  if (a.liquidation) return a.liquidation.tx ? explorerTxUrl(NETWORKS[network], a.liquidation.tx) : explorerBlockUrl(NETWORKS[network], a.height);
   return a.chain?.startsWith("eip155:")
     ? (chainByCaip2(network, a.chain)?.explorerTx ?? "").replace("{hash}", a.hash)
     : a.chain
@@ -393,8 +394,11 @@ export function TxSheet({ a, tokens, validators, network, onClose }: { a: Activi
       setCopied(key);
       setTimeout(() => setCopied(null), 1500);
     });
-  const hash = a.evmHash ?? a.hash;
+  // A liquidation row's own hash is only its key: the liquidator's transaction, when the
+  // user's node confirmed it.
+  const hash = a.liquidation ? a.liquidation.tx : (a.evmHash ?? a.hash);
   const when = new Date(a.time);
+  const loss = a.liquidation ? liquidationValue(a) : null;
   const exact = (c: Coin) => {
     const t = tokens[c.denom];
     const neg = c.amount.startsWith("-");
@@ -452,16 +456,16 @@ export function TxSheet({ a, tokens, validators, network, onClose }: { a: Activi
               <span>Closed at</span>
               <span className="num">{a.liquidation.price}</span>
             </div>
-            {a.liquidation.margin && (
+            {loss?.lost && (
               <div className="row">
-                <span>Margin lost</span>
-                <span className="num down">{amountLabel(a.liquidation.margin, tokens).replace(/^[-+]/, "")}</span>
+                <span>{loss.label}</span>
+                <span className="num down">{amountLabel(loss.lost, tokens).replace(/^[-+]/, "")}</span>
               </div>
             )}
             {a.liquidation.account !== 0 && (
               <div className="row">
                 <span>Trading account</span>
-                <span className="num">{a.liquidation.account}</span>
+                <span className="num">{accountName(a.liquidation.account) ? `${accountName(a.liquidation.account)} (${a.liquidation.account})` : a.liquidation.account}</span>
               </div>
             )}
           </>
@@ -507,20 +511,22 @@ export function TxSheet({ a, tokens, validators, network, onClose }: { a: Activi
             <span className="num">{exact(a.fee[0]!).replace(/^[-+]/, "")} {rowSymbol(a.fee[0]!.denom, tokens[a.fee[0]!.denom])}</span>
           </div>
         )}
-        {!a.liquidation?.unknownTx && (
-        <div className="row">
-          <span>Transaction</span>
-          <button type="button" className="tx-copy" title={hash} onClick={() => copy("hash", hash)}>
-            {copied === "hash" ? "Copied" : shortAddress(hash)}
-            {copied === "hash" ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-          </button>
-        </div>
+        {hash && (
+          <div className="row">
+            <span>Transaction</span>
+            <button type="button" className="tx-copy" title={hash} onClick={() => copy("hash", hash)}>
+              {copied === "hash" ? "Copied" : shortAddress(hash)}
+              {copied === "hash" ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+            </button>
+          </div>
         )}
         <div className="row">
           <span>{a.chain ? "Slot" : "Block"}</span>
           <span className="num">{Number(a.height).toLocaleString()}</span>
         </div>
       </div>
+      {a.liquidation && !a.liquidation.tx && <p className="footnote">From Injective&apos;s indexer. Your node didn&apos;t confirm it.</p>}
+      {a.perp?.fill && <p className="footnote">Fill and PnL from Injective&apos;s indexer.</p>}
       <button type="button" className="btn" onClick={() => backend.openLink(txUrl(network, a))}>
         <GlobeIcon size={16} />
         View on explorer
@@ -529,12 +535,14 @@ export function TxSheet({ a, tokens, validators, network, onClose }: { a: Activi
   );
 }
 
-/** A perp position a liquidator closed: its market and side, and the margin it held, all
- *  lost. Its size and price are in the details. */
+/** A perp position a liquidator closed: its market and side, and what it lost. Its size and
+ *  price are in the details. One the user's node didn't confirm is the indexer's word alone,
+ *  and says so. */
 function LiquidationRow({ a, liq, tokens, onOpen }: { a: ActivityItem; liq: NonNullable<ActivityItem["liquidation"]>; tokens: Tokens; onOpen: () => void }) {
   const side = liq.long ? "long" : "short";
+  const { lost } = liquidationValue(a);
   return (
-    <button className="activity" data-hash={liq.unknownTx ? `block:${a.height}` : a.hash} onClick={onOpen}>
+    <button className="activity" data-hash={liq.tx ?? `block:${a.height}`} onClick={onOpen}>
       <span className="activity-icon failed">
         <WarningIcon size={18} />
       </span>
@@ -543,13 +551,14 @@ function LiquidationRow({ a, liq, tokens, onOpen }: { a: ActivityItem; liq: NonN
           <span className="title-text">
             {liq.base} {side}
           </span>
+          {!liq.tx && <span className="flag quiet">Unconfirmed</span>}
         </span>
         <span className="sub">
           <span className="sub-flag">Liquidated</span> · {timeLabel(a.time)}
-          {liq.account === 0 ? "" : ` · account ${liq.account}`}
+          {liq.account === 0 ? "" : ` · ${accountName(liq.account) ?? `account ${liq.account}`}`}
         </span>
       </span>
-      <span className="value">{liq.margin && <span className="amount down">-{amountLabel(liq.margin, tokens).replace(/^[-+]/, "")}</span>}</span>
+      <span className="value">{lost && <span className="amount down">-{amountLabel(lost, tokens).replace(/^[-+]/, "")}</span>}</span>
     </button>
   );
 }

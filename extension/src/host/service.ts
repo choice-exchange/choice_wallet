@@ -381,11 +381,12 @@ export function createService(d: Deps) {
     if (isObject(got["seaport_overflow"])) next["seaport_overflow"] = only(got["seaport_overflow"], (k) => has(k.split(" ")[1]));
     if (Array.isArray(got["bridge_transfers"])) next["bridge_transfers"] = got["bridge_transfers"].filter((t: unknown) => isObject(t) && has(t["account"]));
     if (Array.isArray(got["solana_rent"])) next["solana_rent"] = got["solana_rent"].filter((t: unknown) => isObject(t) && has(t["owner"]));
-    // account_prefs {pinned, hidden}: inj1 addresses; liq_watch.alerted["<network> <0x> <nonce> <market>"].
+    // account_prefs {pinned, hidden}: inj1 addresses; liq_watch.alerted["<network> <0x> <nonce> <market>"]
+    // and liq_watch.liquidated["<network> <0x>"].
     const prefs = got["account_prefs"];
     if (isObject(prefs)) next["account_prefs"] = { pinned: (Array.isArray(prefs["pinned"]) ? prefs["pinned"] : []).filter(has), hidden: (Array.isArray(prefs["hidden"]) ? prefs["hidden"] : []).filter(has) };
     const liq = got["liq_watch"];
-    if (isObject(liq) && isObject(liq["alerted"])) next["liq_watch"] = { ...liq, alerted: only(liq["alerted"], (k) => has(k.split(" ")[1])) };
+    if (isObject(liq)) next["liq_watch"] = { ...liq, alerted: only(liq["alerted"], (k) => has(k.split(" ")[1])), liquidated: only(liq["liquidated"], (k) => has(k.split(" ")[1])) };
     if (Object.keys(next).length > 0) await d.local.set(next);
     });
     await snapshots.keepOnly(left);
@@ -646,10 +647,12 @@ export function createService(d: Deps) {
     if (notify !== undefined || liq !== undefined) d.scheduleWatch?.(await watchOn());
     if (liq === 0) await liquidation.forget();
     if (notify !== undefined) {
-      // Off forgets what was seen, so turning it on later starts from what is there then.
+      // Off forgets what was seen, so turning it on later starts from what is there then (and
+      // liquidation alerts don't replay what happened while it was off).
       if (notify === "off") {
         await watcher.forget(null);
         await watcher.seen();
+        await liquidation.forget();
       }
     }
     if (net !== before) d.notify();
