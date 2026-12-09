@@ -301,17 +301,26 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
   const party = a.counterparty === undefined ? "" : partyName(a.counterparty, validators, network);
   const who = a.bridge?.recipient && !a.bridge.incoming ? ` · to ${shortAddress(a.bridge.recipient)}` : a.counterparty === undefined ? "" : ` · ${preposition} ${party}`;
   const lines = rowLines(a.changes, tokens);
+  // A perp order in its side's colour (closing one in neither); a close shows what it made.
+  const side = a.ok && a.perp && !a.perp.close ? (a.perp.long ? " long" : " short") : "";
+  const pnl = a.ok ? a.perp?.fill?.pnl : undefined;
   return (
     <button className={dim ? "activity is-hidden" : "activity"} data-hash={a.evmHash ?? a.hash} onClick={onOpen}>
-      <span className={`activity-icon${!a.ok ? " failed" : incoming ? " in" : ""}`}>
+      <span className={`activity-icon${!a.ok ? " failed" : side || (incoming ? " in" : "")}`}>
         <Icon size={18} />
       </span>
       <span className="name">
         <span className="title-line">
-          {title}
+          <span className="title-text">{title}</span>
           {!a.ok && <span className="flag red">Failed</span>}
         </span>
         <span className="sub">
+          {/* A close says so where a liquidation does, in its PnL's colour. */}
+          {a.ok && a.perp?.close && a.perp.base && (
+            <>
+              <span className={pnl ? (pnl.amount.startsWith("-") ? "sub-flag" : "sub-flag up") : undefined}>Closed</span> ·{" "}
+            </>
+          )}
           {timeLabel(a.time)}
           {who}
         </span>
@@ -325,6 +334,7 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
             {amountLabel(c, tokens).includes(" · ") && <span className="amount-addr">{amountLabel(c, tokens).split(" · ")[1]}</span>}
           </span>
         ))}
+        {pnl && lines.length === 0 && <span className={pnl.amount.startsWith("-") ? "amount down" : "amount in"}>{amountLabel(pnl, tokens)}</span>}
         {/* Between two of its trading accounts: still the account's, so no sign. */}
         {lines.length === 0 &&
           (a.moved ?? []).slice(0, 2).map((c) => (
@@ -358,8 +368,8 @@ function rowLines(changes: readonly Coin[], tokens: Tokens): Coin[] {
 
 function rowTitle(a: ActivityItem): string {
   const revoked = a.approval?.amount === "0";
-  // A perp order by its market and side: "ZETA short", "ZETA long closed".
-  if (a.perp?.base) return a.perp.close ? `${a.perp.base} ${a.perp.long ? "short" : "long"} closed` : `${a.perp.base} ${a.perp.long ? "long" : "short"}`;
+  // A perp order by its market and the position's side: "ZETA short"; closing a long is a sell.
+  if (a.perp?.base) return `${a.perp.base} ${a.perp.long !== a.perp.close ? "long" : "short"}`;
   return a.kind === "other" || a.kind === "orderbook" ? (a.label ?? TITLE[a.kind]) : revoked ? "Approval removed" : a.kind === "bridge" && a.bridge?.chain ? `Bridged ${a.bridge.incoming ? "from" : "to"} ${a.bridge.chain}` : TITLE[a.kind];
 }
 
@@ -393,11 +403,11 @@ export function TxSheet({ a, tokens, validators, network, onClose }: { a: Activi
   const coins = a.changes.length > 0 ? a.changes : (a.moved ?? []);
   const Icon = a.ok ? ICON[a.kind] : WarningIcon;
   const incoming = a.ok && a.changes.length > 0 && a.changes.every((c) => !c.amount.startsWith("-"));
-  const title = a.liquidation ? `${a.liquidation.base} ${a.liquidation.long ? "long" : "short"} liquidated` : rowTitle(a);
+  const title = a.liquidation ? `${a.liquidation.base} ${a.liquidation.long ? "long" : "short"} liquidated` : a.perp?.close && a.perp.base ? `${rowTitle(a)} closed` : rowTitle(a);
   return (
     <PanelSheet title="Transaction" onClose={onClose}>
       <div className="tx-head">
-        <span className={`activity-icon${!a.ok || a.liquidation ? " failed" : incoming ? " in" : ""}`}>
+        <span className={`activity-icon${!a.ok || a.liquidation ? " failed" : a.perp && !a.perp.close ? (a.perp.long ? " long" : " short") : incoming ? " in" : ""}`}>
           <Icon size={18} />
         </span>
         <span className="tx-head-text">
@@ -456,6 +466,26 @@ export function TxSheet({ a, tokens, validators, network, onClose }: { a: Activi
             )}
           </>
         )}
+        {a.perp?.fill && (
+          <>
+            <div className="row">
+              <span>{a.perp.close ? "Closed" : "Position"}</span>
+              <span className="num">
+                {(a.perp.long ? !a.perp.close : a.perp.close) ? "Long" : "Short"} {QTY.format(Number(a.perp.fill.quantity))} {a.perp.base}
+              </span>
+            </div>
+            <div className="row">
+              <span>Filled at</span>
+              <span className="num">{a.perp.fill.price}</span>
+            </div>
+            {a.perp.fill.pnl && (
+              <div className="row">
+                <span>PnL</span>
+                <span className={`num ${a.perp.fill.pnl.amount.startsWith("-") ? "down" : "up"}`}>{amountLabel(a.perp.fill.pnl, tokens)}</span>
+              </div>
+            )}
+          </>
+        )}
         {a.counterparty !== undefined && (
           <div className="row">
             <span>{prepositionOf(a).replace(/^./, (x) => x.toUpperCase())}</span>
@@ -510,10 +540,12 @@ function LiquidationRow({ a, liq, tokens, onOpen }: { a: ActivityItem; liq: NonN
       </span>
       <span className="name">
         <span className="title-line">
-          {liq.base} {side} liquidated
+          <span className="title-text">
+            {liq.base} {side}
+          </span>
         </span>
         <span className="sub">
-          {timeLabel(a.time)}
+          <span className="sub-flag">Liquidated</span> · {timeLabel(a.time)}
           {liq.account === 0 ? "" : ` · account ${liq.account}`}
         </span>
       </span>

@@ -18,6 +18,7 @@ import {
   liquidationActivity,
   liquidationTx,
   perpMarket,
+  plainPrice,
   PERP_INDEXER,
   SUBACCOUNTS,
   subaccountId,
@@ -40,6 +41,7 @@ import {
   type EvmView,
   type Fetch,
   type Liquidation,
+  type PerpFill,
   type PerpMarket,
   type IndexedTx,
   type NetworkId,
@@ -548,13 +550,14 @@ export function createHoldings(d: HoldingsDeps) {
    *  for its own trading accounts' trades (a liquidator's transaction is not the account's,
    *  so the tx index never shows one), then each one's market and the liquidator's
    *  transaction on the user's LCD. `down`: the indexer didn't answer. */
-  async function liquidations(network: NetworkId, client: Lcd, owner0x: string, page: number): Promise<{ items: Activity[]; down: boolean }> {
+  async function liquidations(network: NetworkId, client: Lcd, owner0x: string, page: number): Promise<{ items: Activity[]; fills: PerpFill[]; down: boolean }> {
     const ids = Array.from({ length: SUBACCOUNTS }, (_, nonce) => subaccountId(owner0x, nonce));
     let found: Liquidation[];
+    let fills: PerpFill[];
     try {
-      found = (await fetchLiquidations(d.fetch, PERP_INDEXER[network], ids, page)).liquidations;
+      ({ liquidations: found, fills } = await fetchLiquidations(d.fetch, PERP_INDEXER[network], ids, page));
     } catch {
-      return { items: [], down: true };
+      return { items: [], fills: [], down: true };
     }
     const items = await Promise.all(
       found.map(async (l): Promise<Activity | null> => {
@@ -568,7 +571,7 @@ export function createHoldings(d: HoldingsDeps) {
         return liquidationActivity(l, m, ids.indexOf(l.subaccountId), hash);
       }),
     );
-    return { items: items.filter((a): a is Activity => a !== null), down: false };
+    return { items: items.filter((a): a is Activity => a !== null), fills, down: false };
   }
 
   /** A page of activity, merged from what the account signed, spent and received in the
@@ -584,7 +587,7 @@ export function createHoldings(d: HoldingsDeps) {
     try {
       const index = me0x ? await evmIndex(network) : null;
       let indexDown = false;
-      const liquidated = me0x ? liquidations(network, client, me0x, page) : Promise.resolve({ items: [], down: false });
+      const liquidated = me0x ? liquidations(network, client, me0x, page) : Promise.resolve({ items: [], fills: [], down: false });
       const [pages, found, pairs] = await Promise.all([
         Promise.all([`message.sender='${me}'`, `coin_spent.spender='${me}'`, `coin_received.receiver='${me}'`].map((q) => client.searchTxs(q, page, ACTIVITY_PAGE))),
         index && me0x
@@ -656,15 +659,29 @@ export function createHoldings(d: HoldingsDeps) {
       const liqHeights = new Set(liq.items.map((l) => l.height));
       for (let i = 1; i < lists.length; i++) lists[i] = lists[i]!.filter((a) => !(liqHeights.has(a.height) && liquidating(a)));
       const items = mergeActivity(lists).map((a) => (a.bridge ? { ...a, bridge: { ...a.bridge, ...bridgeLabel(network, a.bridge.domain, a.bridge.mintRecipient) } } : a));
-      // Perp orders by their market ("ZETA short"), from the markets the wallet reads anyway.
+      // Perp orders by their market ("ZETA short"), from the markets the wallet reads anyway,
+      // and what each did: its fills, at its own block (a market order fills at the block's
+      // end), in its market and trading account.
       await Promise.all(
         items.map(async (a) => {
           if (!a.perp) return;
-          const m = await perpMarketOf(network, client, a.perp.marketId);
-          if (m) a.perp.base = m.base;
+          const p = a.perp;
+          const m = await perpMarketOf(network, client, p.marketId);
+          if (!m) return;
+          p.base = m.base;
+          const mine = liq.fills.filter((f) => f.height.toString() === a.height && f.marketId === p.marketId && f.subaccountId === p.subaccountId);
+          const quantity = mine.reduce((t, f) => t + Number(f.quantity), 0);
+          if (!(quantity > 0)) return;
+          const price = mine.reduce((t, f) => t + Number(f.quantity) * Number(f.price), 0) / quantity / 10 ** m.quoteDecimals;
+          const pnl = mine.some((f) => f.pnl !== null) ? mine.reduce((t, f) => t + (f.pnl ?? 0n), 0n) : null;
+          p.fill = {
+            quantity: plainPrice(quantity),
+            price: plainPrice(price),
+            ...(p.close && pnl !== null ? { pnl: { denom: m.quoteDenom, amount: pnl.toString() } } : {}),
+          };
         }),
       );
-      const denoms = new Set(items.flatMap((a) => [...a.changes, ...a.fee, ...(a.moved ?? []), ...(a.liquidation?.margin ? [a.liquidation.margin] : [])].map((c) => c.denom).concat(a.approval ? [a.approval.denom] : [])));
+      const denoms = new Set(items.flatMap((a) => [...a.changes, ...a.fee, ...(a.moved ?? []), ...(a.liquidation?.margin ? [a.liquidation.margin] : []), ...(a.perp?.fill?.pnl ? [a.perp.fill.pnl] : [])].map((c) => c.denom).concat(a.approval ? [a.approval.denom] : [])));
       const tokens = await labels(network, denoms);
       return {
         ok: true,

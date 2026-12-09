@@ -1065,7 +1065,16 @@ export type ActivityItem = {
   };
   /** For kind "orderbook": a perp order's market and side; `close`: reduce-only. `base`
    *  ("ZETA") when the wallet read the market. */
-  perp?: { marketId: string; long: boolean; close: boolean; base?: string };
+  perp?: {
+    marketId: string;
+    subaccountId: string;
+    long: boolean;
+    close: boolean;
+    base?: string;
+    /** What it did, once the indexer said: its size and average price (plain decimals), and
+     *  a close's PnL (quote token, signed base units). */
+    fill?: { quantity: string; price: string; pnl?: Coin };
+  };
 };
 
 export type ActivityPage = {

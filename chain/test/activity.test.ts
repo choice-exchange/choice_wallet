@@ -236,9 +236,9 @@ test("a perp order keeps its market and side; one with no margin only closes (74
     order: { market_id: market, order_info: { subaccount_id: `0x${"00".repeat(32)}`, price: "0.117439000000000000", quantity: "2400.000000000000000000" }, order_type: type, margin },
   });
   const row = (m: Record<string, unknown>) => summarize(tx(130, [m], feePaidBy(ME)), ME);
-  assert.deepEqual(row(order("SELL", "60.650059000000000000")).perp, { marketId: market, long: false, close: false });
-  assert.deepEqual(row(order("BUY_PO", "2.023238000000000000")).perp, { marketId: market, long: true, close: false });
-  assert.deepEqual(row(order("SELL", "0.000000000000000000")).perp, { marketId: market, long: false, close: true });
+  assert.deepEqual(row(order("SELL", "60.650059000000000000")).perp, { marketId: market, subaccountId: `0x${"00".repeat(32)}`, long: false, close: false });
+  assert.deepEqual(row(order("BUY_PO", "2.023238000000000000")).perp, { marketId: market, subaccountId: `0x${"00".repeat(32)}`, long: true, close: false });
+  assert.deepEqual(row(order("SELL", "0.000000000000000000")).perp, { marketId: market, subaccountId: `0x${"00".repeat(32)}`, long: false, close: true });
   assert.equal(row(order("SELL", "60.65")).label, "Perp order");
   assert.equal(row(order("WHATEVER", "1")).perp, undefined);
   // Someone's liquidation, the liquidator's: named, never this account's own.

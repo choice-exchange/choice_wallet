@@ -54,6 +54,24 @@ export interface Liquidation {
   margin: bigint | null;
 }
 
+/** One of the account's own fills, not a liquidation: what an order of its did. Market
+ *  orders fill at the end of the block they're in, so the order's own transaction shows none
+ *  of it (no margin back, no PnL); this is where those are. */
+export interface PerpFill {
+  height: bigint;
+  subaccountId: string;
+  marketId: string;
+  /** A plain decimal of the base asset. */
+  quantity: string;
+  /** Quote base units per whole base unit. */
+  price: string;
+  /** What it made or lost (a close), in the quote token's base units; null when the indexer
+   *  gave none. */
+  pnl: bigint | null;
+  /** What came back (margin and PnL, after the fee), quote base units; 0 on an open. */
+  payout: bigint | null;
+}
+
 const SUBACCOUNT = /^0x[0-9a-f]{64}$/;
 const MARKET = /^0x[0-9a-f]{64}$/;
 const DEC = /^-?[0-9]+(?:\.[0-9]+)?$/;
@@ -65,6 +83,30 @@ function e18(s: unknown): bigint | null {
   const [whole, frac = ""] = s.replace(/^-/, "").split(".");
   const v = BigInt(whole!) * 10n ** 18n + BigInt(frac.slice(0, 18).padEnd(18, "0"));
   return neg ? -v : v;
+}
+
+/** The fills among an indexer page of trades that aren't liquidations, for the trading
+ *  accounts asked about only. */
+export function parseFills(body: unknown, subaccountIds: readonly string[]): PerpFill[] {
+  const mine = new Set(subaccountIds.map((s) => s.toLowerCase()));
+  const trades = isObject(body) && Array.isArray(body["trades"]) ? body["trades"] : [];
+  const out: PerpFill[] = [];
+  for (const t of trades) {
+    if (!isObject(t) || t["isLiquidation"] === true) continue;
+    const sub = typeof t["subaccountId"] === "string" ? t["subaccountId"].toLowerCase() : "";
+    const market = typeof t["marketId"] === "string" ? t["marketId"].toLowerCase() : "";
+    const height = /^([0-9]{1,18})_[0-9]+$/.exec(typeof t["tradeId"] === "string" ? t["tradeId"] : "")?.[1];
+    const d = isObject(t["positionDelta"]) ? t["positionDelta"] : null;
+    if (!SUBACCOUNT.test(sub) || !mine.has(sub) || !MARKET.test(market) || !height || !d) continue;
+    const quantity = d["executionQuantity"];
+    const price = d["executionPrice"];
+    if (typeof quantity !== "string" || !DEC.test(quantity) || quantity.startsWith("-")) continue;
+    if (typeof price !== "string" || !DEC.test(price) || price.startsWith("-")) continue;
+    const pnl = e18(t["pnl"]);
+    const payout = e18(t["payout"]);
+    out.push({ height: BigInt(height), subaccountId: sub, marketId: market, quantity, price, pnl: pnl === null ? null : pnl / 10n ** 18n, payout: payout === null ? null : payout / 10n ** 18n });
+  }
+  return out;
 }
 
 /** The liquidations among an indexer page of trades, for the trading accounts asked about
@@ -105,11 +147,11 @@ export function parseLiquidations(body: unknown, subaccountIds: readonly string[
   return out;
 }
 
-/** A page of the trading accounts' liquidations, newest first, from the indexer at `base`.
+/** A page of the trading accounts' liquidations (and their other fills), newest first, from the indexer at `base`.
  *  `done` when no older trade is left to read. */
-export async function fetchLiquidations(fetch: Fetch, base: string, subaccountIds: readonly string[], page = 1, size = LIQUIDATION_PAGE): Promise<{ liquidations: Liquidation[]; done: boolean }> {
+export async function fetchLiquidations(fetch: Fetch, base: string, subaccountIds: readonly string[], page = 1, size = LIQUIDATION_PAGE): Promise<{ liquidations: Liquidation[]; fills: PerpFill[]; done: boolean }> {
   const ids = subaccountIds.map((s) => s.toLowerCase());
-  if (ids.length === 0) return { liquidations: [], done: true };
+  if (ids.length === 0) return { liquidations: [], fills: [], done: true };
   if (!ids.every((s) => SUBACCOUNT.test(s))) throw new RangeError("subaccount");
   const q = [...ids.map((s) => `subaccountIds=${s}`), `limit=${size}`, `skip=${(page - 1) * size}`].join("&");
   const r = await fetch(`${base}/api/exchange/derivative/v2/trades?${q}`, { signal: AbortSignal.timeout(8000) });
@@ -118,7 +160,7 @@ export async function fetchLiquidations(fetch: Fetch, base: string, subaccountId
   if (!isObject(body) || !Array.isArray(body["trades"])) throw new Error("indexer: unexpected response");
   const total = isObject(body["paging"]) ? Number(body["paging"]["total"]) : NaN;
   const read = (page - 1) * size + body["trades"].length;
-  return { liquidations: parseLiquidations(body, ids), done: body["trades"].length < size || (Number.isFinite(total) && read >= total) };
+  return { liquidations: parseLiquidations(body, ids), fills: parseFills(body, ids), done: body["trades"].length < size || (Number.isFinite(total) && read >= total) };
 }
 
 /** The liquidator's transaction behind `l`, from the user's LCD: the `MsgLiquidatePosition`

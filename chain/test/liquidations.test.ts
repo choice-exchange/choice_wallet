@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { Lcd } from "../src/lcd.ts";
-import { fetchLiquidations, liquidationActivity, liquidationTx, parseLiquidations, PERP_INDEXER } from "../src/liquidations.ts";
+import { fetchLiquidations, liquidationActivity, liquidationTx, parseFills, parseLiquidations, PERP_INDEXER } from "../src/liquidations.ts";
 import { NETWORKS } from "../src/networks.ts";
 
 const SUB = "0x6c9bd2cf268f1d2dc55ef79a2bbd8f83c2163500000000000000000000000000";
@@ -91,12 +91,12 @@ test("one indexer read for all the trading accounts, paged; done once the trades
   assert.equal(asked[0]!.origin + asked[0]!.pathname, "https://sentry.exchange.grpc-web.injective.network/api/exchange/derivative/v2/trades");
   assert.deepEqual(asked[0]!.searchParams.getAll("subaccountIds"), [SUB, other]);
   assert.deepEqual([asked[0]!.searchParams.get("skip"), asked[0]!.searchParams.get("limit")], ["100", "100"]);
-  assert.deepEqual([r.liquidations.map((l) => l.tradeId), r.done], [["195151484_1"], true]);
+  assert.deepEqual([r.liquidations.map((l) => l.tradeId), r.fills.map((f) => f.height), r.done], [["195151484_1"], [195182736n], true]);
   // A full page with more behind it: not done.
   const full = (async () => new Response(JSON.stringify({ trades: Array(5).fill(FILL), paging: { total: 9 } }))) as unknown as typeof globalThis.fetch;
   assert.equal((await fetchLiquidations(full, PERP_INDEXER.mainnet, [SUB], 1, 5)).done, false);
   // Nothing asked when there is nothing to ask about; never anyone else's.
-  assert.deepEqual(await fetchLiquidations(fetch, PERP_INDEXER.mainnet, []), { liquidations: [], done: true });
+  assert.deepEqual(await fetchLiquidations(fetch, PERP_INDEXER.mainnet, []), { liquidations: [], fills: [], done: true });
   await assert.rejects(fetchLiquidations(fetch, PERP_INDEXER.mainnet, ["inj1abc"]), RangeError);
   const down = (async () => new Response("down", { status: 503 })) as unknown as typeof globalThis.fetch;
   await assert.rejects(fetchLiquidations(down, PERP_INDEXER.mainnet, [SUB]), /HTTP 503/);
@@ -167,4 +167,20 @@ test("as an Activity row: the market, side, size, price in the quote token, and 
   const b = liquidationActivity({ ...l!, margin: null }, m, 3, null);
   assert.equal(b.hash, "liquidation:195151484_1");
   assert.deepEqual([b.liquidation!.unknownTx, b.liquidation!.account, b.liquidation!.margin], [true, 3, undefined]);
+});
+
+test("the account's other fills: size, price, and a close's PnL and payout, whole base units (195182515_1 on mainnet)", () => {
+  const close = {
+    ...LIQUIDATED,
+    tradeExecutionType: "market",
+    isLiquidation: false,
+    positionDelta: { tradeDirection: "sell", executionPrice: "118626", executionQuantity: "171", executionMargin: "0" },
+    payout: "12248426.130080472416",
+    pnl: "10236381.714954",
+    tradeId: "195182515_1",
+  };
+  const fills = parseFills({ trades: [LIQUIDATED, close, { ...close, subaccountId: `0x${"99".repeat(32)}` }, { ...close, tradeId: "bad" }] }, [SUB]);
+  assert.deepEqual(fills, [{ height: 195182515n, subaccountId: SUB, marketId: MARKET, quantity: "171", price: "118626", pnl: 10236381n, payout: 12248426n }]);
+  // A loss rounds toward zero, like the chain's own coins.
+  assert.equal(parseFills({ trades: [{ ...close, pnl: "-284141.9" }] }, [SUB])[0]!.pnl, -284141n);
 });

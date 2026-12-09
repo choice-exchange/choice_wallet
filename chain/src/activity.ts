@@ -74,8 +74,25 @@ export interface Activity {
    *  (see ./liquidations.ts). `hash` is the liquidator's transaction, unless `unknownTx`. */
   liquidation?: LiquidationInfo;
   /** For kind "orderbook": a perp order, one market and side. `close`: it carried no margin,
-   *  so it only closed (reduce-only). `base` ("ZETA") once the wallet has read the market. */
-  perp?: { marketId: string; long: boolean; close: boolean; base?: string };
+   *  so it only closed (reduce-only). `base` ("ZETA") once the wallet has read the market;
+   *  `fill`, what it did, once the indexer said (see ./liquidations.ts `PerpFill`). */
+  perp?: PerpOrder;
+}
+
+export interface PerpOrder {
+  marketId: string;
+  subaccountId: string;
+  long: boolean;
+  close: boolean;
+  base?: string;
+  fill?: {
+    /** A plain decimal of the base asset, all its fills together. */
+    quantity: string;
+    /** The average price, a plain decimal in the quote token. */
+    price: string;
+    /** What a close made or lost (quote token, base units, signed). */
+    pnl?: Coin;
+  };
 }
 
 export interface LiquidationInfo {
@@ -254,7 +271,7 @@ const ORDER_LABELS: Record<string, string> = {
 /** What an orderbook transaction did, when all its messages do one thing: a move between the
  *  balance and a trading account, or between two of them (with what moved), or an order. A
  *  trading account is named by its number only when it is this account's own. */
-function orderbook(messages: readonly Record<string, unknown>[], address: string): { label?: string; moved?: Coin[]; perp?: NonNullable<Activity["perp"]> } {
+function orderbook(messages: readonly Record<string, unknown>[], address: string): { label?: string; moved?: Coin[]; perp?: PerpOrder } {
   const names = messages.map((m) => EXCHANGE_MSG.exec(String(m["@type"] ?? ""))?.[1] ?? "");
   const kind = names.every((n) => n === names[0]) ? names[0] : undefined;
   /** A subaccount's number when it is this account's, else null. */
@@ -298,15 +315,16 @@ function orderbook(messages: readonly Record<string, unknown>[], address: string
 
 /** A derivative order's market and side ("BUY", "SELL_PO", "STOP_BUY"…), and whether it only
  *  closes: no margin, which the chain allows only for reduce-only orders. */
-function perpOrder(order: unknown): NonNullable<Activity["perp"]> | null {
+function perpOrder(order: unknown): PerpOrder | null {
   if (!isObject(order)) return null;
   const info = order["order_info"];
   const marketId = typeof order["market_id"] === "string" ? order["market_id"].toLowerCase() : "";
   const type = String(order["order_type"] ?? "");
   const margin = order["margin"];
-  if (!/^0x[0-9a-f]{64}$/.test(marketId) || !isObject(info) || !/(^|_)(BUY|SELL)(_|$)/.test(type)) return null;
+  const subaccountId = isObject(info) && typeof info["subaccount_id"] === "string" ? info["subaccount_id"].toLowerCase() : "";
+  if (!/^0x[0-9a-f]{64}$/.test(marketId) || !/^0x[0-9a-f]{64}$/.test(subaccountId) || !/(^|_)(BUY|SELL)(_|$)/.test(type)) return null;
   if (typeof margin !== "string" || !/^[0-9]+(?:\.[0-9]+)?$/.test(margin)) return null;
-  return { marketId, long: /(^|_)BUY(_|$)/.test(type), close: /^0+(?:\.0+)?$/.test(margin) };
+  return { marketId, subaccountId, long: /(^|_)BUY(_|$)/.test(type), close: /^0+(?:\.0+)?$/.test(margin) };
 }
 
 /** A contract call's message: an object in wasmd's `MsgExecuteContract`, a JSON string in
