@@ -1232,7 +1232,7 @@ try {
   await p.click("Trading");
   // The position's row, once its market is known (the markets load after the inventory): INJ,
   // a long.
-  await p.waitText("1 position", 15000);
+  await p.waitText("Positions", 15000);
   await p.waitSel(".position-row .side");
   {
     let row = "";

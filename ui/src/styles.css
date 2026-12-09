@@ -1057,6 +1057,29 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .position-row-stats > span > :first-child { font-size: 10.5px; line-height: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
 .position-row-stats > span > :last-child { max-width: 100%; font-size: 12.5px; line-height: 16px; font-family: var(--mono); letter-spacing: -0.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .position-row-stats > span.near > :last-child { color: var(--warning); }
+/* A position's take profits and stop losses, one line under it. */
+.position-exits { display: block; padding: 0 2px; font-size: 12.5px; line-height: 16px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.position-exits .up { color: var(--positive); }
+.position-exits .down { color: var(--negative); }
+.position-exits .num { font-variant-numeric: tabular-nums; }
+.position-exits .sep { color: var(--dim); font-weight: 500; }
+.position > .position-exits { margin-top: 8px; }
+/* Orders not tied to a held position: one card, a row each, cancelled with the ×. */
+.order-list { display: flex; flex-direction: column; border-radius: var(--radius-card); background: var(--card); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); overflow: hidden; }
+.order-row { display: flex; align-items: center; gap: 4px; padding-right: 8px; }
+.order-row + .order-row { border-top: 1px solid var(--hairline); }
+.order-row-go { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 10px 6px 10px 14px; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.order-row-go:disabled { cursor: default; }
+.order-row:hover { background: rgba(255, 255, 255, 0.03); }
+.order-row .mark.sm { width: 30px; height: 30px; flex-shrink: 0; }
+.order-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.order-row-title { font-size: 14px; line-height: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.order-row-title .up { color: var(--positive); }
+.order-row-title .down { color: var(--negative); }
+.order-row-account { color: var(--dim); font-weight: 500; }
+.order-row-how { font-size: 12px; line-height: 16px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.order-row-cancel { flex-shrink: 0; width: 32px; height: 32px; color: var(--dim); }
+.order-row-cancel:hover:not(:disabled) { color: var(--text); }
 .inv-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: var(--radius-card); background: var(--card); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
 .inv-card .position { background: var(--raised); }
 .inv-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -1122,6 +1145,15 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .pos-track-liq.near { background: var(--warning); opacity: 1; }
 .pos-track-entry { width: 10px; height: 10px; background: var(--card); box-shadow: inset 0 0 0 2px var(--muted); }
 .pos-track-mark { width: 12px; height: 12px; background: var(--text); box-shadow: 0 0 0 3px var(--card); }
+/* A take profit or stop loss on the track: a small ring in its colour (liquidation is a bar). */
+.pos-track-exit { position: absolute; top: 50%; width: 8px; height: 8px; border-radius: 99px; transform: translate(-50%, -50%); background: var(--card); }
+.pos-track-exit.take { box-shadow: inset 0 0 0 2px var(--positive); }
+.pos-track-exit.stop { box-shadow: inset 0 0 0 2px var(--negative); }
+.pos-hero-exits { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 10px -6px 0; padding: 8px 6px; border: 0; border-top: 1px solid var(--hairline); border-radius: 0; background: transparent; color: var(--dim); text-align: left; font: inherit; }
+button.pos-hero-exits { cursor: pointer; }
+button.pos-hero-exits:hover { background: rgba(255, 255, 255, 0.03); }
+.pos-hero-exits .position-exits { padding: 0; font-size: 13px; }
+.order-row-edit { padding: 0 12px 12px; }
 .pos-track-labels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .pos-track-labels > span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .pos-track-labels > span:nth-child(2) { align-items: center; text-align: center; }
@@ -1533,13 +1565,6 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .check-line > .check-row:first-child { flex: 1; min-width: 0; }
 .order-note { margin: 0 4px; font-size: 12px; line-height: 16px; flex-shrink: 0; }
 /* Orders resting on the book: side, size at price, and Cancel. */
-.open-orders { display: flex; flex-direction: column; gap: 6px; }
-.open-order { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-panel); background: var(--card); }
-.open-order-side { flex-shrink: 0; min-width: 76px; font-size: 12.5px; font-weight: 700; }
-.open-order-what { display: flex; flex-direction: column; flex: 1; min-width: 0; font-size: 13.5px; }
-.open-order-what > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.open-order-what .meta { font-size: 12px; }
-.open-order .pill { flex-shrink: 0; height: 28px; padding: 0 12px; font-size: 12.5px; }
 .order-single { display: contents; }
 /* A limit's price and size, one over the other: each its own full width, for long figures. */
 .order-stack { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
@@ -1548,8 +1573,6 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .order-pair .order-unit { display: none; }
 .order-pair .order-size-line .amount-input { font-size: 22px; line-height: 30px; }
 .order-pair .order-card-head .eyebrow { white-space: nowrap; }
-.open-order-side.up { color: var(--positive); }
-.open-order-side.down { color: var(--negative); }
 /* A position's Close beside its TP / SL, and the panel that sets them. */
 .position-actions { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .btn-tpsl { width: auto; padding: 0 16px; color: var(--gold); }
@@ -1594,9 +1617,6 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .margin-rows { gap: 4px; font-size: 13px; }
 .margin-rows .row { min-height: 20px; }
 /* An open order's Edit and Cancel, and the editor under it. */
-.open-order-wrap { display: flex; flex-direction: column; gap: 6px; }
-.open-order-tools { display: inline-flex; gap: 6px; flex-shrink: 0; }
-.open-order-tools .pill.on { color: var(--gold); border-color: rgba(253, 199, 12, 0.35); background: rgba(253, 199, 12, 0.1); }
 .edit-order { display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px; border-radius: var(--radius-panel); background: var(--card); box-shadow: inset 0 0 0 1px rgba(253, 199, 12, 0.18); }
 .edit-field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
 .edit-field input { height: 34px; padding: 0 10px; border-radius: var(--radius-tag); border: 1px solid var(--hairline); background: var(--inner); font-size: 14.5px; font-weight: 600; outline: none; min-width: 0; }
@@ -1605,9 +1625,6 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 /* An account's total while it's read: the size of "$00.00", so the row stays put. */
 .account-value-skeleton { display: inline-block; width: 58px; height: 16px; border-radius: 5px; }
 /* A row of the open orders across markets: the summary opens its market. */
-.open-order-go { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
-.open-order-go:disabled { cursor: default; }
-.open-order-go:hover:not(:disabled) .open-order-what > span:first-child { text-decoration: underline; text-underline-offset: 2px; }
 /* Take-profit levels: an add link in the head, each level's share of the position and a remove. */
 .trigger-head-end { display: inline-flex; align-items: center; gap: 10px; }
 .trigger-add { font-size: 12px; font-weight: 600; }
