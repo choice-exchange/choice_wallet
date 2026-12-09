@@ -573,21 +573,21 @@ export function realName(denom: string, t: TokenInfo | undefined): string | null
 /** One amount, in full (never rounded), with its token, on one line: the type shrinks until
  *  it fits (down to 12px; past that, it breaks). `bare`: the number alone, the token named
  *  above it. */
-export function Figure({ coin, t, bare = false, short = false }: { coin: Coin; t: TokenInfo | undefined; bare?: boolean; /** Short (77.94K), the exact amount on hover. */ short?: boolean }) {
+export function Figure({ coin, t, bare = false, short = false, max = 28 }: { coin: Coin; t: TokenInfo | undefined; bare?: boolean; /** Short (77.94K), the exact amount on hover. */ short?: boolean; /** The largest size it is drawn at. */ max?: number }) {
   const exact = t ? formatUnits(coin.amount, t.decimals) : coin.amount;
   const figure = short && t ? compactAmount(coin.amount, t.decimals) : exact;
   const unit = t?.symbol ?? shortDenom(coin.denom);
   const ref = useRef<HTMLSpanElement>(null);
-  const [size, setSize] = useState(28);
+  const [size, setSize] = useState(max);
   // Start at the top size for each amount, then step down while it overflows.
-  useLayoutEffect(() => setSize(28), [figure, unit]);
+  useLayoutEffect(() => setSize(max), [figure, unit, max]);
   useLayoutEffect(() => {
     const el = ref.current;
     if (el && size > 12 && el.scrollWidth > el.clientWidth) setSize((s) => Math.max(12, s - 2));
   }, [size, figure, unit]);
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
-      {!bare && <TokenMark denom={coin.denom} symbol={t?.symbol ?? coin.denom} known={t?.known ?? false} />}
+      {!bare && <TokenMark denom={coin.denom} symbol={t?.symbol ?? coin.denom} known={t?.known ?? false} small={max < 28} />}
       <span ref={ref} className="hero" title={figure === exact ? undefined : exact} style={{ fontSize: size, lineHeight: `${size + 6}px`, minWidth: 0, flex: 1, ...(size > 12 ? { whiteSpace: "nowrap", overflow: "hidden" } : { wordBreak: "break-all" }) }}>
         {figure}
         {/* The symbol shrinks with the figure (18px beside 28px). */}
@@ -1133,6 +1133,7 @@ export function SwapCards({
   step,
   bridge,
   usd,
+  compact = false,
 }: {
   view: Shown;
   tokens: Record<string, TokenInfo>;
@@ -1142,7 +1143,10 @@ export function SwapCards({
   /** A bridge transfer's step, as its quote said. */
   bridge?: BridgeStepInfo;
   usd?: (cs: Coin[]) => string | null;
+  /** Smaller figures, for the approval window. */
+  compact?: boolean;
 }) {
+  const max = compact ? 20 : 28;
   const coin = (c: Coin) => {
     const t = tokens[c.denom];
     return t ? `${formatShort(c.amount, t.decimals, 6)} ${t.symbol}` : `${c.amount} ${shortDenom(c.denom)}`;
@@ -1163,16 +1167,46 @@ export function SwapCards({
         <MintCard key={`m${i}`} line={m} tokens={tokens} from={from} />
       ))}
       {view.swaps.map((sw, i) => {
+        // The approval window's: two rows, what goes and what comes, the arrow between.
+        if (compact)
+          return (
+            <div className="surface-hero swap-card compact" key={`w${i}`}>
+              <div className="eyebrow swap-label">Swap</div>
+              <div className="swap-line">
+                <Figure coin={sw.from} t={tokens[sw.from.denom]} short max={max} />
+                <span className="meta">You pay</span>
+              </div>
+              <div className="swap-divider" aria-hidden="true">
+                <span className="convert-arrow">
+                  <ArrowDownIcon size={14} />
+                </span>
+              </div>
+              <div className="swap-line">
+                <Figure coin={floored(sw.minimum)} t={tokens[sw.minimum.denom]} short max={max} />
+                <span className="meta">At least</span>
+              </div>
+              {sw.recipient.toLowerCase() !== from.toLowerCase() && (
+                <div className="meta danger-text" style={{ marginTop: 8, wordBreak: "break-all" }}>
+                  Paid to {sw.recipient}
+                </div>
+              )}
+              {sw.venues.length > 0 && (
+                <p className="meta swap-via" title="If less than the minimum would arrive, the swap fails and only the network fee is spent.">
+                  Through {sw.venues.map((v) => VENUE_TEXT[v] ?? v).join(", ")} · at least the minimum, or no swap
+                </p>
+              )}
+            </div>
+          );
         return (
           <div className="surface-hero" key={`w${i}`}>
             <div className="eyebrow">You swap</div>
-            <Figure coin={sw.from} t={tokens[sw.from.denom]} short />
+            <Figure coin={sw.from} t={tokens[sw.from.denom]} short max={max} />
             {usd?.([sw.from]) && <div className="meta num" style={{ marginTop: 4, marginLeft: 46 }}>{usd?.([sw.from])}</div>}
             <div className="convert-arrow" aria-hidden="true">
               <ArrowDownIcon size={18} />
             </div>
             <div className="eyebrow">You get at least</div>
-            <Figure coin={floored(sw.minimum)} t={tokens[sw.minimum.denom]} short />
+            <Figure coin={floored(sw.minimum)} t={tokens[sw.minimum.denom]} short max={max} />
             {step && <div className="meta num" style={{ marginTop: 4, marginLeft: 46 }}>Expected {coin({ denom: sw.minimum.denom, amount: step.expectedOut })}</div>}
             {sw.recipient.toLowerCase() !== from.toLowerCase() && (
               <div className="meta danger-text" style={{ marginTop: 8, wordBreak: "break-all" }}>

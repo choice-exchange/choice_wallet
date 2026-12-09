@@ -800,7 +800,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
           />
         );
       case "contacts":
-        return <ContactsView prefill={view.prefill} onBack={home} />;
+        return <ContactsView prefill={view.prefill} onBack={view.prefill ? home : () => setView({ name: "settings" })} />;
       case "add_chain":
         return (
           <AddChainView

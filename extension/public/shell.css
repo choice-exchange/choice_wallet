@@ -24,3 +24,7 @@ html, body { width: 360px; height: 600px; overflow: hidden; }
 html[data-view="panel"], html[data-view="panel"] body { width: 100%; height: 100%; }
 html[data-view="panel"] { display: block; }
 html[data-view="panel"] body { border-radius: 0; box-shadow: none; }
+
+/* An approval window: the page is the window, whatever its height (a locked wallet's is
+   shorter, ../src/approvalSize.ts). */
+html[data-window="approve"], html[data-window="approve"] body { width: 100%; height: 100%; display: block; border-radius: 0; box-shadow: none; }

@@ -2,9 +2,10 @@
 // taking the wallet off the device; how long it stays unlocked. Against the real vault.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { createService } from "../src/host/service";
+import { passwordWait } from "../src/host/wallets";
 import { callVault, chain, code, handle, INJ, indexed, ME, memory, ok, PASSWORD, PHRASE, serviceOn, THEM, THEM_KEY, USDT, wallet } from "./fake";
 
 type Status = { hasWallet: boolean; unlocked: boolean; accounts: { addresses: Record<string, string> }[] };
@@ -384,4 +385,44 @@ test("a setting saved without a network keeps the network in use", async () => {
   ok(await service.handle({ type: "save_settings", prices: false }));
   assert.equal(ok<Status>(await service.handle({ type: "status" })).network, "testnet");
   assert.equal(code(await service.handle({ type: "save_settings", network: "devnet" })), "bad_request");
+});
+
+test("wrong passwords: four free, then a wait that grows, kept across a restart", async () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8, 20].map(passwordWait), [0, 0, 0, 30, 60, 300, 900, 900, 900]);
+  const { service, local, session, net } = await wallet();
+  mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  try {
+    ok(await service.handle({ type: "lock" }));
+    for (let i = 0; i < 3; i++) {
+      const r = await service.handle({ type: "unlock", password: "not it" });
+      assert.equal(!r.ok && r.error.code, "wrong_password");
+      assert.equal(!r.ok && r.error.retry_at, undefined);
+    }
+    // A right password clears the count; the reveal screen's tries count with unlock's.
+    ok(await service.handle({ type: "unlock", password: PASSWORD }));
+    for (let i = 0; i < 3; i++) assert.equal(code(await service.handle({ type: "reveal_secret", password: "not it" })), "wrong_password");
+    const fourth = await service.handle({ type: "reveal_secret", password: "not it" });
+    assert.equal(!fourth.ok && fourth.error.retry_at, 1_000_000 + 30_000);
+    // Nothing reaches the vault while it runs, the right password included, on any path.
+    const refused = await service.handle({ type: "reveal_secret", password: PASSWORD });
+    assert.equal(!refused.ok && refused.error.code, "too_many_tries");
+    assert.equal(code(await service.handle({ type: "change_password", password: PASSWORD, new_password: NEW_PASSWORD })), "too_many_tries");
+    // A restart (a new service on the same storage) keeps it.
+    const again = serviceOn(net, local, session);
+    assert.equal(code(await again.handle({ type: "reveal_secret", password: PASSWORD })), "too_many_tries");
+    // Once it's over, the right one works; the next wrong one waits longer.
+    mock.timers.tick(30_000);
+    assert.equal(code(await again.handle({ type: "reveal_secret", password: "not it" })), "wrong_password");
+    assert.equal(code(await again.handle({ type: "reveal_secret", password: PASSWORD })), "too_many_tries");
+    mock.timers.tick(60_000);
+    ok(await again.handle({ type: "reveal_secret", password: PASSWORD }));
+    assert.equal(local.data.has("password_tries"), false);
+    // A wait stored past the longest (a clock set back) is cut to the longest.
+    local.data.set("password_tries", { count: 9, until: Date.now() + 1e12 });
+    assert.equal(code(await again.handle({ type: "reveal_secret", password: PASSWORD })), "too_many_tries");
+    mock.timers.tick(900_000);
+    ok(await again.handle({ type: "reveal_secret", password: PASSWORD }));
+  } finally {
+    mock.timers.reset();
+  }
 });

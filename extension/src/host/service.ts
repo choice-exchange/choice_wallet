@@ -13,7 +13,7 @@
 
 import { CHART_RANGES, chainByCaip2, chainByKey, chainDenom, cw20Address, evmAddress, EvmIndex, isNetworkId, isObject, isSolanaDenom, NETWORKS, Pool, type Fetch, type NetworkId } from "@choice-wallet/chain";
 import { ALL_CHAINS } from "@choice-wallet/ui/protocol";
-import type { AccountInfo, AccountPrefs, Balance, ChainHoldings, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
+import type { AccountInfo, AccountPrefs, DappRequest, Balance, ChainHoldings, NotifyMode, Replies, Result, Settings, SnapshotView, Status, TokenFilter, UiRequest } from "@choice-wallet/ui/protocol";
 import { DEFAULT_FILTER } from "@choice-wallet/ui/token-filter";
 
 import { createDapps, type DappReply } from "./dapp";
@@ -64,8 +64,8 @@ export interface Deps {
   /** (Re)start the auto-lock timer. */
   scheduleLock(minutes: number): void;
   cancelLock(): void;
-  /** Open the approval window for a site's request; its window ID. */
-  openWindow(requestId: string): Promise<number | undefined>;
+  /** Open the approval window for a site's request (of `kind`); its window ID. */
+  openWindow(requestId: string, kind?: DappRequest["kind"]): Promise<number | undefined>;
   /** Tell connected sites' open pages that what they see (accounts, chain) may have
    *  changed; `also`, a site just disconnected, is told too. */
   notify(also?: string | readonly string[]): void;
@@ -1057,8 +1057,11 @@ export function createService(d: Deps) {
         }
         return sender.status(a.net, r.hash);
       }
-      case "dapp_request":
-        return dapps.request(r.id);
+      case "dapp_request": {
+        const out = dapps.request(r.id);
+        const icon = out.ok ? siteIcons.get(out.result.origin) : undefined;
+        return out.ok && icon ? { ok: true, result: { ...out.result, icon } } : out;
+      }
       case "dapp_review":
         return dapps.review(r.id);
       case "dapp_answer":
@@ -1074,9 +1077,19 @@ export function createService(d: Deps) {
     }
   }
 
+  /** Each site's icon, as its page last named it: a look only, shown beside its host (which
+   *  is what says which site it is). Kept while the worker runs, as requests are. */
+  const siteIcons = new Map<string, string>();
+
   /** A message from a web page, through the content script, at `origin` (from the browser). */
   async function dapp(origin: string, message: unknown): Promise<DappReply> {
     await added.load();
+    if (typeof message === "object" && message !== null && "icon" in message) {
+      const { icon, ...rest } = message as { icon?: unknown };
+      const ok = siteIcon(icon);
+      if (ok) siteIcons.set(origin, ok);
+      message = rest;
+    }
     return dapps.handle(origin, message);
   }
 
@@ -1107,6 +1120,19 @@ export function createService(d: Deps) {
  *  the top frame of a tab, https. Plain http on this machine only with `localSites`, which
  *  only a build for testing sites (`build.mjs --local-sites`, or `--dev`) sets. The origin
  *  is the browser's, never the page's say. */
+/** A site's icon, if it is one the approval window may show: an https address, or a small
+ *  image as a data URL. Drawn by an <img>, where nothing in it runs. */
+export function siteIcon(icon: unknown): string | null {
+  if (typeof icon !== "string" || icon.length > 32_768) return null;
+  if (/^data:image\/(png|x-icon|vnd\.microsoft\.icon|svg\+xml|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(icon)) return icon;
+  try {
+    const u = new URL(icon);
+    return u.protocol === "https:" && !u.username && !u.password ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export function dappOrigin(sender: { id?: string; origin?: string; url?: string; tab?: unknown; frameId?: number }, extensionId: string, localSites = false): string | null {
   if (sender.id !== extensionId || !sender.tab || sender.frameId !== 0 || typeof sender.origin !== "string") return null;
   let u: URL;

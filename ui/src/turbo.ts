@@ -18,3 +18,10 @@ export function turboUntil(choice: TurboChoice, nowS: number): number {
 
 /** Whether a stored end is still on at `nowS`. */
 export const turboOn = (until: number, nowS: number) => until === TURBO_FOREVER || until > nowS;
+
+/** The shortest length that still covers what's left of a timed Turbo (`until` past `nowS`),
+ *  so Settings shows one as chosen. */
+export function turboLeft(until: number, nowS: number): "1d" | "7d" | "30d" {
+  const days = (until - nowS) / 86_400;
+  return days <= 1 ? "1d" : days <= 7 ? "7d" : "30d";
+}

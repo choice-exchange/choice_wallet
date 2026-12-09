@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { AccountMark, SeedMark } from "./Accounts";
 
-import { ChevronRightIcon, CloseIcon, SearchIcon } from "./icons";
+import { BookIcon, ChevronRightIcon, CloseIcon, SearchIcon } from "./icons";
 import { BackBar, Callout, Screen, shortAddress } from "./kit";
 import type { AccountInfo, Contact, WalletInfo } from "./protocol";
 import { useRequest } from "./request";
@@ -50,7 +50,15 @@ export function ContactsView({ prefill, onBack }: { prefill?: Draft | undefined;
     >
       {error && <Callout level="amber">{error}</Callout>}
       {list === null && !error && [0, 1].map((i) => <div key={i} className="skeleton" style={{ height: 44 }} />)}
-      {list?.length === 0 && <p className="empty">No contacts yet. Save the addresses you send to.</p>}
+      {list?.length === 0 && (
+        <div className="empty-sites">
+          <span className="setting-icon">
+            <BookIcon size={22} />
+          </span>
+          <strong>No contacts yet</strong>
+          <span>A send to a saved address is named in its review, and a lookalike is flagged.</span>
+        </div>
+      )}
       {list && list.length > 0 && (
         <div className="token-list">
           {list.map((c) => (
@@ -67,7 +75,7 @@ export function ContactsView({ prefill, onBack }: { prefill?: Draft | undefined;
           ))}
         </div>
       )}
-      <p className="footnote">Sends to a saved address are named in the review. Lookalikes are flagged.</p>
+      {list && list.length > 0 && <p className="footnote">Sends to a saved address are named in the review. Lookalikes are flagged.</p>}
     </Screen>
   );
 }
