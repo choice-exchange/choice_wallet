@@ -63,6 +63,10 @@ export interface Activity {
   evmHash?: string;
   /** For kind "approve": who may now spend how much of which token ("0" takes it back). */
   approval?: { denom: string; spender: string; amount: string };
+  /** For an EVM swap: every token the transaction moved, in the order it moved them (0x
+   *  addresses, lowercase, this account's as "self"; amounts in base units): the ERC20 transfers its logs hold, with the
+   *  INJ the call paid first and the INJ that came back last (INJ has no transfer log). */
+  moves?: SwapMove[];
   /** For kind "bridge": USDC burned over Circle's CCTP, to this domain and `mintRecipient`
    *  (bytes32 hex), as the signed call says; or, `incoming`, minted here from a burn on that
    *  domain (whoever submitted the mint). */
@@ -81,19 +85,40 @@ export interface Activity {
   perp?: PerpOrder;
 }
 
+export interface SwapMove {
+  denom: string;
+  from: string;
+  to: string;
+  amount: string;
+}
+
+/** The most of a swap's moves kept: a route through many pools has a few per pool. */
+const MOVES_KEPT = 40;
+
 export interface PerpOrder {
   marketId: string;
   subaccountId: string;
   long: boolean;
   close: boolean;
   base?: string;
+  /** A limit order: the price it rests at (a plain decimal in the quote token) and its size
+   *  (of the base asset). It fills when the book meets it, maybe in another block. */
+  limit?: { price: string; quantity: string };
+  /** The row is a resting order of the account's that filled in someone else's transaction
+   *  (or a take profit or stop loss that fired): from Injective's indexer, no transaction of
+   *  the account's. */
+  resting?: { tradeId: string; account: number };
   fill?: {
     /** A plain decimal of the base asset, all its fills together. */
     quantity: string;
     /** The average price, a plain decimal in the quote token. */
     price: string;
-    /** What a close made or lost (quote token, base units, signed). */
+    /** What a close made or lost, after its fees (quote token, base units, signed). */
     pnl?: Coin;
+    /** The trading fee paid (quote token, base units). */
+    fee?: Coin;
+    /** What a close paid back, its margin and PnL (quote token, base units). */
+    payout?: Coin;
   };
 }
 
@@ -320,7 +345,7 @@ function orderbook(messages: readonly Record<string, unknown>[], address: string
   if (creates && exits) return { label: "TP / SL set" };
   const label = kind ? ORDER_LABELS[kind] : undefined;
   if ((kind === "MsgCreateDerivativeMarketOrder" || kind === "MsgCreateDerivativeLimitOrder") && messages.length === 1) {
-    const perp = perpOrder(messages[0]!["order"]);
+    const perp = perpOrder(messages[0]!["order"], kind === "MsgCreateDerivativeLimitOrder");
     if (perp) return { label: label!, perp };
   }
   return label ? { label } : {};
@@ -328,7 +353,7 @@ function orderbook(messages: readonly Record<string, unknown>[], address: string
 
 /** A derivative order's market and side ("BUY", "SELL_PO", "STOP_BUY"…), and whether it only
  *  closes: no margin, which the chain allows only for reduce-only orders. */
-function perpOrder(order: unknown): PerpOrder | null {
+function perpOrder(order: unknown, limit: boolean): PerpOrder | null {
   if (!isObject(order)) return null;
   const info = order["order_info"];
   const marketId = typeof order["market_id"] === "string" ? order["market_id"].toLowerCase() : "";
@@ -337,7 +362,16 @@ function perpOrder(order: unknown): PerpOrder | null {
   const subaccountId = isObject(info) && typeof info["subaccount_id"] === "string" ? info["subaccount_id"].toLowerCase() : "";
   if (!/^0x[0-9a-f]{64}$/.test(marketId) || !/^0x[0-9a-f]{64}$/.test(subaccountId) || !/(^|_)(BUY|SELL)(_|$)/.test(type)) return null;
   if (typeof margin !== "string" || !/^[0-9]+(?:\.[0-9]+)?$/.test(margin)) return null;
-  return { marketId, subaccountId, long: /(^|_)BUY(_|$)/.test(type), close: /^0+(?:\.0+)?$/.test(margin) };
+  const price = isObject(info) ? info["price"] : undefined;
+  const quantity = isObject(info) ? info["quantity"] : undefined;
+  const dec = (v: unknown): v is string => typeof v === "string" && /^[0-9]{1,40}(?:\.[0-9]{1,40})?$/.test(v);
+  return {
+    marketId,
+    subaccountId,
+    long: /(^|_)BUY(_|$)/.test(type),
+    close: /^0+(?:\.0+)?$/.test(margin),
+    ...(limit && dec(price) && dec(quantity) ? { limit: { price, quantity } } : {}),
+  };
 }
 
 /** A contract call's message: an object in wasmd's `MsgExecuteContract`, a JSON string in
@@ -458,7 +492,15 @@ export function summarize(tx: IndexedTx, address: string, evm?: EvmView): Activi
     // Through Choice's aggregator or router, one token for another: a swap, with whatever
     // dust the route handed back beside what was bought.
     const choice = Object.values(NETWORKS).some((n) => [n.choice.aggregator, n.choice.universalRouter].some((c) => c !== null && call?.to === c.toLowerCase()));
-    if (signed && base.ok && choice && downs === 1 && ups >= 1) return kindOf("swap");
+    if (signed && base.ok && choice && downs === 1 && ups >= 1) {
+      const moves: SwapMove[] = transfers.map((m) => ({ denom: keyOf(m.token), from: m.from, to: m.to, amount: m.amount.toString() }));
+      if (me && call?.to && call.value > 0n) moves.unshift({ denom: "inj", from: me, to: call.to, amount: call.value.toString() });
+      const injIn = changes.find((c) => c.denom === "inj" && !c.amount.startsWith("-"));
+      if (me && call?.to && injIn && !moves.some((m) => m.denom === "inj" && m.to === me)) moves.push({ denom: "inj", from: call.to, to: me, amount: injIn.amount });
+      const who = (x: string) => (x === me ? "self" : x);
+      const named = moves.map((m) => ({ ...m, from: who(m.from), to: who(m.to) }));
+      return { ...kindOf("swap"), ...(named.length > 0 && named.length <= MOVES_KEPT ? { moves: named } : {}) };
+    }
     if (ups === 1 && downs === 1) {
       // INJ wrapped into (or out of) the contract called, one for one: wINJ.
       const [a, b] = changes as [Coin, Coin];

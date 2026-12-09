@@ -286,7 +286,11 @@ test("refusals: no route, an answer for another pair, an old quote, more than he
   const net = chain({ balances: { inj: 3n * INJ } });
   const { service, session } = await wallet(net);
   assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: "7" })), "no_route");
-  assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: (5n * INJ).toString() })), "insufficient");
+  // More than held is quoted (the form shows the price), but not prepared.
+  net.state.balances = { inj: INJ / 2n };
+  const over = ok<Quote>(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: INJ.toString() }));
+  assert.equal(code(await service.handle({ type: "prepare_swap", quote: over.id })), "insufficient");
+  net.state.balances = { inj: 3n * INJ };
   assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: "inj", amount: "1" })), "bad_request");
   // INJ against WINJ isn't asked of Choice, which refuses it (wrapping isn't a swap).
   const asked = net.state.routeAsks.length;

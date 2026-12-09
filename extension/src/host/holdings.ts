@@ -15,12 +15,13 @@ import {
   EvmRpc,
   evmAddress,
   fetchLiquidations,
+  fillActivity,
+  fillSummary,
   foldLiquidations,
   limit,
   liquidationActivity,
   liquidationTx,
   perpMarket,
-  plainPrice,
   PERP_INDEXER,
   READS_AT_ONCE,
   SUBACCOUNTS,
@@ -571,7 +572,7 @@ export function createHoldings(d: HoldingsDeps) {
     const ids = Array.from({ length: SUBACCOUNTS }, (_, nonce) => subaccountId(owner0x, nonce));
     let found: Awaited<ReturnType<typeof fetchLiquidations>>;
     try {
-      found = await fetchLiquidations(d.fetch, PERP_INDEXER[network], ids, { page });
+      found = await fetchLiquidations(d.fetch, PERP_INDEXER[network], ids, { page, limits: true });
     } catch {
       return { items: [], fills: [], stream: null };
     }
@@ -687,11 +688,13 @@ export function createHoldings(d: HoldingsDeps) {
         const row = lists.flat().find((a) => a.height === l.height && liquidating(a));
         if (row) l.liquidation!.tx = row.hash;
       }
-      const items = foldLiquidations(mergeActivity(lists)).map((a) => (a.bridge ? { ...a, bridge: { ...a.bridge, ...bridgeLabel(network, a.bridge.domain, a.bridge.mintRecipient) } } : a));
+      let items = foldLiquidations(mergeActivity(lists)).map((a) => (a.bridge ? { ...a, bridge: { ...a.bridge, ...bridgeLabel(network, a.bridge.domain, a.bridge.mintRecipient) } } : a));
       // Perp orders by their market ("ZETA short"), and what each did, as Injective's indexer
       // says: its fills at its own block (a market order fills at the block's end), in its
       // market and trading account.
       const fills = liq?.fills ?? [];
+      /** Fills an order row of the account's own accounts for. */
+      const used = new Set<string>();
       await Promise.all(
         items.map(async (a) => {
           if (!a.perp) return;
@@ -700,18 +703,47 @@ export function createHoldings(d: HoldingsDeps) {
           if (!m) return;
           p.base = m.base;
           const mine = fills.filter((f) => f.height.toString() === a.height && f.marketId === p.marketId && f.subaccountId === p.subaccountId);
-          const quantity = mine.reduce((t, f) => t + Number(f.quantity), 0);
-          if (!(quantity > 0)) return;
-          const price = mine.reduce((t, f) => t + Number(f.quantity) * Number(f.price), 0) / quantity / 10 ** m.quoteDecimals;
-          const pnl = mine.some((f) => f.pnl !== null) ? mine.reduce((t, f) => t + (f.pnl ?? 0n), 0n) : null;
-          p.fill = {
-            quantity: plainPrice(quantity),
-            price: plainPrice(price),
-            ...(p.close && pnl !== null ? { pnl: { denom: m.quoteDenom, amount: pnl.toString() } } : {}),
-          };
+          for (const f of mine) used.add(f.tradeId);
+          const fill = fillSummary(mine, m);
+          if (fill) p.fill = fill;
         }),
       );
-      const denoms = new Set(items.flatMap((a) => [...a.changes, ...a.fee, ...(a.moved ?? []), ...(a.liquidation?.margin ? [a.liquidation.margin] : []), ...(a.perp?.fill?.pnl ? [a.perp.fill.pnl] : [])].map((c) => c.denom).concat(a.approval ? [a.approval.denom] : [])));
+      // The rest filled in someone else's transaction: a resting order the book met, or a take
+      // profit or stop loss that fired. Each order's fills in a block are a row of their own.
+      // For the default trading account that transaction paid a close's payout into the
+      // balance, which the account's lists hold as a receive at that height: it folds in.
+      if (me0x) {
+        const groups = new Map<string, PerpFill[]>();
+        for (const f of fills) {
+          if (used.has(f.tradeId)) continue;
+          const key = `${f.height} ${f.marketId} ${f.subaccountId} ${f.buy} ${f.close}`;
+          groups.set(key, [...(groups.get(key) ?? []), f]);
+        }
+        const own = Array.from({ length: SUBACCOUNTS }, (_, nonce) => subaccountId(me0x, nonce).toLowerCase());
+        const rows = (
+          await Promise.all(
+            [...groups.values()].map(async (g) => {
+              const m = await perpMarketOf(network, client, g[0]!.marketId, at);
+              const nonce = own.indexOf(g[0]!.subaccountId);
+              return m && nonce >= 0 ? fillActivity(g, m, nonce) : null;
+            }),
+          )
+        ).filter((a): a is Activity => a !== null);
+        const folded = new Set<string>();
+        for (const r of rows) {
+          const p = r.perp!;
+          if (p.resting?.account !== 0 || !p.close || !p.fill?.payout) continue;
+          const denom = p.fill.payout.denom;
+          const paid = items.find((a) => !folded.has(a.hash) && a.height === r.height && a.kind === "receive" && !a.signed && a.changes.length > 0 && a.changes.every((c) => c.denom === denom && !c.amount.startsWith("-")));
+          if (!paid) continue;
+          folded.add(paid.hash);
+          r.changes = paid.changes;
+          r.hash = paid.hash;
+          if (paid.evmHash) r.evmHash = paid.evmHash;
+        }
+        if (rows.length > 0) items = mergeActivity([rows, items.filter((a) => !folded.has(a.hash))]);
+      }
+      const denoms = new Set(items.flatMap((a) => [...a.changes, ...a.fee, ...(a.moved ?? []), ...(a.liquidation?.margin ? [a.liquidation.margin] : []), ...(a.perp?.fill?.pnl ? [a.perp.fill.pnl] : []), ...(a.perp?.fill?.fee ? [a.perp.fill.fee] : []), ...(a.moves ?? [])].map((c) => c.denom).concat(a.approval ? [a.approval.denom] : [])));
       const tokens = await labels(network, denoms);
       const liquidationsDown = liq !== null && liq.stream === null;
       return {

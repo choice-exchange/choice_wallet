@@ -5,12 +5,12 @@
 
 import { formatShort, formatUnits, knownTokens, NETWORKS, parseUnits, sameCoin, usdValue } from "@choice-wallet/chain";
 import { inputText, swapMax } from "./amount";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useBackend } from "./backend";
 import { ChevronDownIcon, SwapIcon } from "./icons";
 import { useKept } from "./kept";
-import { BackBar, Callout, compactAmount, formatUsd, ListedCheck, Screen, tokenSub, WalletAmount } from "./kit";
+import { BackBar, Callout, compactAmount, readableAmount, formatUsd, ListedCheck, Screen, tokenSub, WalletAmount } from "./kit";
 import { slippageText } from "./slippage";
 import { SlippageRow } from "./SlippageRow";
 import type { NetworkId, SendReview, SwapQuote, SwapToken } from "./protocol";
@@ -32,6 +32,30 @@ const SLIPPAGE_WARN = 300;
 const FRESH_MS = 60_000;
 
 /** A new swap starts as USDC to INJ, the pair most swaps are. */
+/** Keeps a figure on one line: its font steps down from the stylesheet's size until it fits
+ *  the box (to 16px at the least), each time `key` (what it shows, and whether it's drawn)
+ *  or the box's width changes. */
+function useFit<T extends HTMLElement>(key: string) {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.removeProperty("font-size");
+      let size = parseFloat(getComputedStyle(el).fontSize);
+      while (el.scrollWidth > el.clientWidth && size > 16) {
+        size -= 1;
+        el.style.setProperty("font-size", `${size}px`, "important");
+      }
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [key]);
+  return ref;
+}
+
 export function newDraft(network: NetworkId): SwapDraft {
   const net = NETWORKS[network];
   return { from: `erc20:${net.cctp.usdc}`, to: net.feeDenom, amount: "", max: false, slippage: 50 };
@@ -77,6 +101,8 @@ export function SwapView({
   const [protecting, setProtecting] = useState(false);
   const [slippageBad, setSlippageBad] = useState(false);
   const asked = useRef(0);
+  // Before the picker's early return: hooks run in the same order on every render.
+  const outBox = useFit<HTMLDivElement>(`${picking} ${quote?.q.amountOut ?? ""}`);
   const set = (p: Partial<SwapDraft>) => onDraft({ ...draft, ...p });
 
   useEffect(() => {
@@ -87,13 +113,17 @@ export function SwapView({
   const to = list?.find((t) => isDenom(t, draft.to));
   let amount: string | null = null;
   let problem: string | null = null;
+  /** More than the balance: still quoted, so the price shows, but not reviewed. */
+  let over = false;
   if (draft.max) amount = "max";
   else if (from && draft.amount.trim()) {
     try {
       const v = parseUnits(draft.amount, from.decimals);
       if (v === 0n) problem = "Enter an amount above zero.";
-      else if (v > BigInt(from.amount ?? "0")) problem = `That's more ${from.symbol} than you have.`;
-      else amount = v.toString();
+      else {
+        over = v > BigInt(from.amount ?? "0");
+        amount = v.toString();
+      }
     } catch (e) {
       problem = errorText(e);
     }
@@ -120,7 +150,7 @@ export function SwapView({
   }, [from?.denom, to?.denom, amount, draft.slippage]);
 
   async function review() {
-    if (!from || !to || !amount) return;
+    if (!from || !to || !amount || over) return;
     let q = quote?.q;
     // An old quote is asked for again first: the review must show today's minimum.
     if (!q || Date.now() - (quote?.at ?? 0) > FRESH_MS) {
@@ -154,13 +184,13 @@ export function SwapView({
   }
 
   const q = quote?.q;
-  const out = q && to ? formatShort(q.amountOut, to.decimals, 6) : "";
+  const out = q && to ? readableAmount(q.amountOut, to.decimals) : "";
   const steps = q?.steps.filter((s) => s !== "swap").length ?? 0;
   const usd = (t: SwapToken | undefined, a: string | undefined) => (prices && t?.priceUsd && a ? `≈ ${formatUsd(usdValue(a, t.decimals, t.priceUsd))}` : "");
   const paying = q?.amountIn ?? (amount === "max" ? (from && swapMax(from)) : (amount ?? undefined));
   const entry = draft.max ? (from ? inputText(swapMax(from), from.decimals) : "") : draft.amount;
   /** "1 INJ ≈ 6.05 USDT", from the quote's own amounts. */
-  const rate = q && from && to && BigInt(q.amountIn) > 0n ? formatShort(((BigInt(q.amountOut) * 10n ** BigInt(from.decimals)) / BigInt(q.amountIn)).toString(), to.decimals, 6) : null;
+  const rate = q && from && to && BigInt(q.amountIn) > 0n ? readableAmount(((BigInt(q.amountOut) * 10n ** BigInt(from.decimals)) / BigInt(q.amountIn)).toString(), to.decimals) : null;
   const held = BigInt(from?.amount ?? "0");
   const stops = q ? routeStops(q.legs) : [];
   return (
@@ -170,8 +200,8 @@ export function SwapView({
       foot={
         <>
           {error && <Callout level="amber">{error}</Callout>}
-          <button className="btn btn-gold" disabled={!canSign || !q || busy || quoting || slippageBad} onClick={() => void review()}>
-            {!canSign ? "Watch-only" : busy ? "Checking…" : !to ? "Choose a token" : !amount ? "Enter an amount" : slippageBad ? "Check price protection" : quoting ? "Finding the best price…" : steps > 0 ? `Review (${steps + 1} steps)` : "Review swap"}
+          <button className="btn btn-gold" disabled={!canSign || !q || busy || quoting || slippageBad || over} onClick={() => void review()}>
+            {!canSign ? "Watch-only" : busy ? "Checking…" : !to ? "Choose a token" : !amount ? "Enter an amount" : over ? `That's more ${from?.symbol ?? ""} than you have` : slippageBad ? "Check price protection" : quoting ? "Finding the best price…" : steps > 0 ? `Review (${steps + 1} steps)` : "Review swap"}
           </button>
         </>
       }
@@ -224,7 +254,7 @@ export function SwapView({
         <section className={out ? "swap-card swap-get ready" : "swap-card swap-get"} aria-label="You get">
           <span className="eyebrow">You get</span>
           <div className="swap-line">
-            <div className="hero num swap-out" style={{ fontSize: out.length > 10 ? 22 : 30 }}>
+            <div className="hero num swap-out" ref={outBox}>
               {quoting ? <span className="skeleton" style={{ display: "inline-block", width: 110, height: 28 }} /> : out ? out : <span className="swap-none">0</span>}
             </div>
             <Chip token={to ?? (list ? undefined : listed(network, draft.to))} placeholder="Choose" label="Choose the token to get" onClick={() => setPicking("to")} />

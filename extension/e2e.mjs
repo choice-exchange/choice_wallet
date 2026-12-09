@@ -1295,7 +1295,16 @@ try {
   await p.shot("16g2a2-close-protection");
   await p.click("Done");
   await p.waitSel('button.icon-btn.warn[aria-label="Price protection: 5%"]');
+  // Close opens a sheet: at market or with a limit; a limit starts at the mark and says it
+  // only closes the long. At market, all of it.
   await p.click("Close long");
+  await p.waitSel('[role="dialog"][aria-label="Close the long"]');
+  await p.click("Limit");
+  await p.waitText("it can never open the other side");
+  await p.waitText("Review limit close");
+  await p.shot("16g2a3-close-limit");
+  await p.click("Market");
+  await p.click("Review close");
   await p.waitText("Review order", 15000);
   await p.waitText("Expected PnL");
   await p.waitText("At worst, 23.74 USDT");

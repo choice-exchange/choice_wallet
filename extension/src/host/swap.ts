@@ -191,7 +191,8 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
       return fail("invalid_amount", "Enter an amount above zero.");
     }
     if (amountIn <= 0n) return fail("invalid_amount", "Enter an amount above zero.");
-    if (amountIn > have) return fail("insufficient", "That's more than you have.");
+    // More than held is still quoted, so the form shows the price: the swap itself is refused
+    // when it's prepared (below), against the balance then.
     let route: Route;
     try {
       route = await fetchRoute(fetch, net, { tokenIn, tokenOut, amountIn, slippageBps, recipient: me });
@@ -310,6 +311,9 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
       q.route = { ...route, value: route.value.toString(), amountIn: route.amountIn.toString(), amountOut: route.amountOut.toString(), minimumOut: route.minimumOut.toString(), gasEstimate: route.gasEstimate?.toString() ?? null };
       await session.set({ swap_quote: q });
     }
+    const held = await sender.balances(network, account);
+    if (!held.ok) return held;
+    if (BigInt(q.route.amountIn) > BigInt(held.result.balances.find((b) => b.denom === q.from)?.amount ?? "0")) return fail("insufficient", "That's more than you have.");
     const steps = await stepsFor(network, q);
     if (!steps.ok) return steps;
     const step = steps.result[0]!;

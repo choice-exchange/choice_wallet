@@ -241,6 +241,9 @@ test("a perp order keeps its market and side; one with no margin only closes (74
   assert.deepEqual(row(order("SELL", "0.000000000000000000")).perp, { marketId: market, subaccountId: `0x${"00".repeat(32)}`, long: false, close: true });
   assert.equal(row(order("SELL", "60.65")).label, "Perp order");
   assert.equal(row(order("WHATEVER", "1")).perp, undefined);
+  // A limit order keeps its price and size: it rests, and may fill blocks later.
+  const limit = { ...order("BUY", "0"), "@type": "/injective.exchange.v2.MsgCreateDerivativeLimitOrder" };
+  assert.deepEqual(row(limit).perp, { marketId: market, subaccountId: `0x${"00".repeat(32)}`, long: true, close: true, limit: { price: "0.117439000000000000", quantity: "2400.000000000000000000" } });
   // Take profits and stop losses: named so, and as an edit with the cancel beside them.
   const rows = (ms: Record<string, unknown>[]) => summarize(tx(132, ms, feePaidBy(ME)), ME);
   const cancel = { "@type": "/injective.exchange.v2.MsgCancelDerivativeOrder", sender: ME, market_id: market, subaccount_id: `0x${"00".repeat(32)}`, order_hash: `0x${"11".repeat(32)}` };
@@ -503,6 +506,33 @@ test("EVM: through Choice's aggregator, INJ for USDC with USDT dust handed back,
   assert.equal(s.changes.length, 3);
   // Anywhere else, two in for one out is still a contract call.
   assert.equal(summarize({ ...t, messages: [ethMessage(ME_EVM, rawTx({ to: ROUTER, value: 10n ** 19n, input: "0x" }))] }, ME, view).kind, "contract");
+});
+
+test("EVM: a swap through Choice lists every token it moved, in order: the INJ paid, each transfer, yours as self", () => {
+  const aggregator = NETWORKS.mainnet.choice.aggregator!.toLowerCase();
+  const pool = `0x${"ab".repeat(20)}`;
+  const t = evmTx(214, {
+    from: ME_EVM,
+    fromInj: ME,
+    to: aggregator,
+    value: 10n ** 18n,
+    events: [ev("coin_spent", { spender: ME, amount: "1000000000000000000inj" })],
+    logs: [transferLog(WINJ, aggregator, pool, 10n ** 18n), transferLog(LUMA, pool, aggregator, 50n), transferLog(LUMA, aggregator, ME_EVM, 49n), transferLog(LUMA, aggregator, THEM_EVM, 1n)],
+  });
+  const s = summarize(t, ME, view);
+  assert.equal(s.kind, "swap");
+  const me = ME_EVM.toLowerCase();
+  assert.deepEqual(
+    s.moves?.map((m) => [m.from === "self" ? "self" : m.from, m.to === "self" ? "self" : m.to, m.amount]),
+    [
+      ["self", aggregator, "1000000000000000000"],
+      [aggregator, pool, "1000000000000000000"],
+      [pool, aggregator, "50"],
+      [aggregator, "self", "49"],
+      [aggregator, THEM_EVM.toLowerCase(), "1"],
+    ],
+  );
+  assert.ok(!JSON.stringify(s.moves).includes(me));
 });
 
 test("EVM: a reverted send says what it tried; only the fee moved", () => {

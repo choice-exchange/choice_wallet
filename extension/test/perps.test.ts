@@ -658,7 +658,7 @@ test("activity: a liquidated position, which no transaction of the account's lis
   // Asked for ME's own ten trading accounts' market fills, a page and some of the next.
   assert.deepEqual(
     net.state.tradeAsks.map((a) => [a.subaccountIds, a.skip, a.limit, a.executionTypes]),
-    [[MINE, "0", "60", "market"]],
+    [[MINE, "0", "60", "market,limitFill,limitMatchNewOrder,limitMatchRestingOrder"]],
   );
   const rows = page.items.filter((a) => a.kind === "liquidation");
   assert.equal(rows.length, 1);
@@ -789,13 +789,33 @@ test("activity: a perp order by its market and side, with its fill and a close's
     fill("124_1", "5", "6000000", "9000000"),
     fill("125_3", "4", "6000000", "9000000", { marketId: `0x${"cd".repeat(32)}` }),
     fill("125_4", "4", "6000000", "9000000", { subaccountId: MINE[2] }),
+    // The default trading account's resting close, met in someone else's transaction, which
+    // paid its payout into the balance.
+    fill("126_1", "4", "6000000", "9000000", { subaccountId: MINE[0], payout: "260000000" }),
   ];
+  const paid = indexed(126, THEM, ME, `260000000${USDC}`);
+  net.state.receivedTxs.push(paid);
   const { service } = await wallet(net);
   type Perp = { base?: string; long: boolean; close: boolean; fill?: { quantity: string; price: string; pnl?: { denom: string; amount: string } } };
   const page = ok<{ items: (Item & { perp?: Perp })[]; tokens: Record<string, { symbol: string }> }>(await service.handle({ type: "activity", page: 1 }));
   const row = page.items.find((a) => a.hash === "AB".repeat(32))!;
-  assert.deepEqual(row.perp, { marketId: INJ_PERP, subaccountId: SUB1, long: false, close: true, base: "INJ", fill: { quantity: "3", price: "6.5", pnl: { denom: USDC, amount: "-500000" } } });
+  assert.deepEqual(row.perp, { marketId: INJ_PERP, subaccountId: SUB1, long: false, close: true, base: "INJ", fill: { quantity: "3", price: "6.5", pnl: { denom: USDC, amount: "-500000" }, payout: { denom: USDC, amount: "0" } } });
   assert.equal(page.tokens[USDC]?.symbol, "USDC");
+  // The fills no transaction of the account's made (an order resting on the book, met in
+  // someone else's): each a row of its own, in its trading account; one in a market the
+  // wallet can't read isn't shown.
+  // The default account's payout folds into its fill's row: the transaction that paid it.
+  const folded = page.items.filter((a) => a.height === "126");
+  assert.equal(folded.length, 1);
+  assert.deepEqual([folded[0]!.hash, folded[0]!.perp?.fill?.payout?.amount, folded[0]!.changes], [paid.txhash.toUpperCase(), "260000000", [{ denom: USDC, amount: "260000000" }]]);
+  const resting = page.items.filter((a) => a.hash.startsWith("fill:"));
+  assert.deepEqual(
+    resting.map((a) => [a.hash, a.height, (a.perp as Perp & { resting?: unknown }).resting, a.perp?.fill?.pnl?.amount]),
+    [
+      ["fill:125_4", "125", { tradeId: "125_4", account: 2 }, "9000000"],
+      ["fill:124_1", "124", { tradeId: "124_1", account: 1 }, "9000000"],
+    ],
+  );
 });
 
 test("activity: an indexer listing thousands of liquidations costs a few small reads, a few at a time", async () => {
