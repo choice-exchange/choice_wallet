@@ -1929,7 +1929,8 @@ try {
   await ask("eth_requestAccounts");
   a = await approval();
   await a.waitText("wants to connect");
-  await a.waitText(addrs[0]);
+  // The account card shows its address short (the whole on hover, on the chain marks).
+  await a.waitText(`${addrs[0].slice(0, 10)}…${addrs[0].slice(-6)}`);
   if (await a.eval(`document.body.innerText.toLowerCase().includes("safety words")`)) throw new Error("an approval window shows safety words that are off");
   await a.shot("17-site-connect");
   await sleep(900); // the buttons wake after 800 ms in front
@@ -1972,7 +1973,7 @@ try {
     const data = `0x8d90dc37${word(0n)}${word(192n)}${word(5n * 10n ** 17n)}${word(1n)}${"0".repeat(24)}${addrs[1].slice(2).toLowerCase()}${word(9_999_999_999n)}${word(BigInt(market.length))}${market.toString("hex").padEnd(192, "0")}`;
     await ask("eth_sendTransaction", [{ from: addrs[1], to: "0x0000000000000000000000000000000000000068", data }]);
     a = await approval();
-    for (const t of ["You swap", "0.5 INJ", "You get at least", "USDT", "INJ orderbook", "you could lose"]) await a.waitText(t, 30000);
+    for (const t of ["You pay", "0.5 INJ", "At least", "USDT", "INJ orderbook", "you could lose"]) await a.waitText(t, 30000);
     await a.shot("18a-site-orderbook-sale");
     await sleep(900);
     await a.click("Reject");

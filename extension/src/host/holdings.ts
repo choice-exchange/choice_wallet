@@ -29,6 +29,7 @@ import {
   WRAPPED_SOL,
   isContractAddress,
   knownToken,
+  listedDenomAt,
   Lcd,
   mergeActivity,
   NETWORKS,
@@ -451,7 +452,11 @@ export function createHoldings(d: HoldingsDeps) {
     const described = await Promise.all(
       list.map(async (dn) => {
         const a = evmAddress(dn);
-        const read = async () => (a ? erc20Token(network, await evm(network), a) : token(network, client, dn));
+        // A contract the wallet lists (by its `erc20:` denom, or a bank denom pinned to it) is
+        // that listed token, named and known, whichever form a site or review gave it in.
+        const listed = a ? listedDenomAt(network, a) : undefined;
+        const own = listed ? knownToken(network, listed) : null;
+        const read = async () => (own ? { ...own, denom: dn } : a ? erc20Token(network, await evm(network), a) : token(network, client, dn));
         const t = bestEffort ? await read().catch(() => null) : await read();
         const p = px.get(dn);
         return t ? ([dn, p ? { ...t, priceUsd: p } : t] as const) : null;

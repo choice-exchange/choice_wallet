@@ -1,12 +1,26 @@
 // Content script, in the extension's isolated world: carries a page's requests (from
 // ./inpage.ts) to the service worker, and the worker's "something changed" back. It adds
-// nothing to a request: the worker learns the page's origin from the browser, and only the
-// top frame of a tab gets this script.
+// only the page's icon, for the approval window to show beside the host: the worker learns
+// the page's origin from the browser, and only the top frame of a tab gets this script.
 
 import { MAX_REQUEST } from "./limits";
 
 const TO_RELAY = "choice-wallet:relay";
 const TO_PAGE = "choice-wallet:page";
+
+/** The page's icon: the largest it names (a touch icon is drawn for a tile like the approval
+ *  window's), else /favicon.ico. An address; the approval window loads it. */
+function pageIcon(): string | undefined {
+  if (typeof document === "undefined") return undefined;
+  const links = [...document.querySelectorAll<HTMLLinkElement>('link[rel~="icon" i], link[rel~="apple-touch-icon" i]')].filter((l) => l.href);
+  const side = (l: HTMLLinkElement) => {
+    if (/apple-touch-icon/i.test(l.rel)) return 180;
+    if (/svg/i.test(l.type) || /\.svg(\?|$)/i.test(l.href)) return 512;
+    return Math.max(16, ...[...l.sizes].map((s) => parseInt(s, 10) || 0));
+  };
+  const best = links.filter((l) => l.href.length <= 32_768).sort((a, b) => side(b) - side(a))[0];
+  return best?.href ?? `${location.origin}/favicon.ico`;
+}
 
 type Reply = { result?: unknown; error?: { code: number; message: string } };
 
@@ -27,7 +41,8 @@ window.addEventListener("message", (e: MessageEvent) => {
   }
   if (size > MAX_REQUEST) return answer({ error: { code: -32602, message: "Request too large." } });
   try {
-    chrome.runtime.sendMessage({ method, params }).then(
+    const icon = pageIcon();
+    chrome.runtime.sendMessage({ method, params, ...(icon ? { icon } : {}) }).then(
       (r: Reply | undefined) => answer(r ?? { error: gone }),
       () => answer({ error: gone }),
     );

@@ -179,8 +179,7 @@ pub(crate) fn swap(
             "expiration": p.expiration,
         });
         let name = known_name(choice, &p.spender).map_or_else(|| short(&spender), str::to_owned);
-        let until =
-            i64::try_from(p.expiration).map_or_else(|_| "for good".to_owned(), |t| format!("until {}", date(t)));
+        let until = until(p.expiration);
         out.push(if choice.executor(&p.spender) != Some(s.executor) {
             finding(
                 "permit2_signature",
@@ -260,5 +259,17 @@ pub(crate) fn permit2_approve(
             format!("{name} could spend this token through Permit2 up to the amount shown, {until}."),
             params,
         )
+    }
+}
+
+#[cfg(test)]
+mod until_tests {
+    use super::until;
+
+    #[test]
+    fn permit2_expiry_in_words() {
+        // Permit2's largest expiry never comes: no date 8 million years out.
+        assert_eq!(until((1 << 48) - 1), "until you revoke it");
+        assert_eq!(until(1_799_000_000), "until 2027-01-03");
     }
 }

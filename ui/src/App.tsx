@@ -614,6 +614,24 @@ function Forgot({ busy, error, onBack, onErase }: { busy: boolean; error: string
 }
 
 function Unlock({ busy, error, retryAt, phrase, onForgot, onSubmit }: { busy: boolean; error: string | null; retryAt: number | null; phrase: string; onForgot: () => void; onSubmit: (password: string) => void }) {
+  return (
+    <Screen foot={<p className="footnote">{FOOTNOTE}</p>}>
+      <div className="welcome">
+        <span className="logo-glow">
+          <img className="logo" src={mark} alt="" />
+        </span>
+        <h1 className="page-title">Welcome back</h1>
+        <Phrase phrase={phrase} />
+        <UnlockForm busy={busy} error={error} retryAt={retryAt} onForgot={onForgot} onSubmit={onSubmit} />
+      </div>
+    </Screen>
+  );
+}
+
+/** The password, its errors and the wait after wrong tries: the toolbar popup's unlock
+ *  screen, and the approval window's when a site asks while the wallet is locked.
+ *  `error` "Wrong password." says so in the button; anything else, under the field. */
+export function UnlockForm({ busy, error, retryAt, onForgot, onSubmit }: { busy: boolean; error: string | null; retryAt: number | null; onForgot?: () => void; onSubmit: (password: string) => void }) {
   const [p, setP] = useState("");
   /** Typing again puts the last error away; the next try shows its own. */
   const [typed, setTyped] = useState(false);
@@ -625,49 +643,40 @@ function Unlock({ busy, error, retryAt, phrase, onForgot, onSubmit }: { busy: bo
   const inButton = wrong && wait === 0 && error === "Wrong password.";
   return (
     <form
-      style={{ height: "100%" }}
+      className="unlock-form"
       onSubmit={(e) => {
         e.preventDefault();
         setTyped(false);
         onSubmit(p.normalize("NFC"));
       }}
     >
-      <Screen foot={<p className="footnote">{FOOTNOTE}</p>}>
-        <div className="welcome">
-          <span className="logo-glow">
-            <img className="logo" src={mark} alt="" />
-          </span>
-          <h1 className="page-title">Welcome back</h1>
-          <Phrase phrase={phrase} />
-          <div className="unlock-form">
-            <PasswordInput
-              className={wrong ? "input invalid" : "input"}
-              autoFocus
-              placeholder="Password"
-              aria-label="Password"
-              aria-invalid={wrong}
-              {...(wrong && !inButton ? { "aria-describedby": "unlock-error" } : {})}
-              value={p}
-              onChange={(e) => {
-                setP(e.target.value);
-                setTyped(true);
-              }}
-            />
-            {wrong && !inButton && (
-              <p className="field-error" id="unlock-error" role="alert">
-                <WarningIcon size={14} />
-                {wait > 0 ? "Too many wrong tries. Wait, then try again." : error}
-              </p>
-            )}
-            <button className={inButton ? "btn btn-danger" : "btn btn-gold"} type="submit" disabled={!p || busy || wait > 0}>
-              {busy ? "Unlocking…" : wait > 0 ? `Try again in ${clock(wait)}` : inButton ? <span role="alert">Wrong password</span> : "Unlock"}
-            </button>
-            <button className="btn btn-quiet" type="button" disabled={busy} onClick={onForgot}>
-              Forgot password?
-            </button>
-          </div>
-        </div>
-      </Screen>
+      <PasswordInput
+        className={wrong ? "input invalid" : "input"}
+        autoFocus
+        placeholder="Password"
+        aria-label="Password"
+        aria-invalid={wrong}
+        {...(wrong && !inButton ? { "aria-describedby": "unlock-error" } : {})}
+        value={p}
+        onChange={(e) => {
+          setP(e.target.value);
+          setTyped(true);
+        }}
+      />
+      {wrong && !inButton && (
+        <p className="field-error" id="unlock-error" role="alert">
+          <WarningIcon size={14} />
+          {wait > 0 ? "Too many wrong tries. Wait, then try again." : error}
+        </p>
+      )}
+      <button className={inButton ? "btn btn-danger" : "btn btn-gold"} type="submit" disabled={!p || busy || wait > 0}>
+        {busy ? "Unlocking…" : wait > 0 ? `Try again in ${clock(wait)}` : inButton ? <span role="alert">Wrong password</span> : "Unlock"}
+      </button>
+      {onForgot && (
+        <button className="btn btn-quiet" type="button" disabled={busy} onClick={onForgot}>
+          Forgot password?
+        </button>
+      )}
     </form>
   );
 }
