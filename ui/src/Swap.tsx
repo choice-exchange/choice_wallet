@@ -192,6 +192,14 @@ export function SwapView({
   /** "1 INJ ≈ 6.05 USDT", from the quote's own amounts. */
   const rate = q && from && to && BigInt(q.amountIn) > 0n ? readableAmount(((BigInt(q.amountOut) * 10n ** BigInt(from.decimals)) / BigInt(q.amountIn)).toString(), to.decimals) : null;
   const held = BigInt(from?.amount ?? "0");
+  /** `pct` percent of the balance, as typed: none when there's nothing to take a share of. */
+  const share = (pct: number): string | null => {
+    if (!from || held <= 0n) return null;
+    const most = BigInt(swapMax(from));
+    const v = (held * BigInt(pct)) / 100n;
+    const take = v < most ? v : most;
+    return take > 0n ? inputText(take.toString(), from.decimals) : null;
+  };
   const stops = q ? routeStops(q.legs) : [];
   return (
     <Screen
@@ -212,13 +220,20 @@ export function SwapView({
           <div className="swap-line">
             <span className="eyebrow">You pay</span>
             {/* Always drawn, so the card doesn't grow when the balance comes in: off until there
-                is something to take half of. */}
+                is something to take a share of. A share never takes more than Max does (Max keeps
+                INJ for fees), and the one picked shows while the amount is still its own. */}
             <span className="swap-quick">
-              <button type="button" className="pill" disabled={held <= 0n} onClick={() => from && set({ max: false, amount: formatUnits((held / 2n).toString(), from.decimals) })}>
-                Half
-              </button>
-              <button type="button" className={draft.max ? "pill pill-gold" : "pill"} disabled={held <= 0n} onClick={() => set({ max: !draft.max, amount: "" })}>
-                {draft.max ? "Clear" : "Max"}
+              {[25, 50, 75].map((pct) => {
+                const v = from ? share(pct) : null;
+                const on = v !== null && !draft.max && draft.amount === v;
+                return (
+                  <button key={pct} type="button" className={on ? "swap-pct on" : "swap-pct"} aria-pressed={on} disabled={v === null} onClick={() => v !== null && set({ max: false, amount: v })}>
+                    {pct}%
+                  </button>
+                );
+              })}
+              <button type="button" className={draft.max ? "swap-pct on" : "swap-pct"} aria-pressed={draft.max} disabled={held <= 0n} onClick={() => set({ max: !draft.max, amount: "" })}>
+                Max
               </button>
             </span>
           </div>
@@ -261,11 +276,7 @@ export function SwapView({
           </div>
           <div className="swap-line meta num">
             <span>{usd(to, q?.amountOut)}</span>
-            {rate !== null && from && to && (
-              <span className="swap-rate">
-                1 {from.symbol} ≈ {rate} {to.symbol}
-              </span>
-            )}
+            {to && <WalletAmount amount={to.amount ?? "0"} decimals={to.decimals} />}
           </div>
         </section>
       </div>
@@ -275,6 +286,14 @@ export function SwapView({
       {/* Kept up while a new quote comes in, so the price protection being changed stays open. */}
       {from && to && amount && (
         <div className="well rows swap-details">
+          {rate !== null && from && to && (
+            <div className="row">
+              <span>Rate</span>
+              <span className="num swap-rate">
+                1 {from.symbol} ≈ {rate} {to.symbol}
+              </span>
+            </div>
+          )}
           <div className="row">
             <span>Minimum received</span>
             <span className="num">{q ? `${formatShort(q.minimumOut, to.decimals, 6)} ${to.symbol}` : <span className="skeleton" style={{ display: "inline-block", width: 90, height: 14 }} />}</span>

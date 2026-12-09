@@ -854,7 +854,6 @@ function ClosePanel({
   // A limit past the book fills at once, as a market close would.
   const crosses = limit && Number(price) > 0 && (p.long ? m.bid !== null && Number(price) <= Number(m.bid) : m.ask !== null && Number(price) >= Number(m.ask));
   const ready = quantity !== null && !problem && !busy && !held;
-  const side = p.long ? "long" : "short";
   return (
     <div className="order-card trigger-panel close-panel">
       <div className="side-toggle margin-toggle" role="group" aria-label="Close at market or with a limit order">
@@ -908,7 +907,7 @@ function ClosePanel({
           </div>
         )}
       </div>
-      {limit && <p className="meta" style={{ margin: 0 }}>{crosses ? "At this price it fills at once, as a market close would." : `It rests on the book at your price and only closes the ${side}: it can never open the other side. It shows on the position until it fills or you cancel it.`}</p>}
+      {limit && crosses && <p className="meta" style={{ margin: 0 }}>At this price it fills at once, as a market close would.</p>}
       {problem && <p className="error">{problem}</p>}
       <button type="button" className="btn btn-gold" disabled={!ready} onClick={() => quantity && (limit ? onLimit(quantity, price.trim()) : onMarket(pct === 100 ? null : quantity))}>
         {busy ? "Checking…" : limit ? "Review limit close" : pct === 100 ? `Review close` : "Review reduce"}
@@ -2292,17 +2291,20 @@ export function PerpOrderView({
                       }}
                     />
                     <div className="leverage-presets" role="group" aria-label="Leverage presets">
-                      {LEVERAGE_PRESETS.filter((x) => x <= most).map((x) => (
+                      {/* The presets under the market's most, then Max: the most itself. */}
+                      {[...LEVERAGE_PRESETS.filter((x) => x < most).map((x) => [x, `${x}×`] as const), [most, "Max"] as const].map(([x, label]) => (
                         <button
-                          key={x}
+                          key={label}
                           type="button"
                           className={x === lev ? "on" : ""}
+                          aria-pressed={x === lev}
+                          title={label === "Max" ? `${most}×, the most this market allows` : undefined}
                           onClick={() => {
                             setLevText(null);
                             setLeverage(x);
                           }}
                         >
-                          {x}×
+                          {label}
                         </button>
                       ))}
                     </div>
