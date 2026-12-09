@@ -468,7 +468,7 @@ pub(crate) enum OwnCall {
     /// `approve(Permit2, amount)` on the ERC20 at `to`: exactly what one swap spends.
     Approve,
     /// `Permit2.approve(token, spender, amount, expiration)` at Permit2 (`to`), for a Choice
-    /// executor.
+    /// executor or its CL position manager.
     Permit2Approve {
         token: String,
         spender: String,
@@ -532,6 +532,32 @@ pub(crate) enum OwnCall {
     /// `approveDelegation(delegatee, 0)` on an Aave debt token (`to`): takes back what
     /// `delegatee` may borrow on the account's credit. `amount` is "0".
     BorrowRevoke { delegatee: String },
+    /// Takes `liquidity` (none: only the fees owed) out of position `token_id` at Choice's CL
+    /// position manager (`to`), and pays both of its pool's tokens to the sender
+    /// (`choice_wallet_injective::positions`). Each minimum is the least of that token the
+    /// decrease may free. All decimal; `amount` is "0".
+    ClDecrease {
+        token_id: String,
+        liquidity: String,
+        amount0_min: String,
+        amount1_min: String,
+        currency0: String,
+        currency1: String,
+        deadline: U64,
+    },
+    /// Adds `liquidity` to position `token_id` at Choice's CL position manager (`to`), paying
+    /// at most each cap of the pool's two tokens, both ERC20s (pulled through Permit2), and
+    /// settling the rest of both (`choice_wallet_injective::positions`). All decimal;
+    /// `amount` is "0".
+    ClIncrease {
+        token_id: String,
+        liquidity: String,
+        amount0_max: String,
+        amount1_max: String,
+        currency0: String,
+        currency1: String,
+        deadline: U64,
+    },
 }
 
 /// The most orders one Seaport cancel takes, and items one order may carry.
@@ -884,6 +910,85 @@ fn own_call(
                 seaport_cancel_calldata(orders, from)?,
             ))
         }
+        OwnCall::ClDecrease {
+            token_id,
+            liquidity,
+            amount0_min,
+            amount1_min,
+            currency0,
+            currency1,
+            deadline,
+        } => {
+            use choice_wallet_injective::positions;
+            let c = &injective()?.choice;
+            if c.cl_position_manager() != Some(to) {
+                return Err(VaultError::bad("that isn't Choice's position manager on this network"));
+            }
+            if !amount.is_zero() {
+                return Err(VaultError::bad(format!("taking liquidity out sends no {coin}")));
+            }
+            let d = positions::Decrease {
+                token_id: U256::from_dec_str(token_id)?,
+                liquidity: U256::from_dec_str(liquidity)?,
+                amount0_min: U256::from_dec_str(amount0_min)?,
+                amount1_min: U256::from_dec_str(amount1_min)?,
+                currency0: parse(currency0)?,
+                currency1: parse(currency1)?,
+                recipient: *from,
+                deadline: U256::from_u128(u128::from(deadline.0)),
+            };
+            if d.currency0 == d.currency1 {
+                return Err(VaultError::bad("a pool has two different tokens"));
+            }
+            // The wallet's own removal always has a floor, as its own swap does.
+            if !d.collects_only() && d.amount0_min.is_zero() && d.amount1_min.is_zero() {
+                return Err(VaultError::bad("taking liquidity out needs a minimum"));
+            }
+            let data = positions::decrease_calldata(&d).ok_or_else(|| VaultError::bad("a minimum out of range"))?;
+            Ok(Eip1559Tx::contract_call(chain_id, to, U256::ZERO, data))
+        }
+        OwnCall::ClIncrease {
+            token_id,
+            liquidity,
+            amount0_max,
+            amount1_max,
+            currency0,
+            currency1,
+            deadline,
+        } => {
+            use choice_wallet_injective::positions;
+            let c = &injective()?.choice;
+            if c.cl_position_manager() != Some(to) {
+                return Err(VaultError::bad("that isn't Choice's position manager on this network"));
+            }
+            if !amount.is_zero() {
+                return Err(VaultError::bad(format!("adding liquidity here sends no {coin}")));
+            }
+            let (c0, c1) = (parse(currency0)?, parse(currency1)?);
+            if c0 == c1 {
+                return Err(VaultError::bad("a pool has two different tokens"));
+            }
+            let zero = choice_wallet_core::EthAddress::from_bytes([0; 20]);
+            if c0 == zero || c1 == zero {
+                return Err(VaultError::bad(format!(
+                    "adding {coin} itself to a position isn't supported"
+                )));
+            }
+            let i = positions::Increase {
+                token_id: U256::from_dec_str(token_id)?,
+                liquidity: U256::from_dec_str(liquidity)?,
+                amount0_max: U256::from_dec_str(amount0_max)?,
+                amount1_max: U256::from_dec_str(amount1_max)?,
+                currency0: c0,
+                currency1: c1,
+                deadline: U256::from_u128(u128::from(deadline.0)),
+            };
+            if i.liquidity.is_zero() {
+                return Err(VaultError::bad("add some liquidity"));
+            }
+            let data = positions::increase_calldata(&i).ok_or_else(|| VaultError::bad("a cap out of range"))?;
+            Ok(Eip1559Tx::contract_call(chain_id, to, U256::ZERO, data))
+        }
         OwnCall::Permit2Approve {
             token,
             spender,
@@ -891,9 +996,9 @@ fn own_call(
         } => {
             let c = &injective()?.choice;
             let spender = parse(spender)?;
-            if to != c.permit2() || c.executor(&spender).is_none() {
+            if to != c.permit2() || (c.executor(&spender).is_none() && c.cl_position_manager() != Some(spender)) {
                 return Err(VaultError::bad(
-                    "a Permit2 approval goes to Permit2, for a Choice swap contract",
+                    "a Permit2 approval goes to Permit2, for a Choice swap contract or its position manager",
                 ));
             }
             if amount.is_zero() || amount >= unlimited {

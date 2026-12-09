@@ -280,7 +280,7 @@ export function TokenView({
       ) : (
         <div className="activity-list">
           {mine.map((a) => (
-            <ActivityRow key={a.hash} a={a} tokens={activity!.tokens} validators={activity!.validators ?? {}} dim={false} onOpen={() => backend.openLink(txUrl(network, a))} />
+            <ActivityRow key={a.hash} a={a} tokens={activity!.tokens} validators={activity!.validators ?? {}} network={network} dim={false} onOpen={() => backend.openLink(txUrl(network, a))} />
           ))}
         </div>
       )}

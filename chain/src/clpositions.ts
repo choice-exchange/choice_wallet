@@ -44,6 +44,10 @@ export type ClPosition = ClmmPosition & {
   dynamicFee?: true;
   /** The pool's tick spacing (from its key's parameters): where its whole range ends. */
   tickSpacing?: number;
+  /** The pool's two tokens as the manager names them (lowercase; the zero address is INJ):
+   *  what a decrease pays out. */
+  currency0: string;
+  currency1: string;
 };
 
 const call = (to: string, data: string) => ({ method: "eth_call", params: [{ to, data }, "latest"] });
@@ -111,10 +115,51 @@ export async function clPositions(
     if (w === null) missing();
     return w !== null && address(w[0]!) === me;
   });
+  return described(rpc, pm, held, keccak256, denomOf, missing);
+}
+
+/** Position `id` at `manager` if `owner` holds it now with liquidity in it, valued as
+ *  `clPositions` values each; null if not (burned, another's, or emptied). An endpoint that's
+ *  down, or a position or pool the chain won't describe, is thrown. */
+export async function clPosition(
+  rpc: EvmRpc,
+  manager: string,
+  owner: string,
+  id: string,
+  keccak256: (bytes: Uint8Array) => Uint8Array,
+  denomOf: (address: string) => string,
+): Promise<ClPosition | null> {
+  if (!/^[0-9]{1,78}$/.test(id) || BigInt(id) > M256) return null;
+  const pm = manager.toLowerCase();
+  const n = BigInt(id).toString();
+  const [r] = await rpc.batch([call(pm, `${OWNER_OF}${u256(BigInt(n))}`)]);
+  if (r instanceof ChainError) {
+    if (/revert/i.test(r.message)) return null;
+    throw r;
+  }
+  const w = words(r, 1);
+  if (w === null) throw new ChainError(-1, "the position manager's answer couldn't be read");
+  if (address(w[0]!) !== owner.toLowerCase()) return null;
+  let unread = false;
+  const [p] = await described(rpc, pm, [n], keccak256, denomOf, () => void (unread = true));
+  if (unread) throw new ChainError(-1, "the chain wouldn't describe this position");
+  return p ?? null;
+}
+
+/** Positions `held` (IDs, each held now) at manager `pm`, with liquidity, valued. `missing`
+ *  is called for one the chain wouldn't describe. */
+async function described(
+  rpc: EvmRpc,
+  pm: string,
+  held: string[],
+  keccak256: (bytes: Uint8Array) => Uint8Array,
+  denomOf: (address: string) => string,
+  missing: () => void,
+): Promise<ClPosition[]> {
   if (held.length === 0) return [];
 
   const answers = await rpc.batch(held.map((id) => call(pm, `${POSITIONS}${u256(BigInt(id))}`)));
-  const described = held.flatMap((id, i) => {
+  const all = held.flatMap((id, i) => {
     const w = words(answers[i], 11);
     const [c0, c1, poolManager] = w ? [address(w[0]!), address(w[1]!), address(w[3]!)] : [];
     if (!w || !c0 || !c1 || !poolManager) return (missing(), []);
@@ -126,8 +171,8 @@ export async function clPositions(
     const spacing = Number(BigInt.asIntN(24, uint(w[5]!) >> 16n));
     return [{ id, c0, c1, poolManager, poolId, fee: Number(uint(w[4]!) & 0xffffffn), spacing, lower: Number(int(w[6]!)), upper: Number(int(w[7]!)), liquidity, last0: uint(w[9]!), last1: uint(w[10]!) }];
   });
-  if (described.length > MAX_CL_POSITIONS) missing();
-  const read = described.slice(0, MAX_CL_POSITIONS);
+  if (all.length > MAX_CL_POSITIONS) missing();
+  const read = all.slice(0, MAX_CL_POSITIONS);
   if (read.length === 0) return [];
   // Each pool once: its price and fee growth, and every tick a position here is bounded by.
   type Pool = { manager: string; id: string; ticks: Set<number> };
@@ -186,6 +231,8 @@ export async function clPositions(
         fee: dynamic ? s.lpFee : p.fee,
         ...(dynamic ? { dynamicFee: true as const } : {}),
         ...(p.spacing > 0 ? { tickSpacing: p.spacing } : {}),
+        currency0: p.c0,
+        currency1: p.c1,
       },
     ];
   });

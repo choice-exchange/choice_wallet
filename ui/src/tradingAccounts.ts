@@ -12,6 +12,10 @@ type Sub = Inventory["subaccounts"][number];
 type Tokens = Record<string, TokenInfo>;
 
 const ACTIVE_KEY = "choice_trading_account";
+/** Names given to trading accounts, per account and network: `{ "<network>:<inj1…>": { "3": "Scalps" } }`. */
+const NAMES_KEY = "choice_trading_names";
+/** A name's most characters. */
+export const NAME_MAX = 24;
 
 /** Whether `n` is a trading account the wallet uses: 0 (the default) to `SUBACCOUNTS` - 1. */
 export const isTrading = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < SUBACCOUNTS;
@@ -42,29 +46,103 @@ export function store(key: string, n: number) {
  *  with null (no wallet left: Reset or Forgot password), none. Reset and Remove clear every
  *  record that names an account, and this one lives where the host can't reach (run-7). */
 export function prune(addresses: ReadonlySet<string> | null) {
+  pruneKey(ACTIVE_KEY, addresses);
+  pruneKey(NAMES_KEY, addresses);
+}
+
+function pruneKey(KEY: string, addresses: ReadonlySet<string> | null) {
   try {
-    if (!addresses) return localStorage.removeItem(ACTIVE_KEY);
-    const raw = localStorage.getItem(ACTIVE_KEY);
+    if (!addresses) return localStorage.removeItem(KEY);
+    const raw = localStorage.getItem(KEY);
     if (raw === null) return;
     const all = JSON.parse(raw) as Record<string, unknown>;
     const kept = Object.entries(all).filter(([k]) => addresses.has(k.slice(k.indexOf(":") + 1)));
     if (kept.length === Object.keys(all).length) return;
-    if (kept.length === 0) localStorage.removeItem(ACTIVE_KEY);
-    else localStorage.setItem(ACTIVE_KEY, JSON.stringify(Object.fromEntries(kept)));
+    if (kept.length === 0) localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(kept)));
   } catch {
     // Nothing readable kept: drop it.
     try {
-      localStorage.removeItem(ACTIVE_KEY);
+      localStorage.removeItem(KEY);
     } catch {
       // No page storage here.
     }
   }
 }
 
-/** "Default" or "Account 3": short, for a chip. */
-export const tradingShort = (n: number) => (n === 0 ? "Default" : `Account ${n}`);
+// The names, on this device only (nothing on chain names a subaccount). Read for the account on
+// screen (`scope`, set by the wallet); a rename tells whoever listens, so every screen redraws.
+let scope = "";
+let version = 0;
+const listeners = new Set<() => void>();
+
+function readNames(): Record<string, Record<string, string>> {
+  try {
+    const all = JSON.parse(localStorage.getItem(NAMES_KEY) ?? "{}") as unknown;
+    return all && typeof all === "object" ? (all as Record<string, Record<string, string>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Whose names to read: `<network>:<inj1…>`, as for the trading account picked. Set as the
+ *  wallet draws, so said to no one: the wallet's own redraw redraws whatever shows a name. */
+export function nameScope(key: string) {
+  scope = key;
+}
+
+export const subscribeNames = (l: () => void) => {
+  listeners.add(l);
+  return () => listeners.delete(l);
+};
+export const namesVersion = () => version;
+
+/** A name as kept: trimmed, one line, no control characters, at most `NAME_MAX`. */
+export function cleanName(text: string): string {
+  return [...text.replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/\s+/g, " ").trim()].slice(0, NAME_MAX).join("").trim();
+}
+
+/** The name given to trading account `n` (1 and up: the default is the balance's), if any. */
+export function accountName(n: number): string | null {
+  if (n <= 0 || !scope) return null;
+  const name = readNames()[scope]?.[String(n)];
+  return typeof name === "string" && name ? name : null;
+}
+
+/** Name trading account `n`; an empty name drops it. */
+export function nameAccount(n: number, text: string) {
+  if (!isTrading(n) || n === 0 || !scope) return;
+  const name = cleanName(text);
+  try {
+    const all = readNames();
+    const mine = { ...(all[scope] ?? {}) };
+    if (name) mine[String(n)] = name;
+    else delete mine[String(n)];
+    if (Object.keys(mine).length) all[scope] = mine;
+    else delete all[scope];
+    if (Object.keys(all).length) localStorage.setItem(NAMES_KEY, JSON.stringify(all));
+    else localStorage.removeItem(NAMES_KEY);
+  } catch {
+    // No page storage here.
+  }
+  version++;
+  listeners.forEach((l) => l());
+}
+
+/** Trading account `n` in full: its name, else "Trading account 3". */
+export const accountTitle = (n: number) => accountName(n) ?? `Trading account ${n}`;
+/** "Default", a name, or "Account 3": short, for a chip. */
+export const tradingShort = (n: number) => (n === 0 ? "Default" : (accountName(n) ?? `Account ${n}`));
+/** On a review: the balance, the default, or an account by its number, and by its name if it
+ *  has one (a name is this device's alone; the number is what the chain knows). */
+export function reviewName(n: number | null): string {
+  if (n === null) return "Your balance";
+  if (n === 0) return "Default trading account";
+  const name = accountName(n);
+  return name ? `${name} (account ${n})` : `Trading account ${n}`;
+}
 /** In a move, account 0 is the balance. */
-export const moveName = (n: number) => (n === 0 ? "Your balance" : `Trading account ${n}`);
+export const moveName = (n: number) => (n === 0 ? "Your balance" : accountTitle(n));
 
 /** The lowest trading account not in use (none past `SUBACCOUNTS` - 1), skipping `also`. */
 export function nextFree(inv: Inventory | null, also: readonly number[] = []): number | null {
@@ -88,6 +166,27 @@ export function heldIn(n: number, inv: Inventory | null, balances: readonly Bala
   return (inv?.subaccounts.find((s) => s.nonce === n)?.deposits ?? [])
     .filter((d) => BigInt(d.available) > 0n)
     .map((d) => ({ denom: d.denom, amount: d.available, symbol: t[d.denom]?.symbol ?? shortDenom(d.denom), decimals: t[d.denom]?.decimals ?? 0, known: t[d.denom]?.known ?? false }));
+}
+
+/** What perps take as margin: each active market's quote token, by denom, with its symbol
+ *  ("INJ/USDC PERP" → USDC). Read from the markets, so a market in a new quote counts at once. */
+export function marginTokens(markets: readonly PerpMarket[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const m of markets) {
+    if (!m.quoteDenom || out.has(m.quoteDenom)) continue;
+    const quote = m.ticker.split("/")[1]?.replace(/\s*PERP\s*$/i, "").trim();
+    out.set(m.quoteDenom, quote || shortDenom(m.quoteDenom));
+  }
+  return out;
+}
+
+/** What a move to account `to` may carry of `held`: into a trading account only margin (what
+ *  else is there does nothing for perps, set apart from the balance), back to the balance
+ *  anything, so whatever another app put in can leave. Null margin: the markets aren't read. */
+export function movable(held: readonly Held[], to: number, margin: ReadonlyMap<string, string> | null): Held[] {
+  if (to === 0) return [...held];
+  if (!margin) return [];
+  return held.filter((h) => margin.has(h.denom));
 }
 
 /** A row in the account sheet. */
@@ -119,7 +218,7 @@ export function tradingRows(inv: Inventory | null, active: number, marketOf: (id
   if (active > 0) nonces.add(active);
   for (const n of [...nonces].sort((a, b) => a - b)) {
     const s = inv?.subaccounts.find((x) => x.nonce === n);
-    rows.push({ nonce: n, name: `Trading account ${n}`, sub: subLine(s, q, "Empty. Move funds in to trade."), value: value(s) });
+    rows.push({ nonce: n, name: accountTitle(n), sub: subLine(s, q, "Empty. Move funds in to trade."), value: value(s) });
   }
   const fresh = nextFree(inv, [active]);
   if (fresh !== null) rows.push({ nonce: fresh, name: "New trading account", sub: "Its own funds, apart from the rest", value: null, fresh: true });
@@ -137,10 +236,10 @@ export function moveRows(which: "from" | "to", from: number, to: number, inv: In
     const free = s.deposits.filter((d) => BigInt(d.available) > 0n);
     if (which === "from" && free.length === 0) continue;
     const coins = free.map((d) => `${t[d.denom] ? readable(d.available, t[d.denom]!.decimals) : d.available} ${t[d.denom]?.symbol ?? shortDenom(d.denom)}`);
-    rows.push({ nonce: s.nonce, name: `Trading account ${s.nonce}`, sub: coins.length ? `${coins.join(", ")} free` : "Nothing free", value: accountValue(s, t, marketOf) });
+    rows.push({ nonce: s.nonce, name: accountTitle(s.nonce), sub: coins.length ? `${coins.join(", ")} free` : "Nothing free", value: accountValue(s, t, marketOf) });
   }
   if (which === "to") {
-    if (to > 0 && !rows.some((r) => r.nonce === to)) rows.push({ nonce: to, name: `Trading account ${to}`, sub: "Empty", value: null });
+    if (to > 0 && !rows.some((r) => r.nonce === to)) rows.push({ nonce: to, name: accountTitle(to), sub: "Empty", value: null });
     const fresh = nextFree(inv, [to, from]);
     if (fresh !== null) rows.push({ nonce: fresh, name: "New trading account", sub: "Its own funds, apart from the rest", value: null, fresh: true });
   }

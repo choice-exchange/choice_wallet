@@ -24,7 +24,7 @@ import { ChartIcon, TrendIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, Clo
 import { formatUsd, PillTabs, Screen } from "./kit";
 import { due, Latest, WAITING_MS } from "./latest";
 import { NftCollectionView, NftsPane, NftsView, NftView } from "./Nfts";
-import { PerpMarketView, PerpOrderView, PerpsView } from "./Perps";
+import { PerpMarketView, PerpOrderView, PerpsView, type LimitClose } from "./Perps";
 import { LiquidityPane, LiquidityView, TradingPane, type LiquidityKey } from "./Inventory";
 import { MoveView, useTradingAccount } from "./Trading";
 import { RescueView } from "./Rescue";
@@ -53,6 +53,8 @@ type PositionsPane = "trading" | "liquidity";
 
 /** A flow opened over the tabs; "home" is the tabs themselves. */
 /** A market order's take profit and stop loss, set once it has filled. */
+/** Adding to a position: what was asked, asked again for each step, and where it returns. */
+type ClAdd = { id: string; amount0: string; amount1: string; back: View };
 type Triggers = { market: string; nonce: number; take?: string; stop?: string; slippage: number };
 
 type View =
@@ -64,17 +66,20 @@ type View =
   | { name: "send"; denom?: string; draft?: SendDraft }
   | { name: "convert"; denom: string }
   | { name: "review"; review: SendReview; entered: string; back: View; validators?: Record<string, string>; rewards?: Record<string, string>; proposals?: Record<string, string>; quote?: string; bridgeQuote?: string; done?: string; triggers?: Triggers }
-  | { name: "sent"; sent: Sent; converting: boolean; summary?: { amount: string; to: string }; done?: string; save?: Draft; next?: string; nextBridge?: string; nextTriggers?: Triggers; bridge?: { from: string; to: string; waitMs: number }; then?: View }
+  | { name: "sent"; sent: Sent; converting: boolean; summary?: { amount: string; to: string }; done?: string; save?: Draft; next?: string; nextBridge?: string; nextTriggers?: Triggers; nextAdd?: ClAdd; bridge?: { from: string; to: string; waitMs: number }; then?: View }
   | { name: "settings" }
   | { name: "approvals" }
   | { name: "rescue" }
   | { name: "contacts"; prefill?: Draft }
   | { name: "nfts" }
-  | { name: "liquidity"; which: LiquidityKey }
+  | { name: "liquidity"; which: LiquidityKey; note?: string }
   /** A perpetual market, from the Perps tab or a position. */
   /** `note`: why a step sent here didn't happen (a TP / SL with no position to set it on). */
-  | { name: "perp"; market: string; note?: string }
-  | { name: "perp_order"; market: string; long: boolean }
+  /** `position`: opened from a position (the trading account holding it), so it leads, with
+   *  its actions in place of Long and Short. */
+  | { name: "perp"; market: string; note?: string; position?: number }
+  /** `position`: Add on that position (its trading account), which Back returns to. */
+  | { name: "perp_order"; market: string; long: boolean; position?: number; close?: LimitClose }
   /** Coins between the balance and a trading account, or two of them (0 is the balance). */
   | { name: "move"; from?: number; to?: number; denom?: string; back: View }
   /** `back`: the screen it was opened from (the NFTs screen or a collection), which Back
@@ -150,7 +155,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const [stakingDown, setStakingDown] = useState(false);
   /** Whose history Activity shows while Home shows every chain. */
   const [history, setHistory] = useState<ChainView>("injective");
-  const [swapDraft, setSwapDraft] = useState<SwapDraft>(() => newDraft(NETWORKS[status.network].feeDenom));
+  const [swapDraft, setSwapDraft] = useState<SwapDraft>(() => newDraft(status.network));
   const [swapNote, setSwapNote] = useState<string | null>(null);
   const [bridgeDraft, setBridgeDraft] = useState<BridgeDraft>(newBridgeDraft);
   const [bridgeNote, setBridgeNote] = useState<string | null>(null);
@@ -221,7 +226,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     // Reads still out were for the last account.
     for (const r of Object.values(reads)) r.reset();
     lastFull.current = 0;
-    setSwapDraft(newDraft(NETWORKS[status.network].feeDenom));
+    setSwapDraft(newDraft(status.network));
     setBridgeDraft(newBridgeDraft());
     let live = true;
     void backend.send({ type: "snapshot" }).then((r) => {
@@ -244,6 +249,21 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       live = false;
     };
   }, [address, status.network]);
+
+  // Swap's tokens, read ahead a moment after the wallet opens: the Swap tab draws them at once
+  // instead of waiting on Choice's lists (kept, as the tab itself keeps them). Only with USD
+  // values on, which the host knows: off, Choice is asked once Swap is opened.
+  useEffect(() => {
+    const key = JSON.stringify({ type: "swap_tokens" });
+    const t = setTimeout(() => {
+      if (kept.get(key)) return;
+      void backend
+        .send({ type: "swap_tokens", ahead: true })
+        .then((r) => r.ok && !kept.get(key) && kept.set(key, r.result))
+        .catch(() => {});
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [kept]);
 
   // The wallet is open: the count on the toolbar icon is read.
   useEffect(() => {
@@ -481,10 +501,10 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   async function nextTriggers(t: Triggers) {
     const r = await backend.send({ type: "prepare_perp_trigger", market: t.market, nonce: t.nonce, slippage: t.slippage, ...(t.take ? { take: t.take } : {}), ...(t.stop ? { stop: t.stop } : {}) });
     if (r.ok) {
-      setView({ name: "review", review: r.result, entered: "", back: { name: "perp", market: t.market }, done: "TP / SL set" });
+      setView({ name: "review", review: r.result, entered: "", back: { name: "perp", market: t.market, position: t.nonce }, done: "TP / SL set" });
       return;
     }
-    setView({ name: "perp", market: t.market, note: `The take profit and stop loss weren't set: ${r.error.message}` });
+    setView({ name: "perp", market: t.market, position: t.nonce, note: `The take profit and stop loss weren't set: ${r.error.message}` });
   }
 
   async function nextSwapStep(quote: string) {
@@ -496,6 +516,18 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     setSwapNote(r.error.message);
     setTab("swap");
     setView({ name: "home" });
+  }
+
+  /** Adding to a position: its next step, once the last one landed; back to the position,
+   *  saying why, if the host refuses it now. */
+  async function nextAddStep(a: ClAdd) {
+    const r = await backend.send({ type: "prepare_cl_add", id: a.id, amount0: a.amount0, amount1: a.amount1 });
+    if (r.ok) {
+      setView({ name: "review", review: r.result, entered: "", back: a.back, done: r.result.position?.adding?.step === "add" ? "Liquidity added" : "Approved" });
+      return;
+    }
+    const note = `The add stopped: ${r.error.message}`;
+    setView(a.back.name === "liquidity" ? { ...a.back, note } : a.back);
   }
 
   /** A bridge transfer's next step (the burn, after its approval landed); back to the form if
@@ -591,7 +623,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             onSend={() => setView({ name: "send", denom: t.denom })}
             onReceive={() => setView({ name: "receive" })}
             onSwap={() => {
-              setSwapDraft({ ...newDraft(NETWORKS[status.network].feeDenom), from: t.denom, to: t.denom === NETWORKS[status.network].feeDenom ? "" : NETWORKS[status.network].feeDenom });
+              setSwapDraft({ ...newDraft(status.network), from: t.denom, to: t.denom === NETWORKS[status.network].feeDenom ? "" : NETWORKS[status.network].feeDenom });
               setTab("swap");
               setView({ name: "home" });
             }}
@@ -675,17 +707,23 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               const save = sentTo && sentTo.sends.length === 1 && !named && view.review.display.kind !== "solana_transaction" ? { address: sentTo.sends[0]!.to, memo: sentTo.memo } : undefined;
               const step = view.review.swap;
               const crossing = view.review.bridge;
+              const add = view.review.position?.adding;
+              // A swap sent: the next starts from the default price protection again, so a wide
+              // one set for one token isn't kept for the next.
+              if (step?.step === "swap") setSwapDraft((d) => ({ ...d, slippage: newDraft(status.network).slippage }));
               setView({
                 name: "sent",
                 sent,
                 converting: back.name === "convert",
                 // A trade goes back to its market, where the position shows; a move, to where
                 // it was opened from.
-                ...(back.name === "perp" ? { then: back } : back.name === "move" ? { then: back.back } : {}),
+                ...(back.name === "perp" || back.name === "liquidity" ? { then: back } : back.name === "move" ? { then: back.back } : {}),
                 ...(view.done ? { done: view.done } : {}),
                 ...(step ? { done: step.step === "swap" ? "Swapped" : "Approved" } : {}),
                 ...(step && step.left > 0 && view.quote ? { next: view.quote } : {}),
                 ...(view.triggers ? { nextTriggers: view.triggers } : {}),
+                // An approval for an add: the next step (another approval, or the add) is asked for.
+                ...(add && add.step !== "add" ? { nextAdd: { id: view.review.position!.id, amount0: add.max0, amount1: add.max1, back }, then: back } : {}),
                 ...(crossing?.step === "approve" ? { done: "Approved", ...(view.bridgeQuote ? { nextBridge: view.bridgeQuote } : {}) } : {}),
                 // Into Injective on mainnet Choice's bridge service mints it; this account is
                 // offered to once it had a minute.
@@ -704,8 +742,9 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             sent={view.sent}
             onDone={view.then ? () => setView(view.then!) : home}
             onSave={view.save ? () => setView({ name: "contacts", prefill: view.save! }) : undefined}
-            onNext={view.next ? () => void nextSwapStep(view.next!) : view.nextBridge ? () => void nextBridgeStep(view.nextBridge!) : view.nextTriggers ? () => void nextTriggers(view.nextTriggers!) : undefined}
+            onNext={view.nextAdd ? () => void nextAddStep(view.nextAdd!) : view.next ? () => void nextSwapStep(view.next!) : view.nextBridge ? () => void nextBridgeStep(view.nextBridge!) : view.nextTriggers ? () => void nextTriggers(view.nextTriggers!) : undefined}
             {...(view.nextTriggers ? { nextLabel: "Set TP / SL" } : {})}
+            {...(view.nextAdd ? { nextLabel: "Next step" } : {})}
             converting={view.converting}
             summary={view.summary}
             bridge={view.bridge}
@@ -735,29 +774,38 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
         const market = view.market;
         return (
           <PerpMarketView
+            key={`${market} ${view.position ?? ""}`}
             id={market}
             canSign={!watch}
             onBack={home}
-            onOrder={(long) => setView({ name: "perp_order", market, long })}
+            onOrder={(long, from, close) => {
+              // A limit close trades from the position's own trading account.
+              if (close && from !== undefined) setTrading(from);
+              setView({ name: "perp_order", market, long, ...(from !== undefined ? { position: from } : {}), ...(close ? { close } : {}) });
+            }}
             {...(view.note ? { note: view.note } : {})}
-            onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "perp", market }, done: "Closed" })}
+            {...(view.position !== undefined ? { focus: view.position } : {})}
+            balances={balances}
+            onReview={(review, done) => setView({ name: "review", review, entered: "", back: view.position !== undefined ? { name: "perp", market, position: view.position } : { name: "perp", market }, done: done ?? "Closed" })}
           />
         );
       }
       case "perp_order": {
         const market = view.market;
-        const here: View = { name: "perp_order", market, long: view.long };
+        const here: View = view;
+        const back: View = view.position !== undefined ? { name: "perp", market, position: view.position } : { name: "perp", market };
         return (
           <PerpOrderView
             id={market}
             long={view.long}
+            {...(view.close ? { close: view.close } : {})}
             balances={balances}
             trading={trading}
             onTrading={setTrading}
             onMove={(p) => setView({ name: "move", ...p, back: here })}
-            onBack={() => setView({ name: "perp", market })}
+            onBack={() => setView(back)}
             onReview={(review, then) =>
-              setView({ name: "review", review, entered: "", back: { name: "perp", market }, done: "Order placed", ...(then ? { triggers: { market, nonce: trading, ...then } } : {}) })
+              setView({ name: "review", review, entered: "", back, done: "Order placed", ...(then ? { triggers: { market, nonce: trading, ...then } } : {}) })
             }
           />
         );
@@ -776,7 +824,17 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
         );
       }
       case "liquidity":
-        return <LiquidityView which={view.which} onBack={home} />;
+        return (
+          <LiquidityView
+            which={view.which}
+            canSign={!watch}
+            {...(view.note ? { note: view.note } : {})}
+            held={Object.fromEntries((balances ?? []).map((b) => [b.denom, b.amount]))}
+            onReview={(review, done) => setView({ name: "review", review, entered: "", back: { name: "liquidity", which: view.which }, done })}
+            onAdd={(review) => setView({ name: "review", review, entered: "", back: { name: "liquidity", which: view.which }, done: review.position?.adding?.step === "add" ? "Liquidity added" : "Approved" })}
+            onBack={home}
+          />
+        );
       case "nfts":
         return (
           <NftsView
@@ -946,7 +1004,8 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
                   onActive={setTrading}
                   onMove={(p) => setView({ name: "move", ...p, back: { name: "home" } })}
                   onReview={(review) => setView({ name: "review", review, entered: "", back: { name: "home" }, done: "Moved" })}
-                  onMarket={(market) => setView({ name: "perp", market })}
+                  onMarket={(market, position) => setView({ name: "perp", market, ...(position !== undefined ? { position } : {}) })}
+                  onPerps={() => setTab("perps")}
                 />
               ) : (
                 <LiquidityPane onOpen={(which) => setView({ name: "liquidity", which })} />
@@ -1071,6 +1130,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
             <HoldingSortContext.Provider value={{ sort: holdingSort, onSort: setHoldingSort }}>
             {showAll ? (
               <AllHome
+                key={`${address}:${status.network}`}
                 fund={fund}
                 all={all}
                 network={status.network}
@@ -1092,6 +1152,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               />
             ) : chain === "solana" && solAddress ? (
               <SolanaHome
+                key={`${address}:${status.network}`}
                 fund={fund}
                 prices={prices}
                 network={status.network}
@@ -1108,6 +1169,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               />
             ) : evmChain ? (
               <EvmHome
+                key={`${address}:${status.network}:${evmChain.caip2}`}
                 network={status.network}
                 fund={fund}
                 prices={prices}
@@ -1125,6 +1187,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
               />
             ) : (
               <InjectiveHome
+                key={`${address}:${status.network}`}
                 network={status.network}
                 fund={fund}
                 balances={balances}

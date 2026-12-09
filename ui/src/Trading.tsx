@@ -6,22 +6,26 @@
 // and each other: a position there can lose only what was moved in. Which one trades is kept
 // per account and network on this device.
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { inputText } from "./amount";
-import { ArrowDownIcon, CheckIcon, ChevronDownIcon, MoveIcon, PlusIcon } from "./icons";
+import { NameEdit } from "./Accounts";
+import { ArrowDownIcon, CheckIcon, ChevronDownIcon, MoveIcon, PencilIcon, PlusIcon } from "./icons";
 import { useKept } from "./kept";
 import { BackBar, Callout, formatUsd, Screen } from "./kit";
 import { readable } from "./positions";
 import type { Balance, SendReview } from "./protocol";
 import { useRequest } from "./request";
 import { TokenMark } from "./TokenMark";
-import { heldIn, isTrading, moveAmount, moveName, moveRows, store, stored, tradingRows, tradingShort, type Held, type Row } from "./tradingAccounts";
+import { accountName, heldIn, isTrading, marginTokens, movable, nameAccount, moveAmount, moveName, moveRows, nameScope, namesVersion, store, stored, subscribeNames, tradingRows, tradingShort, type Held, type Row } from "./tradingAccounts";
 
 /** The trading account orders go from, for `key` (network and address): kept on this device,
- *  the default until picked. */
+ *  the default until picked. The accounts' names are read for `key` too, and a rename redraws
+ *  the wallet. */
 export function useTradingAccount(key: string): [number, (n: number) => void] {
+  nameScope(key);
+  useSyncExternalStore(subscribeNames, namesVersion);
   const [n, setN] = useState(() => stored(key));
   useEffect(() => setN(stored(key)), [key]);
   return [
@@ -34,12 +38,17 @@ export function useTradingAccount(key: string): [number, (n: number) => void] {
   ];
 }
 
-/** A bottom sheet of accounts to pick from. */
-function AccountSheet({ title, rows, current, onPick, onMove, onClose }: { title: string; rows: Row[]; current: number; onPick: (n: number) => void; onMove?: () => void; onClose: () => void }) {
+/** A bottom sheet of accounts to pick from. With `manage`, each trading account of its own
+ *  (funded or not) can be renamed there, and funded when `manage.onFund` is given. */
+function AccountSheet({ title, rows, current, onPick, onMove, onClose, manage }: { title: string; rows: Row[]; current: number; onPick: (n: number) => void; onMove?: () => void; onClose: () => void; manage?: { onFund?: (n: number) => void } }) {
   const sheet = useRef<HTMLDivElement>(null);
+  /** The account whose name is being edited: Escape leaves the field, not the sheet. */
+  const [renaming, setRenaming] = useState<number | null>(null);
+  const editing = useRef(false);
+  editing.current = renaming !== null;
   useEffect(() => {
     sheet.current?.focus({ preventScroll: true });
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !editing.current && onClose();
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, []);
@@ -50,19 +59,57 @@ function AccountSheet({ title, rows, current, onPick, onMove, onClose }: { title
           <span className="title">{title}</span>
         </div>
         <div className="token-list">
-          {rows.map((r) => (
-            <button key={`${r.nonce}${r.fresh ? "+" : ""}`} type="button" className="token chain-row account-row" aria-current={!r.fresh && r.nonce === current ? "true" : undefined} onClick={() => onPick(r.nonce)}>
+          {rows.map((r) => {
+            const key = `${r.nonce}${r.fresh ? "+" : ""}`;
+            const mark = (
               <span className={r.fresh ? "mark chain-mark add" : "mark account-mark"} aria-hidden="true">
                 {r.fresh ? <PlusIcon size={18} /> : r.nonce === 0 ? "D" : r.nonce}
               </span>
-              <span className="name">
-                <span className="symbol">{r.name}</span>
-                <span className="sub">{r.sub}</span>
-              </span>
-              <span className="value">{r.value !== null && <span className="amount">{formatUsd(r.value)}</span>}</span>
-              <span className="chain-check">{!r.fresh && r.nonce === current && <CheckIcon size={16} />}</span>
-            </button>
-          ))}
+            );
+            if (renaming === r.nonce && !r.fresh) {
+              return (
+                <div key={key} className="token chain-row account-row account-naming">
+                  {mark}
+                  <NameEdit
+                    value={accountName(r.nonce) ?? ""}
+                    label={`Name of trading account ${r.nonce}`}
+                    onClose={() => setRenaming(null)}
+                    onSave={async (name) => {
+                      nameAccount(r.nonce, name);
+                      return true;
+                    }}
+                  />
+                </div>
+              );
+            }
+            const row = (
+              <button key={key} type="button" className="token chain-row account-row" aria-current={!r.fresh && r.nonce === current ? "true" : undefined} onClick={() => onPick(r.nonce)}>
+                {mark}
+                <span className="name">
+                  <span className="symbol">{r.name}</span>
+                  <span className="sub">{r.sub}</span>
+                </span>
+                <span className="value">{r.value !== null && <span className="amount">{formatUsd(r.value)}</span>}</span>
+                <span className="chain-check">{!r.fresh && r.nonce === current && <CheckIcon size={16} />}</span>
+              </button>
+            );
+            if (!manage || r.fresh || r.nonce === 0) return row;
+            return (
+              <div key={key} className="account-line">
+                {row}
+                <span className="account-line-tools">
+                  <button type="button" className="icon-btn" aria-label={`Rename ${r.name}`} title="Rename" onClick={() => setRenaming(r.nonce)}>
+                    <PencilIcon size={15} />
+                  </button>
+                  {manage.onFund && (
+                    <button type="button" className="icon-btn" aria-label={`Add funds to ${r.name}`} title="Add funds" onClick={() => manage.onFund?.(r.nonce)}>
+                      <MoveIcon size={15} />
+                    </button>
+                  )}
+                </span>
+              </div>
+            );
+          })}
         </div>
         {onMove && (
           <button type="button" className="btn" onClick={onMove}>
@@ -113,6 +160,16 @@ export function TradingSwitch({ active, onActive, onMove, quote }: { active: num
                 }
               : {})}
             onClose={() => setOpen(false)}
+            manage={
+              onMove
+                ? {
+                    onFund: (n) => {
+                      setOpen(false);
+                      onMove(n);
+                    },
+                  }
+                : {}
+            }
           />,
           screen,
         )}
@@ -133,7 +190,11 @@ export function MoveView({ balances, from: startFrom, to: startTo, denom: startD
   const [max, setMax] = useState(false);
   const [picking, setPicking] = useState<"from" | "to" | "token" | null>(null);
 
-  const held = heldIn(from, inv, balances);
+  const margin = useMemo(() => (markets ? marginTokens(markets) : null), [markets]);
+  const all = heldIn(from, inv, balances);
+  const held = movable(all, to, margin);
+  /** "USDC", or "USDC or USDT": what a trading account takes. */
+  const takes = margin && margin.size ? [...new Set(margin.values())].join(" or ") : null;
   const token = held.find((h) => h.denom === denom) ?? held[0] ?? null;
   const { maxShown, parsed, problem, feeOut } = moveAmount(from, token, amount, max);
   const entry = max && token ? inputText(maxShown, token.decimals) : amount;
@@ -204,8 +265,16 @@ export function MoveView({ balances, from: startFrom, to: startTo, denom: startD
             </span>
           </button>
         </div>
-        {!inv && !down && from !== 0 && <div className="skeleton" style={{ height: 120 }} />}
-        {(inv || from === 0) && !token && <p className="empty">{from === 0 ? "Nothing in your balance can go into a trading account." : `Nothing in trading account ${from} is free to move. What's there backs open orders.`}</p>}
+        {((!inv && !down && from !== 0) || (to !== 0 && !margin)) && <div className="skeleton" style={{ height: 120 }} />}
+        {(inv || from === 0) && (to === 0 || margin) && !token && (
+          <p className="empty">
+            {all.length > 0 && to !== 0
+              ? `Only ${takes ?? "margin tokens"} can go into a trading account: it's what perps use as margin.${from !== 0 ? " Move the rest back to your balance." : ""}`
+              : from === 0
+                ? `No ${takes ?? "margin tokens"} in your balance to move into a trading account.`
+                : `Nothing in ${moveName(from)} is free to move. What's there backs open orders.`}
+          </p>
+        )}
         {token && (
           <section className="send-amount" aria-label="How much">
             <button type="button" className="token-chip" onClick={() => setPicking("token")} aria-label="Choose a token" disabled={held.length < 2}>
@@ -244,16 +313,17 @@ export function MoveView({ balances, from: startFrom, to: startTo, denom: startD
           </section>
         )}
         {problem && <p className="error">{problem}</p>}
-        <p className="meta token-note">{note(from, to)}</p>
+        <p className="meta token-note">{note(from, to, takes)}</p>
       </Screen>
     </form>
   );
 }
 
-function note(from: number, to: number): string {
-  if (from === 0) return `Trading account ${to} keeps its own funds. A position there can only lose what's in it.`;
+function note(from: number, to: number, takes: string | null): string {
+  const only = takes ? ` Only ${takes} goes in: it's what perps use as margin.` : "";
+  if (from === 0) return `${moveName(to)} keeps its own funds. A position there can only lose what's in it.${only}`;
   if (to === 0) return "Back to your balance. Only free funds move: what backs open orders stays.";
-  return "Between your own trading accounts. Only free funds move.";
+  return `Between your own trading accounts. Only free funds move.${only}`;
 }
 
 /** The source's coins to pick from. */

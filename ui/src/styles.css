@@ -42,7 +42,9 @@
   /* Tags and small controls: Half, Max, a filter. */
   --radius-tag: 6px;
   --gutter: 16px;
-  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  /* Figures, addresses and code: Montserrat as everywhere, never a monospace face. Its numerals
+     are tabular throughout (on body), so columns of numbers still line up. */
+  --mono: "Montserrat Variable", Montserrat, system-ui, sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -57,6 +59,7 @@ body {
   color: var(--text);
   font: 500 14px/20px "Montserrat Variable", Montserrat, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
 }
 #root { height: 100%; }
 button, input, textarea, select { font: inherit; color: inherit; }
@@ -218,11 +221,13 @@ button.pill:disabled { opacity: 0.4; cursor: default; }
 .tally-fill.no { background: var(--negative); }
 .tally-fill.no_with_veto { background: #b4475e; }
 .pane-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
+.pane-head-end { display: inline-flex; align-items: center; gap: 6px; }
 .dot { width: 7px; height: 7px; border-radius: 99px; background: var(--positive); box-shadow: 0 0 8px rgba(52, 211, 153, 0.5); }
 .dot.testnet { background: var(--warning); box-shadow: 0 0 8px rgba(251, 191, 36, 0.5); }
 
 /* The two round actions under the balance. */
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.actions.actions-three { grid-template-columns: repeat(3, 1fr); }
 .action {
   height: 44px;
   border-radius: var(--radius-control);
@@ -258,7 +263,8 @@ button.pill:disabled { opacity: 0.4; cursor: default; }
 .balance-figure.smaller { font-size: 28px; line-height: 44px; }
 .balance-figure > span { line-height: 1; }
 .balance-figure .unit { font-size: 20px; }
-.balance-change { margin-top: 0; font-size: 14.5px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
+.balance-change { margin-top: 0; min-height: 20px; font-size: 14.5px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
+.balance-change .skeleton { display: inline-block; vertical-align: middle; width: 120px; height: 14px; }
 .balance-change.up { color: var(--positive); }
 .balance-change.down { color: var(--negative); }
 .balance-sub { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 18px; margin-top: 2px; font-size: 12.5px; line-height: 18px; color: var(--dim); font-variant-numeric: tabular-nums; }
@@ -342,25 +348,6 @@ button.pill:disabled { opacity: 0.4; cursor: default; }
   user-select: none;
 }
 .mark img { width: 100%; height: 100%; display: block; }
-/* A listed token drawn with another's logo (WINJ with INJ's): a letter on it, inside the
-   circle at any size. */
-.mark.badged { position: relative; container-type: size; }
-.mark-badge {
-  position: absolute;
-  right: 10%;
-  bottom: 10%;
-  width: 38%;
-  height: 38%;
-  border-radius: 99px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--ground);
-  color: var(--text);
-  font-size: 28cqw;
-  font-weight: 800;
-  line-height: 1;
-}
 .mark.sm { width: 24px; height: 24px; font-size: 8px; }
 .token-list { display: flex; flex-direction: column; gap: 6px; }
 .token-group { display: flex; flex-direction: column; gap: 6px; }
@@ -440,6 +427,8 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .activity .value { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; }
 .activity .amount { font-size: 14px; line-height: 19px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .activity .amount.in { color: var(--positive); }
+.activity .amount-more { margin-left: 6px; padding: 1px 5px; border-radius: 6px; background: var(--raised); color: var(--dim); font-size: 11px; font-weight: 600; vertical-align: 1px; }
+.activity .amount-addr { display: block; text-align: right; font-size: 11.5px; line-height: 14px; font-weight: 500; color: var(--dim); }
 .activity .amount.dim { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--dim); }
 
 /* ── Receive ── */
@@ -540,6 +529,23 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .swap-quick { display: inline-flex; gap: 6px; }
 .swap-out { flex: 1; min-width: 0; min-height: 36px; overflow-wrap: anywhere; }
 .swap-none { color: #55525a; }
+.swap-get { transition: border-color 200ms ease, background 200ms ease; }
+.swap-get.ready { border-color: rgba(253, 199, 12, 0.28); background: linear-gradient(180deg, rgba(253, 199, 12, 0.07), rgba(253, 199, 12, 0.015) 70%), var(--card); }
+.swap-get.ready .eyebrow { color: var(--gold); }
+.swap-rate { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.swap-details { margin-top: 4px; }
+.swap-details .row { align-items: center; }
+.swap-protect { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px; font-size: 13px; }
+.swap-protect svg { transition: transform 150ms ease; }
+.swap-protect[aria-expanded="true"] svg { transform: rotate(180deg); }
+.swap-protect.warn { color: var(--warning); background: rgba(251, 191, 36, 0.1); border-color: rgba(251, 191, 36, 0.35); }
+.swap-protect-body { display: flex; flex-direction: column; gap: 10px; padding: 2px 0 4px; }
+.swap-protect-body .error { margin: 0; font-size: 12.5px; }
+.swap-details .route { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; word-break: normal; }
+.route-part { display: inline-flex; align-items: center; gap: 4px; }
+.route-stop { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 99px; background: var(--control); border: 1px solid var(--hairline); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.route-note { color: var(--gold); font-weight: 600; font-size: 11.5px; }
+.route-sep { color: var(--dim); font-size: 12px; }
 .swap-flip { align-self: center; width: 32px; height: 32px; margin: -15px 0; z-index: 1; border: 1px solid var(--hairline); box-shadow: 0 0 0 4px var(--ground); border-radius: var(--radius-tag); background: var(--control); color: var(--gold); display: inline-flex; align-items: center; justify-content: center; padding: 0; }
 .swap-flip svg { transform: rotate(90deg); }
 .swap-flip:hover:not(:disabled) { background: #343338; }
@@ -582,6 +588,9 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .status-icon.slow { color: var(--warning); background: rgba(251, 191, 36, 0.1); box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.3); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .icon-btn.busy svg { animation: spin 0.9s linear infinite; }
+/* A setting past where it warns (price protection over 2%), seen from the bar. */
+.icon-btn.warn { color: var(--warning); }
+.icon-btn.danger { color: var(--negative); }
 
 .skeleton { height: 20px; border-radius: 6px; background: linear-gradient(90deg, var(--inner), var(--raised), var(--inner)); background-size: 200% 100%; animation: shimmer 1.4s ease-in-out infinite; }
 @keyframes shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
@@ -798,6 +807,10 @@ button.setting:focus-visible { outline-offset: -3px; border-radius: var(--radius
 .dropdown-pill:hover { background: var(--control); }
 .dropdown-pill[aria-expanded="true"] { border-color: rgba(253, 199, 12, 0.4); }
 .dropdown-label { color: var(--muted); }
+/* The Trading pane's account: a bar across, the menu as wide. */
+.trading-pick .dropdown-pill { width: 100%; }
+.trading-pick .dropdown-pill > span:nth-child(2) { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trading-pick .dropdown-menu { right: 0; max-height: 260px; overflow-y: auto; }
 .dropdown-pill svg { color: var(--muted); transition: transform 140ms ease; }
 .dropdown-pill[aria-expanded="true"] svg { transform: rotate(180deg); }
 .dropdown-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 10; min-width: 100%; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: var(--radius-card); background: var(--raised); border: 1px solid rgba(255, 255, 255, 0.08); box-shadow: 0 18px 40px -8px rgba(0, 0, 0, 0.7); animation: dropdown-in 120ms ease-out both; }
@@ -981,6 +994,29 @@ button.setting:focus-visible { outline-offset: -3px; border-radius: var(--radius
 
 /* Perps trading: the market screen's Long and Short, the ticket's leverage, Close under a position. */
 .trade-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* A position's own actions, where Long and Short go: closing it first and widest. */
+.position-foot { display: grid; grid-template-columns: 1.5fr 1fr 1fr 0.9fr; gap: 6px; }
+.position-foot .btn { min-width: 0; padding: 0 6px; font-size: 13.5px; white-space: nowrap; }
+/* A position's sheets: TP / SL, margin, size. Their panels sit on the sheet itself. */
+.panel-sheet { max-height: 92%; }
+.panel-sheet-body { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.panel-sheet .trigger-panel { padding: 0; background: transparent; box-shadow: none; }
+.panel-sheet .link { margin-right: 0; }
+.size-levs { display: flex; flex-wrap: wrap; gap: 6px; }
+.size-levs .pill { height: 30px; padding: 0 12px; }
+.size-shares { display: inline-flex; gap: 4px; }
+.size-shares .pill { height: 24px; padding: 0 8px; font-size: 11.5px; }
+.margin-rows .num.up { color: var(--positive); }
+.margin-rows .num.down { color: var(--negative); }
+.position-foot .btn-close-long { color: #1d0509; background: var(--negative); border-color: transparent; }
+.position-foot .btn-close-short { color: #04140d; background: var(--positive); border-color: transparent; }
+/* From the markets: a position held here, as a line that opens it. */
+.held-here { display: flex; flex-direction: column; gap: 6px; }
+.held-here-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 0; border-radius: var(--radius-card); background: var(--card); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.held-here-row:hover { background: var(--raised); }
+.held-here-row .up { color: var(--positive); font-weight: 600; }
+.held-here-row .down { color: var(--negative); font-weight: 600; }
+.held-here-go { display: inline-flex; align-items: center; gap: 2px; color: var(--gold); font-weight: 600; white-space: nowrap; }
 .btn-long { color: var(--positive); background: rgba(52, 211, 153, 0.1); border-color: rgba(52, 211, 153, 0.35); }
 .btn-short { color: var(--negative); background: rgba(251, 113, 133, 0.1); border-color: rgba(251, 113, 133, 0.35); }
 .btn-long:disabled, .btn-short:disabled { opacity: 0.5; }
@@ -992,6 +1028,33 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .positions-table { display: flex; flex-direction: column; gap: 8px; }
 .positions-head .col-label { display: none; }
 .position-tag { font-size: 11.5px; font-weight: 500; color: var(--dim); white-space: nowrap; }
+/* Positions in the popup: one card, a row each, hairlines between. */
+.position-list { display: flex; flex-direction: column; border-radius: var(--radius-card); background: var(--card); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); overflow: hidden; }
+.position-list-item { display: block; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; }
+.position-list-item + .position-list-item { border-top: 1px solid var(--hairline); }
+.position-list-item:hover:not(:disabled) { background: rgba(255, 255, 255, 0.03); }
+.position-row { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }
+.position-row-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.position-row .mark.sm { width: 34px; height: 34px; }
+.position-row-main, .position-row-end { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.position-row-main { align-items: flex-start; }
+.position-row-end { align-items: flex-end; }
+.position-row-base { max-width: 100%; font-size: 15px; line-height: 19px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.position-row-tags { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.position-row-tags .side { flex-shrink: 0; }
+.position-row-tags .position-tag { overflow: hidden; text-overflow: ellipsis; }
+.position-row-value { font-size: 15px; line-height: 19px; font-weight: 600; font-family: var(--mono); letter-spacing: -0.02em; white-space: nowrap; }
+.position-row-pnl { font-size: 12.5px; line-height: 16px; font-weight: 600; font-family: var(--mono); letter-spacing: -0.02em; white-space: nowrap; }
+.position-row-pnl.up { color: var(--positive); }
+.position-row-pnl.down { color: var(--negative); }
+/* Size, entry, liquidation: labelled, in a well under the head. */
+.position-row-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 8px 10px; border-radius: var(--radius-panel); background: var(--inner); }
+.position-row-stats > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.position-row-stats > span:nth-child(2) { align-items: center; }
+.position-row-stats > span:last-child { align-items: flex-end; }
+.position-row-stats > span > :first-child { font-size: 10.5px; line-height: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+.position-row-stats > span > :last-child { max-width: 100%; font-size: 12.5px; line-height: 16px; font-family: var(--mono); letter-spacing: -0.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.position-row-stats > span.near > :last-child { color: var(--warning); }
 .inv-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: var(--radius-card); background: var(--card); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
 .inv-card .position { background: var(--raised); }
 .inv-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -1021,7 +1084,10 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 /* A liquidity summary: the card itself opens the position. */
 .inv-open { width: 100%; text-align: left; color: inherit; font: inherit; border: 0; cursor: pointer; }
 .inv-open:hover { background: var(--raised); }
-.inv-owed { margin-top: -4px; padding-left: 50px; }
+/* What a position has earned, at the card's foot: a line of its own, the amount in green. */
+.inv-owed { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 10px; border-top: 1px solid var(--hairline); font-size: 13px; line-height: 18px; color: var(--muted); }
+.inv-owed > .num { padding: 2px 8px; border-radius: 99px; background: rgba(52, 211, 153, 0.12); color: var(--positive); font-weight: 600; font-family: var(--mono); letter-spacing: -0.02em; }
+.pair-slash { color: var(--dim); font-weight: 500; }
 .side.out { color: var(--warning); background: rgba(251, 191, 36, 0.12); }
 .range { display: flex; flex-direction: column; gap: 8px; }
 .range-track { position: relative; height: 6px; margin: 4px 0 2px; border-radius: 3px; background: rgba(255, 255, 255, 0.06); }
@@ -1032,8 +1098,50 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .inv-fees-head { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; line-height: 18px; color: var(--muted); }
 .inv-fees-head > .num { color: var(--text); font-weight: 600; font-family: var(--mono); letter-spacing: -0.02em; }
 .position-with-close { display: flex; flex-direction: column; gap: 8px; }
-.close-estimate { display: flex; justify-content: space-between; gap: 10px; padding: 0 4px; font-size: 13px; line-height: 18px; color: var(--muted); }
-.close-estimate > .num { font-family: var(--mono); font-weight: 600; letter-spacing: -0.02em; }
+/* A position in view: one card, its PnL the headline. */
+.pos-hero { display: flex; flex-direction: column; gap: 6px; padding: 16px 16px 14px; border-radius: var(--radius-card); background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0) 60%), var(--card); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+.pos-hero-top { display: flex; align-items: center; gap: 8px; }
+.pos-hero-pnl { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+.pos-hero-pnl > .num:first-child { font-size: 32px; line-height: 38px; font-weight: 700; letter-spacing: -0.025em; }
+.pos-hero-pnl .up, .pos-hero-sub .up { color: var(--positive); }
+.pos-hero-pnl .down, .pos-hero-sub .down { color: var(--negative); }
+.pos-hero-pnl .change-chip.up { color: var(--positive); }
+.pos-hero-pnl .change-chip.down { color: var(--negative); }
+.pos-hero-sub { font-size: 13px; line-height: 18px; color: var(--muted); }
+.pos-hero-sub .num { font-weight: 600; }
+/* Liquidation to past the mark: the run from entry to mark in the PnL's colour. */
+.pos-track { margin: 14px 0 4px; }
+.pos-track-line { position: relative; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.08); }
+.pos-track-run { position: absolute; top: 0; bottom: 0; border-radius: 2px; }
+.pos-track-run.up { background: var(--positive); }
+.pos-track-run.down { background: var(--negative); }
+.pos-track-liq, .pos-track-entry, .pos-track-mark { position: absolute; top: 50%; transform: translate(-50%, -50%); border-radius: 99px; }
+.pos-track-liq { width: 3px; height: 14px; border-radius: 2px; background: var(--negative); opacity: 0.8; }
+.pos-track-liq.near { background: var(--warning); opacity: 1; }
+.pos-track-entry { width: 10px; height: 10px; background: var(--card); box-shadow: inset 0 0 0 2px var(--muted); }
+.pos-track-mark { width: 12px; height: 12px; background: var(--text); box-shadow: 0 0 0 3px var(--card); }
+.pos-track-labels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.pos-track-labels > span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pos-track-labels > span:nth-child(2) { align-items: center; text-align: center; }
+.pos-track-labels > span:last-child { align-items: flex-end; text-align: right; }
+.pos-track-labels > span > :first-child { font-size: 11.5px; line-height: 15px; color: var(--dim); font-weight: 600; }
+.pos-track-labels > span > :last-child { font-size: 13px; line-height: 18px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.pos-track-labels > .liq > :last-child { color: var(--negative); }
+.pos-track-labels > .near > :last-child { color: var(--warning); }
+.pos-hero-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--hairline); }
+.pos-hero-facts > span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pos-hero-facts > span:nth-child(2) { align-items: center; text-align: center; }
+.pos-hero-facts > span:last-child { align-items: flex-end; text-align: right; }
+.pos-hero-facts > span > :first-child { font-size: 11.5px; line-height: 15px; color: var(--dim); font-weight: 600; }
+.pos-hero-facts > span > :nth-child(2) { font-size: 13.5px; line-height: 19px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.pos-hero-facts > span > :nth-child(3) { font-size: 11.5px; line-height: 15px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.pos-hero-facts .up { color: var(--positive); }
+.pos-hero-facts .down { color: var(--negative); }
+/* The market under a position: a few lines, not the tiles. */
+.market-facts .fact > :last-child { display: inline-flex; align-items: center; gap: 8px; }
+.market-facts-day { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.market-facts-day.up { color: var(--positive); }
+.market-facts-day.down { color: var(--negative); }
 .close-estimate .up, .inv-summary .up, .rows .num.up { color: var(--positive); }
 .close-estimate .down, .inv-summary .down, .rows .num.down { color: var(--negative); }
 /* A token's contract or denom in full: a look-alike copies an address's ends. */
@@ -1071,6 +1179,7 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .move-flip { align-self: center; margin: -6px 0; border: 1px solid var(--hairline); background: var(--raised); z-index: 1; }
 .inv-actions { display: flex; gap: 8px; }
 .inv-actions .btn { flex: 1; min-width: 0; height: 38px; padding: 0 8px; font-size: 13px; white-space: nowrap; }
+.inv-actions .btn.inv-rename { flex: 0 0 38px; padding: 0; }
 .inv-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
 /* ── A big tab (the extension's page in a wide window): the sections in a rail down the left,
@@ -1186,6 +1295,15 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .sheet .chain-row .symbol { font-size: 14px; }
 .sheet .chain-row .sub { font-size: 12px; }
 .sheet .chain-row .amount { font-size: 13px; color: var(--muted); font-weight: 500; }
+/* A trading account of its own in the switcher: its row picks it; beside it, rename and fund. */
+.sheet .account-line { display: flex; align-items: center; gap: 2px; border-radius: var(--radius-panel); }
+.sheet .account-line > .token.chain-row { flex: 1; min-width: 0; margin: 0; padding: 8px 10px; min-height: 44px; background: transparent; }
+.sheet .account-line:has(> [aria-current="true"]) { background: rgba(253, 199, 12, 0.08); }
+.sheet .account-line:has(> .token:hover) { background: rgba(255, 255, 255, 0.05); }
+.sheet .account-line > .token.chain-row[aria-current="true"], .sheet .account-line > .token.chain-row:hover { background: transparent; }
+.account-line-tools { display: flex; gap: 2px; padding-right: 4px; flex-shrink: 0; }
+.account-line-tools .icon-btn { width: 30px; height: 30px; }
+.sheet .token-list > .token.account-naming { grid-template-columns: auto 1fr; gap: 12px; }
 .sheet .switch-row { padding: 10px 12px; }
 
 /* Send: the asset picker, then To and Amount under the token picked. */
@@ -1213,11 +1331,9 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .send-asset:hover { background: rgba(255, 255, 255, 0.04); }
 .send-asset .on-chain { margin-bottom: 8px; }
 .send-asset-name { display: inline-flex; align-items: center; gap: 4px; font-size: 18px; line-height: 24px; font-weight: 650; }
-.send-asset-name svg { color: var(--dim); }
+.send-asset-name > svg { color: var(--dim); }
 .send-asset .meta { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.send-unlisted { color: var(--warning); }
 /* An unlisted token in Send's list: said in the warning colour, and in full (its creator and subdenom), wrapped. */
-.pick-sub.unlisted { color: var(--warning); white-space: normal; overflow-wrap: anywhere; }
 .field-label { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--muted); }
 .send-available { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .amount-under .link { margin-right: 0; color: var(--gold); font-weight: 650; }
@@ -1234,9 +1350,11 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .input-with > .input-prefix { position: absolute; left: 14px; color: var(--muted); font-weight: 600; pointer-events: none; }
 .input-with .input.with-prefix { padding-left: 28px; }
 .input-with .input.num { padding-right: 96px; }
-.unit-switch { position: absolute; right: 6px; display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius-tag); background: transparent; color: var(--text); font-weight: 600; font-size: 14px; }
-.unit-switch:hover { background: rgba(255, 255, 255, 0.06); }
-.unit-switch svg { color: var(--muted); }
+/* Send's unit button, inside the amount field. Only there: the order ticket's and the
+   positions' unit switches are pills in the flow. */
+.input-with > .unit-switch { position: absolute; right: 6px; align-items: center; height: 32px; border: 0; color: var(--text); font-weight: 600; font-size: 14px; }
+.input-with > .unit-switch:hover { background: rgba(255, 255, 255, 0.06); }
+.input-with > .unit-switch svg { color: var(--muted); }
 /* An account's drawn mark: the picture fills the circle, with a fine rim to set it off. */
 .account-mark.drawn { overflow: hidden; padding: 0; background: none; border-color: rgba(255, 255, 255, 0.12); }
 .account-mark.drawn svg { display: block; }
@@ -1386,9 +1504,21 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 /* Reduce only: a tick box, with what it would shrink at the right. */
 .check-row { display: flex; align-items: center; gap: 8px; padding: 0 4px; min-height: 22px; font-size: 13px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
 .check-row input { width: 16px; height: 16px; margin: 0; accent-color: var(--gold); }
+.check-row:has(input:disabled) { cursor: default; }
+.check-row:has(input:disabled) > input, .check-row:has(input:disabled) > span:not(.meta) { opacity: 0.4; }
 .check-row .meta { margin-left: auto; font-size: 12px; font-weight: 500; }
 .order-size-foot { display: flex; align-items: center; justify-content: space-between; }
 .order-max { font-size: 12px; font-weight: 600; padding: 0; }
+.link.order-max:disabled, .link.order-max:disabled:hover { color: var(--dim); cursor: default; }
+/* What a size is typed in: the quote token (the margin put in) or the market's base. */
+.unit-switch { display: inline-flex; padding: 2px; gap: 2px; border-radius: 999px; background: var(--inner); flex-shrink: 0; }
+.unit-switch button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11.5px; font-weight: 600; line-height: 16px; padding: 3px 9px; border-radius: 999px; cursor: pointer; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unit-switch button:hover:not(:disabled):not(.on) { color: var(--text); }
+.unit-switch button.on { background: var(--raised); color: var(--gold); }
+.unit-switch button:disabled { opacity: 0.4; cursor: default; }
+.order-size-foot { gap: 8px; min-width: 0; }
+.order-size-foot .order-usd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.order-size-foot > :last-child:not(.order-usd) { flex-shrink: 0; }
 /* Market or limit: quiet text tabs under the side. */
 .order-kind { display: flex; gap: 16px; padding: 0 4px; flex-shrink: 0; }
 .order-kind button { height: 22px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; }
@@ -1410,6 +1540,8 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .open-order-what .meta { font-size: 12px; }
 .open-order .pill { flex-shrink: 0; height: 28px; padding: 0 12px; font-size: 12.5px; }
 .order-single { display: contents; }
+/* A limit's price and size, one over the other: each its own full width, for long figures. */
+.order-stack { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
 .order-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; flex-shrink: 0; }
 .order-pair .order-card { min-width: 0; }
 .order-pair .order-unit { display: none; }
@@ -1427,8 +1559,11 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .trigger-line input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border-radius: var(--radius-tag); border: 1px solid var(--hairline); background: var(--inner); font-size: 15px; font-weight: 600; outline: none; }
 .trigger-line input:focus { border-color: rgba(253, 199, 12, 0.5); }
 .trigger-picks { display: inline-flex; gap: 4px; flex-shrink: 0; }
-.trigger-picks button { height: 36px; padding: 0 8px; border: 1px solid var(--hairline); border-radius: var(--radius-tag); background: var(--inner); color: var(--muted); font-size: 12px; font-weight: 600; }
-.trigger-picks button:hover { color: var(--text); }
+.trigger-picks button { width: 54px; height: 36px; padding: 0; border: 1px solid var(--hairline); border-radius: var(--radius-tag); background: var(--inner); color: var(--muted); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; transition: background-color 150ms ease, color 150ms ease; }
+.trigger-picks.up button { color: color-mix(in srgb, var(--positive) 80%, var(--muted)); }
+.trigger-picks.down button { color: color-mix(in srgb, var(--negative) 80%, var(--muted)); }
+.trigger-picks.up button:hover { color: var(--positive); background: color-mix(in srgb, var(--positive) 10%, var(--inner)); }
+.trigger-picks.down button:hover { color: var(--negative); background: color-mix(in srgb, var(--negative) 10%, var(--inner)); }
 .trigger-note { margin: 0; font-size: 12px; line-height: 16px; }
 .trigger-panel .error { margin: 0; font-size: 12.5px; }
 .trigger-field .meta .up { color: var(--positive); }
@@ -1500,14 +1635,23 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .listed-check svg { display: block; }
 /* In a pair's title (a liquidity card): beside each listed symbol, on the text's line. */
 .pair-symbol { white-space: nowrap; }
-.pair-symbol .listed-check { margin-left: 3px; vertical-align: -2px; }
 
 /* Price protection of your own: a short % field under the picks, and an amber line past 2%. */
-.slippage-custom { display: flex; align-items: center; gap: 6px; }
-.slippage-custom input { width: 84px; height: 36px; padding: 0 10px; border-radius: var(--radius-tag); border: 1px solid var(--hairline); background: var(--inner); font-size: 15px; font-weight: 600; outline: none; text-align: right; }
-.slippage-custom input:focus { border-color: rgba(253, 199, 12, 0.5); }
+/* The last segment of price protection: a field of one's own, reading "Custom" until typed in. */
+.slippage-own { display: flex; align-items: center; justify-content: center; height: 30px; padding: 0 8px; border-radius: var(--radius-tag); color: var(--muted); font-size: 13px; font-weight: 600; cursor: text; min-width: 0; }
+.slippage-own:hover { color: var(--text); }
+/* As wide as what's in it (Chrome sizes it), so the value and its % sit centred together. */
+.slippage-own input { field-sizing: content; min-width: 1ch; max-width: 100%; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: inherit; font: inherit; text-align: center; }
+.slippage-own input::placeholder { color: inherit; opacity: 1; }
+.slippage-own > span { flex-shrink: 0; padding-left: 1px; }
+.slippage-own.on { color: var(--gold); background: rgba(253, 199, 12, 0.12); box-shadow: inset 0 0 0 1px rgba(253, 199, 12, 0.2); }
+.slippage-own.on:focus-within { box-shadow: inset 0 0 0 1px rgba(253, 199, 12, 0.5); }
+/* Price protection in a sheet: the sheet's own edges, no inset of its own. */
+.protection-body { display: flex; flex-direction: column; gap: 8px; }
+.protection-body .error { margin: 0; font-size: 12.5px; }
 .advanced-body .error { margin: 0; font-size: 12.5px; }
 .slippage-warn { font-size: 12.5px; color: var(--warning); }
+.slippage-warn.danger { color: var(--negative); }
 /* NFTs: nothing found is one quiet card; adding a collection is a small button, not a sentence. */
 .nft-empty { padding: 28px 16px 20px; }
 .nft-empty .btn { margin-top: 12px; }
@@ -1531,3 +1675,28 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .nft-show-name { padding: 10px 14px 12px; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
 .nft-count { display: flex; align-items: center; gap: 10px; }
 .nft-count .meta { flex: none; white-space: nowrap; }
+
+/* Adding to a liquidity position: an amount field per token. */
+.inv-add-field { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: var(--radius-panel); background: var(--inner); }
+.inv-add-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 18px; }
+.inv-add-line .amount-input { flex: 1; min-width: 0; font-size: 22px; line-height: 28px; }
+.inv-add-line .amount-input:disabled { color: var(--dim); }
+.inv-add-symbol { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; flex-shrink: 0; }
+.inv-add-line .link { flex-shrink: 0; }
+.inv-add .error-text { color: var(--negative); }
+
+/* A market close on review: the side and market on one line, the size, then what it comes to. */
+.close-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 4px; }
+.close-pnl { display: grid; grid-template-columns: 1fr auto; align-items: baseline; row-gap: 2px; column-gap: 12px; margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--inner); }
+.close-pnl.up { background: color-mix(in srgb, var(--positive) 9%, var(--inner)); }
+.close-pnl.down { background: color-mix(in srgb, var(--negative) 9%, var(--inner)); }
+.close-label { font-size: 12.5px; line-height: 18px; color: var(--muted); }
+.close-big { font-size: 22px; line-height: 28px; font-weight: 700; letter-spacing: -0.02em; text-align: right; }
+.close-big .unit { font-size: 13px; font-weight: 600; letter-spacing: 0; opacity: 0.8; }
+.close-pnl.up .close-big, .close-small.up { color: var(--positive); }
+.close-pnl.down .close-big, .close-small.down { color: var(--negative); }
+.close-small { font-size: 12.5px; line-height: 18px; font-weight: 600; text-align: right; }
+.close-account { margin-top: 10px; }
+
+/* Read out, not drawn. */
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

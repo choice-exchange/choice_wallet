@@ -8,11 +8,12 @@
 
 import { keccak_256 } from "@noble/hashes/sha3";
 
-import { ChainError, clmmPositions, clPositions, limit, listedDenomAt, NETWORKS, READS_AT_ONCE, SUBACCOUNTS, subaccountDeposits, subaccountId, subaccounts, xykPositions, type ClPosition, type NetworkId } from "@choice-wallet/chain";
+import { amountsForLiquidity, ChainError, knownToken, shortDenom, clmmPositions, clPosition, clPositions, limit, liquidityForAmounts, sqrtAtTick, listedDenomAt, NETWORKS, READS_AT_ONCE, SUBACCOUNTS, subaccountDeposits, subaccountId, subaccounts, xykPositions, type ClPosition, type NetworkId } from "@choice-wallet/chain";
 import { INJ_RESERVE } from "@choice-wallet/ui/amount";
 import type { AccountInfo, InventoryView, Result, SendReview, TokenFilter } from "@choice-wallet/ui/protocol";
 import { hiddenWhy } from "@choice-wallet/ui/token-filter";
 
+import type { Permit2Records } from "./permit2";
 import type { createSender } from "./send";
 import { fail } from "./util";
 import { isLedger } from "./wallets";
@@ -44,7 +45,19 @@ export function positionDenom(network: NetworkId, pairs: Map<string, string>): (
   return (a) => (/^0x0{40}$/.test(a) ? NETWORKS[network].feeDenom : (listedDenomAt(network, a) ?? byAddress.get(a.toLowerCase()) ?? `evm:${a.toLowerCase()}`));
 }
 
-export function createInventory(d: { sender: Sender; filter: (network: NetworkId) => Promise<TokenFilter> }) {
+/** A removal's floor on each token: what the liquidity frees at today's price, less this. A
+ *  price moved further first (by a sandwich, say) makes the removal fail instead. */
+export const CL_REMOVE_FLOOR_BPS = 100n;
+/** How long a collect or removal may wait to land. */
+const CL_DEADLINE_S = 20 * 60;
+
+/** An add's liquidity is what its amounts less this buy at today's price, so a price moved a
+ *  little before it lands still fits under the amounts given, which are its caps. */
+export const CL_ADD_ROOM_BPS = 100n;
+/** How long a Permit2 allowance for one add lasts. */
+const CL_PERMIT2_FOR_S = 30 * 60;
+
+export function createInventory(d: { sender: Sender; filter: (network: NetworkId) => Promise<TokenFilter>; permit2?: Permit2Records }) {
   /** The account's positions in Choice's EVM pools, each currency named as `positionDenom`
    *  says. None where the wallet doesn't know Choice's EVM position manager. `seen.incomplete`
    *  is set when some may be missing (`clPositions`). */
@@ -173,5 +186,204 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
     }
   }
 
-  return { summary, prepareWithdraw, prepareMove };
+  /** Take `percent` of position `id`'s liquidity out of Choice's EVM pools, with its fees
+   *  (0: only the fees), both tokens paid to this account. Read fresh from the chain: held by
+   *  this account, with liquidity. */
+  async function prepareClDecrease(network: NetworkId, account: AccountInfo, id: unknown, percent: unknown): Promise<Result<SendReview>> {
+    const net = NETWORKS[network];
+    const manager = net.choice.clPositionManager;
+    const me = account.addresses[net.evm];
+    if (!manager || !me) return fail("bad_request", "Choice's EVM pools aren't on this network.");
+    if (typeof id !== "string" || !/^[0-9]{1,78}$/.test(id)) return fail("bad_request", "Which position?");
+    if (typeof percent !== "number" || !Number.isInteger(percent) || percent < 0 || percent > 100) return fail("bad_request", "Take out 1% to 100%, or only the fees.");
+    let p: ClPosition | null;
+    try {
+      const [rpc, pairs] = await Promise.all([d.sender.evm(network), d.sender.pairs(network)]);
+      p = await clPosition(rpc, manager, me, id, keccak_256, positionDenom(network, pairs));
+    } catch (e) {
+      return d.sender.chainFailure(e);
+    }
+    if (!p) return fail("not_found", "This account doesn't hold that position any more.");
+    const collect = percent === 0;
+    if (collect && p.owed0 === 0n && p.owed1 === 0n) return fail("bad_request", "This position has no fees to collect yet.");
+    // All of it, exactly, at 100%: no dust left behind by rounding.
+    const liquidity = collect ? 0n : percent === 100 ? p.liquidity : (p.liquidity * BigInt(percent)) / 100n;
+    if (!collect && liquidity === 0n) return fail("bad_request", "That's too little to take out.");
+    // What the liquidity frees, rounded down as the pool pays it out (exact, so a price sitting
+    // on a range's edge doesn't make a minimum of a token the removal can't pay).
+    const expected = amountsForLiquidity(p.sqrtPrice, sqrtAtTick(p.tickLower), sqrtAtTick(p.tickUpper), liquidity, false);
+    const floor = (v: bigint) => (v * (10_000n - CL_REMOVE_FLOOR_BPS)) / 10_000n;
+    const [min0, min1] = collect ? [0n, 0n] : [floor(expected.amount0), floor(expected.amount1)];
+    const same = (a: unknown, b: string) => String(a).toLowerCase() === b.toLowerCase();
+    return d.sender.prepareEvmCall(network, account, {
+      to: manager,
+      amount: 0n,
+      call: {
+        type: "cl_decrease",
+        token_id: p.id,
+        liquidity: liquidity.toString(),
+        amount0_min: min0.toString(),
+        amount1_min: min1.toString(),
+        currency0: p.currency0,
+        currency1: p.currency1,
+        deadline: Math.floor(Date.now() / 1000) + CL_DEADLINE_S,
+      },
+      tokens: [p.token0, p.token1],
+      extra: {
+        position: {
+          id: p.id,
+          collect,
+          percent,
+          token0: p.token0,
+          token1: p.token1,
+          currency0: p.currency0,
+          currency1: p.currency1,
+          expected0: expected.amount0.toString(),
+          expected1: expected.amount1.toString(),
+          owed0: p.owed0.toString(),
+          owed1: p.owed1.toString(),
+        },
+      },
+      expect: (v) => {
+        const c = v.call;
+        const ok =
+          same(v.to, manager) &&
+          c["type"] === "cl_decrease" &&
+          c["token_id"] === p.id &&
+          c["liquidity"] === liquidity.toString() &&
+          c["amount0_min"] === min0.toString() &&
+          c["amount1_min"] === min1.toString() &&
+          same(c["currency0"], p.currency0) &&
+          same(c["currency1"], p.currency1) &&
+          same(c["recipient"], me);
+        return ok ? null : "The vault didn't read this as the position change asked for.";
+      },
+    });
+  }
+
+  /** Add to position `id` at most `amount0` and `amount1` of its tokens (base units): its next
+   *  step. Each token needs Permit2 allowed it (`approve`), and Permit2 to let the position
+   *  manager take it (`permit2`), each for what the add may pull exactly (its cap less the fees
+   *  it collects); then the add. Read fresh each time, so asked again after each step lands, it
+   *  gives the next one. */
+  async function prepareClAdd(network: NetworkId, account: AccountInfo, r: { id?: unknown; amount0?: unknown; amount1?: unknown }): Promise<Result<SendReview>> {
+    const net = NETWORKS[network];
+    const manager = net.choice.clPositionManager;
+    const me = account.addresses[net.evm];
+    if (!manager || !me) return fail("bad_request", "Choice's EVM pools aren't on this network.");
+    const units = (v: unknown) => (typeof v === "string" && /^[0-9]{1,38}$/.test(v) ? BigInt(v) : null);
+    const [want0, want1] = [units(r.amount0), units(r.amount1)];
+    if (typeof r.id !== "string" || !/^[0-9]{1,78}$/.test(r.id) || want0 === null || want1 === null) return fail("bad_request", "Which position, and how much?");
+    const same = (a: unknown, b: string) => String(a).toLowerCase() === b.toLowerCase();
+    try {
+      const [rpc, pairs] = await Promise.all([d.sender.evm(network), d.sender.pairs(network)]);
+      const p = await clPosition(rpc, manager, me, r.id, keccak_256, positionDenom(network, pairs));
+      if (!p) return fail("not_found", "This account doesn't hold that position any more.");
+      if (/^0x0{40}$/.test(p.currency0) || /^0x0{40}$/.test(p.currency1)) return fail("bad_request", "Adding INJ itself to a position isn't supported yet.");
+      const [sa, sb] = [sqrtAtTick(p.tickLower), sqrtAtTick(p.tickUpper)];
+      const room = (v: bigint) => (v * (10_000n - CL_ADD_ROOM_BPS)) / 10_000n;
+      const liquidity = liquidityForAmounts(p.sqrtPrice, sa, sb, room(want0), room(want1));
+      if (liquidity === 0n) return fail("bad_request", "That's too little to add.");
+      const cost = amountsForLiquidity(p.sqrtPrice, sa, sb, liquidity);
+      // Each cap is what the add costs today with the same room on top (a price moved a little
+      // still fits), never more than was asked: the caps are the add's only price protection,
+      // so one far above the cost would let a moved price take all of it. Zero for a token the
+      // add doesn't take now.
+      const capOf = (c: bigint, want: bigint) => {
+        if (c === 0n) return 0n;
+        const roomy = (c * 10_000n + (10_000n - CL_ADD_ROOM_BPS) - 1n) / (10_000n - CL_ADD_ROOM_BPS);
+        return roomy < want ? roomy : want;
+      };
+      // What's pulled from the account is the cost less the fees the position has earned, which
+      // the add collects and nets: approved and checked against the balance as the cap less
+      // those fees (they only grow, so it never comes up short).
+      const owed = [p.owed0, p.owed1];
+      const caps = [
+        { currency: p.currency0, denom: p.token0, cap: capOf(cost.amount0, want0) },
+        { currency: p.currency1, denom: p.token1, cap: capOf(cost.amount1, want1) },
+      ].map((c, i) => ({ ...c, pull: c.cap > owed[i]! ? c.cap - owed[i]! : 0n }));
+      const held = await rpc.erc20Balances(caps.map((c) => c.currency), me);
+      for (const [i, { denom, pull }] of caps.entries()) {
+        if (pull > (held[i] ?? 0n)) return fail("insufficient", `That's more ${knownToken(network, denom)?.symbol ?? shortDenom(denom)} than this account holds.`);
+      }
+      // The first approval still missing, if any: each for what the add may pull, exactly.
+      const nowS = Math.floor(Date.now() / 1000);
+      const steps: { step: "approve" | "permit2"; currency: string; denom: string; cap: bigint }[] = [];
+      for (const { currency, denom, pull } of caps) {
+        if (pull === 0n) continue;
+        const [toPermit2] = await rpc.erc20Allowances([{ token: currency, spender: net.choice.permit2 }], me);
+        if (toPermit2 === null || toPermit2 === undefined || toPermit2 < pull) steps.push({ step: "approve", currency, denom, cap: pull });
+        const via = await rpc.permit2Allowance(net.choice.permit2, me, currency, manager);
+        // One that ends before the add's deadline may end before the add lands.
+        if (via.amount < pull || via.expiration < nowS + CL_DEADLINE_S) steps.push({ step: "permit2", currency, denom, cap: pull });
+      }
+      const info = {
+        id: p.id,
+        collect: false,
+        percent: 0,
+        token0: p.token0,
+        token1: p.token1,
+        currency0: p.currency0,
+        currency1: p.currency1,
+        expected0: cost.amount0.toString(),
+        expected1: cost.amount1.toString(),
+        owed0: p.owed0.toString(),
+        owed1: p.owed1.toString(),
+      };
+      const adding = { max0: caps[0]!.cap.toString(), max1: caps[1]!.cap.toString(), left: steps.length };
+      const tokens = [p.token0, p.token1];
+      const next = steps[0];
+      if (next?.step === "approve") {
+        // What this gives Permit2, anyone Permit2 already lets spend the token can take before
+        // the add does (as for a swap): revoked first; one the wallet couldn't check is said.
+        const others = d.permit2 ? await d.permit2.others(`eip155:${net.evmChainId}`, me, next.currency, [manager, net.choice.universalRouter, ...(net.choice.aggregator ? [net.choice.aggregator] : [])], await d.sender.evmIndex(network), rpc).catch(() => ({ spenders: [], unchecked: true })) : { spenders: [], unchecked: true };
+        const other = others.spenders[0];
+        if (other) return fail("permit2_spender", `Permit2 still lets ${other.slice(0, 6)}…${other.slice(-4)} spend this token. Revoke that in Approvals first.`);
+        return d.sender.prepareEvmCall(network, account, {
+          to: next.currency,
+          amount: next.cap,
+          call: { type: "approve" },
+          erc20: next.currency,
+          tokens,
+          extra: { position: { ...info, adding: { ...adding, step: "approve", token: next.denom, left: steps.length - 1, ...(others.unchecked ? { permit2Unchecked: true } : {}) } } },
+          expect: (v) => (same(v.to, next.currency) && v.call["type"] === "approve" && same(v.call["spender"], net.choice.permit2) && v.call["amount"] === next.cap.toString() ? null : "The approval isn't the one asked for."),
+        });
+      }
+      if (next?.step === "permit2") {
+        return d.sender.prepareEvmCall(network, account, {
+          to: net.choice.permit2,
+          amount: next.cap,
+          call: { type: "permit2_approve", token: next.currency, spender: manager, expiration: nowS + CL_PERMIT2_FOR_S },
+          tokens,
+          extra: { position: { ...info, adding: { ...adding, step: "permit2", token: next.denom, left: steps.length - 1 } } },
+          expect: (v) => (v.call["type"] === "permit2_approve" && same(v.call["token"], next.currency) && same(v.call["spender"], manager) && v.call["amount"] === next.cap.toString() ? null : "The approval isn't the one asked for."),
+        });
+      }
+      return d.sender.prepareEvmCall(network, account, {
+        to: manager,
+        amount: 0n,
+        call: {
+          type: "cl_increase",
+          token_id: p.id,
+          liquidity: liquidity.toString(),
+          amount0_max: adding.max0,
+          amount1_max: adding.max1,
+          currency0: p.currency0,
+          currency1: p.currency1,
+          deadline: nowS + CL_DEADLINE_S,
+        },
+        tokens,
+        extra: { position: { ...info, adding: { ...adding, step: "add", left: 0 } } },
+        expect: (v) => {
+          const c = v.call;
+          const ok = same(v.to, manager) && c["type"] === "cl_increase" && c["token_id"] === p.id && c["liquidity"] === liquidity.toString() && c["amount0_max"] === adding.max0 && c["amount1_max"] === adding.max1 && same(c["currency0"], p.currency0) && same(c["currency1"], p.currency1);
+          return ok ? null : "The vault didn't read this as the add asked for.";
+        },
+      });
+    } catch (e) {
+      return d.sender.chainFailure(e);
+    }
+  }
+
+  return { summary, prepareWithdraw, prepareMove, prepareClDecrease, prepareClAdd };
 }

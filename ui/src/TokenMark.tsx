@@ -22,7 +22,7 @@ import weth from "./assets/tokens/weth.png";
 const LOGOS: Record<string, string> = {
   inj,
   "erc20:0xa00C59fF5a080D2b954d0c75e46E22a0c371235a": usdc,
-  // Wrapped INJ, on mainnet and testnet alike: INJ's logo, badged (`WRAPPED`).
+  // Wrapped INJ, on mainnet and testnet alike: INJ's logo (its symbol says which).
   "erc20:0x0000000088827d2d103ee2d9A6b781773AE03FfB": inj,
   "ibc/2CBC2EA121AE42563B08028466F37B600F2D7D4282342DE938283CC3FB2BC00E": usdc,
   peggy0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48: usdc,
@@ -38,10 +38,6 @@ const LOGOS: Record<string, string> = {
   "spl:4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU": usdc,
   "spl:Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": usdt,
 };
-
-/** Listed tokens drawn with another's logo, and the letter that tells them apart: WINJ is
- *  INJ's logo with a "W", never INJ's mark exactly. */
-const WRAPPED: Record<string, string> = { "erc20:0x0000000088827d2d103ee2d9A6b781773AE03FfB": "W" };
 
 /** The kept Choice logos, for the account's network (none outside the wallet's screens). */
 export const LogoContext = createContext<LogoStore | null>(null);
@@ -66,11 +62,9 @@ export function TokenMark({ denom, symbol, known, small }: { denom: string; symb
   const logo = shipped ?? choice;
   const cls = small ? "mark sm" : "mark";
   if (logo) {
-    const badge = shipped ? WRAPPED[denom] : undefined;
     return (
-      <span className={badge ? `${cls} badged` : cls} style={{ borderColor: "transparent" }} aria-hidden="true">
+      <span className={cls} style={{ borderColor: "transparent" }} aria-hidden="true">
         <img src={logo} alt="" />
-        {badge && <span className="mark-badge">{badge}</span>}
       </span>
     );
   }

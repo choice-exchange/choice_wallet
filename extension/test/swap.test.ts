@@ -105,7 +105,8 @@ test("USDT in: approve Permit2, then Permit2 for the aggregator, then the swap; 
   assert.equal(approve.swap?.left, 2);
   assert.equal(approve.display.to.toLowerCase(), USDT_ERC20);
   assert.deepEqual(approve.display.call, { type: "approve", spender: PERMIT2, amount: "5000000" });
-  assert.equal(approve.risk.findings[0]?.message, "Permit2 could spend this token up to the amount shown.");
+  // The wallet's own exact approval: said, not warned of.
+  assert.deepEqual([approve.risk.level, approve.risk.findings[0]?.message], ["info", "Lets Permit2 move up to this amount of this token."]);
   ok(await service.handle({ type: "confirm_send", digest: approve.digest }));
   net.state.erc20Allowance[`${USDT_ERC20} ${PERMIT2.toLowerCase()}`] = 5_000_000n;
 
@@ -118,6 +119,7 @@ test("USDT in: approve Permit2, then Permit2 for the aggregator, then the swap; 
   const exp = Number(permit.display.call["expiration"]);
   assert.ok(Math.abs(exp - (Date.now() / 1000 + 1800)) < 60, String(exp));
   assert.deepEqual(rules(permit), ["permit2_limited"]);
+  assert.equal(permit.risk.level, "info");
   ok(await service.handle({ type: "confirm_send", digest: permit.digest }));
   net.state.permit2[`${USDT_ERC20} ${AGGREGATOR.toLowerCase()}`] = { amount: 5_000_000n, expiration: exp };
 
@@ -251,7 +253,10 @@ test("refusals: no route, an answer for another pair, an old quote, more than he
   const asked = net.state.routeAsks.length;
   assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: "erc20:0x0000000088827d2d103ee2d9A6b781773AE03FfB", amount: "1" })), "bad_request");
   assert.equal(net.state.routeAsks.length, asked);
+  // Price protection is 0.01% to 5%: 5% is taken, a hair more isn't.
+  assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: INJ.toString(), slippageBps: 501 })), "bad_request");
   assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: INJ.toString(), slippageBps: 9000 })), "bad_request");
+  assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: INJ.toString(), slippageBps: 0 })), "bad_request");
   // Choice answers with another output token than asked.
   const key = `0x0000000000000000000000000000000000000000 ${USDT_ERC20} ${INJ}`;
   const real = net.state.routes[key]!;

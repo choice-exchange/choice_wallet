@@ -28,6 +28,8 @@ fn executor_name(e: Executor) -> &'static str {
 pub(crate) fn known_name(choice: &Choice, a: &EthAddress) -> Option<&'static str> {
     if *a == choice.permit2() {
         Some("Permit2")
+    } else if choice.cl_position_manager() == Some(*a) {
+        Some("Choice's position manager")
     } else {
         choice.executor(a).map(executor_name)
     }
@@ -211,6 +213,7 @@ pub(crate) fn permit2_approve(
     spender: &EthAddress,
     amount: U256,
     expiration: u64,
+    own: bool,
 ) -> Finding {
     let s = spender.to_checksum_hex();
     let name = choice
@@ -231,6 +234,15 @@ pub(crate) fn permit2_approve(
             "permit2_allowance",
             Level::Red,
             format!("{name} could take ALL of this token through Permit2, {until}."),
+            params,
+        )
+    } else if own && choice.and_then(|c| known_name(c, spender)).is_some() {
+        // The wallet's own step for a swap or liquidity add, to Choice's contract, capped:
+        // said, not warned of (a site's, or one to any other spender, stays amber).
+        finding(
+            "permit2_limited",
+            Level::Info,
+            format!("Lets {name} take up to this amount through Permit2, for a short time."),
             params,
         )
     } else {

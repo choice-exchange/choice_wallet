@@ -399,6 +399,59 @@ function worstPrice(m: PerpMarket, buy: boolean, slippage: number): bigint | nul
   return p > 0n ? p : null;
 }
 
+/** How much of a market close of a `long` (or short) the book in view fills no worse than
+ *  `slippage` past the expected price: the levels on the other side at or inside the worst
+ *  price, down to the size step. The book is its top levels only, so this is at least what
+ *  fills. Display only: the chain's simulation is what says. */
+export function fillableWithin(m: PerpMarket, book: PerpBook, long: boolean, slippage: number): { quantity: string; worst: number } | null {
+  const buy = !long;
+  const w = worstPrice(m, buy, slippage);
+  if (w === null) return null;
+  const worst = Number(fromE18(w));
+  const levels = buy ? book.asks : book.bids;
+  const inside = levels.filter((l) => (buy ? l.price <= worst : l.price >= worst)).reduce((sum, l) => sum + Math.max(0, l.quantity), 0);
+  const q = toE18(inside);
+  if (q === null) return null;
+  return { quantity: fromE18(down(q, toE18(m.minQuantityTick) ?? 0n)), worst };
+}
+
+/** The size an order puts about `margin` of the quote token into, at `leverage`: its value
+ *  (margin × leverage) over the price, down to the market's size step. The price is the
+ *  order's own for a limit (`price`), else a market order's worst for `slippage`, the one its
+ *  margin is weighed at. "0" when that is under one step; null with no price. The plan for the
+ *  size is what to show: where the chain asks more than the leverage does, its margin is more. */
+export function quantityForMargin(m: PerpMarket, o: { long: boolean; margin: string; leverage: number; slippage: number; price?: string }): string | null {
+  const margin = toE18(o.margin);
+  if (margin === null || !(o.leverage >= 1)) return null;
+  const p = o.price !== undefined ? toE18(o.price) : worstPrice(m, o.long, o.slippage);
+  if (p === null || p === 0n) return null;
+  const value = (margin * BigInt(Math.round(o.leverage * 1000))) / 1000n;
+  return fromE18(down((value * E18) / p, toE18(m.minQuantityTick) ?? 0n));
+}
+
+/** `quantity`, whose plan asked `margin`, made smaller in proportion so the margin is `typed` at
+ *  most (margin grows with the size, so this fits in one step), down to the size step: where
+ *  the chain asks more margin than the leverage does, near the most leverage. `quantity` itself
+ *  when it already fits. */
+export function fitToMargin(m: PerpMarket, quantity: string, margin: string, typed: string): string | null {
+  const [q, asked, want] = [toE18(quantity), toE18(margin), toE18(typed)];
+  if (q === null || asked === null || want === null) return null;
+  if (asked <= want || asked === 0n) return quantity;
+  return fromE18(down((q * want) / asked, toE18(m.minQuantityTick) ?? 0n));
+}
+
+/** The most margin `free` (the quote token's base units) pays for at `leverage`, its taker fee
+ *  on the value taken out too, in the quote token, down to a cent. */
+export function mostMargin(m: PerpMarket, free: bigint, leverage: number): string {
+  const units = 10n ** BigInt(m.quoteDecimals);
+  // free / (1 + leverage × fee), in millionths.
+  const per = 1_000_000n + BigInt(Math.ceil(Math.max(1, leverage) * Math.max(0, m.takerFee) * 1e6));
+  const cents = (free * 100n * 1_000_000n) / (per * units);
+  const whole = cents / 100n;
+  const part = cents % 100n;
+  return part === 0n ? whole.toString() : `${whole}.${part.toString().padStart(2, "0").replace(/0$/, "")}`;
+}
+
 /** A new position (or more of one): `quantity` of the base at `leverage`, its worst price
  *  `slippage` past the book. Margin is what the leverage asks of the worst price's value, or
  *  more where the chain asks more. The chain asks two things (injective-core

@@ -30,6 +30,7 @@ pub mod cctp;
 pub mod chain;
 pub mod choice;
 pub mod eip712;
+pub mod positions;
 pub mod talis;
 
 pub use choice_wallet_cosmos::Error;

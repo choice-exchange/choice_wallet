@@ -24,7 +24,9 @@ import {
   SwapIcon,
   WarningIcon,
 } from "./icons";
-import { Callout, PillTabs, shortAddress } from "./kit";
+import { Callout, shortAddress } from "./kit";
+import { Dropdown } from "./Dropdown";
+import { spenderName } from "./review";
 import type { ActivityItem, ActivityKind, ActivityPage, Balance, ChainView, Coin, NetworkId, Replies } from "./protocol";
 import { useRequest } from "./request";
 import { ACTIVITY_FRESH_MS, liquidationValue, merge, rowSymbol, type ActivityState } from "./activityState";
@@ -40,7 +42,7 @@ const TITLE: Record<ActivityKind, string> = {
   bridge: "Bridged",
   contract: "Contract call",
   evm: "EVM transaction",
-  orderbook: "INJ orderbook",
+  orderbook: "Trade",
   ibc: "Sent to another chain",
   stake: "Staked",
   unstake: "Unstaked",
@@ -224,12 +226,15 @@ export function ActivityPane({
     <>
       <div className="pane-head">
         <span className="meta">On {chainName(chain, network)}</span>
-        <button className={busy ? "icon-btn busy" : "icon-btn"} aria-label="Refresh activity" disabled={busy} onClick={() => void load(1)}>
-          <RefreshIcon size={18} />
-        </button>
+        <span className="pane-head-end">
+          {/* What to show, in a menu: one pill rather than a row of them. */}
+          {filters.length > 2 && <Dropdown quiet label="Show" value={only} options={filters.map(([key, label]) => ({ key, label }))} onChange={setOnly} />}
+          <button className={busy ? "icon-btn busy" : "icon-btn"} aria-label="Refresh activity" disabled={busy} onClick={() => void load(1)}>
+            <RefreshIcon size={18} />
+          </button>
+        </span>
       </div>
       {error && <Callout level="amber">{error}</Callout>}
-      {filters.length > 2 && <PillTabs options={filters} value={only} onChange={setOnly} label="Show" />}
       {items === null ? (
         !error && [0, 1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: 44 }} />)
       ) : visible.length === 0 && hiddenCount === 0 && !more && !sol?.next && !evm?.next ? (
@@ -247,6 +252,7 @@ export function ActivityPane({
                     a={a}
                     tokens={tokens}
                     validators={validators}
+                    network={network}
                     dim={junk(a)}
                     onOpen={() => backend.openLink(txUrl(network, a))}
                   />
@@ -279,7 +285,7 @@ export function ActivityPane({
 }
 
 /** One transaction, as the Activity pane and a token's screen show it. */
-export function ActivityRow({ a, tokens, validators, dim, onOpen }: { a: ActivityItem; tokens: Tokens; validators: Record<string, string>; dim: boolean; onOpen: () => void }) {
+export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a: ActivityItem; tokens: Tokens; validators: Record<string, string>; /** To name the wallet's own contracts (Permit2, Choice's, Circle's). */ network?: NetworkId; dim: boolean; onOpen: () => void }) {
   if (a.liquidation) return <LiquidationRow a={a} liq={a.liquidation} tokens={tokens} onOpen={onOpen} />;
   const Icon = a.ok ? ICON[a.kind] : WarningIcon;
   const incoming = a.ok && a.changes.length > 0 && a.changes.every((c) => !c.amount.startsWith("-"));
@@ -287,13 +293,13 @@ export function ActivityRow({ a, tokens, validators, dim, onOpen }: { a: Activit
   const title = a.kind === "other" || a.kind === "orderbook" ? (a.label ?? TITLE[a.kind]) : revoked ? "Approval removed" : a.kind === "bridge" && a.bridge?.chain ? `Bridged ${a.bridge.incoming ? "from" : "to"} ${a.bridge.chain}` : TITLE[a.kind];
   const preposition = a.kind === "receive" ? "from" : a.kind === "approve" ? "for" : a.kind === "stake" || a.kind === "unstake" ? "with" : "to";
   // A validator by its name when the active set has it (the name is the validator's own).
-  const party = a.counterparty === undefined ? "" : (validators[a.counterparty] ?? shortAddress(a.counterparty));
+  const party = a.counterparty === undefined ? "" : (validators[a.counterparty] ?? (network && spenderName(network, a.counterparty)) ?? shortAddress(a.counterparty));
   const who = a.bridge?.recipient && !a.bridge.incoming ? ` · to ${shortAddress(a.bridge.recipient)}` : a.counterparty === undefined ? "" : ` · ${preposition} ${party}`;
   const lines = a.changes.slice(0, 2);
   // The token it's about, on the icon's corner: what came in (a swap's buy), else what moved.
   const badge = (a.changes.find((c) => !c.amount.startsWith("-")) ?? a.changes[0] ?? a.moved?.[0])?.denom ?? a.approval?.denom;
   return (
-    <button className={dim ? "activity is-hidden" : "activity"} title={a.evmHash ?? a.hash} onClick={onOpen}>
+    <button className={dim ? "activity is-hidden" : "activity"} data-hash={a.evmHash ?? a.hash} onClick={onOpen}>
       <span className={`activity-icon${!a.ok ? " failed" : incoming ? " in" : ""}`}>
         <Icon size={18} />
         {badge && (
@@ -313,12 +319,16 @@ export function ActivityRow({ a, tokens, validators, dim, onOpen }: { a: Activit
         </span>
       </span>
       <span className="value">
-        {lines.map((c) => (
+        {lines.map((c, i) => (
           <span key={c.denom} className={c.amount.startsWith("-") ? "amount" : "amount in"}>
-            {amountLabel(c, tokens)}
+            {/* A token off the wallet's list keeps its address, under the amount so the row
+                doesn't squeeze. */}
+            {amountLabel(c, tokens).split(" · ")[0]}
+            {amountLabel(c, tokens).includes(" · ") && <span className="amount-addr">{amountLabel(c, tokens).split(" · ")[1]}</span>}
+            {/* More than two tokens: a count beside the last, not a line of its own. */}
+            {i === lines.length - 1 && a.changes.length > 2 && <span className="amount-more">+{a.changes.length - 2}</span>}
           </span>
         ))}
-        {a.changes.length > 2 && <span className="amount dim">+{a.changes.length - 2} more</span>}
         {/* Between two of its trading accounts: still the account's, so no sign. */}
         {lines.length === 0 &&
           (a.moved ?? []).slice(0, 2).map((c) => (
@@ -327,7 +337,7 @@ export function ActivityRow({ a, tokens, validators, dim, onOpen }: { a: Activit
             </span>
           ))}
         {a.approval && !revoked && <span className="amount dim">{allowanceLabel(a.approval, tokens)}</span>}
-        {lines.length === 0 && !a.moved?.length && (!a.approval || revoked) && a.fee.length > 0 && <span className="amount dim">Fee {amountLabel(a.fee[0]!, tokens).replace(/^[-+]/, "")}</span>}
+        {!a.ok && lines.length === 0 && !a.moved?.length && (!a.approval || revoked) && a.fee.length > 0 && <span className="amount dim">Fee {amountLabel(a.fee[0]!, tokens).replace(/^[-+]/, "")}</span>}
       </span>
     </button>
   );
@@ -394,5 +404,5 @@ function dayLabel(iso: string): string {
 }
 
 function timeLabel(iso: string): string {
-  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }

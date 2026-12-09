@@ -355,3 +355,51 @@ test("moves between the balance and the signer's own trading accounts; into anot
   const odd = shown(tx([{ type: "subaccount_transfer", sender: ME, source_subaccount_id: mine(2), destination_subaccount_id: theirs, amount: usdt }]), "mainnet");
   assert.deepEqual(odd.moves, []);
 });
+
+test("a position decrease reads as a position card: its minimums and who gets paid, nothing sent", () => {
+  const v = shown(
+    {
+      kind: "evm_transaction",
+      chain: "eip155:1776",
+      from: "0x9858EfFD232B4033E47d90003D41EC34EcaEda94",
+      to: "0x97Bd3c29ad3826bcA9f548847f3734B10751841F",
+      value: "0",
+      data: "0xdd46508f",
+      call: {
+        type: "cl_decrease",
+        token_id: "77",
+        liquidity: "287319693021",
+        amount0_min: "123",
+        amount1_min: "456",
+        currency0: "0x0000000088827d2d103ee2d9A6b781773AE03FfB",
+        currency1: "0xa00C59fF5a080D2b954d0c75e46E22a0c371235a",
+        recipient: "0x9858EfFD232B4033E47d90003D41EC34EcaEda94",
+        deadline: "1893456000",
+      },
+      max_gas_cost: "1",
+    } as never,
+    "mainnet",
+  );
+  assert.deepEqual(v.positions, [
+    { kind: "decrease", id: "77", liquidity: "287319693021", currency0: "0x0000000088827d2d103ee2d9A6b781773AE03FfB", currency1: "0xa00C59fF5a080D2b954d0c75e46E22a0c371235a", min0: "123", min1: "456", recipient: "0x9858EfFD232B4033E47d90003D41EC34EcaEda94" },
+  ]);
+  assert.deepEqual([v.sends, v.others], [[], []]);
+});
+
+test("a position increase reads as an add: its caps, nothing sent", () => {
+  const v = shown(
+    {
+      kind: "evm_transaction",
+      chain: "eip155:1776",
+      from: "0x9858EfFD232B4033E47d90003D41EC34EcaEda94",
+      to: "0x97Bd3c29ad3826bcA9f548847f3734B10751841F",
+      value: "0",
+      data: "0xdd46508f",
+      call: { type: "cl_increase", token_id: "77", liquidity: "1000", amount0_max: "5", amount1_max: "7", currency0: "0x0000000088827d2d103ee2d9A6b781773AE03FfB", currency1: "0xa00C59fF5a080D2b954d0c75e46E22a0c371235a", deadline: "1893456000" },
+      max_gas_cost: "1",
+    } as never,
+    "mainnet",
+  );
+  assert.deepEqual(v.positions, [{ kind: "increase", id: "77", liquidity: "1000", currency0: "0x0000000088827d2d103ee2d9A6b781773AE03FfB", currency1: "0xa00C59fF5a080D2b954d0c75e46E22a0c371235a", max0: "5", max1: "7" }]);
+  assert.deepEqual([v.sends, v.others], [[], []]);
+});
