@@ -935,6 +935,9 @@ try {
   await settings(p);
   await p.click("Notifications");
   await p.click("Off");
+  // The screen stays, with liquidation alerts said to need Watch on; back to Settings.
+  await p.waitText("Turn on Watch for alerts");
+  await p.click("Back");
   await p.waitText("Lock now");
   await toWallet(p);
   await p.waitText("1 hidden token");
@@ -1365,7 +1368,7 @@ try {
   // and saved from the sent screen.
   await settings(p);
   await p.click("Address book");
-  await p.waitText("No contacts yet.");
+  await p.waitText("No contacts yet");
   await p.click("Add contact");
   await p.fill('input[aria-label="Contact name"]', 0, "My exchange");
   await p.fill('input[aria-label="Contact address"]', 0, EXCHANGE);
@@ -1736,7 +1739,13 @@ try {
         await sleep(200);
       }
       await p.waitText("Select network");
-      await p.eval(`[...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === ${JSON.stringify(name)}).click()`);
+      // The sheet's rows may draw after its title: wait for the row, then click it.
+      let picked = false;
+      for (let t = 0; t < 50 && !picked; t++) {
+        picked = await p.eval(`(() => { const b = [...document.querySelectorAll(".chain-row")].find((b) => b.querySelector(".symbol")?.textContent === ${JSON.stringify(name)}); b?.click(); return !!b; })()`);
+        if (!picked) await sleep(200);
+      }
+      if (!picked) throw new Error(`no "${name}" in the network picker; page: ${await p.eval("document.body.innerText")}`);
     };
     await pickRow("All networks");
     await p.waitText("Staked INJ", 30000);
