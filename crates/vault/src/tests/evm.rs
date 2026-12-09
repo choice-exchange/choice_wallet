@@ -395,6 +395,103 @@ fn own_swap_approvals_are_exact() {
 }
 
 #[test]
+fn turbo_swap_approvals_are_for_all_of_it_and_only_to_permit2_and_choice() {
+    let me = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
+    let usdt = "0x88f7F2b685F9692caf8c478f5BADF09eE9B1Cc13";
+    let permit2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+    let aggregator = "0xa705d0D5f549Af25024038dc575E3074B9Bd37c9";
+    let max256 = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+    let max160 = "1461501637330902918203684832716283019655932542975";
+    let turbo_approve = |amount: &str| {
+        evm_params(
+            "eip155:1776",
+            me,
+            usdt,
+            amount,
+            json!({ "type": "approve", "turbo": true }),
+        )
+    };
+    let r = ok("build_evm", turbo_approve(max256))["request"].clone();
+    // With Turbo on, the wallet's own: said, not warned of.
+    let d = ok(
+        "decode",
+        json!({ "request": r, "context": { "erc20_contracts": [usdt], "turbo": true } }),
+    );
+    assert_eq!(rules_of(&d), ["turbo_allowance"]);
+    assert_eq!(d["risk"]["level"], "info");
+    // Without the setting, or from a site, all of a token is red as ever.
+    let d = ok(
+        "decode",
+        json!({ "request": r, "context": { "erc20_contracts": [usdt] } }),
+    );
+    assert_eq!(d["risk"]["level"], "red");
+    let d = ok(
+        "decode",
+        json!({ "request": r, "context": { "erc20_contracts": [usdt], "turbo": true, "origin": "https://app.example", "origin_known": true } }),
+    );
+    assert_eq!(d["risk"]["level"], "red");
+    // Anyone else Permit2 lets spend the token could take it all: red, Turbo or not.
+    let d = ok(
+        "decode",
+        json!({ "request": r, "context": { "erc20_contracts": [usdt], "turbo": true, "permit2_spenders": ["0x4444444444444444444444444444444444444444"] } }),
+    );
+    assert_eq!(d["risk"]["level"], "red");
+    // Only all of it: a Turbo approval of part is refused.
+    assert_eq!(code("build_evm", turbo_approve("5000000")), "bad_request");
+    let p2 = |spender: &str, amount: &str, expiration: u64| {
+        evm_params(
+            "eip155:1776",
+            me,
+            permit2,
+            amount,
+            json!({ "type": "permit2_approve", "token": usdt, "spender": spender, "expiration": expiration, "turbo": true }),
+        )
+    };
+    let r = ok("build_evm", p2(aggregator, max160, 1_800_000_000))["request"].clone();
+    let d = ok("decode", json!({ "request": r, "context": { "turbo": true } }));
+    assert_eq!(rules_of(&d), ["permit2_turbo"]);
+    assert_eq!(d["risk"]["level"], "info");
+    assert!(
+        d["risk"]["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("until 2027-01-15"),
+        "{}",
+        d["risk"]["findings"][0]["message"]
+    );
+    // Until it's revoked: said so.
+    let r = ok("build_evm", p2(aggregator, max160, (1 << 48) - 1))["request"].clone();
+    let d = ok("decode", json!({ "request": r, "context": { "turbo": true } }));
+    assert!(
+        d["risk"]["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .ends_with("until you revoke it.")
+    );
+    let d = ok("decode", json!({ "request": r }));
+    assert_eq!(d["risk"]["level"], "red");
+    // Never for the position manager or anyone else, never part of it.
+    assert_eq!(
+        code(
+            "build_evm",
+            p2("0x97Bd3c29ad3826bcA9f548847f3734B10751841F", max160, 1_800_000_000)
+        ),
+        "bad_request"
+    );
+    assert_eq!(
+        code(
+            "build_evm",
+            p2("0x4444444444444444444444444444444444444444", max160, 1_800_000_000)
+        ),
+        "bad_request"
+    );
+    assert_eq!(
+        code("build_evm", p2(aggregator, "5000000", 1_800_000_000)),
+        "bad_request"
+    );
+}
+
+#[test]
 fn own_position_decreases_pay_the_sender() {
     let me = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
     let pm = "0x97Bd3c29ad3826bcA9f548847f3734B10751841F";

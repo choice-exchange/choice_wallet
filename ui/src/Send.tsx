@@ -2,7 +2,7 @@
 
 import { chainByCaip2, closePnl, positionAt, plainPrice, cw20Address, evmAddress, formatShort, formatUnits, isSolanaAddress, NETWORKS, shortDenom, usdValue } from "@choice-wallet/chain";
 import { amountToUsd, feeInMax, inputText, parseEntered, sendMax, usdToAmount } from "./amount";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
 import { useBackend } from "./backend";
 import { RecipientPicker } from "./Contacts";
@@ -17,6 +17,7 @@ import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, ClReviewInfo, 
 import { useRequest } from "./request";
 import { permissionName } from "./permissions";
 import { accountName, reviewName } from "./tradingAccounts";
+import { TURBO_FOREVER } from "./turbo";
 import { movesByRoute, shown, spenderName, visible, type PositionLine, type Shown, type StakeLine, type TradeLine, type VoteLine } from "./review";
 import { TokenMark } from "./TokenMark";
 import { ValueLost } from "./valueLost";
@@ -569,15 +570,28 @@ export function realName(denom: string, t: TokenInfo | undefined): string | null
   return cw20 ? `CW20 ${cw20}` : denom;
 }
 
-/** One amount, in full (never rounded), with its token. The type steps down as it gets longer. */
-export function Figure({ coin, t }: { coin: Coin; t: TokenInfo | undefined }) {
-  const figure = t ? formatUnits(coin.amount, t.decimals) : coin.amount;
-  const size = figure.length > 16 ? 18 : figure.length > 10 ? 22 : 28;
+/** One amount, in full (never rounded), with its token, on one line: the type shrinks until
+ *  it fits (down to 12px; past that, it breaks). `bare`: the number alone, the token named
+ *  above it. */
+export function Figure({ coin, t, bare = false, short = false }: { coin: Coin; t: TokenInfo | undefined; bare?: boolean; /** Short (77.94K), the exact amount on hover. */ short?: boolean }) {
+  const exact = t ? formatUnits(coin.amount, t.decimals) : coin.amount;
+  const figure = short && t ? compactAmount(coin.amount, t.decimals) : exact;
+  const unit = t?.symbol ?? shortDenom(coin.denom);
+  const ref = useRef<HTMLSpanElement>(null);
+  const [size, setSize] = useState(28);
+  // Start at the top size for each amount, then step down while it overflows.
+  useLayoutEffect(() => setSize(28), [figure, unit]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && size > 12 && el.scrollWidth > el.clientWidth) setSize((s) => Math.max(12, s - 2));
+  }, [size, figure, unit]);
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
-      <TokenMark denom={coin.denom} symbol={t?.symbol ?? coin.denom} known={t?.known ?? false} />
-      <span className="hero" style={{ fontSize: size, lineHeight: `${size + 6}px`, wordBreak: "break-all" }}>
-        {figure} <span className="unit">{t?.symbol ?? shortDenom(coin.denom)}</span>
+      {!bare && <TokenMark denom={coin.denom} symbol={t?.symbol ?? coin.denom} known={t?.known ?? false} />}
+      <span ref={ref} className="hero" title={figure === exact ? undefined : exact} style={{ fontSize: size, lineHeight: `${size + 6}px`, minWidth: 0, flex: 1, ...(size > 12 ? { whiteSpace: "nowrap", overflow: "hidden" } : { wordBreak: "break-all" }) }}>
+        {figure}
+        {/* The symbol shrinks with the figure (18px beside 28px). */}
+        {!bare && <> <span className="unit" style={{ fontSize: "0.65em" }}>{unit}</span></>}
       </span>
     </div>
   );
@@ -626,8 +640,13 @@ export function Review({
   const revoking = view.revokes.length > 0 && view.sends.length === 0 && view.converts.length === 0 && view.stakes.length === 0;
   const voting = view.votes.length > 0 && view.sends.length === 0 && view.converts.length === 0 && view.stakes.length === 0;
   const trades = view.trades ?? [];
+  // Take profits and a stop loss set together on one position: one card, a row each.
+  const exitsOnly = trades.length > 1 && trades.every((t) => t.trigger && t.reduce && !t.limit && t.marketId === trades[0]!.marketId && t.nonce === trades[0]!.nonce && t.side === trades[0]!.side);
   const cancels = view.cancels ?? [];
   const margins = view.margins ?? [];
+  // The margin card says what the vault's note does: for a take-out, that it moves the position
+  // closer to liquidation only when the card can draw where liquidation goes.
+  const marginCardSays = margins.length > 0 && margins.every((g) => g.add || (review.perp?.id === g.marketId && review.perp.margin?.before !== undefined && review.perp.position !== undefined));
   const trading = trades.length > 0 || cancels.length > 0 || margins.length > 0;
   const cancelling = cancels.length > 0 && trades.length === 0 && margins.length === 0;
   const marginOnly = margins.length > 0 && trades.length === 0 && cancels.length === 0;
@@ -644,6 +663,11 @@ export function Review({
   const coin = (c: Coin) => {
     const t = tokens[c.denom];
     return t ? `${formatUnits(c.amount, t.decimals)} ${t.symbol}` : `${c.amount} ${c.denom}`;
+  };
+  /** "0.000067 INJ": a fee's amount, short. */
+  const shortCoin = (c: Coin) => {
+    const t = tokens[c.denom];
+    return t ? `${compactAmount(c.amount, t.decimals)} ${t.symbol}` : `${c.amount} ${c.denom}`;
   };
   /** "≈ $1.23" for coins Choice can price, else nothing. */
   const usd = (cs: Coin[]) => {
@@ -760,11 +784,15 @@ export function Review({
         </Callout>
       )}
       {/* What the risk rules found comes first: it must never sit below the fold. */}
-      {risk.findings.map((f, i) => (
-        <Callout key={i} level={f.level}>
-          {visible(f.message)}
-        </Callout>
-      ))}
+      {risk.findings
+        // An order's or a cancel's plain description: its card below says the same, from the
+        // same decode. Anything the rules warn about still shows.
+        .filter((f) => !(f.level === "info" && ((f.rule === "derivative_order" && trades.length > 0) || (f.rule === "cancel_order" && cancels.length > 0) || (f.rule === "position_margin" && marginCardSays) || (["allowance", "turbo_allowance", "permit2_limited", "permit2_turbo"].includes(f.rule) && view.approvals.length > 0) || (f.rule === "swap" && view.swaps.length > 0))))
+        .map((f, i) => (
+          <Callout key={i} level={f.level}>
+            {visible(f.message)}
+          </Callout>
+        ))}
       {review.swap?.step === "swap" && <ValueLost lost={review.swap.valueLost} />}
       {review.position?.adding && review.position.adding.step !== "add" && (
         <p className="meta">
@@ -812,9 +840,11 @@ export function Review({
       {positions.map((p, i) => (
         <PositionCard key={`p${i}`} line={p} info={review.position} tokens={tokens} network={network} from={(review.display as { from?: string }).from ?? ""} usd={usd} />
       ))}
-      {trades.map((t, i) => (
-        <TradeCard key={`t${i}`} trade={t} market={review.perp?.id === t.marketId ? review.perp : null} />
-      ))}
+      {exitsOnly ? (
+        <ExitsCard trades={trades} market={review.perp?.id === trades[0]!.marketId ? review.perp : null} />
+      ) : (
+        trades.map((t, i) => <TradeCard key={`t${i}`} trade={t} market={review.perp?.id === t.marketId ? review.perp : null} />)
+      )}
       {margins.map((g, i) => {
         const m = review.perp?.id === g.marketId ? review.perp : null;
         const p = m?.position;
@@ -836,8 +866,8 @@ export function Review({
               {before !== undefined && after !== undefined && (
                 <div className="row">
                   <span>Margin</span>
-                  <span className="num">
-                    {before} → {Number(after.toFixed(m!.quoteDecimals))} {m!.quote}
+                  <span className="num" title={`${before} → ${Number(after.toFixed(m!.quoteDecimals))} ${m!.quote}`}>
+                    {before.toFixed(2)} → {after.toFixed(2)} {m!.quote}
                   </span>
                 </div>
               )}
@@ -857,13 +887,26 @@ export function Review({
           </div>
         );
       })}
-      {cancels.map((c, i) => {
+      {/* Replacing an order (an edit): the old one in a line under the new one's card. */}
+      {trades.length > 0 &&
+        cancels.map((c, i) => {
+          const m = review.perp?.id === c.marketId ? review.perp : null;
+          const note = m?.cancels?.find((n) => n.hash.toLowerCase() === c.hash.toLowerCase());
+          return (
+            <p className="meta" key={`r${i}`} title={c.hash}>
+              Replaces {note ? `your order (${note.what.charAt(0).toLowerCase()}${note.what.slice(1)})` : `order ${shortAddress(c.hash)}`}
+              {m ? "" : ` on ${shortAddress(c.marketId)}`}
+              {note?.back ? `. ${note.back} goes back to ${c.nonce === 0 ? "your balance" : `trading account ${c.nonce}`}.` : "."}
+            </p>
+          );
+        })}
+      {trades.length === 0 && cancels.map((c, i) => {
         const m = review.perp?.id === c.marketId ? review.perp : null;
         // The order as the host read it from the chain: what it is, and what it gives back.
         const note = m?.cancels?.find((n) => n.hash.toLowerCase() === c.hash.toLowerCase());
         return (
           <div className="surface-hero" key={`c${i}`}>
-            <div className="eyebrow">{trades.length > 0 ? "It replaces this order" : "You cancel an order"}</div>
+            <div className="eyebrow">You cancel an order</div>
             <div className="hero" style={{ fontSize: 22 }}>
               {m ? m.ticker : shortAddress(c.marketId)}
             </div>
@@ -1033,9 +1076,10 @@ export function Review({
       <div className="well rows">
         <div className="row">
           <span>Network fee</span>
-          <span className="num">
-            {usd(view.fee) && <>{usd(view.fee)!.replace("≈ <", "Under ")} </>}
-            <span className={usd(view.fee) ? "meta fee-exact" : "fee-exact"}>{view.fee.map(coin).join(" + ") || "None"}</span>
+          {/* In dollars when priced, else the amount short; on hover the exact amount, and the
+              endpoint that simulated it (docs/SECURITY.md: the review names it). */}
+          <span className="num" title={[view.fee.map(coin).join(" + "), `${view.evm ? "Estimated" : "Simulated"} on ${review.checkedBy}`].filter(Boolean).join("\n")}>
+            {usd(view.fee)?.replace("≈ <", "Under ") ?? (view.fee.map(shortCoin).join(" + ") || "None")}
           </span>
         </div>
         {review.dataFee && source && (
@@ -1065,12 +1109,6 @@ export function Review({
         )}
       </div>
       {(view.sends.length > 0 || view.nfts.length > 0) && !review.rescue && <p className="meta">Check the amount and the whole address. A send can&apos;t be undone.</p>}
-      <div className="well rows">
-        <div className="row">
-          <span>{view.evm ? "Estimated on" : "Simulated on"}</span>
-          <span>{review.checkedBy}</span>
-        </div>
-      </div>
       {risk.confirm && (
         <label className="field">
           <span className="eyebrow">Type {risk.confirm} to continue</span>
@@ -1128,32 +1166,24 @@ export function SwapCards({
         return (
           <div className="surface-hero" key={`w${i}`}>
             <div className="eyebrow">You swap</div>
-            <Figure coin={sw.from} t={tokens[sw.from.denom]} />
+            <Figure coin={sw.from} t={tokens[sw.from.denom]} short />
             {usd?.([sw.from]) && <div className="meta num" style={{ marginTop: 4, marginLeft: 46 }}>{usd?.([sw.from])}</div>}
-            {realName(sw.from.denom, tokens[sw.from.denom]) && (
-              <div className="meta mono" style={{ marginTop: 4, marginLeft: 46, wordBreak: "break-all" }}>
-                {realName(sw.from.denom, tokens[sw.from.denom])}
-              </div>
-            )}
             <div className="convert-arrow" aria-hidden="true">
               <ArrowDownIcon size={18} />
             </div>
             <div className="eyebrow">You get at least</div>
-            <Figure coin={floored(sw.minimum)} t={tokens[sw.minimum.denom]} />
-            {step && <div className="meta" style={{ marginTop: 4, marginLeft: 46 }}>Choice expects {coin({ denom: sw.minimum.denom, amount: step.expectedOut })}.</div>}
-            {realName(sw.minimum.denom, tokens[sw.minimum.denom]) && (
-              <div className="meta mono" style={{ marginTop: 4, marginLeft: 46, wordBreak: "break-all" }}>
-                {realName(sw.minimum.denom, tokens[sw.minimum.denom])}
-              </div>
-            )}
+            <Figure coin={floored(sw.minimum)} t={tokens[sw.minimum.denom]} short />
+            {step && <div className="meta num" style={{ marginTop: 4, marginLeft: 46 }}>Expected {coin({ denom: sw.minimum.denom, amount: step.expectedOut })}</div>}
             {sw.recipient.toLowerCase() !== from.toLowerCase() && (
               <div className="meta danger-text" style={{ marginTop: 8, wordBreak: "break-all" }}>
                 Paid to {sw.recipient}
               </div>
             )}
-            <p className="meta" style={{ marginTop: 10 }}>
-              {sw.venues.length > 0 ? `Through ${sw.venues.map((v) => VENUE_TEXT[v] ?? v).join(", ")}. ` : ""}If less would arrive, the swap fails and only the network fee is spent.
-            </p>
+            {sw.venues.length > 0 && (
+              <p className="meta" style={{ marginTop: 10 }} title="If less than the minimum would arrive, the swap fails and only the network fee is spent.">
+                Through {sw.venues.map((v) => VENUE_TEXT[v] ?? v).join(", ")}
+              </p>
+            )}
           </div>
         );
       })}
@@ -1162,10 +1192,32 @@ export function SwapCards({
         const until = a.until ? new Date(a.until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
         // What comes after, said once here: the swap's own steps (a bridge says its own).
         const then = step ? (step.left === 0 ? "" : step.left === 1 ? "Then the swap." : "Then one more approval, and the swap.") : "";
+        // Turbo's: all of the token, standing (Permit2's until the setting ends).
+        const all = BigInt(a.amount) >= 2n ** 100n;
+        const turboEnd = step?.turbo === undefined ? null : step.turbo >= TURBO_FOREVER ? "until you turn Turbo off and revoke it" : `until ${new Date(step.turbo * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+        if (all) {
+          return (
+            <div className="surface-hero" key={`a${i}`}>
+              <div className="eyebrow" title={a.token}>
+                Approve <span style={{ textTransform: "none" }}>{tokens[a.token]?.symbol ?? shortDenom(a.token)}</span> for {step ? "swaps" : "spending"}
+              </div>
+              <div className="hero" style={{ fontSize: 28, marginTop: 8 }}>Unlimited</div>
+              <p className="meta" style={{ marginTop: 10 }}>
+                {step?.turbo !== undefined ? "Turbo: " : ""}
+                <span title={a.spender}>{who}</span> can take any amount
+                {a.via === "permit2" ? " through Permit2" : ""}
+                {a.via === "permit2" && turboEnd ? `, ${turboEnd}` : step?.turbo !== undefined ? ", for your swaps from now on" : ""}. {then}
+              </p>
+            </div>
+          );
+        }
         return (
           <div className="surface-hero" key={`a${i}`}>
-            <div className="eyebrow">{step ? "Approve for this swap" : bridge ? "Approve for this transfer" : "You approve"}</div>
-            <Figure coin={{ denom: a.token, amount: a.amount }} t={tokens[a.token]} />
+            <div className="eyebrow" title={a.token}>
+              {step ? "Approve" : bridge ? "Approve" : "You approve"} <span style={{ textTransform: "none" }}>{tokens[a.token]?.symbol ?? shortDenom(a.token)}</span>
+              {step ? " for this swap" : bridge ? " for this transfer" : ""}
+            </div>
+            <Figure coin={{ denom: a.token, amount: a.amount }} t={tokens[a.token]} bare />
             <p className="meta" style={{ marginTop: 10 }}>
               <span title={a.spender}>{who}</span> can take {step || bridge ? "exactly this" : "up to this"}
               {a.via === "permit2" ? " through Permit2" : ""}
@@ -1205,6 +1257,7 @@ export function about(ms: number): string {
 export function SentView({
   sent,
   onDone,
+  onLanded,
   onSave,
   onNext,
   nextLabel = "Next step",
@@ -1214,9 +1267,13 @@ export function SentView({
   bridge,
   finishAfterMs = 60_000,
   onFinish,
+  onRetry,
+  onCloseNow,
 }: {
   sent: Sent;
   onDone: () => void;
+  /** It landed (or failed): what it changed is read again. */
+  onLanded?: () => void;
   /** Offered when the recipient isn't saved yet: save it to the address book. */
   onSave?: (() => void) | undefined;
   /** A swap's next step, offered once this one is in a block. */
@@ -1234,8 +1291,16 @@ export function SentView({
    *  into Injective) before this account is offered to (`onFinish`). */
   finishAfterMs?: number;
   onFinish?: (() => void) | undefined;
+  /** Offered when it failed: the same request built again, on what the chain says now (a
+   *  fresh mark). Resolves to why it can't be, if it can't. */
+  onRetry?: (() => Promise<string | null>) | undefined;
+  /** Offered when the mark passed a trigger order's price before it landed: close the
+   *  position at the mark now. Resolves to why it can't be, if it can't. */
+  onCloseNow?: (() => Promise<string | null>) | undefined;
 }) {
   const backend = useBackend();
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const [state, setState] = useState<TxState | { state: "slow" }>({ state: "pending" });
   const [crossing, setCrossing] = useState<BridgeStatus | null>(null);
   /** When the transfer was first seen confirmed and not yet minted. */
@@ -1253,6 +1318,7 @@ export function SentView({
         if (!live) return;
         if (r.ok && r.result.state !== "pending") {
           setState(r.result);
+          onLanded?.();
           return;
         }
       } catch {
@@ -1325,6 +1391,9 @@ export function SentView({
         }[phase];
     icon = phase === "delivered" ? "success" : finish || phase === "stuck" ? "slow" : "pending";
   }
+  // A failed trigger order whose price the mark passed: close at the mark, or build it again.
+  const closeOffered = !!onCloseNow && s === "failed" && "passed" in state && !!state.passed && !retryError;
+  const retryOffered = !!onRetry && s === "failed" && !retryError;
   return (
     <Screen
       foot={
@@ -1337,8 +1406,36 @@ export function SentView({
             <button className="btn btn-gold" onClick={onNext}>
               {nextLabel}
             </button>
-          ) : (
-            <button className={onNext ? "btn" : "btn btn-gold"} onClick={onDone}>
+          ) : closeOffered ? (
+            <button
+              className="btn btn-gold"
+              disabled={retrying}
+              onClick={async () => {
+                setRetrying(true);
+                const why = await onCloseNow();
+                setRetrying(false);
+                setRetryError(why);
+              }}
+            >
+              {retrying ? "Checking…" : "Close now at the mark"}
+            </button>
+          ) : null}
+          {retryOffered ? (
+            <button
+              className={closeOffered ? "btn" : "btn btn-gold"}
+              disabled={retrying}
+              onClick={async () => {
+                setRetrying(true);
+                const why = await onRetry();
+                setRetrying(false);
+                setRetryError(why);
+              }}
+            >
+              {retrying ? "Checking…" : "Try again"}
+            </button>
+          ) : null}
+          {finish || (onNext && s === "success") ? null : (
+            <button className={onNext || closeOffered || retryOffered ? "btn" : "btn btn-gold"} onClick={onDone}>
               Done
             </button>
           )}
@@ -1372,7 +1469,7 @@ export function SentView({
             <span className="meta" title={summary.to}>to {shortAddress(summary.to)}</span>
           </p>
         )}
-        <p className={s === "failed" ? "error" : "lead"}>{lead}</p>
+        <p className={s === "failed" ? "error" : "lead"}>{retryError ?? lead}</p>
         <code className="pill mono" title={sent.hash} data-hash={sent.hash}>
           {shortAddress(sent.hash)}
         </code>
@@ -1410,6 +1507,82 @@ export function networkName(d: Record<string, unknown>, network: NetworkId): str
 /** A derivative market order: what it opens or closes, its worst price and the margin. The
  *  market's name and units are the host's read it was graded against (`market`); without
  *  one, its ID and no units. */
+/** Take profits and a stop loss on one position, set together: its size once, then each order
+ *  in a row, where it fires and what closing there makes after the fee. How it fills (the
+ *  worst price, and what that makes) and the fee, on hover. */
+/** Under 0.5% from the mark: it can move that far while the review is open, and the chain
+ *  checks a trigger against the mark when the transaction lands. */
+const NEAR_MARK = 0.005;
+
+function NearMark({ triggers, m }: { triggers: number[]; m: PerpReviewMarket | null }) {
+  if (!m?.mark) return null;
+  const gap = Math.min(...triggers.map((t) => Math.abs(t - m.mark!) / m.mark!));
+  if (!(gap < NEAR_MARK)) return null;
+  return (
+    <p className="meta warn" style={{ marginTop: 10 }}>
+      The mark is {plainPrice(m.mark)}, {(gap * 100).toFixed(2)}% away. If it passes before this lands, the chain refuses it.
+    </p>
+  );
+}
+
+function ExitsCard({ trades, market: m }: { trades: TradeLine[]; market: PerpReviewMarket | null }) {
+  const first = trades[0]!;
+  const base = m?.base ?? "";
+  const quote = m?.quote ?? "";
+  const long = first.side === "sell";
+  const entry = m?.position?.entryPrice;
+  const dp = Math.min(m?.quoteDecimals ?? 6, 6);
+  const pnl = (t: TradeLine, price: number) => (entry !== undefined && m ? closePnl({ long, quantity: Number(t.quantity), entryPrice: entry }, price, m.takerFee) : null);
+  const exact = (v: number) => `${v >= 0 ? "+" : "-"}${String(Number(Math.abs(v).toFixed(dp)))} ${quote}`;
+  const short = (v: number) => (Math.abs(v) >= 0.01 ? `${v >= 0 ? "+" : "-"}${Math.abs(v).toFixed(2)} ${quote}` : exact(v));
+  const takes = trades.filter((t) => t.trigger!.kind === "take").length;
+  const stops = trades.length - takes;
+  const size = m?.position?.quantity !== undefined ? String(m.position.quantity) : first.quantity;
+  return (
+    <div className="surface-hero">
+      <div className="eyebrow">
+        {[takes > 0 && (takes > 1 ? `${takes} take profits` : "Take profit"), stops > 0 && (stops > 1 ? `${stops} stop losses` : "stop loss")].filter(Boolean).join(" and ").replace(/^s/, "S")} on a {long ? "long" : "short"}
+      </div>
+      <div className="hero num" style={{ fontSize: 28 }}>
+        {size} {base}
+      </div>
+      <div className="meta" title={first.marketId}>
+        {m ? m.ticker : shortAddress(first.marketId)}
+      </div>
+      <hr className="divider" style={{ margin: "14px 0 12px" }} />
+      <div className="rows">
+        {trades.map((t, i) => {
+          const trig = t.trigger!;
+          const atTrigger = pnl(t, Number(trig.price));
+          const atWorst = pnl(t, Number(t.price));
+          const fee = m ? String(Number((Number(t.price) * Number(t.quantity) * m.takerFee).toFixed(dp))) : null;
+          const how = [
+            `Fires when the mark ${trig.rising ? "rises" : "falls"} to ${trig.price}, then ${t.side === "buy" ? "buys at most" : "sells at least"} ${t.price} ${quote}${base ? ` per ${base}` : ""}.`,
+            atWorst !== null ? `At that price: ${exact(atWorst)}.` : "",
+            fee !== null ? `Trading fee at most ${fee} ${quote}.` : "",
+          ].filter(Boolean).join(" ");
+          return (
+            <div className="row" key={i} title={how}>
+              <span>
+                {trig.kind === "take" ? "Take profit" : "Stop loss"} at <span className="num">{trig.price}</span>
+                {t.quantity !== size ? `, ${t.quantity} ${base}` : ""}
+              </span>
+              <span className={`num ${atTrigger === null ? "" : atTrigger >= 0 ? "up" : "down"}`}>{atTrigger === null ? "" : short(atTrigger)}</span>
+            </div>
+          );
+        })}
+        {first.nonce !== 0 && (
+          <div className="row">
+            <span>Trading account</span>
+            <span>{accountName(first.nonce) ? `${accountName(first.nonce)} (${first.nonce})` : `${first.nonce}`}</span>
+          </div>
+        )}
+      </div>
+      <NearMark triggers={trades.map((t) => Number(t.trigger!.price))} m={m} />
+    </div>
+  );
+}
+
 function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewMarket | null }) {
   const base = m?.base ?? "";
   const quote = m?.quote ?? "";
@@ -1428,6 +1601,8 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
   const entry = closing?.entryPrice ?? (trig && !opening ? m?.position?.entryPrice : undefined);
   const pnlAt = (price: number) => (entry !== undefined && m ? closePnl({ long, quantity: Number(trade.quantity), entryPrice: entry }, price, m.takerFee) : 0);
   const quoteAmount = (v: number) => `${v >= 0 ? "+" : "-"}${String(Number(Math.abs(v).toFixed(Math.min(m?.quoteDecimals ?? 6, 6))))} ${quote}`;
+  /** A PnL to the cent (the exact one on hover); under a cent, its digits. */
+  const short = (v: number) => (Math.abs(v) >= 0.01 ? `${v >= 0 ? "+" : "-"}${Math.abs(v).toFixed(2)} ${quote}` : quoteAmount(v));
   // A market close: what it comes to is the point, so the PnL leads and the rest stays small.
   // The fee is in the PnL; the worst price is what the order allows, and what that would make.
   if (closing && !trig && !trade.limit) {
@@ -1486,17 +1661,14 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
       <div className="rows">
         {trig && (
           <div className="row">
-            <span>Fires when the mark price {trig.rising ? "rises" : "falls"} to</span>
-            <span className="num">
-              {trig.price} {quote}
-            </span>
+            <span>Mark {trig.rising ? "rises" : "falls"} to</span>
+            <span className="num">{trig.price}</span>
           </div>
         )}
         <div className="row">
-          <span>{trig ? (trade.limit ? (trade.side === "buy" ? "Then buys at, or under" : "Then sells at, or over") : trade.side === "buy" ? "Then buys at, at most" : "Then sells at, at least") : trade.limit ? (trade.side === "buy" ? "Buys at, or under" : "Sells at, or over") : trade.side === "buy" ? "Price, at most" : "Price, at least"}</span>
-          <span className="num">
-            {trade.price} {quote}
-            {base ? ` per ${base}` : ""}
+          <span>{trig ? (trade.limit ? (trade.side === "buy" ? "Then buys at or under" : "Then sells at or over") : trade.side === "buy" ? "Then buys at most" : "Then sells at least") : trade.limit ? (trade.side === "buy" ? "Buys at or under" : "Sells at or over") : trade.side === "buy" ? "Price, at most" : "Price, at least"}</span>
+          <span className="num" title={`${trade.price} ${quote}${base ? ` per ${base}` : ""}`}>
+            {trade.price}
           </span>
         </div>
         {!trade.reduce && (
@@ -1518,13 +1690,17 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
         {trig && entry !== undefined && (
           <>
             <div className="row">
-              <span>PnL at the trigger, after fee</span>
-              <span className={`num ${pnlAt(Number(trig.price)) >= 0 ? "up" : "down"}`}>{quoteAmount(pnlAt(Number(trig.price)))}</span>
+              <span>PnL at the trigger</span>
+              <span className={`num ${pnlAt(Number(trig.price)) >= 0 ? "up" : "down"}`} title={`${quoteAmount(pnlAt(Number(trig.price)))}, after the fee`}>
+                {short(pnlAt(Number(trig.price)))}
+              </span>
             </div>
             {!trade.limit && (
               <div className="row">
                 <span>PnL at the worst price</span>
-                <span className={`num ${pnlAt(Number(trade.price)) >= 0 ? "up" : "down"}`}>{quoteAmount(pnlAt(Number(trade.price)))}</span>
+                <span className={`num ${pnlAt(Number(trade.price)) >= 0 ? "up" : "down"}`} title={quoteAmount(pnlAt(Number(trade.price)))}>
+                  {short(pnlAt(Number(trade.price)))}
+                </span>
               </div>
             )}
           </>
@@ -1546,6 +1722,7 @@ function TradeCard({ trade, market: m }: { trade: TradeLine; market: PerpReviewM
           <span>{trade.nonce === 0 ? "Default" : (accountName(trade.nonce) ? `${accountName(trade.nonce)} (${trade.nonce})` : `${trade.nonce}`)}</span>
         </div>
       </div>
+      {trade.trigger && <NearMark triggers={[Number(trade.trigger.price)]} m={m} />}
     </div>
   );
 }

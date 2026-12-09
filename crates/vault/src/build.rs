@@ -465,14 +465,21 @@ pub(crate) enum OwnCall {
     /// only when the vault reads it as a swap that pays the sender, with a minimum, any fee
     /// to Choice's treasury, and no adapter Choice doesn't trust.
     Swap { data: String },
-    /// `approve(Permit2, amount)` on the ERC20 at `to`: exactly what one swap spends.
-    Approve,
+    /// `approve(Permit2, amount)` on the ERC20 at `to`: exactly what one swap spends; with
+    /// `turbo` (the user's Turbo setting), all of it (`amount` is 2^256 − 1), once per token.
+    Approve {
+        #[serde(default)]
+        turbo: bool,
+    },
     /// `Permit2.approve(token, spender, amount, expiration)` at Permit2 (`to`), for a Choice
-    /// executor or its CL position manager.
+    /// executor or its CL position manager; with `turbo`, all of it (`amount` is 2^160 − 1)
+    /// for a Choice executor only, until `expiration`.
     Permit2Approve {
         token: String,
         spender: String,
         expiration: U64,
+        #[serde(default)]
+        turbo: bool,
     },
     /// ERC721 `safeTransferFrom(from, to, token_id)` on `collection`, to the recipient `to`.
     /// `amount` is "0".
@@ -737,9 +744,13 @@ fn own_call(
             }
             Ok(Eip1559Tx::contract_call(chain_id, to, amount, data))
         }
-        OwnCall::Approve => {
+        OwnCall::Approve { turbo } => {
             let c = &injective()?.choice;
-            if amount.is_zero() || amount >= unlimited {
+            if *turbo {
+                if amount != U256::MAX {
+                    return Err(VaultError::bad("a Turbo approval to Permit2 is for all of the token"));
+                }
+            } else if amount.is_zero() || amount >= unlimited {
                 return Err(VaultError::bad("an approval for a swap is for the exact amount"));
             }
             Ok(Eip1559Tx::contract_call(
@@ -993,6 +1004,7 @@ fn own_call(
             token,
             spender,
             expiration,
+            turbo,
         } => {
             let c = &injective()?.choice;
             let spender = parse(spender)?;
@@ -1001,7 +1013,15 @@ fn own_call(
                     "a Permit2 approval goes to Permit2, for a Choice swap contract or its position manager",
                 ));
             }
-            if amount.is_zero() || amount >= unlimited {
+            if *turbo {
+                // Turbo is for swaps: Choice's swap contracts, never the position manager.
+                let all = U256::from_dec_str("1461501637330902918203684832716283019655932542975")?; // 2^160 − 1
+                if c.executor(&spender).is_none() || amount != all {
+                    return Err(VaultError::bad(
+                        "a Turbo Permit2 approval is for all of the token, for a Choice swap contract",
+                    ));
+                }
+            } else if amount.is_zero() || amount >= unlimited {
                 return Err(VaultError::bad("an approval for a swap is for the exact amount"));
             }
             let data = choice::permit2_approve_calldata(&parse(token)?, &spender, amount, expiration.0)

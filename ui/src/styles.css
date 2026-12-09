@@ -356,7 +356,7 @@ button.pill:disabled { opacity: 0.4; cursor: default; }
 .token .value { min-width: 0; }
 .token {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   padding: 10px 8px;
@@ -565,7 +565,6 @@ button.token:hover { background: rgba(255, 255, 255, 0.03); }
 .reward-line .btn { width: auto; height: 42px; padding: 0 18px; flex-shrink: 0; }
 .token-chip.plain:hover { border-color: var(--hairline); }
 /* An exact fee stays whole, on a line of its own when it must. */
-.row .fee-exact { display: inline-block; word-break: normal; overflow-wrap: anywhere; }
 
 /* ── Send ── */
 .send-amount { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; padding: 4px 0 2px; }
@@ -1124,6 +1123,8 @@ input.leverage { width: 100%; accent-color: var(--gold); }
 .inv-fees-head > .num { color: var(--text); font-weight: 600; font-family: var(--mono); letter-spacing: -0.02em; }
 .position-with-close { display: flex; flex-direction: column; gap: 8px; }
 /* A position in view: one card, its PnL the headline. */
+/* The card's height, without a take profit or stop loss row, while the book and orders are read. */
+.pos-hero-wait { height: 286px; border-radius: var(--radius-card); }
 .pos-hero { display: flex; flex-direction: column; gap: 6px; padding: 16px 16px 14px; border-radius: var(--radius-card); background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0) 60%), var(--card); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
 .pos-hero-top { display: flex; align-items: center; gap: 8px; }
 .pos-hero-pnl { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
@@ -1717,6 +1718,8 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .close-account { margin-top: 10px; }
 
 /* Read out, not drawn. */
+.held { display: inline-flex; align-items: center; gap: 5px; }
+.held > svg { flex-shrink: 0; opacity: 0.85; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 /* A transaction's details, in a sheet over Activity. */

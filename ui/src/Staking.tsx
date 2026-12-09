@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import { useBackend } from "./backend";
 import { Dropdown } from "./Dropdown";
 import { CheckIcon, ClockIcon, GiftIcon, LockIcon } from "./icons";
-import { BackBar, Callout, formatUsd, Screen, shortAddress } from "./kit";
+import { BackBar, Callout, compactAmount, formatUsd, Screen, shortAddress, WalletAmount } from "./kit";
 import { TokenMark } from "./TokenMark";
 import type { Balance, SendReview, StakeRequest, StakingSummary, ValidatorInfo } from "./protocol";
 import { useRequest } from "./request";
@@ -490,7 +490,7 @@ function AmountForm({
           <div className="send-balance">
             {available !== null && (
               <span className="meta num">
-                {action === "stake" ? "Balance" : "Staked"} {inj(available)}
+                {action === "stake" ? <WalletAmount amount={available} decimals={DECIMALS} /> : `Staked ${compactAmount(available, DECIMALS)}`}
               </span>
             )}
             <button

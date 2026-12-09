@@ -11,7 +11,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Dropdown } from "./Dropdown";
 import { CloseIcon, MoveIcon, PencilIcon, TrendIcon } from "./icons";
-import { BackBar, Callout, formatUsd, ListedCheck, Screen, Segmented, shortAddress, signedUsd } from "./kit";
+import { BackBar, Callout, formatUsd, ListedCheck, Screen, Segmented, shortAddress, signedUsd, WalletAmount } from "./kit";
 import { exitsOf, OrderRow, PositionCard, PositionRow, useMarkets } from "./Perps";
 import { useKept } from "./kept";
 import { NameEdit } from "./Accounts";
@@ -704,7 +704,7 @@ function AddPanel({ t, c, held, onAdd }: { t: Tokens; c: Clmm; held: Record<stri
               <span>{takes[i] ? (over === i ? <span className="error-text">More than you hold</span> : "") : "Not taken while the price is out of range"}</span>
               {has !== undefined && dec[i] !== undefined && takes[i] && (
                 <button type="button" className="link" onClick={() => type(i, fieldText(BigInt(has), dec[i]!))}>
-                  Balance {fieldText(BigInt(has), dec[i]!)}
+                  <WalletAmount amount={has} decimals={dec[i]!} />
                 </button>
               )}
             </div>

@@ -30,6 +30,7 @@ import { Callout, shortAddress } from "./kit";
 import { Dropdown } from "./Dropdown";
 import { PanelSheet } from "./Sheet";
 import { spenderName } from "./review";
+import { txNote } from "./txNotes";
 import type { ActivityItem, ActivityKind, ActivityPage, Balance, ChainView, Coin, NetworkId, Replies } from "./protocol";
 import { useRequest } from "./request";
 import { ACTIVITY_FRESH_MS, merge, rowSymbol, type ActivityState } from "./activityState";
@@ -366,8 +367,14 @@ function rowLines(changes: readonly Coin[], tokens: Tokens): Coin[] {
   return [out, got].filter((c): c is Coin => c !== undefined);
 }
 
+/** Kinds the chain's index names loosely, where the wallet's own word for what it sent
+ *  (txNotes) says more. */
+const NOTED = new Set<ActivityKind>(["orderbook", "contract", "evm", "other", "approve"]);
+
 function rowTitle(a: ActivityItem): string {
   const revoked = a.approval?.amount === "0";
+  const note = NOTED.has(a.kind) && !a.perp?.base && !revoked ? txNote([a.hash, a.evmHash]) : undefined;
+  if (note) return note;
   // A perp order by its market and the position's side: "ZETA short"; closing a long is a sell.
   if (a.perp?.base) return `${a.perp.base} ${a.perp.long !== a.perp.close ? "long" : "short"}`;
   return a.kind === "other" || a.kind === "orderbook" ? (a.label ?? TITLE[a.kind]) : revoked ? "Approval removed" : a.kind === "bridge" && a.bridge?.chain ? `Bridged ${a.bridge.incoming ? "from" : "to"} ${a.bridge.chain}` : TITLE[a.kind];

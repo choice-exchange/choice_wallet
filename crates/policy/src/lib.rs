@@ -125,6 +125,11 @@ pub struct Context {
     /// screens.
     #[serde(default)]
     pub origin: Option<String>,
+    /// The user's Turbo setting is on: the wallet's own swap approvals (never a site's) are
+    /// for all of the token, to Permit2 and through it to Choice's swap contracts, the latter
+    /// until an expiry. Said, not warned of, only there.
+    #[serde(default)]
+    pub turbo: bool,
     /// The site has had a request approved before.
     #[serde(default)]
     pub origin_known: bool,

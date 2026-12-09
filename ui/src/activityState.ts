@@ -1,16 +1,21 @@
 // The Activity tab's state, apart from its screen so it can be tested: what it shows, and
 // how a page read from the chain joins what's there.
 
-import { shortDenom } from "@choice-wallet/chain";
+import { beyondAscii, confusableKey, knownTokens, NETWORKS, shortDenom, type NetworkId } from "@choice-wallet/chain";
 
 import type { ActivityItem, ActivityPage, TokenFilter } from "./protocol";
 
-/** A token's name in a row: a listed token's symbol; an unlisted one's symbol (its
- *  creator's, which proves nothing) with where it lives, or where it lives alone. */
+/** The listed tokens' symbols, folded as look-alikes fold (confusableKey). */
+const LISTED = new Set((Object.keys(NETWORKS) as NetworkId[]).flatMap((n) => knownTokens(n).map((t) => confusableKey(t.symbol))));
+
+/** A token's name in a row: its symbol. An unlisted one's is its creator's, which proves
+ *  nothing: one named like a listed token (USDT, U5DT, USDŤ) or in another script's letters
+ *  keeps where it lives beside it (F19); one with no symbol is where it lives. */
 export function rowSymbol(denom: string, t: { symbol: string; known: boolean } | undefined): string {
   if (!t) return shortDenom(denom);
   if (t.known) return t.symbol;
-  return t.symbol ? `${t.symbol} · ${shortDenom(denom)}` : shortDenom(denom);
+  if (!t.symbol) return shortDenom(denom);
+  return LISTED.has(confusableKey(t.symbol)) || beyondAscii(t.symbol) ? `${t.symbol} · ${shortDenom(denom)}` : t.symbol;
 }
 
 /** What the Activity tab shows. The wallet keeps it while the popup is open, so coming

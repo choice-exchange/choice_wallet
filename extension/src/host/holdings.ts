@@ -47,6 +47,7 @@ import {
   type NetworkId,
   type PriceList,
   type Token,
+  plainChainLog,
 } from "@choice-wallet/chain";
 import type { AccountInfo, ActivityPage, Balance, Result, TokenInfo } from "@choice-wallet/ui/protocol";
 
@@ -485,8 +486,7 @@ export function createHoldings(d: HoldingsDeps) {
       // A market order the book can't fill before its worst price (the price protection).
       if (/orderbook liquidity cannot satisfy/i.test(e.message)) return fail("no_liquidity", "The order book can't fill this within your price protection. Raise the protection, or trade a smaller size.");
       // The chain's wrapper says nothing to the user: what follows it is the reason.
-      const why = e.message.replace(/^failed to execute message; message index: \d+:\s*/i, "");
-      return fail("chain", why.length > 200 ? `${why.slice(0, 199)}…` : why);
+      return fail("chain", plainChainLog(e.message));
     }
     throw e;
   }

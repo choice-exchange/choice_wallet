@@ -1012,6 +1012,14 @@ fn contract_call(
                     allowance.level = Level::Info;
                     allowance.message = format!("Lets {who} move up to this amount of this token.");
                 }
+                // Turbo: the wallet's own approval of all of a token it vouches for, to Permit2
+                // alone. Permit2 moves it only for whoever it lets, which the host checks is no
+                // one but Choice (and the rule below is red if not).
+                if ctx.origin.is_none() && ctx.turbo && vouched && spender == permit2() && amount >= UNLIMITED {
+                    allowance.rule = "turbo_allowance";
+                    allowance.level = Level::Info;
+                    allowance.message = "Turbo: lets Permit2 move this token whenever you swap, from now on.".into();
+                }
                 out.push(allowance);
                 // Funding Permit2 funds whoever Permit2 already lets spend the token, as the
                 // host found (run-5): they can take it before the site's own use does.
@@ -1244,7 +1252,24 @@ fn contract_call(
                     // The wallet's own, within what the account holds of the token.
                     let own = ctx.origin.is_none()
                         && !crate::amounts::balance(ctx, &token.to_checksum_hex()).is_some_and(|b| amount > b);
-                    out.push(swap::permit2_approve(choice, &token, &spender, amount, expiration, own));
+                    let mut f = swap::permit2_approve(choice, &token, &spender, amount, expiration, own);
+                    // Turbo: the wallet's own, all of the token, to one of Choice's swap
+                    // contracts (not its position manager), until its expiry.
+                    if ctx.origin.is_none()
+                        && ctx.turbo
+                        && tx.to == permit2()
+                        && amount >= UNLIMITED
+                        && choice.is_some_and(|c| c.executor(&spender).is_some())
+                    {
+                        let name = choice.and_then(|c| swap::known_name(c, &spender)).unwrap_or("Choice");
+                        f.rule = "permit2_turbo";
+                        f.level = Level::Info;
+                        f.message = format!(
+                            "Turbo: lets {name} take this token through Permit2 for your swaps, {}.",
+                            swap::until(expiration)
+                        );
+                    }
+                    out.push(f);
                     if tx.to == permit2() {
                         return;
                     }
