@@ -31,6 +31,7 @@ import type { ActivityItem, ActivityKind, ActivityPage, Balance, ChainView, Coin
 import { useRequest } from "./request";
 import { ACTIVITY_FRESH_MS, liquidationValue, merge, rowSymbol, type ActivityState } from "./activityState";
 import { hiddenWhy } from "./tokenFilter";
+import { accountName } from "./tradingAccounts";
 import { TokenMark } from "./TokenMark";
 
 const TITLE: Record<ActivityKind, string> = {
@@ -349,7 +350,6 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
 function LiquidationRow({ a, liq, tokens, onOpen }: { a: ActivityItem; liq: NonNullable<ActivityItem["liquidation"]>; tokens: Tokens; onOpen: () => void }) {
   const side = liq.long ? "Long" : "Short";
   const size = `${liq.quantity} ${liq.base}`;
-  const where = liq.account === 0 ? "" : ` · trading account ${liq.account}`;
   const { lost, label } = liquidationValue(a);
   return (
     <button className="activity" title={liq.tx ?? `Block ${a.height}`} onClick={onOpen}>
@@ -362,11 +362,11 @@ function LiquidationRow({ a, liq, tokens, onOpen }: { a: ActivityItem; liq: NonN
         </span>
         <span className="sub">
           {timeLabel(a.time)} · {liq.market}
-          {where}
         </span>
         <span className="sub">
           {side} {size} at {liq.price}
         </span>
+        {liq.account !== 0 && <span className="sub">{accountName(liq.account) ? `${accountName(liq.account)} (${liq.account})` : `Trading account ${liq.account}`}</span>}
         {!liq.tx && <span className="sub">From Injective&apos;s indexer</span>}
       </span>
       <span className="value">
