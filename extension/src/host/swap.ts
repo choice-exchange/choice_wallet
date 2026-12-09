@@ -76,9 +76,10 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
 
   /** Tokens the swap screen offers: what this account holds that has an EVM side, the
    *  wallet's list, tokens the user added or chose to show (`shown`), then other tokens
-   *  Choice's EVM swap routes (priced from an EVM pool), as their contracts. One entry per
-   *  contract, the wallet's listed tokens' pinned contracts claiming theirs first. `onChoice`:
-   *  Choice prices it from an EVM pool now, and its lists neither flag it nor name it like
+   *  Choice's swap routes (priced from an EVM pool, or in a pool of its active markets'
+   *  list, `ListTrust.traded`), as their contracts. One entry per contract, the wallet's
+   *  listed tokens' pinned contracts claiming theirs first. `onChoice`: Choice routes it so
+   *  now, and its lists neither flag it nor name it like
    *  another token (`onChoiceRule`). A token off the wallet's list joins from Choice's only so,
    *  or untagged when only its name is shared on Choice's lists (nothing there tells the real
    *  one): a shared name takes the tag, never the token. The screen orders and groups them. A
@@ -93,6 +94,9 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
     ]);
     if (!held.ok) return held;
     const rule = onChoiceRule(network, trust);
+    // Routed by Choice: priced from an EVM pool, or in a pool of Choice's own active markets
+    // (its aggregator routes those, CosmWasm-priced ones included).
+    const routed = new Set([...choice.pooled, ...(trust?.traded ?? [])]);
     const userShown = new Set(chosenList);
     // Each listed token's pinned contract: a held denom that only an LCD pairs with one of
     // them doesn't claim it (and hide the listed entry).
@@ -121,7 +125,7 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
     const alike = new Set<string>();
     const tag = <T extends SwapToken>(token: T, a: string): T => {
       const { onChoice: _was, shown: _too, ...t } = token;
-      const r = !choice.pooled.has(a) ? { ok: false, alike: false } : t.known ? { ok: true, alike: false } : rule([t.denom, a], t.symbol);
+      const r = !routed.has(a) ? { ok: false, alike: false } : t.known ? { ok: true, alike: false } : rule([t.denom, a], t.symbol);
       if (r.alike) alike.add(t.denom);
       return { ...t, ...(r.ok ? { onChoice: true } : {}), ...(userShown.has(t.denom) ? { shown: true } : {}) } as T;
     };
@@ -140,12 +144,12 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
       const a = await take(dn);
       if (a !== null) chosen.push([dn, a]);
     }
-    // Choice's other tokens, by their contracts: only those its EVM swap routes, and only with
+    // Choice's other tokens, by their contracts: only those its swap routes, and only with
     // its lists' flags to weigh them by (one flagged is never read). Read from the contract
     // itself, never named by an LCD's token pair; at most CHOICE_OTHERS_MAX.
     const others: [string, string][] = [];
     if (trust) {
-      for (const a of choice.pooled) {
+      for (const a of routed) {
         if (others.length >= CHOICE_OTHERS_MAX) break;
         if (contracts.has(a) || !/^0x[0-9a-f]{40}$/.test(a) || a === NATIVE || !choice.priced.has(a) || !rule([a], null).ok) continue;
         contracts.add(a);

@@ -95,8 +95,12 @@ export function createLogos(d: LogosDeps) {
     const [flagged, verifiedKeys, verifiedSymbols, ambiguous] = [strings(t?.flagged), strings(t?.verifiedKeys), strings(t?.verifiedSymbols), strings(t?.ambiguous)];
     const named = namedOf(t?.named);
     if (out.at > 0 && typeof o["trustAt"] === "number" && flagged && verifiedKeys && verifiedSymbols && ambiguous && named) {
-      out.trust = { flagged, verifiedKeys, verifiedSymbols, ambiguous, named };
+      // `traded` came later: a reading kept before it has none, so no token joins by it, and
+      // the lists are read again now rather than in a day (its flags still count meanwhile).
+      const traded = (strings(t?.traded) ?? []).filter((a) => /^0x[0-9a-f]{40}$/.test(a));
+      out.trust = { flagged, verifiedKeys, verifiedSymbols, ambiguous, named, traded };
       out.trustAt = o["trustAt"];
+      if (!Array.isArray(t?.traded)) out.at = 0;
     }
     return out;
   }

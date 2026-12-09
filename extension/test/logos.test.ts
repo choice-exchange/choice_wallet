@@ -182,7 +182,10 @@ test("the picker's flags are read back from disk only as the wallet writes them"
     await local.set(v);
     return createLogos({ fetch: choice().fetch, local, allowed: async () => false }).trust("mainnet");
   };
-  assert.deepEqual(await read(stored(ok)), ok);
+  // Kept before `traded` was: none.
+  assert.deepEqual(await read(stored(ok)), { ...ok, traded: [] });
+  const traded = `0x${"4a".repeat(20)}`;
+  assert.deepEqual(await read(stored({ ...ok, traded: [traded, "not an address", traded.toUpperCase()] })), { ...ok, traded: [traded] });
   // Kept under the rules before names were compared as they look: read again, not trusted.
   assert.equal(await read(stored(ok, 4)), null);
   for (const trust of [{ ...ok, ambiguous: undefined }, { ...ok, named: [] }, { ...ok, named: JSON.parse(`{"__proto__":["${FLAGGED}"]}`) as unknown }, { ...ok, named: { moss: [FLAGGED] } }, { ...ok, named: { MOSS: [] } }, { ...ok, named: { MOSS: Array(9).fill(FLAGGED) } }, { ...ok, flagged: [1] }]) {

@@ -232,7 +232,8 @@ function accepted(network: NetworkId, lists: readonly (readonly ListedLogo[])[])
 }
 
 /** One token as a list names it, with a logo or without: what the swap picker weighs. */
-export type ListedToken = { denom: string | null; address: string | null; symbol: string; verified: boolean; suspect: boolean };
+/** `pools`: how many pools Choice prices it in (`/tokens`' `stats.pools`; 0 elsewhere). */
+export type ListedToken = { denom: string | null; address: string | null; symbol: string; verified: boolean; suspect: boolean; pools: number };
 
 /** Every token a list names (`/registry`'s entries, `/tokens`' and `/route/tokens`' tokens):
  *  suspect when Choice hides it, calls it an impersonator or flags it. Null unless the body's
@@ -247,8 +248,15 @@ export function listedTokens(body: unknown, field: "entries" | "tokens", min: nu
     symbol: text(e["symbol"]) ?? "",
     verified: e["verification"] === "verified",
     suspect: e["hidden"] === true || e["impersonates"] != null || e["verification"] === "flagged",
+    pools: poolsOf(e["stats"]),
   }));
   return out.length >= min ? out : null;
+}
+
+/** A `/tokens` entry's pool count, when it gives one: a whole number up to 1,000. */
+function poolsOf(stats: unknown): number {
+  const n = isObject(stats) ? stats["pools"] : undefined;
+  return typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 1000 ? n : 0;
 }
 
 /** What Choice's lists say of tokens beyond their logos, kept for the swap picker. By
@@ -257,7 +265,11 @@ export function listedTokens(body: unknown, field: "entries" | "tokens", min: nu
  *  folded (`confusableKey`): `verifiedSymbols`, verified tokens' names; `ambiguous`, names two
  *  or more unverified tokens on the lists share; `named`, each other name one unverified token
  *  on the lists holds alone, with that token's keys. */
-export type ListTrust = { flagged: string[]; verifiedKeys: string[]; verifiedSymbols: string[]; ambiguous: string[]; named: Record<string, string[]> };
+/** `traded`: the addresses (lowercase) of the tokens on the first list (`/tokens`, Choice's
+ *  active markets) that are in at least one of its pools and flagged by no list: Choice's swap
+ *  routes these, including tokens it prices over CosmWasm (checked on mainnet 2026-12-09:
+ *  QUNT, SHROOM, SAI, 1MORE and MOTION route; the CosmWasm-priced tokens off that list don't). */
+export type ListTrust = { flagged: string[]; verifiedKeys: string[]; verifiedSymbols: string[]; ambiguous: string[]; named: Record<string, string[]>; traded: string[] };
 
 /** The most of each kind kept (Choice's lists name a few thousand tokens), and the most keys
  *  one token has (its denom, its CW20 form, its address). */
@@ -329,8 +341,12 @@ export function listTrust(network: NetworkId, lists: readonly (readonly ListedTo
     if (ts.length > 1 || ts[0]!.keys.size > MAX_TOKEN_KEYS) ambiguous.push(n);
     else named[n] = [...ts[0]!.keys];
   }
-  const out: ListTrust = { flagged: [...flagged], verifiedKeys: [...verifiedKeys], verifiedSymbols: [...verifiedSymbols], ambiguous, named };
-  return [out.flagged, out.verifiedKeys, out.verifiedSymbols, out.ambiguous, Object.keys(named)].every((x) => x.length <= MAX_TRUST) ? out : null;
+  const traded = new Set<string>();
+  (lists[0] ?? []).forEach((l, i) => {
+    if (l.address && l.pools > 0 && !l.suspect && !tokens.get(root(i))?.suspect) traded.add(l.address.toLowerCase());
+  });
+  const out: ListTrust = { flagged: [...flagged], verifiedKeys: [...verifiedKeys], verifiedSymbols: [...verifiedSymbols], ambiguous, named, traded: [...traded] };
+  return [out.flagged, out.verifiedKeys, out.verifiedSymbols, out.ambiguous, Object.keys(named), out.traded].every((x) => x.length <= MAX_TRUST) ? out : null;
 }
 
 /** What the rule says of a token: `ok`, it may be named "On Choice"; `verified`, Choice
