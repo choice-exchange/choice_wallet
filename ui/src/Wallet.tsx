@@ -198,6 +198,9 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   const evmChain = picked?.kind === "evm" && chain === picked.key ? picked : undefined;
   const evmHeld = evmChain ? (chains?.find((h) => h.chain === evmChain.key) ?? null) : null;
   const [picking, setPicking] = useState(false);
+  // Which opening of the chain picker a pick belongs to: a pick's answer closes the picker
+  // only if it wasn't opened again meanwhile.
+  const pickerOpened = useRef(0);
   /** What other screens read (NFTs, trading and liquidity, approvals, swap tokens), for this
    *  account and network while the popup is open. */
   const kept = useMemo(() => new Kept(), [address, status.network]);
@@ -431,12 +434,13 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   /** Show another chain, or switch between mainnet and the test networks (the sheet stays
    *  open for that, its totals reading again). */
   async function pickChain(next: ChainView, network: NetworkId = status.network) {
+    const opened = pickerOpened.current;
     const r = await backend.send({ type: "pick_chain", chain: next, network });
     if (!r.ok) {
       setError(r.error.message);
       return;
     }
-    if (network === status.network) setPicking(false);
+    if (network === status.network && opened === pickerOpened.current) setPicking(false);
     onStatus(r.result);
   }
   /** Each chain in the picker, with what the account holds there: Injective, Solana, then
@@ -1052,7 +1056,10 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
         const openAccounts = () => setView({ name: "accounts" });
         const bar = (
           <TokensBar
-            network={<ChainPill chain={showAll ? ALL_CHAINS : chain} network={status.network} onClick={() => setPicking(true)} />}
+            network={<ChainPill chain={showAll ? ALL_CHAINS : chain} network={status.network} onClick={() => {
+                  pickerOpened.current++;
+                  setPicking(true);
+                }} />}
             {...(hasNfts ? { nfts: { on: shownPane === "nfts", onToggle: () => setPane(shownPane === "nfts" ? "tokens" : "nfts") } } : {})}
             onManage={showAll || chain === "injective" ? () => setView({ name: "tokens" }) : undefined}
             onRefresh={() => {
