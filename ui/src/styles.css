@@ -1736,3 +1736,32 @@ form .body:has(> .side-toggle) > .error { margin: -2px 2px; font-size: 12.5px; l
 .tx-copy { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
 .tx-copy svg { color: var(--dim); }
 .tx-copy:hover svg { color: var(--gold); }
+
+/* Settings' smaller screens: a quiet line under a group, Turbo's terms. */
+.setting-note { margin: 2px 2px 0; }
+.setting-section + .setting-section { margin-top: 8px; }
+.turbo-terms { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.turbo-terms p { margin: 0; font-size: 12px; line-height: 17px; color: var(--muted); }
+.turbo-terms .link { padding: 0; margin: 0; font-size: 12px; color: var(--text); }
+.turbo-terms .link:hover { color: var(--gold); }
+
+/* Approvals: each kind one card of rows, as Settings' groups are. */
+.approvals { display: flex; flex-direction: column; gap: 6px; }
+.approvals > .section-head { margin-top: 8px; padding: 0 2px; }
+.approvals > .section-head:first-child { margin-top: 0; }
+.body .approvals .token-list { gap: 0; border-radius: var(--radius-card); background: var(--card); overflow: hidden; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
+.body .approvals .token-list > .token { background: transparent; box-shadow: none; border-radius: 0; padding: 10px 14px; }
+.body .approvals .token-list > .token + .token { box-shadow: inset 0 1px 0 var(--rule); }
+.approvals-empty { padding-top: 40px; }
+.approvals-more { color: var(--dim); font-size: 12px; line-height: 17px; margin-top: auto; padding-top: 8px; }
+.approvals-more summary { cursor: pointer; text-align: center; list-style: none; color: var(--dim); font-weight: 600; }
+.approvals-more summary::-webkit-details-marker { display: none; }
+.approvals-more summary:hover { color: var(--muted); }
+.approvals-more[open] summary { margin-bottom: 8px; }
+.approvals-more p { margin: 0 0 6px; }
+
+/* A password field and its eye. */
+.password-field { position: relative; display: block; width: 100%; }
+.password-field > .input { padding-right: 44px; }
+.password-eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; color: var(--dim); }
+.password-eye[aria-pressed="true"] { color: var(--gold); }

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 
 import { useBackend } from "./backend";
 import { CheckIcon, CopyIcon } from "./icons";
-import { BackBar, Callout, Screen } from "./kit";
+import { BackBar, Callout, clock, PasswordInput, Screen, useCountdown } from "./kit";
 import type { Status, WalletInfo } from "./protocol";
 import { useRequest } from "./request";
 
@@ -22,18 +22,24 @@ function PasswordStep({
   action,
   busy,
   error,
+  retryAt = null,
   danger,
+  placeholder = "Your password",
   ready = true,
   children,
   onPassword,
   onBack,
 }: {
   title: string;
-  lead: string;
+  lead?: string;
   warning?: ReactNode;
+  /** The password field's placeholder. */
+  placeholder?: string;
   action: string;
   busy: boolean;
   error: string | null;
+  /** When the password may be tried again, after too many wrong ones (unix ms). */
+  retryAt?: number | null;
   danger?: boolean;
   /** False while the rest of the form isn't filled in. */
   ready?: boolean;
@@ -42,6 +48,7 @@ function PasswordStep({
   onBack: () => void;
 }) {
   const [password, setPassword] = useState("");
+  const wait = useCountdown(error ? retryAt : null);
   return (
     <form
       style={{ height: "100%" }}
@@ -54,16 +61,16 @@ function PasswordStep({
         top={<BackBar title={title} onBack={onBack} />}
         foot={
           <>
-            {error && <p className="error">{error}</p>}
-            <button className={danger ? "btn btn-danger" : "btn btn-gold"} type="submit" disabled={busy || !password || !ready}>
-              {busy ? "Checking…" : action}
+            {error && <p className="error">{wait > 0 ? "Too many wrong tries. Wait, then try again." : error}</p>}
+            <button className={danger ? "btn btn-danger" : "btn btn-gold"} type="submit" disabled={busy || !password || !ready || wait > 0}>
+              {busy ? "Checking…" : wait > 0 ? `Try again in ${clock(wait)}` : action}
             </button>
           </>
         }
       >
-        <p className="lead">{lead}</p>
+        {lead && <p className="lead">{lead}</p>}
         {warning}
-        <input className="input" type="password" aria-label="Password" placeholder="Your password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+        <PasswordInput aria-label="Password" placeholder={placeholder} autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
         {children}
       </Screen>
     </form>
@@ -75,7 +82,7 @@ function PasswordStep({
 const CLEAR_MS = 30_000;
 
 export function RevealView({ what, wallet, status, onBack }: { what: "phrase" | "key"; wallet?: WalletInfo | undefined; status: Status; onBack: () => void }) {
-  const { run, error, busy } = useRequest();
+  const { run, error, busy, retryAt } = useRequest();
   const backend = useBackend();
   const [shown, setShown] = useState<{ phrase?: string; private_key?: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -91,7 +98,7 @@ export function RevealView({ what, wallet, status, onBack }: { what: "phrase" | 
   useEffect(() => clear, []);
   const account = status.accounts[status.active];
   const phrase = wallet?.type === "mnemonic";
-  const title = what === "phrase" ? (phrase ? "Recovery phrase" : "Private key") : "Account key";
+  const title = what === "phrase" ? (phrase ? "Recovery phrase" : "Private key") : "Private key";
 
   if (!shown) {
     return (
@@ -102,12 +109,13 @@ export function RevealView({ what, wallet, status, onBack }: { what: "phrase" | 
             ? phrase
               ? `The words that restore every account in ${wallet?.name ?? "this wallet"}.`
               : `The key that restores ${wallet?.name ?? "this wallet"}.`
-            : `${account?.name ?? "This account"}'s private key, to use it in another wallet.`
+            : `The key to ${account?.name ?? "this account"} alone, to import it into another wallet.`
         }
         warning={<Callout level="red">Anyone who sees it can take your funds. Never type it into a site.</Callout>}
         action="Show"
         busy={busy}
         error={error}
+        retryAt={retryAt}
         onPassword={(password) =>
           void run({ type: "reveal_secret", password, ...(what === "key" ? { index: status.active } : wallet ? { wallet: wallet.id } : {}) }).then((r) => r && setShown(r))
         }
@@ -169,26 +177,28 @@ export function RevealView({ what, wallet, status, onBack }: { what: "phrase" | 
 }
 
 export function ChangePasswordView({ onDone, onBack }: { onDone: (s: Status) => void; onBack: () => void }) {
-  const { run, error, busy } = useRequest();
+  const { run, error, busy, retryAt } = useRequest();
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
+  const [shown, setShown] = useState(false);
   const ok = [...next].length >= MIN_PASSWORD && next === again;
   const mismatch = again.length > 0 && next !== again && again.length >= next.length;
   return (
     <PasswordStep
       title="Change password"
-      lead="Enter the password you use now, then the new one."
-      warning={<Callout level="amber">If someone learned your old password, move your funds to a new recovery phrase.</Callout>}
+      placeholder="Current password"
       action="Change password"
       busy={busy}
       ready={ok}
       error={error}
+      retryAt={retryAt}
       onPassword={(password) => void run({ type: "change_password", password, new_password: next.normalize("NFC") }).then((s) => s && onDone(s))}
       onBack={onBack}
     >
-      <input className="input" type="password" aria-label="New password" placeholder={`New password, at least ${MIN_PASSWORD} characters`} value={next} onChange={(e) => setNext(e.target.value)} />
-      <input className="input" type="password" aria-label="Repeat the new password" placeholder="Repeat it" value={again} onChange={(e) => setAgain(e.target.value)} />
+      <PasswordInput aria-label="New password" placeholder={`New password, at least ${MIN_PASSWORD} characters`} shown={shown} onShow={setShown} value={next} onChange={(e) => setNext(e.target.value)} />
+      <PasswordInput aria-label="Repeat the new password" placeholder="Repeat the new password" shown={shown} value={again} onChange={(e) => setAgain(e.target.value)} />
       {mismatch && <p className="error">The new passwords don&apos;t match.</p>}
+      <p className="meta setting-note">Your keys stay the same. If someone may know the old password, move your funds to a new wallet.</p>
     </PasswordStep>
   );
 }
@@ -196,7 +206,7 @@ export function ChangePasswordView({ onDone, onBack }: { onDone: (s: Status) => 
 /** Every wallet and account out of the wallet. Chrome's storage files may keep copies until it
  *  compacts them, which an extension can't force; removing the extension deletes them (run-6). */
 export function ResetView({ onRemoved, onBack }: { onRemoved: (s: Status) => void; onBack: () => void }) {
-  const { run, error, busy } = useRequest();
+  const { run, error, busy, retryAt } = useRequest();
   return (
     <PasswordStep
       title="Reset Choice Wallet"
@@ -206,6 +216,7 @@ export function ResetView({ onRemoved, onBack }: { onRemoved: (s: Status) => voi
       danger
       busy={busy}
       error={error}
+      retryAt={retryAt}
       onPassword={(password) => void run({ type: "reset", password }).then((s) => s && onRemoved(s))}
       onBack={onBack}
     />
@@ -215,7 +226,7 @@ export function ResetView({ onRemoved, onBack }: { onRemoved: (s: Status) => voi
 /** One wallet and its accounts out of the wallet (Chrome's storage files may keep a copy, as
  *  for a reset). */
 export function RemoveWalletView({ wallet, onRemoved, onBack }: { wallet: WalletInfo; onRemoved: (s: Status) => void; onBack: () => void }) {
-  const { run, error, busy } = useRequest();
+  const { run, error, busy, retryAt } = useRequest();
   return (
     <PasswordStep
       title={`Remove ${wallet.name}`}
@@ -231,6 +242,7 @@ export function RemoveWalletView({ wallet, onRemoved, onBack }: { wallet: Wallet
       danger
       busy={busy}
       error={error}
+      retryAt={retryAt}
       onPassword={(password) => void run({ type: "remove_wallet", wallet: wallet.id, password }).then((s) => s && onRemoved(s))}
       onBack={onBack}
     />

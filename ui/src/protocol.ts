@@ -3,7 +3,8 @@
 // side later. The UI never sees the keystore or the unlock key, only what's below.
 
 /** The vault's and the host's error shape. */
-export type HostError = { code: string; message: string };
+/** `retry_at` (unix ms): when a refused password may be tried again. */
+export type HostError = { code: string; message: string; retry_at?: number };
 export type Result<T> = { ok: true; result: T } | { ok: false; error: HostError };
 
 /** An account as the vault's `accounts` lists it. */

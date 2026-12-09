@@ -15,6 +15,8 @@ export function useRequest() {
   /** The host's code for `error` ("no_liquidity", say), for a screen that answers some apart. */
   const [code, setCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** When a refused password may be tried again (unix ms), if the host said. */
+  const [retryAt, setRetryAt] = useState<number | null>(null);
   async function run<R extends UiRequest>(req: R): Promise<Reply<R> | null> {
     setError(null);
     setCode(null);
@@ -30,7 +32,8 @@ export function useRequest() {
     if (r.ok) return r.result;
     setError(r.error.message);
     setCode(r.error.code);
+    setRetryAt(r.error.retry_at ?? null);
     return null;
   }
-  return { run, error, code, setError, busy };
+  return { run, error, code, setError, busy, retryAt };
 }
