@@ -54,7 +54,7 @@ Regenerating protobuf code or test vectors (not needed for a normal build):
 
 ## Status
 
-Phase 0, pre-alpha. Not for real funds.
+Beta. It works with real funds, but it is still being tested: keep to small amounts.
 
 ## Security
 

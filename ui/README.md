@@ -1,7 +1,7 @@
 # Choice Wallet UI
 
 The wallet's screens, in React, shared by every platform: the Chrome extension now, the
-desktop app (Tauri) and mobile later. Pre-alpha: not for real funds.
+desktop app (Tauri) and mobile later. Beta: keep to small amounts while it is tested.
 
 Licensed GPL-3.0 ([LICENSE](LICENSE)).
 

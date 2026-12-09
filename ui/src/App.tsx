@@ -13,7 +13,7 @@ import { forgetTxNotes } from "./txNotes";
 import { Wallet } from "./Wallet";
 
 const UNREACHABLE = "The wallet didn't answer. Try again.";
-const FOOTNOTE = "Pre-alpha. Not for real funds.";
+const FOOTNOTE = "Beta. Keep to small amounts.";
 
 type View =
   | { name: "loading" }

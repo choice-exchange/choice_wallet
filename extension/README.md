@@ -6,8 +6,8 @@ content scripts, by the origin the browser reports. The popup is the shared UI
 ([../ui](../ui)) with a `chrome.runtime` backend (`src/popup.ts`); the same page, opened as
 `popup.html?approve=<id>`, is a site's approval window. Sites reach the wallet through two
 content scripts: `src/inpage.ts` (the EIP-6963 provider and `window.choice`, in the page's
-world) and `src/relay.ts` (isolated world, carries messages). Pre-alpha: not for real
-funds.
+world) and `src/relay.ts` (isolated world, carries messages). Beta: keep to small
+amounts while it is tested.
 
 Licensed GPL-3.0 ([LICENSE](LICENSE)); the Rust crates it uses are Apache-2.0.
 
