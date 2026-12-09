@@ -2049,15 +2049,16 @@ try {
     await wallet.close();
     await stranger.close();
   }
-  // A request while locked unlocks in its approval window (DESIGN.md). The field doesn't take
-  // focus (the site opens the window while the user may be typing on its page), and the Enter
-  // that unlocks can't also answer: the review's button arms 800 ms after it shows, as always.
+  // A request while locked unlocks in its approval window (DESIGN.md): a connect, as a
+  // signature asked while locked is refused at once. The field doesn't take focus (the site
+  // opens the window while the user may be typing on its page), and the Enter that unlocks
+  // can't also answer: the review's button arms 800 ms after it shows, as always.
   {
     const wallet = await openPopup();
     await wallet.waitText("Account");
     await wallet.eval(`chrome.runtime.sendMessage({ type: "lock" })`);
     await wallet.close();
-    await ask("personal_sign", [`0x${Buffer.from("Asked while locked").toString("hex")}`, addrs[1]]);
+    await ask("eth_requestAccounts");
     a = await approval();
     await a.waitText("Unlock Choice Wallet to see the request.", 15000);
     if (await a.eval(`document.activeElement?.tagName === "INPUT"`)) throw new Error("the approval window's password field took focus");
@@ -2065,14 +2066,18 @@ try {
     await a.fill('input[aria-label="Password"]', 0, "correct horse battery staple");
     await a.eval(`document.querySelector('input[aria-label="Password"]').focus()`);
     await a.press("Enter");
-    await a.waitText("Asked while locked", 15000);
+    for (let t = 0; (await a.eval(`document.body.innerText.includes("Unlock Choice Wallet to see the request.")`)) || !(await a.eval(`[...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Connect")`)); t += 100) {
+      if (t > 15000) throw new Error(`no request after unlocking in the window: ${await a.eval("document.body.innerText")}`);
+      await sleep(100);
+    }
     await a.press("Enter");
     const early = await site.eval(`Promise.race([window.__r.then(() => true), new Promise((r) => setTimeout(() => r(false), 600))])`);
     if (early) throw new Error(`the Enter after unlocking answered the request: ${JSON.stringify(await answer())}`);
+    await a.shot("17z2-site-unlocked");
     await sleep(900);
     await a.click("Reject");
     if ((await answer()).code !== 4001) throw new Error("the request asked while locked wasn't rejected");
-    console.log("site: a request while locked unlocks in its window (field not focused), and the Enter that unlocks can't answer it");
+    console.log("site: a connect while locked unlocks in its window (field not focused), and the Enter that unlocks can't answer it");
   }
   // A sale straight through Injective's swap precompile (run-6): shown as a swap on the INJ
   // orderbook, its market's tokens named, and its minimum of 1 base unit of USDT weighed red.
