@@ -986,8 +986,10 @@ fn derivative_limit_orders_and_cancels_build_and_read_back() {
     // of 10 at 0.5 under a mark of 6 on 0.4167 of margin is 12×, not 144×. At 0.2 of margin
     // it is 25× and amber, its room from that price.
     let stink = |margin: &str| {
-        decode(json!([{ "type": "derivative_limit_order", "market_id": market, "subaccount_id": sub(&me, 0),
-                        "side": "buy", "price": "0.5", "quantity": "10", "margin": margin }]))
+        decode(
+            json!([{ "type": "derivative_limit_order", "market_id": market, "subaccount_id": sub(&me, 0),
+                        "side": "buy", "price": "0.5", "quantity": "10", "margin": margin }]),
+        )
     };
     let leverage_said = |d: &Value| {
         d["risk"]["findings"]
@@ -999,7 +1001,10 @@ fn derivative_limit_orders_and_cancels_build_and_read_back() {
     };
     assert_eq!(leverage_said(&stink("0.4167")), None);
     let said = leverage_said(&stink("0.2")).expect("25× is amber");
-    assert!(said.starts_with("At 25× leverage, a move of about 1.5% against it"), "{said}");
+    assert!(
+        said.starts_with("At 25× leverage, a move of about 1.5% against it"),
+        "{said}"
+    );
 
     // A cancel of one of its own orders, by hash.
     let d = decode(
