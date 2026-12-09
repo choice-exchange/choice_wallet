@@ -122,14 +122,18 @@ export async function fetchLiquidations(fetch: Fetch, base: string, subaccountId
 }
 
 /** The liquidator's transaction behind `l`, from the user's LCD: the `MsgLiquidatePosition`
- *  at its height for its trading account and market. Null when the node doesn't have it. */
+ *  at its height for its trading account and market, or a `MsgBatchLiquidatePositions` that
+ *  lists it (exchange v2; what liquidators on mainnet send, checked 2026-12-08). Null when
+ *  the node doesn't have it. */
 export async function liquidationTx(lcd: Lcd, l: Pick<Liquidation, "height" | "subaccountId" | "marketId">): Promise<string | null> {
   const { txs } = await lcd.searchTxs(`tx.height=${l.height}`, 1, 100);
+  const it = (x: unknown) => isObject(x) && String(x["subaccount_id"]).toLowerCase() === l.subaccountId && String(x["market_id"]).toLowerCase() === l.marketId;
   for (const tx of txs) {
     for (const m of tx.messages) {
       const type = m["@type"];
-      if (typeof type !== "string" || !type.endsWith(".MsgLiquidatePosition")) continue;
-      if (String(m["subaccount_id"]).toLowerCase() === l.subaccountId && String(m["market_id"]).toLowerCase() === l.marketId) return tx.hash;
+      if (typeof type !== "string") continue;
+      if (type.endsWith(".MsgLiquidatePosition") && it(m)) return tx.hash;
+      if (type.endsWith(".MsgBatchLiquidatePositions") && Array.isArray(m["liquidations"]) && m["liquidations"].some(it)) return tx.hash;
     }
   }
   return null;

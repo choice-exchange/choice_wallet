@@ -300,18 +300,11 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
   const preposition = prepositionOf(a);
   const party = a.counterparty === undefined ? "" : partyName(a.counterparty, validators, network);
   const who = a.bridge?.recipient && !a.bridge.incoming ? ` · to ${shortAddress(a.bridge.recipient)}` : a.counterparty === undefined ? "" : ` · ${preposition} ${party}`;
-  const lines = a.changes.slice(0, 2);
-  // The token it's about, on the icon's corner: what came in (a swap's buy), else what moved.
-  const badge = (a.changes.find((c) => !c.amount.startsWith("-")) ?? a.changes[0] ?? a.moved?.[0])?.denom ?? a.approval?.denom;
+  const lines = rowLines(a.changes, tokens);
   return (
     <button className={dim ? "activity is-hidden" : "activity"} data-hash={a.evmHash ?? a.hash} onClick={onOpen}>
       <span className={`activity-icon${!a.ok ? " failed" : incoming ? " in" : ""}`}>
         <Icon size={18} />
-        {badge && (
-          <span className="activity-badge">
-            <TokenMark denom={badge} symbol={rowSymbol(badge, tokens[badge])} known={tokens[badge]?.known ?? false} small />
-          </span>
-        )}
       </span>
       <span className="name">
         <span className="title-line">
@@ -324,14 +317,12 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
         </span>
       </span>
       <span className="value">
-        {lines.map((c, i) => (
+        {lines.map((c) => (
           <span key={c.denom} className={c.amount.startsWith("-") ? "amount" : "amount in"}>
             {/* A token off the wallet's list keeps its address, under the amount so the row
                 doesn't squeeze. */}
             {amountLabel(c, tokens).split(" · ")[0]}
             {amountLabel(c, tokens).includes(" · ") && <span className="amount-addr">{amountLabel(c, tokens).split(" · ")[1]}</span>}
-            {/* More than two tokens: a count beside the last, not a line of its own. */}
-            {i === lines.length - 1 && a.changes.length > 2 && <span className="amount-more">+{a.changes.length - 2}</span>}
           </span>
         ))}
         {/* Between two of its trading accounts: still the account's, so no sign. */}
@@ -348,8 +339,27 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
   );
 }
 
+/** What a row shows of what moved: what went out and what came in, one of each (the
+ *  largest, by value where both are priced, else by whole tokens). The rest, such as dust a
+ *  swap's route handed back, is in the details. */
+function rowLines(changes: readonly Coin[], tokens: Tokens): Coin[] {
+  if (changes.length <= 2) return [...changes];
+  const priced = changes.every((c) => tokens[c.denom]?.priceUsd);
+  const size = (c: Coin) => {
+    const t = tokens[c.denom];
+    const whole = Number(c.amount.replace("-", "")) / 10 ** (t?.decimals ?? 0);
+    return priced ? whole * Number(t!.priceUsd) : whole;
+  };
+  const top = (xs: Coin[]) => xs.reduce<Coin | undefined>((m, c) => (!m || size(c) > size(m) ? c : m), undefined);
+  const out = top(changes.filter((c) => c.amount.startsWith("-")));
+  const got = top(changes.filter((c) => !c.amount.startsWith("-")));
+  return [out, got].filter((c): c is Coin => c !== undefined);
+}
+
 function rowTitle(a: ActivityItem): string {
   const revoked = a.approval?.amount === "0";
+  // A perp order by its market and side: "ZETA short", "ZETA long closed".
+  if (a.perp?.base) return a.perp.close ? `${a.perp.base} ${a.perp.long ? "short" : "long"} closed` : `${a.perp.base} ${a.perp.long ? "long" : "short"}`;
   return a.kind === "other" || a.kind === "orderbook" ? (a.label ?? TITLE[a.kind]) : revoked ? "Approval removed" : a.kind === "bridge" && a.bridge?.chain ? `Bridged ${a.bridge.incoming ? "from" : "to"} ${a.bridge.chain}` : TITLE[a.kind];
 }
 
@@ -489,8 +499,8 @@ export function TxSheet({ a, tokens, validators, network, onClose }: { a: Activi
   );
 }
 
-/** A perp position a liquidator closed: its market and side, size and price, and the margin
- *  it held, all lost. The row opens its details. */
+/** A perp position a liquidator closed: its market and side, and the margin it held, all
+ *  lost. Its size and price are in the details. */
 function LiquidationRow({ a, liq, tokens, onOpen }: { a: ActivityItem; liq: NonNullable<ActivityItem["liquidation"]>; tokens: Tokens; onOpen: () => void }) {
   const side = liq.long ? "long" : "short";
   return (
@@ -503,14 +513,11 @@ function LiquidationRow({ a, liq, tokens, onOpen }: { a: ActivityItem; liq: NonN
           {liq.base} {side} liquidated
         </span>
         <span className="sub">
-          {timeLabel(a.time)} · {QTY.format(Number(liq.quantity))} at {liq.price}
+          {timeLabel(a.time)}
           {liq.account === 0 ? "" : ` · account ${liq.account}`}
         </span>
       </span>
-      <span className="value">
-        {liq.margin && <span className="amount down">-{amountLabel(liq.margin, tokens).replace(/^[-+]/, "")}</span>}
-        <span className="amount dim">Margin lost</span>
-      </span>
+      <span className="value">{liq.margin && <span className="amount down">-{amountLabel(liq.margin, tokens).replace(/^[-+]/, "")}</span>}</span>
     </button>
   );
 }

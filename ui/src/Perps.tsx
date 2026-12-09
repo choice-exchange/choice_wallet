@@ -134,7 +134,13 @@ const MARKET_SORTS: readonly { label: string; key: SortKey; desc: boolean }[] = 
   { label: "Name (A–Z)", key: "market", desc: false },
 ];
 
-/** The Perps tab: every active market, searchable, the biggest 24h movers first. */
+/** A market with orders in its book, on either side. */
+function tradeable(m: PerpMarket): boolean {
+  return (m.bid ?? 0) > 0 || (m.ask ?? 0) > 0;
+}
+
+/** The Perps tab: every active market with orders in its book (any, searched for), the
+ *  biggest 24h movers first. */
 export function PerpsView({ tabs, onMarket, trading, onTrading, onMove }: { tabs: ReactNode; onMarket: (id: string) => void; trading: number; onTrading: (n: number) => void; onMove?: (to: number) => void }) {
   const { value: markets, error } = useMarkets();
   const [find, setFind] = useState("");
@@ -155,7 +161,8 @@ export function PerpsView({ tabs, onMarket, trading, onTrading, onMove }: { tabs
       if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
       return sort.desc ? y - x : x - y;
     };
-    return (markets ?? []).filter((m) => !q || m.ticker.toUpperCase().includes(q)).sort((a, b) => cmp(a, b) || rank(a) - rank(b) || a.ticker.localeCompare(b.ticker));
+    // A market with no orders on either side can't be traded: listed only when searched for.
+    return (markets ?? []).filter((m) => (q ? m.ticker.toUpperCase().includes(q) : tradeable(m))).sort((a, b) => cmp(a, b) || rank(a) - rank(b) || a.ticker.localeCompare(b.ticker));
   }, [markets, find, sort]);
   const head = (key: SortKey, label: string) => (
     <button
@@ -209,7 +216,7 @@ export function PerpsView({ tabs, onMarket, trading, onTrading, onMove }: { tabs
               )}
             </IconMenu>
           </span>
-          {head("market", find.trim() ? `${shown.length} of ${markets.length} markets` : `${markets.length} markets`)}
+          {head("market", find.trim() ? `${shown.length} of ${markets.length} markets` : `${shown.length} markets`)}
           <span className="market-cols">
             {head("price", "Price")}
             {head("change", "24h")}
@@ -325,7 +332,8 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
   const mine = inv?.subaccounts.flatMap((s) => s.positions.filter((p) => p.marketId === id).map((p) => ({ ...p, nonce: s.nonce }))) ?? [];
   // The position in view; none once it's closed (or before the inventory is read).
   const focused = focus === undefined ? null : (mine.find((p) => p.nonce === focus) ?? null);
-  const spread = market?.bid && market.ask ? market.ask - market.bid : null;
+  /** The spread, a percent of the price between the best bid and ask. */
+  const spread = market?.bid && market.ask ? spreadPercent(market.bid, market.ask) : null;
   const px = market ? tickPrice(market.minPriceTick) : usdPrice;
   async function close(nonce: number) {
     const r = await run({ type: "prepare_perp_close", market: id, nonce, slippage: Number(slippage) / 10_000 });
@@ -1301,7 +1309,11 @@ const QTY = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 function OrderBook({ book, spread, px }: { book: PerpBook | null; spread: number | null; px: (v: number) => string }) {
   if (!book) return <div className="skeleton" style={{ height: 200 }} />;
   if (book.bids.length === 0 && book.asks.length === 0) return <p className="empty">No orders in the book.</p>;
-  const most = Math.max(...book.bids.map((l) => l.quantity), ...book.asks.map((l) => l.quantity), 1);
+  // A level whose size shows as 0 (dust left at a price) says nothing.
+  const shown = (l: { quantity: number }) => QTY.format(l.quantity) !== "0";
+  const asks = book.asks.filter(shown);
+  const bids = book.bids.filter(shown);
+  const most = Math.max(...bids.map((l) => l.quantity), ...asks.map((l) => l.quantity), 1);
   const row = (side: "ask" | "bid") => (l: { price: number; quantity: number }) => (
     <div key={`${side}${l.price}`} className={`book-row ${side}`}>
       <span className="book-bar" style={{ width: `${(l.quantity / most) * 100}%` }} />
@@ -1315,11 +1327,26 @@ function OrderBook({ book, spread, px }: { book: PerpBook | null; spread: number
         <span>Price</span>
         <span>Size</span>
       </div>
-      {[...book.asks].reverse().map(row("ask"))}
-      <div className="book-spread">{spread !== null ? `Spread ${px(spread)}` : "—"}</div>
-      {book.bids.map(row("bid"))}
+      {[...asks].reverse().map(row("ask"))}
+      <div className="book-spread">{spreadLabel(book, spread)}</div>
+      {bids.map(row("bid"))}
     </div>
   );
+}
+
+/** The gap between a bid and an ask, as a percent of the price between them. */
+function spreadPercent(bid: number, ask: number): number | null {
+  const mid = (ask + bid) / 2;
+  return mid > 0 && ask >= bid ? ((ask - bid) / mid) * 100 : null;
+}
+
+/** "Spread 0.06%": the market's own best prices, else the book's. */
+function spreadLabel(book: PerpBook, spread: number | null): string {
+  const ask = book.asks[0]?.price;
+  const bid = book.bids[0]?.price;
+  const pct = spread ?? (ask !== undefined && bid !== undefined ? spreadPercent(bid, ask) : null);
+  if (pct === null) return "—";
+  return `Spread ${pct < 0.01 ? "<0.01" : pct.toFixed(2)}%`;
 }
 
 /** What closing now would make or lose: through the book, after the taker fee. */

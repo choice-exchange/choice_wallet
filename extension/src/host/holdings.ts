@@ -531,6 +531,19 @@ export function createHoldings(d: HoldingsDeps) {
     }
   }
 
+  /** A perp market, read once per popup session (null, not kept, when the read fails). */
+  async function perpMarketOf(network: NetworkId, client: Lcd, marketId: string): Promise<PerpMarket | null> {
+    const key = `${network} ${marketId}`;
+    let market = liqMarkets.get(key);
+    if (!market) {
+      market = perpMarket(client, marketId, Date.now() / 1000).catch(() => null);
+      liqMarkets.set(key, market);
+    }
+    const m = await market;
+    if (!m) liqMarkets.delete(key);
+    return m;
+  }
+
   /** Page `page` of the account's perp liquidations, as Activity rows: Injective's indexer
    *  for its own trading accounts' trades (a liquidator's transaction is not the account's,
    *  so the tx index never shows one), then each one's market and the liquidator's
@@ -545,21 +558,12 @@ export function createHoldings(d: HoldingsDeps) {
     }
     const items = await Promise.all(
       found.map(async (l): Promise<Activity | null> => {
-        const mkey = `${network} ${l.marketId}`;
-        let market = liqMarkets.get(mkey);
-        if (!market) {
-          market = perpMarket(client, l.marketId, Date.now() / 1000).catch(() => null);
-          liqMarkets.set(mkey, market);
-        }
         const tkey = `${network} ${l.tradeId}`;
         const [m, hash] = await Promise.all([
-          market,
+          perpMarketOf(network, client, l.marketId),
           liqTxs.get(tkey) ?? liquidationTx(client, l).catch(() => null),
         ]);
-        if (!m) {
-          liqMarkets.delete(mkey);
-          return null;
-        }
+        if (!m) return null;
         if (hash) liqTxs.set(tkey, hash);
         return liquidationActivity(l, m, ids.indexOf(l.subaccountId), hash);
       }),
@@ -637,7 +641,29 @@ export function createHoldings(d: HoldingsDeps) {
       const liq = await liquidated;
       // First, so its row is the one kept if the liquidator's transaction shows up anyway.
       lists.unshift(liq.items);
+      // A liquidation whose transaction the node couldn't name: the liquidator's transaction
+      // the index has at that height (one this account didn't sign, liquidating) is the same
+      // event, so it takes that row's hash and the row goes.
+      const liquidating = (a: Activity) => !a.signed && a.kind === "orderbook" && a.label === "Liquidation";
+      for (const l of liq.items) {
+        if (!l.liquidation?.unknownTx) continue;
+        const row = lists.flat().find((a) => a.height === l.height && liquidating(a));
+        if (row) {
+          l.hash = row.hash;
+          delete l.liquidation.unknownTx;
+        }
+      }
+      const liqHeights = new Set(liq.items.map((l) => l.height));
+      for (let i = 1; i < lists.length; i++) lists[i] = lists[i]!.filter((a) => !(liqHeights.has(a.height) && liquidating(a)));
       const items = mergeActivity(lists).map((a) => (a.bridge ? { ...a, bridge: { ...a.bridge, ...bridgeLabel(network, a.bridge.domain, a.bridge.mintRecipient) } } : a));
+      // Perp orders by their market ("ZETA short"), from the markets the wallet reads anyway.
+      await Promise.all(
+        items.map(async (a) => {
+          if (!a.perp) return;
+          const m = await perpMarketOf(network, client, a.perp.marketId);
+          if (m) a.perp.base = m.base;
+        }),
+      );
       const denoms = new Set(items.flatMap((a) => [...a.changes, ...a.fee, ...(a.moved ?? []), ...(a.liquidation?.margin ? [a.liquidation.margin] : [])].map((c) => c.denom).concat(a.approval ? [a.approval.denom] : [])));
       const tokens = await labels(network, denoms);
       return {

@@ -73,6 +73,9 @@ export interface Activity {
   /** For kind "liquidation": one of the account's perp positions, closed by a liquidator
    *  (see ./liquidations.ts). `hash` is the liquidator's transaction, unless `unknownTx`. */
   liquidation?: LiquidationInfo;
+  /** For kind "orderbook": a perp order, one market and side. `close`: it carried no margin,
+   *  so it only closed (reduce-only). `base` ("ZETA") once the wallet has read the market. */
+  perp?: { marketId: string; long: boolean; close: boolean; base?: string };
 }
 
 export interface LiquidationInfo {
@@ -242,12 +245,16 @@ const ORDER_LABELS: Record<string, string> = {
   MsgBatchUpdateOrders: "Orders updated",
   MsgIncreasePositionMargin: "Margin added",
   MsgDecreasePositionMargin: "Margin removed",
+  // Someone's liquidation (a liquidator's transaction); one of this account's positions
+  // comes in as its own row, from ./liquidations.ts.
+  MsgLiquidatePosition: "Liquidation",
+  MsgBatchLiquidatePositions: "Liquidation",
 };
 
 /** What an orderbook transaction did, when all its messages do one thing: a move between the
  *  balance and a trading account, or between two of them (with what moved), or an order. A
  *  trading account is named by its number only when it is this account's own. */
-function orderbook(messages: readonly Record<string, unknown>[], address: string): { label?: string; moved?: Coin[] } {
+function orderbook(messages: readonly Record<string, unknown>[], address: string): { label?: string; moved?: Coin[]; perp?: NonNullable<Activity["perp"]> } {
   const names = messages.map((m) => EXCHANGE_MSG.exec(String(m["@type"] ?? ""))?.[1] ?? "");
   const kind = names.every((n) => n === names[0]) ? names[0] : undefined;
   /** A subaccount's number when it is this account's, else null. */
@@ -282,7 +289,24 @@ function orderbook(messages: readonly Record<string, unknown>[], address: string
     return { label, ...(moved.length ? { moved } : {}) };
   }
   const label = kind ? ORDER_LABELS[kind] : undefined;
+  if ((kind === "MsgCreateDerivativeMarketOrder" || kind === "MsgCreateDerivativeLimitOrder") && messages.length === 1) {
+    const perp = perpOrder(messages[0]!["order"]);
+    if (perp) return { label: label!, perp };
+  }
   return label ? { label } : {};
+}
+
+/** A derivative order's market and side ("BUY", "SELL_PO", "STOP_BUY"…), and whether it only
+ *  closes: no margin, which the chain allows only for reduce-only orders. */
+function perpOrder(order: unknown): NonNullable<Activity["perp"]> | null {
+  if (!isObject(order)) return null;
+  const info = order["order_info"];
+  const marketId = typeof order["market_id"] === "string" ? order["market_id"].toLowerCase() : "";
+  const type = String(order["order_type"] ?? "");
+  const margin = order["margin"];
+  if (!/^0x[0-9a-f]{64}$/.test(marketId) || !isObject(info) || !/(^|_)(BUY|SELL)(_|$)/.test(type)) return null;
+  if (typeof margin !== "string" || !/^[0-9]+(?:\.[0-9]+)?$/.test(margin)) return null;
+  return { marketId, long: /(^|_)BUY(_|$)/.test(type), close: /^0+(?:\.0+)?$/.test(margin) };
 }
 
 /** A contract call's message: an object in wasmd's `MsgExecuteContract`, a JSON string in
@@ -400,6 +424,10 @@ export function summarize(tx: IndexedTx, address: string, evm?: EvmView): Activi
         if (outs.length === 0 && call?.to && call.input === "0x" && changes[0]!.denom === "inj") return kindOf("send", call.to);
       }
     }
+    // Through Choice's aggregator or router, one token for another: a swap, with whatever
+    // dust the route handed back beside what was bought.
+    const choice = Object.values(NETWORKS).some((n) => [n.choice.aggregator, n.choice.universalRouter].some((c) => c !== null && call?.to === c.toLowerCase()));
+    if (signed && base.ok && choice && downs === 1 && ups >= 1) return kindOf("swap");
     if (ups === 1 && downs === 1) {
       // INJ wrapped into (or out of) the contract called, one for one: wINJ.
       const [a, b] = changes as [Coin, Coin];

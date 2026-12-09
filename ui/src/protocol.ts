@@ -1063,6 +1063,9 @@ export type ActivityItem = {
     account: number;
     unknownTx?: true;
   };
+  /** For kind "orderbook": a perp order's market and side; `close`: reduce-only. `base`
+   *  ("ZETA") when the wallet read the market. */
+  perp?: { marketId: string; long: boolean; close: boolean; base?: string };
 };
 
 export type ActivityPage = {

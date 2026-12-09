@@ -127,6 +127,27 @@ test("the liquidator's transaction: the MsgLiquidatePosition at that height for 
   assert.equal(await liquidationTx(lcd, { ...l!, marketId: `0x${"34".repeat(32)}` }), null);
 });
 
+test("the liquidator's transaction: a MsgBatchLiquidatePositions that lists it (2E4BC08F… on mainnet)", async () => {
+  const fetch = (async (input: string) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith("/node_info")) return new Response(JSON.stringify({ default_node_info: { network: "injective-1" } }));
+    const msg = {
+      "@type": "/injective.exchange.v2.MsgBatchLiquidatePositions",
+      sender: "inj1gtdg7svek9w5zppu4u4j5qm5wge0jl87936h7e",
+      liquidations: [
+        { subaccount_id: `0x${"93".repeat(32)}`, market_id: MARKET, order: null },
+        { subaccount_id: SUB, market_id: MARKET, order: null },
+      ],
+    };
+    const tx = { txhash: "2E4BC08F273BB1D7D41086826D2B5281FC27C0850BD6F55B281000640A93D4F4", height: "195151484", timestamp: "2026-12-08T22:01:05Z", code: 0, tx: { body: { messages: [msg] }, auth_info: { fee: { amount: [] } } }, events: [] };
+    return new Response(JSON.stringify({ tx_responses: [tx], total: "1" }));
+  }) as unknown as typeof globalThis.fetch;
+  const lcd = new Lcd(NETWORKS.mainnet, ["https://a.example"], fetch);
+  const [l] = parseLiquidations({ trades: [LIQUIDATED] }, [SUB]);
+  assert.equal(await liquidationTx(lcd, l!), "2E4BC08F273BB1D7D41086826D2B5281FC27C0850BD6F55B281000640A93D4F4");
+  assert.equal(await liquidationTx(lcd, { ...l!, subaccountId: `0x${"77".repeat(32)}` }), null);
+});
+
 test("as an Activity row: the market, side, size, price in the quote token, and the margin lost", () => {
   const [l] = parseLiquidations({ trades: [LIQUIDATED] }, [SUB]);
   const m = { ticker: "XRP/USDT PERP", base: "XRP", quoteDenom: "peggy0xdAC17F958D2ee523a2206206994597C13D831ec7", quoteDecimals: 6 };
