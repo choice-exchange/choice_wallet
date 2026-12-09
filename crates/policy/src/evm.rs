@@ -1015,10 +1015,12 @@ fn contract_call(
                 // Turbo: the wallet's own approval of all of a token it vouches for, to Permit2
                 // alone. Permit2 moves it only for whoever it lets, which the host checks is no
                 // one but Choice (and the rule below is red if not).
-                if ctx.origin.is_none() && ctx.turbo && vouched && spender == permit2() && amount >= UNLIMITED {
+                if ctx.origin.is_none() && ctx.turbo_until > 0 && vouched && spender == permit2() && amount >= UNLIMITED
+                {
                     allowance.rule = "turbo_allowance";
                     allowance.level = Level::Info;
-                    allowance.message = "Turbo: lets Permit2 move this token whenever you swap, from now on.".into();
+                    allowance.message =
+                        "Turbo: lets Permit2 move all of this token, until you revoke it, for whoever Permit2 lets spend it.".into();
                 }
                 out.push(allowance);
                 // Funding Permit2 funds whoever Permit2 already lets spend the token, as the
@@ -1254,9 +1256,10 @@ fn contract_call(
                         && !crate::amounts::balance(ctx, &token.to_checksum_hex()).is_some_and(|b| amount > b);
                     let mut f = swap::permit2_approve(choice, &token, &spender, amount, expiration, own);
                     // Turbo: the wallet's own, all of the token, to one of Choice's swap
-                    // contracts (not its position manager), until its expiry.
+                    // contracts (not its position manager), ending no later than Turbo does.
                     if ctx.origin.is_none()
-                        && ctx.turbo
+                        && ctx.turbo_until > 0
+                        && expiration <= ctx.turbo_until
                         && tx.to == permit2()
                         && amount >= UNLIMITED
                         && choice.is_some_and(|c| c.executor(&spender).is_some())

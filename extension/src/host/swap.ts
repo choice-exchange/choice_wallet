@@ -58,6 +58,9 @@ interface Stored {
 /** All of a token, as an ERC20 allowance and as Permit2's (uint160). */
 const ALL_256 = 2n ** 256n - 1n;
 const ALL_160 = 2n ** 160n - 1n;
+/** Turbo ending sooner than this counts as off: twice the five minutes `stepsFor` wants left on
+ *  a Permit2 allowance. */
+const TURBO_MARGIN_S = 10 * 60;
 
 /** `turbo`: when the user's Turbo setting ends (unix seconds), 0 when off. */
 export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown: (network: NetworkId) => Promise<string[]>, now: () => number = Date.now, permit2?: Permit2Records, trustOf?: (network: NetworkId) => Promise<ListTrust | null>, turbo?: () => Promise<number>) {
@@ -323,31 +326,36 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
     };
     const tokens = [q.from, q.to, ...pair(q.from, q.tokenIn), ...pair(q.to, q.tokenOut)];
     // Turbo: all of the token, Permit2's until the setting ends. The vault builds these only
-    // to Permit2 and Choice's swap contracts, and says so in the review.
-    const until = (await turbo?.()) ?? 0;
-    const rules = until > 0 ? { turbo: true } : undefined;
-    if (until > 0) extra.swap = { ...extra.swap, turbo: until };
+    // to Permit2 and Choice's swap contracts, and the rules say them plainly only up to the
+    // setting's end (`turbo_until`). In its last minutes Turbo is off here: a Permit2 approval
+    // ending that soon would be asked for again before each swap (stepsFor).
+    const end = (await turbo?.()) ?? 0;
+    const until = end > Math.floor(now() / 1000) + TURBO_MARGIN_S ? end : 0;
     if (step === "approve") {
       // What this gives Permit2, any spender Permit2 already lets spend this token, or that
       // holds a permit signed here, can take before the swap does (run-4, run-5). Such a
-      // spender is revoked first; one the wallet couldn't check for is said in the review.
+      // spender is revoked first; one the wallet couldn't check for is said in the review,
+      // and with that unknown Turbo gives Permit2 this swap's amount only, not all of it.
       const others = await permit2Others(network, q);
       const other = others.spenders[0];
       if (other) return fail("permit2_spender", `Permit2 still lets ${other.slice(0, 6)}…${other.slice(-4)} spend this token. Revoke that in Approvals first.`);
       if (others.unchecked) extra.swap = { ...extra.swap, permit2Unchecked: true };
-      const all = until > 0 ? ALL_256 : amount;
+      const turboHere = until > 0 && !others.unchecked;
+      if (turboHere) extra.swap = { ...extra.swap, turbo: until };
+      const all = turboHere ? ALL_256 : amount;
       return sender.prepareEvmCall(network, account, {
         to: q.tokenIn,
         amount: all,
-        call: { type: "approve", ...(until > 0 ? { turbo: true } : {}) },
+        call: { type: "approve", ...(turboHere ? { turbo: true } : {}) },
         erc20: q.tokenIn,
         tokens,
         extra,
-        ...(rules ? { rules } : {}),
+        ...(turboHere ? { rules: { turbo_until: until } } : {}),
         expect: (d) => (d.call["type"] === "approve" && same(String(d.call["spender"]), net.choice.permit2) && d.call["amount"] === all.toString() ? null : "The approval isn't the one asked for."),
       });
     }
     if (step === "permit2") {
+      if (until > 0) extra.swap = { ...extra.swap, turbo: until };
       const all = until > 0 ? ALL_160 : amount;
       return sender.prepareEvmCall(network, account, {
         to: net.choice.permit2,
@@ -355,7 +363,7 @@ export function createSwaps(sender: Sender, session: Store, fetch: Fetch, shown:
         call: { type: "permit2_approve", token: q.tokenIn, spender: q.route.to, expiration: until > 0 ? until : Math.floor(now() / 1000) + PERMIT2_FOR_S, ...(until > 0 ? { turbo: true } : {}) },
         tokens,
         extra,
-        ...(rules ? { rules } : {}),
+        ...(until > 0 ? { rules: { turbo_until: until } } : {}),
         expect: (d) => (d.call["type"] === "permit2_approve" && same(String(d.call["spender"]), q.route.to) && d.call["amount"] === all.toString() ? null : "The approval isn't the one asked for."),
       });
     }

@@ -10,7 +10,7 @@ import { chainKey, keepsRecipient, UNKNOWN_CHAIN } from "./sendChain";
 import { ArrowDownIcon, ArrowRightIcon, BookIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon, PlusIcon, SearchIcon } from "./icons";
 import { ChainMark, chainName } from "./Chains";
 import { Dropdown } from "./Dropdown";
-import { BackBar, Callout, compactAmount, formatUsd, ListedCheck, Screen, shortAddress } from "./kit";
+import { BackBar, Callout, compactAmount, Detailed, formatUsd, ListedCheck, Screen, shortAddress } from "./kit";
 import { DeviceStep } from "./Ledger";
 import { BridgeCard, MintCard } from "./Bridge";
 import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, ClReviewInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, PerpReviewMarket, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState, WalletInfo } from "./protocol";
@@ -18,7 +18,7 @@ import { useRequest } from "./request";
 import { permissionName } from "./permissions";
 import { accountName, reviewName } from "./tradingAccounts";
 import { TURBO_FOREVER } from "./turbo";
-import { movesByRoute, shown, spenderName, visible, type PositionLine, type Shown, type StakeLine, type TradeLine, type VoteLine } from "./review";
+import { cardSays, movesByRoute, shown, spenderName, visible, type PositionLine, type Shown, type StakeLine, type TradeLine, type VoteLine } from "./review";
 import { TokenMark } from "./TokenMark";
 import { ValueLost } from "./valueLost";
 
@@ -785,9 +785,9 @@ export function Review({
       )}
       {/* What the risk rules found comes first: it must never sit below the fold. */}
       {risk.findings
-        // An order's or a cancel's plain description: its card below says the same, from the
-        // same decode. Anything the rules warn about still shows.
-        .filter((f) => !(f.level === "info" && ((f.rule === "derivative_order" && trades.length > 0) || (f.rule === "cancel_order" && cancels.length > 0) || (f.rule === "position_margin" && marginCardSays) || (["allowance", "turbo_allowance", "permit2_limited", "permit2_turbo"].includes(f.rule) && view.approvals.length > 0) || (f.rule === "swap" && view.swaps.length > 0))))
+        // A plain description a card below says too, from the same decode (cardSays matches
+        // them). Anything the rules warn about still shows.
+        .filter((f) => !cardSays(f, view, marginCardSays))
         .map((f, i) => (
           <Callout key={i} level={f.level}>
             {visible(f.message)}
@@ -1076,11 +1076,10 @@ export function Review({
       <div className="well rows">
         <div className="row">
           <span>Network fee</span>
-          {/* In dollars when priced, else the amount short; on hover the exact amount, and the
-              endpoint that simulated it (docs/SECURITY.md: the review names it). */}
-          <span className="num" title={[view.fee.map(coin).join(" + "), `${view.evm ? "Estimated" : "Simulated"} on ${review.checkedBy}`].filter(Boolean).join("\n")}>
-            {usd(view.fee)?.replace("≈ <", "Under ") ?? (view.fee.map(shortCoin).join(" + ") || "None")}
-          </span>
+          {/* In dollars when priced, else the amount short; on hover, a tap or a key press the
+              exact amount, and the endpoint that simulated it (docs/SECURITY.md: the review
+              names it). */}
+          <Detailed more={[view.fee.map(coin).join(" + "), `${view.evm ? "Estimated" : "Simulated"} on ${review.checkedBy}`]}>{usd(view.fee)?.replace("≈ <", "Under ") ?? (view.fee.map(shortCoin).join(" + ") || "None")}</Detailed>
         </div>
         {review.dataFee && source && (
           <div className="row">
@@ -1173,18 +1172,28 @@ export function SwapCards({
             <div className="surface-hero swap-card compact" key={`w${i}`}>
               <div className="eyebrow swap-label">Swap</div>
               <div className="swap-line">
-                <Figure coin={sw.from} t={tokens[sw.from.denom]} short max={max} />
+                <Figure coin={sw.from} t={tokens[sw.from.denom]} max={max} />
                 <span className="meta">You pay</span>
               </div>
+              {realName(sw.from.denom, tokens[sw.from.denom]) && (
+                <div className="meta mono" style={{ marginTop: 4, wordBreak: "break-all" }}>
+                  {realName(sw.from.denom, tokens[sw.from.denom])}
+                </div>
+              )}
               <div className="swap-divider" aria-hidden="true">
                 <span className="convert-arrow">
                   <ArrowDownIcon size={14} />
                 </span>
               </div>
               <div className="swap-line">
-                <Figure coin={floored(sw.minimum)} t={tokens[sw.minimum.denom]} short max={max} />
+                <Figure coin={floored(sw.minimum)} t={tokens[sw.minimum.denom]} max={max} />
                 <span className="meta">At least</span>
               </div>
+              {realName(sw.minimum.denom, tokens[sw.minimum.denom]) && (
+                <div className="meta mono" style={{ marginTop: 4, wordBreak: "break-all" }}>
+                  {realName(sw.minimum.denom, tokens[sw.minimum.denom])}
+                </div>
+              )}
               {sw.recipient.toLowerCase() !== from.toLowerCase() && (
                 <div className="meta danger-text" style={{ marginTop: 8, wordBreak: "break-all" }}>
                   Paid to {sw.recipient}
@@ -1200,14 +1209,24 @@ export function SwapCards({
         return (
           <div className="surface-hero" key={`w${i}`}>
             <div className="eyebrow">You swap</div>
-            <Figure coin={sw.from} t={tokens[sw.from.denom]} short max={max} />
+            <Figure coin={sw.from} t={tokens[sw.from.denom]} max={max} />
             {usd?.([sw.from]) && <div className="meta num" style={{ marginTop: 4, marginLeft: 46 }}>{usd?.([sw.from])}</div>}
+            {realName(sw.from.denom, tokens[sw.from.denom]) && (
+              <div className="meta mono" style={{ marginTop: 4, marginLeft: 46, wordBreak: "break-all" }}>
+                {realName(sw.from.denom, tokens[sw.from.denom])}
+              </div>
+            )}
             <div className="convert-arrow" aria-hidden="true">
               <ArrowDownIcon size={18} />
             </div>
             <div className="eyebrow">You get at least</div>
-            <Figure coin={floored(sw.minimum)} t={tokens[sw.minimum.denom]} short max={max} />
+            <Figure coin={floored(sw.minimum)} t={tokens[sw.minimum.denom]} max={max} />
             {step && <div className="meta num" style={{ marginTop: 4, marginLeft: 46 }}>Expected {coin({ denom: sw.minimum.denom, amount: step.expectedOut })}</div>}
+            {realName(sw.minimum.denom, tokens[sw.minimum.denom]) && (
+              <div className="meta mono" style={{ marginTop: 4, marginLeft: 46, wordBreak: "break-all" }}>
+                {realName(sw.minimum.denom, tokens[sw.minimum.denom])}
+              </div>
+            )}
             {sw.recipient.toLowerCase() !== from.toLowerCase() && (
               <div className="meta danger-text" style={{ marginTop: 8, wordBreak: "break-all" }}>
                 Paid to {sw.recipient}
@@ -1228,7 +1247,9 @@ export function SwapCards({
         const then = step ? (step.left === 0 ? "" : step.left === 1 ? "Then the swap." : "Then one more approval, and the swap.") : "";
         // Turbo's: all of the token, standing (Permit2's until the setting ends).
         const all = BigInt(a.amount) >= 2n ** 100n;
-        const turboEnd = step?.turbo === undefined ? null : step.turbo >= TURBO_FOREVER ? "until you turn Turbo off and revoke it" : `until ${new Date(step.turbo * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+        // How long, as signed: Permit2's end decoded from the call (never the setting's), and
+        // the token's own approval to Permit2, which has none.
+        const allEnd = a.via === "permit2" && a.until !== undefined && a.until < TURBO_FOREVER ? `until ${new Date(a.until * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "until you revoke it";
         if (all) {
           return (
             <div className="surface-hero" key={`a${i}`}>
@@ -1240,7 +1261,7 @@ export function SwapCards({
                 {step?.turbo !== undefined ? "Turbo: " : ""}
                 <span title={a.spender}>{who}</span> can take any amount
                 {a.via === "permit2" ? " through Permit2" : ""}
-                {a.via === "permit2" && turboEnd ? `, ${turboEnd}` : step?.turbo !== undefined ? ", for your swaps from now on" : ""}. {then}
+                , {allEnd}. {then}
               </p>
             </div>
           );
@@ -1425,7 +1446,8 @@ export function SentView({
         }[phase];
     icon = phase === "delivered" ? "success" : finish || phase === "stuck" ? "slow" : "pending";
   }
-  // A failed trigger order whose price the mark passed: close at the mark, or build it again.
+  // A failed trigger order whose price the mark passed: close the whole position at the mark
+  // (the failure doesn't say which level of several it was), or build it again.
   const closeOffered = !!onCloseNow && s === "failed" && "passed" in state && !!state.passed && !retryError;
   const retryOffered = !!onRetry && s === "failed" && !retryError;
   return (
@@ -1451,7 +1473,7 @@ export function SentView({
                 setRetryError(why);
               }}
             >
-              {retrying ? "Checking…" : "Close now at the mark"}
+              {retrying ? "Checking…" : "Close whole position"}
             </button>
           ) : null}
           {retryOffered ? (

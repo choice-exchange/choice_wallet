@@ -9,6 +9,7 @@ import { CheckIcon, EyeIcon, EyeOffIcon, GlobeIcon, LockIcon, SwapIcon, WarningI
 import { BackBar, Callout, clock, PasswordInput, Phrase, Screen, Segmented, useCountdown } from "./kit";
 import type { NewSecret, Reply, Result, Status, UiRequest } from "./protocol";
 import { prune } from "./tradingAccounts";
+import { forgetTxNotes } from "./txNotes";
 import { Wallet } from "./Wallet";
 
 const UNREACHABLE = "The wallet didn't answer. Try again.";
@@ -47,9 +48,12 @@ export function App() {
   }
   function show(s: Status) {
     setError(null);
-    // The page's own record of each account's trading account goes with the accounts.
-    if (!s.hasWallet) prune(null);
-    else if (s.unlocked) prune(new Set(s.accounts.map((a) => a.addresses["cosmos:injective-1"] ?? "")));
+    // The page's own records (each account's trading account, what the wallet sent) go with
+    // the accounts.
+    if (!s.hasWallet) {
+      prune(null);
+      forgetTxNotes();
+    } else if (s.unlocked) prune(new Set(s.accounts.map((a) => a.addresses["cosmos:injective-1"] ?? "")));
     move(s.unlocked ? { name: "home", status: s } : s.hasWallet ? { name: "unlock", phrase: s.phrase } : { name: "welcome" });
   }
   function go(v: View) {
@@ -631,7 +635,9 @@ function Unlock({ busy, error, retryAt, phrase, onForgot, onSubmit }: { busy: bo
 /** The password, its errors and the wait after wrong tries: the toolbar popup's unlock
  *  screen, and the approval window's when a site asks while the wallet is locked.
  *  `error` "Wrong password." says so in the button; anything else, under the field. */
-export function UnlockForm({ busy, error, retryAt, onForgot, onSubmit }: { busy: boolean; error: string | null; retryAt: number | null; onForgot?: () => void; onSubmit: (password: string) => void }) {
+/** `focus`: the field takes focus as it opens; not in an approval window, which a site opens
+ *  while the user may be typing on its page (each Enter there would spend a try). */
+export function UnlockForm({ busy, error, retryAt, onForgot, onSubmit, focus = true }: { busy: boolean; error: string | null; retryAt: number | null; onForgot?: () => void; onSubmit: (password: string) => void; focus?: boolean }) {
   const [p, setP] = useState("");
   /** Typing again puts the last error away; the next try shows its own. */
   const [typed, setTyped] = useState(false);
@@ -652,7 +658,7 @@ export function UnlockForm({ busy, error, retryAt, onForgot, onSubmit }: { busy:
     >
       <PasswordInput
         className={wrong ? "input invalid" : "input"}
-        autoFocus
+        autoFocus={focus}
         placeholder="Password"
         aria-label="Password"
         aria-invalid={wrong}

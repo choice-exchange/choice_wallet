@@ -1988,7 +1988,7 @@ html[data-window="approve"] .body > .callout { padding: 9px 12px; font-size: 12.
 @media (prefers-reduced-motion: no-preference) { .more-below.shown { animation: more-bob 1.6s ease-in-out 2; } }
 @keyframes more-bob { 50% { translate: -50% 3px; } }
 /* An argument's long value: one line, the whole on hover, copied on click. */
-.ap-value { all: unset; cursor: pointer; text-align: right; font-variant-numeric: tabular-nums; }
+.ap-value { all: unset; cursor: pointer; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; word-break: break-all; }
 .ap-value:hover { color: var(--text); text-decoration: underline dotted; text-underline-offset: 3px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A send's recipient: the whole address, small, under the amount. */
@@ -1998,3 +1998,9 @@ html[data-window="approve"] .body > .callout { padding: 9px 12px; font-size: 12.
 .ap-message { max-height: 168px; overflow-y: auto; margin: 0; }
 .ap-line-side-amount { font-weight: 600; font-size: 13px; white-space: nowrap; }
 .ap-main .grant-list { margin: 0; }
+
+/* A figure with more to it (kit Detailed): the exact fee and the endpoint, on a tap too. */
+.detailed { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.detailed-toggle { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; text-decoration: underline dotted var(--dim); text-underline-offset: 3px; }
+.detailed-toggle:hover, .detailed-toggle:focus-visible { color: var(--gold); }
+.detailed-more { font-size: 12px; color: var(--muted); text-align: right; overflow-wrap: anywhere; }

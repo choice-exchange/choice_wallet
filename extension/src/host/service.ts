@@ -184,12 +184,12 @@ export function createService(d: Deps) {
     return prices !== false;
   }
 
-  /** How near liquidation (percent of the mark) a position is said to be; 0: off. */
   /** Turbo's end (unix seconds), 0 when off or past. */
   async function turbo(): Promise<number> {
     const { turbo_until } = await d.local.get(["turbo_until"]);
     return typeof turbo_until === "number" && turboOn(turbo_until, Math.floor(Date.now() / 1000)) ? turbo_until : 0;
   }
+  /** How near liquidation (percent of the mark) a position is said to be; 0: off. */
   async function liqAlert(): Promise<number> {
     const { liq_alert } = await d.local.get(["liq_alert"]);
     return typeof liq_alert === "number" && LIQ_CHOICES.includes(liq_alert) ? liq_alert : DEFAULT_LIQ;
@@ -1057,11 +1057,8 @@ export function createService(d: Deps) {
         }
         return sender.status(a.net, r.hash);
       }
-      case "dapp_request": {
-        const out = dapps.request(r.id);
-        const icon = out.ok ? siteIcons.get(out.result.origin) : undefined;
-        return out.ok && icon ? { ok: true, result: { ...out.result, icon } } : out;
-      }
+      case "dapp_request":
+        return dapps.request(r.id);
       case "dapp_review":
         return dapps.review(r.id);
       case "dapp_answer":
@@ -1077,19 +1074,9 @@ export function createService(d: Deps) {
     }
   }
 
-  /** Each site's icon, as its page last named it: a look only, shown beside its host (which
-   *  is what says which site it is). Kept while the worker runs, as requests are. */
-  const siteIcons = new Map<string, string>();
-
   /** A message from a web page, through the content script, at `origin` (from the browser). */
   async function dapp(origin: string, message: unknown): Promise<DappReply> {
     await added.load();
-    if (typeof message === "object" && message !== null && "icon" in message) {
-      const { icon, ...rest } = message as { icon?: unknown };
-      const ok = siteIcon(icon);
-      if (ok) siteIcons.set(origin, ok);
-      message = rest;
-    }
     return dapps.handle(origin, message);
   }
 
@@ -1120,19 +1107,6 @@ export function createService(d: Deps) {
  *  the top frame of a tab, https. Plain http on this machine only with `localSites`, which
  *  only a build for testing sites (`build.mjs --local-sites`, or `--dev`) sets. The origin
  *  is the browser's, never the page's say. */
-/** A site's icon, if it is one the approval window may show: an https address, or a small
- *  image as a data URL. Drawn by an <img>, where nothing in it runs. */
-export function siteIcon(icon: unknown): string | null {
-  if (typeof icon !== "string" || icon.length > 32_768) return null;
-  if (/^data:image\/(png|x-icon|vnd\.microsoft\.icon|svg\+xml|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(icon)) return icon;
-  try {
-    const u = new URL(icon);
-    return u.protocol === "https:" && !u.username && !u.password ? u.href : null;
-  } catch {
-    return null;
-  }
-}
-
 export function dappOrigin(sender: { id?: string; origin?: string; url?: string; tab?: unknown; frameId?: number }, extensionId: string, localSites = false): string | null {
   if (sender.id !== extensionId || !sender.tab || sender.frameId !== 0 || typeof sender.origin !== "string") return null;
   let u: URL;

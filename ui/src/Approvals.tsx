@@ -140,7 +140,7 @@ export function ApprovalsView({ canSign, onReview, onBack }: { canSign: boolean;
             <ShieldIcon size={22} />
           </span>
           <strong>Nothing found</strong>
-          <span>No allowances or grants on this chain.</span>
+          <span>{s.unchecked.length > 0 ? "None in what was checked." : "No allowances or grants on this chain."}</span>
         </div>
       )}
       <div className="approvals">
@@ -389,9 +389,10 @@ export function ApprovalsView({ canSign, onReview, onBack }: { canSign: boolean;
       )}
 
       </div>
+      {/* What wasn't checked is said, never folded away: the list never says nothing stands. */}
+      {s.unchecked.length > 0 && <p className="meta">Not checked here: {s.unchecked.join(", ")}.</p>}
       <details className="approvals-more">
-        <summary>{s.unchecked.length > 0 ? "What this list doesn't cover" : "How this list is found"}</summary>
-        {s.unchecked.length > 0 && <p>Not checked here: {s.unchecked.join(", ")}.</p>}
+        <summary>How this list is found</summary>
         <p>EVM permissions are found through the chain&apos;s history index and checked on your endpoint. Each is its own transaction; a Permit2 revoke is two, its signed permits cancelled first.</p>
       </details>
     </Screen>

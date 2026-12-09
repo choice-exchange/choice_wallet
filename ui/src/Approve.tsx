@@ -22,7 +22,7 @@ import sol from "./assets/tokens/sol.svg";
 import { arm, type ArmEnv } from "./arm";
 import { useBackend } from "./backend";
 import { ArrowDownIcon, CheckIcon, ChevronDownIcon, CloseIcon, CodeIcon, InfoIcon, LockIcon, WarningIcon } from "./icons";
-import { Callout, compactAmount, Phrase, Screen, shortAddress, tokenSub } from "./kit";
+import { Callout, compactAmount, Detailed, Phrase, Screen, shortAddress, tokenSub } from "./kit";
 import { DeviceStep } from "./Ledger";
 import { TokenMark } from "./TokenMark";
 import type { Coin, CosmosDisplay, DappRequest, Finding, DappReview, DeviceRequest, DeviceSignature, ListedChain, NetworkId, NewChain, Status, TokenInfo } from "./protocol";
@@ -247,7 +247,7 @@ export function ApproveView({ id, fit }: { id: string; fit?: (height: number) =>
   // Every request's header: the site (its icon, its host) and what it asks.
   const site = (
     <div className="approve-site">
-      <SiteIcon origin={req.origin} icon={req.icon} small />
+      <SiteIcon origin={req.origin} small />
       <span className="approve-site-text">
         <Origin origin={req.origin} />
         <span className="meta">{WHAT[req.kind]}</span>
@@ -259,7 +259,7 @@ export function ApproveView({ id, fit }: { id: string; fit?: (height: number) =>
     return (
       <div className="app approve-locked">
         <div className="locked-stage slide-in">
-          <SiteLink origin={req.origin} icon={req.icon} locked>
+          <SiteLink origin={req.origin} locked>
             <img src={mark} alt="" />
           </SiteLink>
           <div className="locked-ask">
@@ -270,7 +270,7 @@ export function ApproveView({ id, fit }: { id: string; fit?: (height: number) =>
         </div>
         <div className="foot">
           <Phrase phrase={status.phrase} />
-          <UnlockForm busy={unlocking} error={unlockError} retryAt={retryAt} onSubmit={(p) => void unlock(p)} />
+          <UnlockForm busy={unlocking} error={unlockError} retryAt={retryAt} focus={false} onSubmit={(p) => void unlock(p)} />
           <button className="btn btn-quiet" disabled={busy || unlocking} onClick={() => void answer(false)}>
             Reject
           </button>
@@ -356,10 +356,10 @@ export function ApproveView({ id, fit }: { id: string; fit?: (height: number) =>
 
 /** The site and what answers it, joined: the wallet's mark while locked (the lock between),
  *  the account it would connect once open. */
-function SiteLink({ origin, icon, locked, children }: { origin: string; icon?: string | undefined; locked?: boolean; children: ReactNode }) {
+function SiteLink({ origin, locked, children }: { origin: string; locked?: boolean; children: ReactNode }) {
   return (
     <div className={locked ? "site-link locked" : "site-link"} aria-hidden="true">
-      <SiteIcon origin={origin} icon={icon} />
+      <SiteIcon origin={origin} />
       <span className="site-link-wire">
         {locked && (
           <span className="site-link-chip">
@@ -454,23 +454,10 @@ function Notes({ children }: { children: ReactNode }) {
   );
 }
 
-/** The site's own icon, or the first letter of its domain when it names none or it doesn't
- *  load. */
-function SiteIcon({ origin, icon, small }: { origin: string; icon?: string | undefined; small?: boolean }) {
-  const [failed, setFailed] = useState(false);
-  if (small) {
-    return !icon || failed ? (
-      <span className="site-icon-sm">{monogram(origin)}</span>
-    ) : (
-      <img className="site-icon-sm" src={icon} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-    );
-  }
-  if (!icon || failed) return <span className="site-link-end">{monogram(origin)}</span>;
-  return (
-    <span className="site-link-end site-icon">
-      <img src={icon} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-    </span>
-  );
+/** The site's mark: the first letter of its domain. Never the site's own icon: this page
+ *  can read the unlock key, so it decodes no image a site chose (SECURITY.md). */
+function SiteIcon({ origin, small }: { origin: string; small?: boolean }) {
+  return <span className={small ? "site-icon-sm" : "site-link-end"}>{monogram(origin)}</span>;
 }
 
 /** The first letter of the domain a site's host was registered under: its mark beside the
@@ -702,9 +689,9 @@ export function SignBody({ review, network, typed, onTyped, account }: { review:
         {view && (
           <div className="row">
             <span>Network fee</span>
-            <span className="num" title={[view.fee.map(amount).join(" + "), review.checkedBy ? `${d["kind"] === "evm_transaction" ? "Estimated" : "Simulated"} on ${review.checkedBy}` : ""].filter(Boolean).join("\n") || undefined}>
+            <Detailed more={[view.fee.map(amount).join(" + "), review.checkedBy ? `${d["kind"] === "evm_transaction" ? "Estimated" : "Simulated"} on ${review.checkedBy}` : ""]}>
               {view.fee.map((c) => (tokens[c.denom] ? `${compactAmount(c.amount.replace("-", ""), tokens[c.denom]!.decimals)} ${tokens[c.denom]!.symbol}` : amount(c))).join(" + ") || "None"}
-            </span>
+            </Detailed>
           </div>
         )}
         <div className="row">
@@ -823,7 +810,9 @@ function EvmCall({ d, coin, names, findings = [] }: { d: Record<string, unknown>
         </p>
       )}
       <ContractFlags findings={findings} />
+      {/* A call the rules warn about (one the wallet can't read, say) shows what it carries. */}
       <ArgsFold
+        open={findings.some((f) => f.level !== "info")}
         title="Contract and data"
         head={
           <>
@@ -918,12 +907,13 @@ function MoreBelow() {
   );
 }
 
-/** An argument's value on one line: a denom the wallet knows as its token, an address or
- *  other long word cut in the middle. The whole value is the tooltip and is copied on click. */
+/** An argument's value: a denom the wallet knows as its token; anything else whole, never cut
+ *  (two amounts, or two addresses alike at their ends, must not read the same), a long one
+ *  wrapping. A long value or a token's denom is copied on click. */
 function Value({ v, token }: { v: string; token?: TokenInfo | null }) {
   const [copied, setCopied] = useState(false);
   const long = !/\s/.test(v) && v.length > 22;
-  const text = token ? `${token.symbol}${token.known ? "" : " (unlisted)"}` : long ? `${v.slice(0, 10)}…${v.slice(-6)}` : v;
+  const text = token ? `${token.symbol}${token.known ? "" : " (unlisted)"}` : v;
   if (!token && !long) return <span>{visible(v)}</span>;
   return (
     <button
@@ -938,8 +928,8 @@ function Value({ v, token }: { v: string; token?: TokenInfo | null }) {
       }}
     >
       {copied ? "Copied" : visible(text)}
-      {/* The whole value stays in the page's text, for reading it out and for tests. */}
-      <span className="sr-only">{visible(v)}</span>
+      {/* A token's denom stays in the page's text, for reading it out and for tests. */}
+      {token && <span className="sr-only">{visible(v)}</span>}
     </button>
   );
 }
@@ -965,10 +955,11 @@ function Flags({ findings, short }: { findings: Finding[]; short: Record<string,
   );
 }
 
-/** A finding's sentence with the denoms in it named as the tokens they are. */
+/** A finding's sentence with the denoms in it named as the tokens they are: a listed token by
+ *  its symbol; an unlisted one's symbol is its creator's, which proves nothing, so it says so. */
 function tokenNamed(message: string, tokens: Record<string, TokenInfo>): string {
   let out = message;
-  for (const [dn, t] of Object.entries(tokens)) if (dn.length > 8 && out.includes(dn)) out = out.split(dn).join(t.symbol);
+  for (const [dn, t] of Object.entries(tokens)) if (dn.length > 8 && out.includes(dn)) out = out.split(dn).join(t.known ? t.symbol : `${t.symbol || shortDenom(dn)} (unlisted)`);
   return out;
 }
 
@@ -1002,7 +993,7 @@ function ArgsFold({ title, head, args, tokens = {}, network = "mainnet", open = 
         {head}
         {shown.map(([k, v], i) => (
           <div className="row" key={i}>
-            <span>{visible(words(k))}</span>
+            <span>{visible(k)}</span>
             <Value v={v} token={tokens[v] ?? knownToken(network, v)} />
           </div>
         ))}
@@ -1012,22 +1003,25 @@ function ArgsFold({ title, head, args, tokens = {}, network = "mainnet", open = 
   );
 }
 
-/** A contract call's arguments shown as rows; past this many, counted (all under Raw data). */
-const MAX_ARGS = 12;
+/** A contract call's arguments shown as rows; past this many, counted (all under Raw data). A
+ *  recipient deep in a call shows as surely as one at its top. */
+const MAX_ARGS = 200;
 
-/** A call's arguments, every leaf by its own key ("amount", "recipient"), in the call's own
- *  order, so a route's hops read hop by hop. */
-function leaves(v: unknown, key = "", out: [string, string][] = []): [string, string][] {
-  if (out.length > 200) return out;
+/** A call's arguments, every leaf by its path in words ("Offer asset · Amount", an array's
+ *  items numbered), in the call's own order, so a route's hops read hop by hop and two
+ *  "Amount"s say which is which. */
+function leaves(v: unknown, path: readonly string[] = [], out: [string, string][] = []): [string, string][] {
+  if (out.length > MAX_ARGS) return out;
+  const key = path.join(" · ") || "Value";
   if (v === null || typeof v !== "object") {
-    out.push([key || "value", typeof v === "string" ? v : JSON.stringify(v)]);
+    out.push([key, typeof v === "string" ? v : JSON.stringify(v)]);
   } else if (Array.isArray(v)) {
-    if (v.length === 0) out.push([key || "value", "none"]);
-    v.forEach((x) => leaves(x, key, out));
+    if (v.length === 0) out.push([key, "none"]);
+    v.forEach((x, i) => leaves(x, v.length > 1 ? [...path, `${i + 1}`] : path, out));
   } else {
     const entries = Object.entries(v as Record<string, unknown>);
-    if (entries.length === 0) out.push([key || "value", "nothing"]);
-    for (const [k, x] of entries) leaves(x, k, out);
+    if (entries.length === 0) out.push([key, "nothing"]);
+    for (const [k, x] of entries) leaves(x, [...path, words(k)], out);
   }
   return out;
 }
@@ -1077,6 +1071,7 @@ function MessageCard({ m, tokens, network, findings = [] }: { m: Record<string, 
         />
         <ContractFlags findings={findings} />
         <ArgsFold
+          open={findings.some((f) => f.level !== "info")}
           title="Contract and arguments"
           tokens={tokens}
           network={network}

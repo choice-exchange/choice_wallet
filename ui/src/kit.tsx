@@ -182,6 +182,26 @@ export function compactUsd(v: number): string {
   return COMPACT_USD.format(v);
 }
 
+
+/** A figure with more to it, such as the exact fee and the endpoint that checked it: its
+ *  title on hover, and under it on a tap or a key press, so touch and keyboard see it too. */
+export function Detailed({ children, more }: { children: ReactNode; more: readonly string[] }) {
+  const [open, setOpen] = useState(false);
+  const lines = more.filter(Boolean);
+  if (lines.length === 0) return <span className="num">{children}</span>;
+  return (
+    <span className="num detailed">
+      <button type="button" className="detailed-toggle" title={lines.join("\n")} aria-expanded={open} onClick={() => setOpen(!open)}>
+        {children}
+      </button>
+      {open && lines.map((l) => (
+        <span key={l} className="detailed-more">
+          {l}
+        </span>
+      ))}
+    </span>
+  );
+}
 /** What you hold, beside an amount field: a little wallet in place of the word "Balance" (read
  *  out as the word) and the amount short (77.94K), no symbol (the field's token says it). The
  *  exact amount on hover. */

@@ -415,7 +415,7 @@ fn turbo_swap_approvals_are_for_all_of_it_and_only_to_permit2_and_choice() {
     // With Turbo on, the wallet's own: said, not warned of.
     let d = ok(
         "decode",
-        json!({ "request": r, "context": { "erc20_contracts": [usdt], "turbo": true } }),
+        json!({ "request": r, "context": { "erc20_contracts": [usdt], "turbo_until": 1_800_000_000 } }),
     );
     assert_eq!(rules_of(&d), ["turbo_allowance"]);
     assert_eq!(d["risk"]["level"], "info");
@@ -427,13 +427,13 @@ fn turbo_swap_approvals_are_for_all_of_it_and_only_to_permit2_and_choice() {
     assert_eq!(d["risk"]["level"], "red");
     let d = ok(
         "decode",
-        json!({ "request": r, "context": { "erc20_contracts": [usdt], "turbo": true, "origin": "https://app.example", "origin_known": true } }),
+        json!({ "request": r, "context": { "erc20_contracts": [usdt], "turbo_until": 1_800_000_000, "origin": "https://app.example", "origin_known": true } }),
     );
     assert_eq!(d["risk"]["level"], "red");
     // Anyone else Permit2 lets spend the token could take it all: red, Turbo or not.
     let d = ok(
         "decode",
-        json!({ "request": r, "context": { "erc20_contracts": [usdt], "turbo": true, "permit2_spenders": ["0x4444444444444444444444444444444444444444"] } }),
+        json!({ "request": r, "context": { "erc20_contracts": [usdt], "turbo_until": 1_800_000_000, "permit2_spenders": ["0x4444444444444444444444444444444444444444"] } }),
     );
     assert_eq!(d["risk"]["level"], "red");
     // Only all of it: a Turbo approval of part is refused.
@@ -448,7 +448,10 @@ fn turbo_swap_approvals_are_for_all_of_it_and_only_to_permit2_and_choice() {
         )
     };
     let r = ok("build_evm", p2(aggregator, max160, 1_800_000_000))["request"].clone();
-    let d = ok("decode", json!({ "request": r, "context": { "turbo": true } }));
+    let d = ok(
+        "decode",
+        json!({ "request": r, "context": { "turbo_until": 1_800_000_000 } }),
+    );
     assert_eq!(rules_of(&d), ["permit2_turbo"]);
     assert_eq!(d["risk"]["level"], "info");
     assert!(
@@ -459,9 +462,28 @@ fn turbo_swap_approvals_are_for_all_of_it_and_only_to_permit2_and_choice() {
         "{}",
         d["risk"]["findings"][0]["message"]
     );
-    // Until it's revoked: said so.
+    // Past Turbo's end, or from a site: all of it is red, as without Turbo.
+    let d = ok(
+        "decode",
+        json!({ "request": r, "context": { "turbo_until": 1_799_999_999 } }),
+    );
+    assert_eq!(d["risk"]["level"], "red");
+    let d = ok(
+        "decode",
+        json!({ "request": r, "context": { "turbo_until": 1_800_000_000, "origin": "https://app.example", "origin_known": true } }),
+    );
+    assert_eq!(d["risk"]["level"], "red");
+    // Until it's revoked: said so, and only while Turbo has no end either.
     let r = ok("build_evm", p2(aggregator, max160, (1 << 48) - 1))["request"].clone();
-    let d = ok("decode", json!({ "request": r, "context": { "turbo": true } }));
+    let d = ok(
+        "decode",
+        json!({ "request": r, "context": { "turbo_until": 1_800_000_000 } }),
+    );
+    assert_eq!(d["risk"]["level"], "red");
+    let d = ok(
+        "decode",
+        json!({ "request": r, "context": { "turbo_until": (1u64 << 48) - 1 } }),
+    );
     assert!(
         d["risk"]["findings"][0]["message"]
             .as_str()

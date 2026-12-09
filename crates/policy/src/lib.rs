@@ -125,11 +125,12 @@ pub struct Context {
     /// screens.
     #[serde(default)]
     pub origin: Option<String>,
-    /// The user's Turbo setting is on: the wallet's own swap approvals (never a site's) are
-    /// for all of the token, to Permit2 and through it to Choice's swap contracts, the latter
-    /// until an expiry. Said, not warned of, only there.
+    /// When the user's Turbo setting ends (unix seconds; 0 when off, Permit2's largest expiry
+    /// when it has no end). On, the wallet's own swap approvals (never a site's) are for all
+    /// of the token, to Permit2 and through it to Choice's swap contracts, the latter until an
+    /// expiry no later than this. Said, not warned of, only there.
     #[serde(default)]
-    pub turbo: bool,
+    pub turbo_until: u64,
     /// The site has had a request approved before.
     #[serde(default)]
     pub origin_known: bool,

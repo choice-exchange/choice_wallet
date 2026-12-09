@@ -20,6 +20,15 @@ function read(): Notes {
   }
 }
 
+/** Drops every note: with no wallet left (Reset, Forgot password), what it sent goes too. */
+export function forgetTxNotes(): void {
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    // No page storage here.
+  }
+}
+
 /** Keeps `title` for the transaction `hash` (the last `MAX` kept). */
 export function noteTx(hash: string, title: string): void {
   try {

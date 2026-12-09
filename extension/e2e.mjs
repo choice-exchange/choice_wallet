@@ -978,8 +978,11 @@ try {
   await p.waitText("Review send");
   await p.waitText("1.5 INJ");
   await p.waitText(`You entered ${THEM_EVM}`);
-  // The endpoint that simulated it is named on the fee, on hover (SECURITY.md).
+  // The endpoint that simulated it is named on the fee (SECURITY.md): on hover, and on a tap,
+  // for touch and keyboard.
   await p.waitSel(`[title*="Simulated on 127.0.0.1:${lcd.address().port}"]`);
+  await p.eval(`document.querySelector(".detailed-toggle").click()`);
+  await p.waitText(`Simulated on 127.0.0.1:${lcd.address().port}`);
   // The address is drawn in fours, but selecting it copies the address alone.
   const copies = await p.eval(`(() => { const r = document.querySelector(".recipient"); getSelection().selectAllChildren(r); const s = getSelection().toString(); getSelection().removeAllRanges(); return s === r.textContent; })()`);
   if (!copies) throw new Error("selecting the recipient copies more than the address");
@@ -2045,6 +2048,31 @@ try {
     console.log(`changed events: the connected site heard ${heard}, a site that never connected heard none`);
     await wallet.close();
     await stranger.close();
+  }
+  // A request while locked unlocks in its approval window (DESIGN.md). The field doesn't take
+  // focus (the site opens the window while the user may be typing on its page), and the Enter
+  // that unlocks can't also answer: the review's button arms 800 ms after it shows, as always.
+  {
+    const wallet = await openPopup();
+    await wallet.waitText("Account");
+    await wallet.eval(`chrome.runtime.sendMessage({ type: "lock" })`);
+    await wallet.close();
+    await ask("personal_sign", [`0x${Buffer.from("Asked while locked").toString("hex")}`, addrs[1]]);
+    a = await approval();
+    await a.waitText("Unlock Choice Wallet to see the request.", 15000);
+    if (await a.eval(`document.activeElement?.tagName === "INPUT"`)) throw new Error("the approval window's password field took focus");
+    await a.shot("17z-site-locked");
+    await a.fill('input[aria-label="Password"]', 0, "correct horse battery staple");
+    await a.eval(`document.querySelector('input[aria-label="Password"]').focus()`);
+    await a.press("Enter");
+    await a.waitText("Asked while locked", 15000);
+    await a.press("Enter");
+    const early = await site.eval(`Promise.race([window.__r.then(() => true), new Promise((r) => setTimeout(() => r(false), 600))])`);
+    if (early) throw new Error(`the Enter after unlocking answered the request: ${JSON.stringify(await answer())}`);
+    await sleep(900);
+    await a.click("Reject");
+    if ((await answer()).code !== 4001) throw new Error("the request asked while locked wasn't rejected");
+    console.log("site: a request while locked unlocks in its window (field not focused), and the Enter that unlocks can't answer it");
   }
   // A sale straight through Injective's swap precompile (run-6): shown as a swap on the INJ
   // orderbook, its market's tokens named, and its minimum of 1 base unit of USDT weighed red.

@@ -38,8 +38,9 @@ export type SwapLine = {
   executor: "aggregator" | "router" | "precompile";
 };
 
-/** An allowance a swap needs first, for its amount. */
-export type ApprovalLine = { token: string; spender: string; amount: string; via: "token" | "permit2"; until?: number };
+/** An allowance a swap needs first, for its amount. `contract`: the token's contract as
+ *  decoded, for an EVM approval (`token` is how the review names it). */
+export type ApprovalLine = { token: string; spender: string; amount: string; via: "token" | "permit2"; until?: number; contract?: string };
 
 /** USDC burned over Circle's CCTP on the chain it is signed on (`from`), as the vault read
  *  it. `recipient` is how the destination spells it (for Solana, a USDC account); `owner` the
@@ -145,6 +146,41 @@ const NATIVE = "0x0000000000000000000000000000000000000000";
 
 /** Names Choice's contracts, Permit2 and Circle's bridge go by, where the review names a
  *  spender. */
+/** Whether a finding is info a card on the review already says, so the review can leave its
+ *  line out: an order's at the same market, side, quantity and price; a cancel's on the same
+ *  market; an approval's of the same token to the same spender for the same amount (and, for
+ *  Permit2, the same end); a swap's of the same amounts in and at least out. A finding that
+ *  matches no card, or warns (amber, red), always shows. */
+export function cardSays(f: Finding, view: Pick<Shown, "swaps" | "approvals" | "trades" | "cancels">, marginCardSays: boolean): boolean {
+  if (f.level !== "info") return false;
+  const p = (typeof f.params === "object" && f.params !== null ? f.params : {}) as Record<string, unknown>;
+  const same = (a: unknown, b: unknown) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+  switch (f.rule) {
+    case "derivative_order":
+      return (view.trades ?? []).some((t) => same(p["market_id"], t.marketId) && p["side"] === t.side && p["quantity"] === t.quantity && p["price"] === t.price);
+    case "cancel_order":
+      return (view.cancels ?? []).some((c) => same(p["market_id"], c.marketId));
+    case "position_margin":
+      return marginCardSays;
+    case "allowance":
+    case "turbo_allowance":
+    case "permit2_limited":
+    case "permit2_turbo":
+      return view.approvals.some(
+        (a) =>
+          a.contract !== undefined &&
+          same(p["token"], a.contract) &&
+          same(p["spender"], a.spender) &&
+          p["amount"] === a.amount &&
+          (a.via === "token" ? f.rule === "allowance" || f.rule === "turbo_allowance" : (f.rule === "permit2_limited" || f.rule === "permit2_turbo") && p["expiration"] === a.until),
+      );
+    case "swap":
+      return view.swaps.some((w) => p["amount_in"] === w.from.amount && p["minimum_out"] === w.minimum.amount);
+    default:
+      return false;
+  }
+}
+
 export function spenderName(network: NetworkId, a: string): string | null {
   const c = NETWORKS[network].choice;
   const is = (x: string | null) => x !== null && x.toLowerCase() === a.toLowerCase();
@@ -267,11 +303,11 @@ export function shown(display: SendReview["display"], network: NetworkId, swap?:
       };
     }
     if (d.call.type === "approve" && d.call.amount !== "0") {
-      return { ...base, sends: attached, others: [], approvals: [{ token: key(d.to, "from"), spender: d.call.spender, amount: d.call.amount, via: "token" }] };
+      return { ...base, sends: attached, others: [], approvals: [{ token: key(d.to, "from"), spender: d.call.spender, amount: d.call.amount, via: "token", contract: d.to }] };
     }
     if (d.call.type === "permit2_approve") {
       const c = d.call;
-      return { ...base, sends: attached, others: [], approvals: [{ token: key(c.token, "from"), spender: c.spender, amount: c.amount, via: "permit2", until: c.expiration }] };
+      return { ...base, sends: attached, others: [], approvals: [{ token: key(c.token, "from"), spender: c.spender, amount: c.amount, via: "permit2", until: c.expiration, contract: c.token }] };
     }
     const call = d.call as Record<string, unknown>;
     if (call["type"] === "nft_transfer" && text(call["from"])?.toLowerCase() === d.from.toLowerCase() && text(call["to"]) && text(call["token_id"])) {

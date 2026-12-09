@@ -1199,8 +1199,6 @@ export type DappRequest = {
   siteName?: string;
   /** For connect: a phishing blocklist names the site, so the wallet won't connect it. */
   blocked?: true;
-  /** The icon the site's page names (https, or a small data URL): a look, not who it is. */
-  icon?: string;
 };
 
 /** Governance: proposals in voting (with the count so far), the newest finished ones, how

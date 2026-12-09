@@ -72,7 +72,10 @@ mount(
         // Only the approval window the worker opened (a popup window, this page its one tab):
         // the same page in a browser tab must never resize the user's browser.
         fit: (inner: number) => {
-          const most = Math.min(APPROVAL_MAX_HEIGHT, window.screen.availHeight - 40);
+          // Never past the screen's bottom from where the window's top is, so its buttons stay
+          // on screen on a short display.
+          const top = Math.max(0, window.screenY - ((window.screen as Screen & { availTop?: number }).availTop ?? 0));
+          const most = Math.min(APPROVAL_MAX_HEIGHT, window.screen.availHeight - top - 8);
           const height = Math.round(Math.min(most, Math.max(APPROVAL_MIN_HEIGHT, inner + window.outerHeight - window.innerHeight)));
           if (Math.abs(height - window.outerHeight) <= 2) return;
           void chrome.windows
