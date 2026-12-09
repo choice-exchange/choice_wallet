@@ -1481,7 +1481,7 @@ export function PositionCard({ position, market, tag, exits }: { position: { lon
           <span className={`num ${owed > 0 ? "down" : owed < 0 ? "up" : ""}`}>{Math.abs(owed) < 0.01 ? (owed === 0 ? formatUsd(0) : "<$0.01") : signedUsd(-owed)}</span>
         </div>
       )}
-      {market && exits && exits.length > 0 && <PositionExits exits={exits} market={market} />}
+      {market && exits && exits.length > 0 && <PositionExits exits={exits} market={market} px={usdPrice} />}
     </div>
   );
 }
@@ -1500,9 +1500,9 @@ export function exitsOf(orders: readonly (OpenOrder & { nonce: number; market: s
   return out.sort((a, b) => order[a.kind] - order[b.kind] || Math.abs(a.price - market.markPrice) - Math.abs(b.price - market.markPrice));
 }
 
-/** "TP $0.0600 · SL $0.1250": a position's exits, on one line under it. */
-function PositionExits({ exits, market }: { exits: readonly Exit[]; market: PerpMarket }) {
-  const px = tickPrice(market.minPriceTick);
+/** "TP $0.0600 · SL $0.1250": a position's exits, on one line under it, priced as the card
+ *  around it prices (`px`; the market's tick by default). */
+function PositionExits({ exits, market, px = tickPrice(market.minPriceTick) }: { exits: readonly Exit[]; market: PerpMarket; px?: (v: number) => string }) {
   const groups = (["take", "stop", "close"] as const).map((k) => [k, exits.filter((e) => e.kind === k)] as const).filter(([, xs]) => xs.length > 0);
   const label = { take: "TP", stop: "SL", close: "Close at" } as const;
   return (
@@ -1604,7 +1604,7 @@ export function PositionRow({ position, market, tag, exits }: { position: { long
           <span className="num">{liquidation !== null ? usdPrice(liquidation) : at ? "None" : "—"}</span>
         </span>
       </span>
-      {market && exits && exits.length > 0 && <PositionExits exits={exits} market={market} />}
+      {market && exits && exits.length > 0 && <PositionExits exits={exits} market={market} px={usdPrice} />}
     </span>
   );
 }

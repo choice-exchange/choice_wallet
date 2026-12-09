@@ -9,7 +9,6 @@
 import { formatUnits, pairedAmount, parseUnits, positionAt, shortDenom, sqrtAtTick, SUBACCOUNTS, type OpenOrder, type PerpMarket } from "@choice-wallet/chain";
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { useBackend } from "./backend";
 import { Dropdown } from "./Dropdown";
 import { CloseIcon, MoveIcon, PencilIcon, TrendIcon } from "./icons";
 import { BackBar, Callout, formatUsd, ListedCheck, Screen, Segmented, shortAddress, signedUsd } from "./kit";
@@ -18,7 +17,7 @@ import { useKept } from "./kept";
 import { NameEdit } from "./Accounts";
 import { accountName, accountTitle, nameAccount, nextFree, tradingShort } from "./tradingAccounts";
 import { accountValue, clmmRange, openPnl, poolShare, price, readable, readableOf, total, usdOf, type ClmmRange } from "./positions";
-import type { InventoryView, Replies, SendReview, TokenInfo } from "./protocol";
+import type { InventoryView, SendReview, TokenInfo } from "./protocol";
 import { useRequest } from "./request";
 import { TokenMark } from "./TokenMark";
 
@@ -118,27 +117,19 @@ export type MovePrefill = { from?: number; to?: number; denom?: string };
 const ORDERS_REFRESH_MS = 20_000;
 
 /** Every order the account has waiting on a perp market, read from each trading account's
- *  order counts, then the markets that have any; read again every 20 s while it's open. Null
- *  until the first read lands. */
-function useAllOrders(): (OpenOrder & { nonce: number; market: string })[] | null {
-  const backend = useBackend();
-  const [all, setAll] = useState<Replies["perp_all_orders"] | null>(null);
+ *  order counts, then the markets that have any. Kept while the popup is open, like the
+ *  positions, so coming back draws both at once; read again every 20 s while it's open.
+ *  `ready` once the first read is in (or failed). */
+function useAllOrders(): { orders: (OpenOrder & { nonce: number; market: string })[] | null; ready: boolean } {
+  const { value: all, error, reload } = useKept({ type: "perp_all_orders" });
   useEffect(() => {
-    let live = true;
-    const read = () =>
-      void backend.send({ type: "perp_all_orders" }).then((r) => {
-        if (live && r.ok) setAll(r.result);
-      });
-    read();
     const t = setInterval(() => {
-      if (document.visibilityState === "visible") read();
+      if (document.visibilityState === "visible") void reload();
     }, ORDERS_REFRESH_MS);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, [backend]);
-  return useMemo(() => (all ? all.flatMap((s) => s.orders.map((o) => ({ ...o, nonce: s.nonce, market: s.market }))) : null), [all]);
+    return () => clearInterval(t);
+  }, []);
+  const orders = useMemo(() => (all ? all.flatMap((s) => s.orders.map((o) => ({ ...o, nonce: s.nonce, market: s.market }))) : null), [all]);
+  return { orders, ready: all !== null || error !== null };
 }
 
 /** The orders that aren't a held position's exits: ones that would open or add to a position,
@@ -179,7 +170,7 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
   // Names, mark prices and margin ratios for the positions, kept fresh while it's open.
   const { value: markets } = useMarkets();
   const marketOf = (id: string) => markets?.find((m) => m.id === id);
-  const orders = useAllOrders();
+  const { orders, ready: ordersReady } = useAllOrders();
 
   async function withdraw(nonce: number) {
     const r = await run({ type: "prepare_subaccount_withdraw", nonce });
@@ -271,7 +262,10 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
         />
       )}
       {!inv && !problem && skeleton}
-      {held.length > 0 && (
+      {/* The positions wait for the first read of the orders (a moment, once), so their take
+          profits and stop losses draw with them. */}
+      {held.length > 0 && !ordersReady && skeleton}
+      {held.length > 0 && ordersReady && (
         <>
           {!wide && (
             // The popup: the order, boxed: by value, by PnL from the most made, or from the most lost.
