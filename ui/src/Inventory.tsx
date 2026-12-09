@@ -330,9 +330,10 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
       <OrderList
         rows={(orders ?? []).filter((o) => {
           if (scope !== "all" && o.nonce !== scope) return false;
-          // A held position's exits are on its card.
+          // A held position's take profits and stop losses are on its card (and its TP / SL
+          // sheet, to change or cancel); a plain closing order stays here too.
           const h = held.find((x) => x.nonce === o.nonce && x.p.marketId === o.market);
-          return !(h?.m && exitsOf([o], h.nonce, h.m, h.p).length > 0);
+          return !(h?.m && exitsOf([o], h.nonce, h.m, h.p).some((e) => e.kind !== "close"));
         })}
         markets={markets}
         canSign={canSign}

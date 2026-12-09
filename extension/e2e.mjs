@@ -117,6 +117,8 @@ let balancesDown = false;
 let incoming = false;
 /** Step 7f: 3 USDC held, to bridge. */
 let usdcHeld = false;
+/** Step 7b: a take profit waits on the default trading account's long. */
+let tpWaiting = false;
 /** Tx index searches asked (Activity's), to see a tab revisit ask nothing. */
 let txSearches = 0;
 const txSearchLog = [];
@@ -273,6 +275,12 @@ const lcd = createServer((req, res) => {
     if (p === "/injective/exchange/v2/exchange/subaccountDeposits") {
       const mine = (url.searchParams.get("subaccount_id") ?? "").endsWith("0".repeat(24));
       return reply(200, { deposits: mine ? { [USDT]: { available_balance: "4000000", total_balance: "10000000" } } : {} });
+    }
+    // Step 7b: the long's take profit, waiting (a reduce-only sell once the mark reaches 27);
+    // otherwise the order reads aren't answered, as before.
+    if (tpWaiting && p.startsWith("/injective/exchange/v2/derivative/orders/")) {
+      const waiting = p.startsWith(`/injective/exchange/v2/derivative/orders/conditional/0x${"ab".repeat(32)}/`) && p.endsWith("0".repeat(24));
+      return reply(200, { orders: waiting ? [{ order_hash: `0x${"ef".repeat(32)}`, isBuy: false, price: "26.9", quantity: "2.5", margin: "0", triggerPrice: "27", isLimit: false }] : [] });
     }
     if (p.startsWith("/injective/exchange/v2/subaccount_positions/")) {
       const mine = p.endsWith("0".repeat(24));
@@ -1292,15 +1300,33 @@ try {
     await p.waitText("Closed", 15000);
     if (broadcasts.length !== before + 1 || !Buffer.from(broadcasts[before], "base64").includes(Buffer.from("/injective.exchange.v2.MsgCreateDerivativeMarketOrder"))) throw new Error("the close wasn't broadcast");
   }
+  // A take profit waits on the long from here: on its card, not in the orders list, and in
+  // its TP / SL sheet to cancel on its own.
+  tpWaiting = true;
   await p.click("Done");
-  // The fake chain still holds the long: back on it, its sheets over the position. TP / SL and
-  // margin, looked at and closed; Size: a reduce by half, looked at, then an increase of 1 USDT
-  // of margin at 5×, reviewed as a long and broadcast.
+  // The fake chain still holds the long: back on it, its sheets over the position. TP / SL
+  // (its take profit's cancel reviewed, then dropped) and margin, looked at and closed; Size: a
+  // reduce by half, looked at, then an increase of 1 USDT of margin at 5×, reviewed as a long
+  // and broadcast.
   await p.waitText("if closed now, after the fee", 15000);
+  await p.waitText("TP $27.000", 20000);
+  if (await p.eval(`!!document.querySelector(".order-list .order-row")`)) throw new Error("the long's take profit is in the orders list");
   await p.click("TP / SL");
   await p.waitSel('[role="dialog"][aria-label="Take profit and stop loss"]');
+  await p.waitText("Waiting");
+  await p.waitText("INJ take profit");
   await p.shot("16g2b2-sheet-tpsl");
-  await p.click("Close");
+  {
+    const before = broadcasts.length;
+    await p.eval(`document.querySelector('[aria-label="Cancel this INJ take profit"]').click()`);
+    await p.waitText("Take profit: sells 2.5 INJ when the mark rises to 27", 15000);
+    await p.shot("16g2b2b-review-cancel-tp");
+    await p.click("Cancel");
+    await p.waitText("if closed now, after the fee", 15000);
+    if (broadcasts.length !== before) throw new Error("a dropped cancel was broadcast");
+  }
+  tpWaiting = false;
+  if (await p.eval(`!!document.querySelector('[role="dialog"][aria-label="Take profit and stop loss"]')`)) await p.click("Close");
   await p.click("Margin");
   await p.waitSel('[role="dialog"][aria-label="Margin"]');
   await p.shot("16g2b3-sheet-margin");

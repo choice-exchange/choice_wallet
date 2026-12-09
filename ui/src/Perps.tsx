@@ -347,10 +347,11 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
   }
   // With a position in view, its own trading account's orders; else every one's here.
   const resting = (orders ?? []).filter((s) => !focused || s.nonce === focused.nonce).flatMap((s) => s.orders.map((o) => ({ ...o, nonce: s.nonce, market: id })));
-  // The position in view's take profits and stop losses go on its card; the list below has
-  // the rest (what would open or add to a position, and exits whose position is gone).
+  // The position in view's exits go on its card; its take profits and stop losses are changed
+  // or cancelled in the TP / SL sheet, so the list below has the rest (what would open or add
+  // to a position, a plain closing order, and exits whose position is gone).
   const exits = focused && market ? exitsOf(resting, focused.nonce, market, focused) : [];
-  const listed = resting.filter((o) => !mine.some((p) => market && exitsOf([o], p.nonce, market, p).length > 0));
+  const listed = resting.filter((o) => !mine.some((p) => market && exitsOf([o], p.nonce, market, p).some((e) => e.kind !== "close")));
   const free = focused && market ? (focused.nonce === 0 ? (balances ? (balances.find((b) => b.denom === market.quoteDenom)?.amount ?? "0") : null) : (inv?.subaccounts.find((x) => x.nonce === focused.nonce)?.deposits.find((d) => d.denom === market.quoteDenom)?.available ?? "0")) : null;
   // A sheet's error goes with it.
   const shut = () => {
@@ -422,6 +423,7 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
                 slippage={Number(slippage) / 10_000}
                 busy={busy}
                 held={slippageBad}
+                onCancel={(hash) => void cancel(focused.nonce, hash)}
                 onSubmit={async (takes, stop) => {
                   const r = await run({ type: "prepare_perp_trigger", market: id, nonce: focused.nonce, slippage: Number(slippage) / 10_000, ...(takes ? { takes } : {}), ...(stop ? { stop } : {}) });
                   if (r) onReview(r, "TP / SL set");
@@ -1084,15 +1086,19 @@ function TriggerPanel({
   busy,
   held,
   onSubmit,
+  onCancel,
 }: {
   market: PerpMarket;
   position: { long: boolean; quantity: string; entryPrice: string; margin: string; cumulativeFundingEntry: string };
-  waiting: OpenOrder[];
+  waiting: (OpenOrder & { nonce: number })[];
   slippage: number;
   busy: boolean;
   /** The price protection typed isn't one: Review waits (without "Checking…"). */
   held?: boolean;
   onSubmit: (takes: TakeLevel[] | null, stop: string | null) => void;
+  /** Cancels one of the position's take profits or stop losses waiting (they aren't in the
+   *  open orders list). */
+  onCancel: (hash: string) => void;
 }) {
   const kindOf = (o: OpenOrder) => triggerKind({ long: o.long, trigger: o.trigger! }, m.markPrice, Number(p.entryPrice));
   const q = Number(p.quantity);
@@ -1158,8 +1164,30 @@ function TriggerPanel({
       ))}
     </span>
   );
+  // What's waiting now, each to cancel on its own: take profits first, each nearest the mark.
+  const set = waiting
+    .filter((o) => o.reduce)
+    .map((o) => ({ o, take: kindOf(o) === "take" }))
+    .sort((a, b) => Number(b.take) - Number(a.take) || Math.abs(a.o.trigger! - m.markPrice) - Math.abs(b.o.trigger! - m.markPrice));
   return (
     <div className="order-card trigger-panel">
+      {set.length > 0 && (
+        <div className="trigger-field">
+          <span className="eyebrow">Waiting</span>
+          <div className="order-list">
+            {set.map(({ o, take }) => (
+              <div key={o.hash} className="order-row">
+                <span className="order-row-go">
+                  <OrderRow order={o} market={m} />
+                </span>
+                <button type="button" className="icon-btn order-row-cancel" aria-label={`Cancel this ${m.base} ${take ? "take profit" : "stop loss"}`} title="Cancel" disabled={busy} onClick={() => onCancel(o.hash)}>
+                  <CloseIcon size={16} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="trigger-field">
         {head(
           several ? "Take profit levels" : "Take profit",
