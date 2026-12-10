@@ -101,7 +101,7 @@ fn seaport_order(msg: &Value, signer: &EthAddress, ctx: &Context, talis: bool) -
     let coin = ctx.symbols.get("native").map_or("coin", String::as_str);
     let Some(gives) = offer
         .iter()
-        .map(|i| SeaportItem::read(i, false))
+        .map(|i| SeaportItem::read(i, false).map(|g| g.as_listed_token(ctx)))
         .collect::<Option<Vec<_>>>()
     else {
         return unreadable();
@@ -310,6 +310,22 @@ impl SeaportItem {
             recipient,
             criteria: kind >= 4,
         })
+    }
+
+    /// What is given as an ERC721 at a token the host lists as an ERC20 is that ERC20: Seaport
+    /// moves an ERC721 with `transferFrom(from, to, id)`, ERC20's selector too, so the "id" is
+    /// an amount of it, as far as the allowance reaches. Weighed as such, not as an unpriced
+    /// NFT (run-8 NV7: it skipped the weighing that makes its ERC20 twin red).
+    fn as_listed_token(self, ctx: &Context) -> Self {
+        if self.kind == 2 && ctx.symbols.contains_key(&self.token) {
+            Self {
+                kind: 1,
+                amount: self.id,
+                ..self
+            }
+        } else {
+            self
+        }
     }
 
     fn describe(&self, coin: &str, ctx: &Context) -> String {
@@ -1039,6 +1055,36 @@ mod tests {
         assert_eq!((a.level, lost(&a)), (Level::Amber, None));
         // An NFT listing isn't weighed: the wallet has no price for the NFT.
         assert_eq!(lost(&read(json!([token(usdt, "2000000", me)]), &floored)), None);
+        // Run-8 NV7: an "ERC721" at a listed ERC20 is that ERC20 (Seaport's transferFrom moves
+        // the id as an amount): 1000 USDT typed as NFT #1000000000 is weighed as its twin.
+        let as_nft = json!([{ "itemType": 2, "token": usdt, "identifierOrCriteria": "1000000000", "startAmount": "1", "endAmount": "1" }]);
+        let a = typed_data(
+            &td(
+                domain.clone(),
+                "OrderComponents",
+                types.clone(),
+                order(as_nft, json!([token(usdt, "2000000", me)])),
+            ),
+            None,
+            &signer,
+            &floored,
+        );
+        assert_eq!((a.level, lost(&a).map(|l| l.0)), (Level::Red, Some(Level::Red)));
+        // An NFT at an address the host doesn't list as a token is still an NFT.
+        let nft = "0x7777777777777777777777777777777777777777";
+        let real_nft = json!([{ "itemType": 2, "token": nft, "identifierOrCriteria": "1000000000", "startAmount": "1", "endAmount": "1" }]);
+        let a = typed_data(
+            &td(
+                domain.clone(),
+                "OrderComponents",
+                types.clone(),
+                order(real_nft, json!([token(usdt, "2000000", me)])),
+            ),
+            None,
+            &signer,
+            &floored,
+        );
+        assert_eq!((a.level, lost(&a)), (Level::Amber, None));
 
         // Run-7: something unpriced given beside the priced tokens never cancels the weighing
         // (one base unit of an unlisted token, or an NFT), and an NFT or an unlisted token back

@@ -1704,9 +1704,17 @@ pub fn read_orderbook_swap(data: &[u8]) -> Option<OrderbookSwap> {
         return None;
     }
     let v = abi::decode(&[Word, Bytes, Word, Word, Word, Word], &data[4..]).ok()?;
+    // Exactly a market ID, `0x` and 64 hex digits: what is shown and weighed is then the
+    // market the chain trades. A longer string was clipped to its first 66 characters for the
+    // review, while a parser that keeps the last 32 bytes would trade another (run-8 NV4).
+    let market = String::from_utf8(v[1].bytes().ok()?.to_vec()).ok()?;
+    let id = market.strip_prefix("0x")?;
+    if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     Some(OrderbookSwap {
         token_in: v[0].address().ok()?,
-        market: String::from_utf8(v[1].bytes().ok()?.to_vec()).ok()?,
+        market,
         amount_in: v[2].uint().ok()?,
         minimum_out: v[3].uint().ok()?,
         recipient: v[4].address().ok()?,
@@ -2920,6 +2928,9 @@ mod tests {
         );
     }
 
+    /// INJ/USDT's spot market ID.
+    const MARKET: &str = "0xa508cb32923323679f29a032c70342c147c17d0145625922b0ef22e955c844c0";
+
     /// Run-3: a swap sent straight to the spot swap precompile (0x68) is read: someone else
     /// as recipient or no minimum is red, and it is never below amber. Another Injective
     /// system address the wallet doesn't know is an unread call, red.
@@ -2956,7 +2967,7 @@ mod tests {
             let mut x = SWAP_EXACT_INPUT.to_vec();
             x.extend(abi::encode(&[
                 Val::Word(addr_word([0; 20])),
-                Val::Bytes(b"m".to_vec()),
+                Val::Bytes(MARKET.as_bytes().to_vec()),
                 Val::Word(U256::from_u128(10u128.pow(21)).to_be_bytes()),
                 Val::Word(U256::from_u128(1).to_be_bytes()),
                 Val::Word(addr_word(FROM)),
@@ -2994,7 +3005,34 @@ mod tests {
         assert!(says(&weighed(None)).ends_with("the wallet can't check it against prices."));
         // The reader the vault's display uses reads the same call.
         let read = read_orderbook_swap(&d.tx.data).unwrap();
-        assert_eq!((read.market.as_str(), read.minimum_out), ("m", U256::from_u128(1)));
+        assert_eq!((read.market.as_str(), read.minimum_out), (MARKET, U256::from_u128(1)));
+        // Run-8 NV4: the market is exactly an ID. Another market's ID after it, a byte after
+        // it, or a short name: unread, red, so the review never names a market the chain might
+        // not trade.
+        let other = "0x0611780ba69656949525013d947713300f56c37b6175e02f26bffa495c3208fe";
+        for market in [
+            format!("{MARKET}{}", &other[2..]),
+            format!("{MARKET}\0"),
+            "m".to_owned(),
+            MARKET[..65].to_owned(),
+        ] {
+            let mut x = SWAP_EXACT_INPUT.to_vec();
+            x.extend(abi::encode(&[
+                Val::Word(addr_word([0; 20])),
+                Val::Bytes(market.as_bytes().to_vec()),
+                Val::Word(U256::from_u128(10u128.pow(21)).to_be_bytes()),
+                Val::Word(U256::from_u128(1).to_be_bytes()),
+                Val::Word(addr_word(FROM)),
+                Val::Word([0; 32]),
+            ]));
+            assert!(read_orderbook_swap(&x).is_none(), "{market:?}");
+            let a = grade(&req(precompile(SWAP), x));
+            assert_eq!(
+                (a.level, a.findings[0].rule),
+                (Level::Red, "precompile_unknown"),
+                "{market:?}"
+            );
+        }
         // Unread forms, and an unknown Injective precompile: red.
         assert_eq!(grade(&req(precompile(SWAP), vec![1, 2, 3, 4])).level, Level::Red);
         assert_eq!(grade(&req(precompile(0x69), vec![1, 2, 3, 4])).level, Level::Red);
