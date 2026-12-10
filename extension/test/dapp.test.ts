@@ -1155,6 +1155,17 @@ test("a Solana transaction that changes another program's record of the account 
   ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
   assert.equal(((await signing) as Reply).error?.code, 4001);
   assert.equal((emptied.simulation as { partial?: boolean }).partial, true, JSON.stringify(emptied.simulation));
+  // Run-8 NV16: the read of the accounts it only reads failing (the node's error, an answer too
+  // large) or skipped (past the 100 the wallet reads) can't say no NFT it holds is among them:
+  // an emptied record is still only partly read.
+  net.state.solana.refuseReadOf = NFT_ACCOUNT;
+  const refused = site("solana_signTransaction", { account: ME_SOL, transaction: withdraw() });
+  const w2 = await window();
+  const unread2 = ok<DappReview>(await service.handle({ type: "dapp_review", id: w2.id }));
+  ok(await service.handle({ type: "dapp_answer", id: w2.id, approve: false }));
+  assert.equal(((await refused) as Reply).error?.code, 4001);
+  assert.equal((unread2.simulation as { partial?: boolean }).partial, true, JSON.stringify(unread2.simulation));
+  net.state.solana.refuseReadOf = null;
 });
 
 // Run-2 NV2: the review compares what a site's transaction writes before and after a

@@ -458,6 +458,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       /** The blockhashes this cluster holds: the tests' (32 bytes of 9) and its latest. */
       blockhashes: new Set([bs58(new Uint8Array(32).fill(9)), "4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw"]),
       down: false,
+      /** A base64 getMultipleAccounts naming this account answers the node's error. */
+      refuseReadOf: null as string | null,
     },
     /** Base: ME's USDC and ETH there, what TokenMessengerV2 may take, what was broadcast. */
     base: {
@@ -989,6 +991,7 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
           // As publicnode: refused.
           return ok_err(body.id, -32602, "Request blocked");
         case "getMultipleAccounts":
+          if (sol.refuseReadOf && (body.params[0] as string[]).includes(sol.refuseReadOf)) return json(200, { jsonrpc: "2.0", id: body.id, error: { code: -32010, message: "excluded from account secondary indexes" } });
           if ((body.params[1] as { encoding?: string } | undefined)?.encoding === "base64") return ok({ ...ctx, value: (body.params[0] as string[]).map((a) => rawSolana(a, 0n)) });
           return ok({ ...ctx, value: (body.params[0] as string[]).map((a) => (a === ME_SOL_USDC && sol.usdc > 0n ? tokenAccount(ME_SOL, SOL_USDC, sol.usdc) : null)) });
         case "getLatestBlockhash":

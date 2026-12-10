@@ -559,7 +559,17 @@ export function createSolana(d: SolanaDeps) {
     // to any token accounts the caller names (run-6). So the mints of the NFTs the account holds
     // among the accounts the transaction reads count as its own keys in another program's record.
     const readOnly = [...new Set([...keys.keys.filter((_, i) => !keys.writable[i]), ...keys.lookups.flatMap((l, i) => l.readonly.map((j) => tables[i]!.addresses[j] ?? ""))])].filter((a) => a && a !== owner && !written.includes(a));
-    const read = readOnly.length <= SIMULATE_MAX_ACCOUNTS ? await r.rawAccounts(readOnly).catch(() => []) : [];
+    // Not read (past the accounts the wallet reads at once, or the read failing: an answer
+    // too large, the node's error), it can't say no NFT the account holds is among them: a
+    // changed record is then only partly read (run-8 NV16: a site could pad or break the read
+    // to switch the check off).
+    let nftsUnread = readOnly.length > SIMULATE_MAX_ACCOUNTS;
+    const read = nftsUnread
+      ? []
+      : await r.rawAccounts(readOnly).catch(() => {
+          nftsUnread = true;
+          return [];
+        });
     const heldNfts = [...before, ...read].flatMap((a) => {
       const t = a ? tokenAccountOf(a) : null;
       return t && t.owner === owner && t.amount === 1n ? [base58ToBytes(t.mint)] : [];
@@ -646,7 +656,7 @@ export function createSolana(d: SolanaDeps) {
             const is = post ? keyAt(post.data, ownerKey) : -1;
             if (was < 0 && is < 0) {
               // A record naming an NFT the account holds: a position of its, changed.
-              if (heldNfts.some((m) => (pre && keyAt(pre.data, m) >= 0) || (post && keyAt(post.data, m) >= 0))) partial = true;
+              if (nftsUnread || heldNfts.some((m) => (pre && keyAt(pre.data, m) >= 0) || (post && keyAt(post.data, m) >= 0))) partial = true;
               return;
             }
             partial = true;
