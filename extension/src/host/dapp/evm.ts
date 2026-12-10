@@ -159,12 +159,14 @@ export function createEvmSite(core: SiteCore) {
 
   /** The EVM chain a site is on, on this network: a connected site's own pick, Injective's
    *  EVM side otherwise. The pick is part of the grant: a site without one is served as one
-   *  that never connected (run-2 C9). */
+   *  that never connected (run-2 C9), and so is one listed on a phishing blocklist since it
+   *  connected (run-8: its pick waits with its grant, in case the listing ends). */
   async function siteChain(origin: string, network: NetworkId): Promise<AnyChain> {
     const injective = chainByKey(network, "injective")!;
     // One read for both: the grant and the pick.
     const { connections, site_chains } = (await h.local.get(["connections", "site_chains"])) as { connections?: Record<string, unknown>; site_chains?: Record<string, Partial<Record<NetworkId, string>>> };
     if (!connections || !Object.hasOwn(connections, origin)) return injective;
+    if (!(await isConnected(origin))) return injective;
     const c = chainByKey(network, site_chains?.[origin]?.[network]);
     return c && c.kind !== "solana" ? c : injective;
   }

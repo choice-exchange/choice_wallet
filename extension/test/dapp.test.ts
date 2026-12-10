@@ -213,8 +213,12 @@ test("a site on a phishing blocklist isn't connected, and its requests are Block
   assert.equal((w.req as { blocked?: boolean }).blocked, undefined);
   ok(await s.service.handle({ type: "dapp_answer", id: w.id, approve: true }));
   assert.deepEqual(await asked, { result: [ME_EVM.toLowerCase()] });
+  // On Base before the listing (run-8: its pick kept answering after it).
+  assert.deepEqual(await s.page(SITE)("wallet_switchEthereumChain", [{ chainId: "0x2105" }]), { result: null });
+  assert.deepEqual(await s.page(SITE)("eth_chainId"), { result: "0x2105" });
   fresh.state.blocklists.down = false;
   fresh.state.blocklists.keplr.push("app.example");
+  assert.deepEqual([await s.page(SITE)("eth_chainId"), await s.page(SITE)("net_version")], [{ result: "0x6f0" }, { result: "1776" }]);
   assert.equal((await s.page(SITE)("personal_sign", ["0x6869", ME_EVM])).error?.code, 4100);
   assert.deepEqual(await s.page(SITE)("eth_accounts"), { result: [] });
   assert.deepEqual(await s.page(SITE)("wallet_getPermissions"), { result: [] });
