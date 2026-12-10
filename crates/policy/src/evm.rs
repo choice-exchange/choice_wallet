@@ -634,6 +634,63 @@ fn position_increase(i: &positions::Increase, ctx: &Context, out: &mut Vec<Findi
     outflows.add(&i.currency1.to_checksum_hex(), i.amount1_max);
 }
 
+/// A transfer of a position this account owns, or an approval to take one, at Choice's CL
+/// position manager: Red, since a position carries all its liquidity and fees (run-8). A move
+/// to this account itself, a move of another account's position, and an approval for no one
+/// (a revoke) are left to the ordinary NFT rules. True when it graded the call.
+fn position_handover(
+    req: &TxRequest,
+    sel: [u8; 4],
+    data: &[u8],
+    manager: &str,
+    ctx: &Context,
+    out: &mut Vec<Finding>,
+) -> bool {
+    match sel {
+        SAFE_TRANSFER_FROM | SAFE_TRANSFER_FROM_DATA | TRANSFER_FROM => {
+            let (Some(from), Some(dest), Some(id)) = (address_arg(data, 0), address_arg(data, 1), uint_arg(data, 2))
+            else {
+                return false;
+            };
+            if from != req.from || dest == req.from {
+                return false;
+            }
+            let dest = dest.to_checksum_hex();
+            recipient(ctx, &dest, None, out);
+            out.push(finding(
+                "position_give",
+                Level::Red,
+                format!(
+                    "Gives position #{id} in Choice's pools, with all its liquidity and fees, to {}.",
+                    short(&dest)
+                ),
+                json!({ "collection": manager, "to": dest, "token_id": id.to_string() }),
+            ));
+            true
+        }
+        APPROVE => {
+            let (Some(spender), Some(id)) = (address_arg(data, 0), uint_arg(data, 1)) else {
+                return false;
+            };
+            if spender == EthAddress::from_bytes([0; 20]) {
+                return false;
+            }
+            let spender = spender.to_checksum_hex();
+            out.push(finding(
+                "position_approve",
+                Level::Red,
+                format!(
+                    "Lets {} take position #{id} in Choice's pools, with all its liquidity and fees.",
+                    short(&spender)
+                ),
+                json!({ "collection": manager, "spender": spender, "token_id": id.to_string() }),
+            ));
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Dollars for a review: whole above 100, else to the cent.
 pub(crate) fn usd(v: f64) -> String {
     if v >= 100.0 {
@@ -926,6 +983,12 @@ fn contract_call(
         ));
         return;
     };
+    // Choice's CL position manager holds each position as an NFT with all its liquidity and
+    // fees: giving one away is never an ordinary NFT gift (run-8).
+    let at_manager = choice.and_then(|c| c.cl_position_manager()) == Some(tx.to);
+    if at_manager && position_handover(req, sel, data, &to, ctx, out) {
+        return;
+    }
     // A well-formed call whose reading here would say less than it may do: graded below as
     // one the wallet can't read, not as a malformed token call.
     let mut read_as_unread = false;
@@ -1410,6 +1473,17 @@ fn contract_call(
             Level::Red,
             format!("Calls {name} in a form the wallet can't read. The token may still run it."),
             json!({ "contract": to, "bytes": data.len() }),
+        ));
+    } else if at_manager {
+        // The position reader read neither an add nor a take-out: the manager can still pay a
+        // position this account owns to whoever the call names, as Choice's swap contracts
+        // can pay a swap out (run-8).
+        out.push(finding(
+            "position_unreadable",
+            Level::Red,
+            "Calls Choice's position manager in a way the wallet can't read. It can pay your positions to anyone."
+                .into(),
+            json!({ "contract": to, "selector": format!("0x{:08x}", u32::from_be_bytes(sel)) }),
         ));
     } else {
         // A pinned name says whose contract this is, not what the call does: still amber.
@@ -3682,7 +3756,8 @@ mod tests {
         assert_eq!(a.level, Level::Amber);
         assert!(!rules_of(&from_site(&base)).contains(&"position_site_minimums"));
 
-        // The same bytes to another contract, or another plan at the manager: unread, as before.
+        // The same bytes to another contract: unread, as before. Another plan at the manager,
+        // which can pay a position to anyone, is Red (run-8).
         let other = evm_transaction(
             &req(EthAddress::from_bytes([0x33; 20]), decrease_calldata(&base).unwrap()),
             &EvmSide::injective(&MAINNET),
@@ -3692,7 +3767,73 @@ mod tests {
         let mut plan = decrease_calldata(&base).unwrap();
         plan.push(0);
         let unread = evm_transaction(&req(pm, plan), &EvmSide::injective(&MAINNET), &Context::default());
-        assert!(rules_of(&unread).contains(&"contract_call_unread"));
+        assert!(
+            rules_of(&unread).contains(&"position_unreadable"),
+            "{:?}",
+            rules_of(&unread)
+        );
+        assert_eq!(unread.level, Level::Red);
+    }
+
+    /// Run-8: a position at Choice's CL position manager carries all its liquidity and fees.
+    /// Giving one away, or letting someone take it, is Red in every ERC721 form; a revoke, a
+    /// move to this account and another account's position keep the ordinary NFT rules.
+    #[test]
+    fn position_handovers_at_the_manager() {
+        let pm = MAINNET.choice.cl_position_manager().expect("pinned");
+        let id = {
+            let mut w = [0u8; 32];
+            w[31] = 7;
+            w
+        };
+        let them = [0x55; 20];
+        let bytes = |len: usize| {
+            let mut w = [0u8; 32];
+            w[31] = len as u8;
+            w
+        };
+        for (sel, extra) in [
+            (TRANSFER_FROM, vec![]),
+            (SAFE_TRANSFER_FROM, vec![]),
+            (
+                SAFE_TRANSFER_FROM_DATA,
+                vec![
+                    {
+                        let mut w = [0u8; 32];
+                        w[31] = 0x80;
+                        w
+                    },
+                    bytes(0),
+                ],
+            ),
+        ] {
+            let mut words = vec![addr_word(FROM), addr_word(them), id];
+            words.extend(extra);
+            let a = grade(&req(pm, call(sel, &words)));
+            assert!(rules_of(&a).contains(&"position_give"), "{sel:x?}: {:?}", rules_of(&a));
+            assert_eq!(a.level, Level::Red, "{sel:x?}");
+            // The same transfer at any other collection is still the ordinary NFT gift.
+            let elsewhere = grade(&req(EthAddress::from_bytes([0x33; 20]), call(sel, &words)));
+            assert!(!rules_of(&elsewhere).contains(&"position_give"), "{sel:x?}");
+        }
+        let a = grade(&req(pm, call(APPROVE, &[addr_word(them), id])));
+        assert_eq!(
+            (a.level, rules_of(&a).contains(&"position_approve")),
+            (Level::Red, true),
+            "{:?}",
+            rules_of(&a)
+        );
+        // A revoke, a move to this account, and another account's position: not a handover.
+        let revoke = grade(&req(pm, call(APPROVE, &[addr_word([0; 20]), id])));
+        assert!(
+            !rules_of(&revoke).contains(&"position_approve"),
+            "{:?}",
+            rules_of(&revoke)
+        );
+        let home = grade(&req(pm, call(TRANSFER_FROM, &[addr_word(FROM), addr_word(FROM), id])));
+        assert!(!rules_of(&home).contains(&"position_give"));
+        let theirs = grade(&req(pm, call(TRANSFER_FROM, &[addr_word(them), addr_word(FROM), id])));
+        assert!(!rules_of(&theirs).contains(&"position_give"));
     }
 
     /// Liquidity added: info, its caps counted as leaving; the review names the manager as a
