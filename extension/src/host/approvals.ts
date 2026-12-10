@@ -59,6 +59,7 @@ export const NOT_READ: readonly string[] = [
   "Solana token delegates, close, stake and nonce authorities",
   "Solana token accounts and accounts handed to another owner or program",
   "CW20 allowances on CW20s the wallet doesn't list or you no longer hold",
+  "CW721 operators and approvals in collections the wallet doesn't list",
   ...NOT_READ_EVM,
   "permissions given in requests the wallet couldn't read",
 ];
@@ -208,23 +209,27 @@ async function evmPermissions(index: EvmIndex | null, rpc: () => Promise<EvmRpc>
   return out;
 }
 
-/** CW721 operators and single NFT approvals `owner` gave, in the collections it holds NFTs in
- *  (found from its transactions) or added by hand. Expired ones are left out by the query. */
-async function cw721Permissions(lcd: Lcd, owner: string, added: readonly string[], unchecked: string[]): Promise<Pick<ApprovalsSummary, "cw721Operators" | "cw721Approvals">> {
+/** CW721 operators and single NFT approvals `owner` gave: at Choice's CLMM position manager
+ *  (`manager`, always asked first, as the Liquidity pane reads it: run-8), and in the
+ *  collections it holds NFTs in (found from its transactions) or added by hand. Expired ones
+ *  are left out by the query. */
+async function cw721Permissions(lcd: Lcd, owner: string, added: readonly string[], unchecked: string[], manager: string | null): Promise<Pick<ApprovalsSummary, "cw721Operators" | "cw721Approvals">> {
   const out: Pick<ApprovalsSummary, "cw721Operators" | "cw721Approvals"> = { cw721Operators: [], cw721Approvals: [] };
   const missing = (what: string) => {
     if (!unchecked.includes(what)) unchecked.push(what);
   };
+  const pinned = manager ? [manager] : [];
   let collections: string[];
   try {
     const found = await cw721CandidatesRead(lcd, owner);
     // The tx index's newest transactions only, or a query that failed: collections may be
     // missing, and the screen says so (run-4).
     if (!found.complete) missing("CW721 approvals in collections the tx index couldn't list in full (add a collection by hand)");
-    collections = [...new Set([...added, ...found.contracts])];
+    collections = [...new Set([...pinned, ...added, ...found.contracts])];
   } catch {
     missing("CW721 approvals");
-    return out;
+    // Choice's position manager and those added by hand are still read.
+    collections = [...new Set([...pinned, ...added])];
   }
   if (collections.length > CW721_COLLECTIONS) missing(`CW721 approvals past the first ${CW721_COLLECTIONS} collections`);
   const spenders = (r: unknown, key: string) =>
@@ -232,10 +237,16 @@ async function cw721Permissions(lcd: Lcd, owner: string, added: readonly string[
   let budget = CW721_TOKENS;
   for (const collection of collections.slice(0, CW721_COLLECTIONS)) {
     try {
-      const ops = spenders(await lcd.smart(collection, { all_operators: { owner, include_expired: false, limit: 100 } }), "operators");
-      if (ops === null) missing("some CW721 operators");
+      // Choice's position manager answers no operator query: its operators can't be listed,
+      // and the screen says so where the account holds a position there.
+      const ops = spenders(await lcd.smart(collection, { all_operators: { owner, include_expired: false, limit: 100 } }).catch((e: unknown) => {
+        if (collection === manager) return null;
+        throw e;
+      }), "operators");
       for (const operator of ops ?? []) out.cw721Operators.push({ collection, operator });
       const held = await cw721Tokens(lcd, collection, owner, budget);
+      if (ops === null && collection !== manager) missing("some CW721 operators");
+      if (ops === null && collection === manager && (held?.ids.length ?? 0) > 0) missing("operators at Choice's CLMM position manager (it can't list them)");
       for (const tokenId of held?.ids ?? []) {
         if (budget-- <= 0) break;
         const who = spenders(await lcd.smart(collection, { approvals: { token_id: tokenId, include_expired: false } }), "approvals");
@@ -385,7 +396,8 @@ export function createApprovals(sender: Sender, chains: ApprovalChains) {
         });
       }
 
-      const cw721 = await cw721Permissions(client, address, ((await chains.addedNfts?.(network)) ?? []).filter((a) => a.startsWith("inj1")), unchecked);
+      const manager = NETWORKS[network].choice.clmmManager || null;
+      const cw721 = await cw721Permissions(client, address, ((await chains.addedNfts?.(network)) ?? []).filter((a) => a.startsWith("inj1") && a !== manager), unchecked, manager);
 
       // Other EVM chains: those with a history index are picked above; the rest are named,
       // since the screen can't check them at all (run-6: "pick one above" pointed at tabs
