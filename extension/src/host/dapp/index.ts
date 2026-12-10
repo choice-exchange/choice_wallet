@@ -550,6 +550,12 @@ export function createDapps(h: DappHost) {
       w.resolve({ result });
       return { ok: true, result: { done: true, ...(typeof result === "string" && result.startsWith("0x") && result.length === 66 ? { hash: result } : {}) } };
     } catch (e) {
+      // A refusal at the last step (a Seaport listing the wallet couldn't keep, run-8) is said
+      // as itself, to the window and the site.
+      if (e instanceof RangeError) {
+        w.resolve(no(INVALID_PARAMS, e.message));
+        return fail("bad_request", e.message);
+      }
       const r = e instanceof ChainError || e instanceof Unreachable ? h.sender.chainFailure(e) : fail("internal", String(e));
       w.resolve(no(INTERNAL, r.ok ? "failed" : r.error.message));
       return r;

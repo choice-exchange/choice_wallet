@@ -726,9 +726,11 @@ export function createEvmSite(core: SiteCore) {
       async (signed) => {
         // A Permit2 permit leaves no trace on chain until used: kept, so the swap and a later
         // approval to Permit2 know who holds one (run-5).
-        await h.permit2?.record(await me(), typed).catch(() => {});
         // A Seaport listing likewise: on Injective's EVM only its own cancel ends it (run-5).
-        await h.seaport?.record(await me(), typed).catch(() => {});
+        // Kept before the signature leaves: a keep that fails, or would push out an open
+        // listing, throws, and the site is answered with an error instead (run-8).
+        await h.permit2?.record(await me(), typed);
+        await h.seaport?.record(await me(), typed);
         return signed["signature"];
       },
       named(address),

@@ -557,6 +557,15 @@ test("a Seaport signature whose keeping would push out an open listing isn't mad
   assert.equal(await seaport.crowds(ME_EVM, bulk(99)), false);
   // The same orders signed again push nothing out.
   assert.equal(await seaport.crowds(ME_EVM, seaportTyped(listingOrder)), false);
+  // Run-8: the keep is the gate. Two signatures that each passed the check at review: the
+  // first kept fills the records, the second is refused, and nothing open is pushed out.
+  const [a, b] = [bulk(99, 2000), bulk(1, 3000)];
+  assert.deepEqual([await seaport.crowds(ME_EVM, a), await seaport.crowds(ME_EVM, b)], [false, false]);
+  await seaport.record(ME_EVM, a);
+  const full = JSON.stringify(data["seaport_signed"]);
+  await assert.rejects(seaport.record(ME_EVM, b), /push out a listing you signed before/);
+  assert.equal(JSON.stringify(data["seaport_signed"]), full);
+  assert.equal(data["seaport_overflow"], undefined);
 });
 
 test("a site's Seaport bulk listing: each order kept, listed and cancellable where cancel-all does nothing (run-6)", async () => {
@@ -596,6 +605,52 @@ test("a site's Seaport bulk listing: each order kept, listed and cancellable whe
   assert.match(JSON.stringify(rr), /can't keep this Seaport listing/);
   ok(await service.handle({ type: "dapp_answer", id: rw, approve: false }));
   await refused;
+});
+
+// Run-8: two sites' windows each passed the keep check at review, and signing both pushed an
+// open listing out of the records (no cancel for it on Injective's EVM). The keep is the gate:
+// the second is refused when signed, and the site gets an error, not the signature.
+test("two Seaport windows open at once: the second one signed is refused if keeping it would push out a listing", async () => {
+  const net = chain();
+  net.state.seaport.stuck = true;
+  const { service, ui, local } = await wallet(net);
+  const window = async (seen: number) => {
+    for (let i = 0; i < 200 && ui.opened.length <= seen; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(ui.opened.length > seen, "no approval window opened");
+    return ui.opened.at(-1)!;
+  };
+  const sites = ["https://app.example", "https://other.example"].map((origin) => (method: string, params?: unknown) => service.dapp(origin, { method, params }));
+  for (const [i, site] of sites.entries()) {
+    const connecting = site("eth_requestAccounts");
+    ok(await service.handle({ type: "dapp_answer", id: await window(i), approve: true }));
+    await connecting;
+  }
+  // 99 open listings kept already: room for one more.
+  const own = Array.from({ length: 99 }, (_, i) => ({ ...listingOrder, offer: [], salt: String(5000 + i) }));
+  const tree = (xs: unknown[]): unknown[] => (xs.length <= 2 ? [xs[0] ?? emptyOrder, xs[1] ?? emptyOrder] : [tree(xs.slice(0, Math.ceil(xs.length / 2))), tree(xs.slice(Math.ceil(xs.length / 2)))]);
+  await createSeaport(local).record(ME_EVM, bulkTyped(tree([...own, ...Array.from({ length: 128 - 99 }, () => emptyOrder)]), 7));
+  // Two more, each in its own window, both reviewed before either is signed.
+  const second = { ...listingOrder, salt: "292", offer: [{ ...listingOrder.offer[0], identifierOrCriteria: "8" }] };
+  const third = { ...listingOrder, salt: "293", offer: [{ ...listingOrder.offer[0], identifierOrCriteria: "9" }] };
+  const review = async (seen: number, order: object) => {
+    const asked = sites[seen - 2]!("eth_signTypedData_v4", [ME_EVM, JSON.stringify(bulkTyped([order, emptyOrder]))]);
+    const w = await window(seen);
+    const r = ok<{ digest: string; risk: { confirm?: string } }>(await service.handle({ type: "dapp_review", id: w }));
+    return { asked, answer: { type: "dapp_answer", id: w, approve: true, digest: r.digest, ...(r.risk.confirm ? { confirm: r.risk.confirm } : {}) } as const };
+  };
+  const a = await review(2, second);
+  const b = await review(3, third);
+  ok(await service.handle(a.answer));
+  assert.equal(typeof ((await a.asked) as { result?: unknown }).result, "string");
+  const refused = await service.handle(b.answer);
+  assert.equal(refused.ok, false);
+  assert.match(JSON.stringify(refused), /push out a listing you signed before/);
+  const answered = (await b.asked) as { result?: unknown; error?: { message: string } };
+  assert.equal(answered.result, undefined);
+  assert.match(answered.error?.message ?? "", /push out a listing/);
+  // Every open listing is still kept, with its cancel.
+  const kept = (Object.values((await local.get(["seaport_signed"]))["seaport_signed"] as Record<string, unknown[]>)[0] ?? []).length;
+  assert.equal(kept, 100);
 });
 
 // Run-6: the probe failing read as "it works", so cancel-all was offered and reviewed as
