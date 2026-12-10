@@ -4464,6 +4464,31 @@ mod tests {
             .unwrap();
         assert_eq!(named.params["recipient"], cctp::base58(&[7; 32]));
         assert!(rules_of(&elsewhere).contains(&"bridge_solana_account"));
+        // Run-8 NV3: the user's own Solana wallet named as the mint recipient can't receive a
+        // CCTP mint (a USDC account must): red, never "arrives at your account". Its USDC
+        // account is that wallet's.
+        let mine = Context {
+            address_book: vec![crate::Contact {
+                address: cctp::base58(&[9; 32]),
+                name: "Main".into(),
+                mine: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let with = |r: &TxRequest| evm_transaction(r, &EvmSide::injective(&MAINNET), &mine);
+        let wallet = with(&burn_req(5, [9; 32], cctp::Hook::Forward, 300_000));
+        assert_eq!(
+            (wallet.level, wallet.findings[0].rule),
+            (Level::Red, "bridge_recipient_unusable")
+        );
+        let account = with(&burn_req(5, ata, cctp::Hook::Forward, 300_000));
+        assert_eq!(account.level, Level::Info, "{:?}", rules_of(&account));
+        let to_self = account.findings.iter().find(|f| f.rule == "bridge_to_self").unwrap();
+        assert_eq!(to_self.params["recipient"], cctp::base58(&[9; 32]));
+        // Someone else's: a warning, as before.
+        let theirs = with(&burn_req(5, [7; 32], cctp::Hook::Forward, 300_000));
+        assert!(rules_of(&theirs).contains(&"bridge_recipient"));
         // Nobody delivers; a chain Circle doesn't forward to; an unknown domain; an EVM
         // recipient no address can be; Circle keeping all of it, or more than 5%.
         assert!(rules_of(&grade(&burn_req(6, me, cctp::Hook::None, 0))).contains(&"bridge_claim"));
