@@ -146,3 +146,29 @@ test("accounts: totals per account only once the endpoint may see them together,
   ok(await service.handle({ type: "save_settings", prices: false }));
   assert.deepEqual(ok(await service.handle({ type: "account_totals" })), {});
 });
+
+// Run-8: a rescue address or a pin queued behind a Reset in the records' turn ran after the
+// erase and came back with the restored phrase. Each looks for the account again in the turn.
+// The Reset is held inside its turn (at its read of every key) while they queue behind it.
+test("a rescue address or pin queued behind a Reset writes nothing", async () => {
+  const { service, local } = await wallet();
+  const keys = local.keys.bind(local);
+  let entered!: () => void;
+  let open!: () => void;
+  const inTurn = new Promise<void>((r) => (entered = r));
+  const gate = new Promise<void>((r) => (open = r));
+  local.keys = async () => {
+    entered();
+    await gate;
+    return keys();
+  };
+  const resetting = service.handle({ type: "reset", password: PASSWORD });
+  await inTurn;
+  const queued = [service.handle({ type: "set_rescue", address: THEM }), service.handle({ type: "set_account_pref", address: ME, pinned: true })];
+  await new Promise((r) => setTimeout(r, 20));
+  open();
+  ok(await resetting);
+  await Promise.all(queued);
+  assert.ok(!local.data.has("rescue"), JSON.stringify(local.data.get("rescue")));
+  assert.ok(!local.data.has("account_prefs"), JSON.stringify(local.data.get("account_prefs")));
+});

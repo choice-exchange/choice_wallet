@@ -52,6 +52,9 @@ export interface RescueDeps {
   accounts(): Promise<AccountInfo[]>;
   /** The queue every writer of the account records shares. */
   turn?: Turn;
+  /** Whether an account on the list still holds an address, read in the turn: a write queued
+   *  behind a Reset, a forgotten password or the account's removal is dropped (run-8). */
+  owned?(address: string): Promise<boolean>;
 }
 
 export function createRescue(d: RescueDeps) {
@@ -111,7 +114,12 @@ export function createRescue(d: RescueDeps) {
     if (!r.ok) return fail("invalid_address", "That isn't an Injective account address.");
     const inj = r.result.addresses[NETWORKS.mainnet.cosmos]!;
     if (inj === key) return fail("same_account", "The rescue address must be another account.");
-    await turn(async () => d.local.set({ rescue: { ...(await stored()), [key]: inj } }));
+    const kept = await turn(async () => {
+      if (d.owned && !(await d.owned(key))) return false;
+      await d.local.set({ rescue: { ...(await stored()), [key]: inj } });
+      return true;
+    });
+    if (!kept) return fail("not_found", "That account is no longer in the wallet.");
     return { ok: true, result: { address: inj } };
   }
 

@@ -302,7 +302,7 @@ export function createService(d: Deps) {
   const nfts = createNfts({ sender, local: d.local, vault: d.vault });
   const inventory = createInventory({ sender, filter: tokenFilter, permit2 });
   const perps = createPerps({ sender, fetch: d.fetch, prices: showPrices, session: d.session });
-  const rescue = createRescue({ sender, local: d.local, vault: d.vault, accounts: async () => (await wallets.stored()).accounts, turn: records });
+  const rescue = createRescue({ sender, local: d.local, vault: d.vault, accounts: async () => (await wallets.stored()).accounts, turn: records, owned });
   const contacts = createContacts({
     vault: d.vault,
     local: d.local,
@@ -714,8 +714,11 @@ export function createService(d: Deps) {
     const address = r.address;
     // Only an account in the wallet: the list never fills with addresses it doesn't have.
     if (!(await status()).accounts.some((a) => a.addresses["cosmos:injective-1"] === address)) return err("bad_request", "address must be an account's address.");
-    // In the records' turn, so it never puts back what an account's removal just pruned.
+    // In the records' turn, so it never puts back what an account's removal just pruned; the
+    // account is looked for again there, so one queued behind a Reset, a forgotten password or
+    // its removal writes nothing (run-8).
     return records(async () => {
+      if (!(await owned(address))) return err("bad_request", "address must be an account's address.");
       const p = await accountPrefs();
       const set = (list: string[], on: boolean | undefined) => (on === undefined ? list : on ? [...list.filter((x) => x !== address), address] : list.filter((x) => x !== address));
       // A hidden account isn't pinned, and pinning one shows it again.
