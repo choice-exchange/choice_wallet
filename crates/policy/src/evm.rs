@@ -1934,6 +1934,18 @@ fn between_subaccounts(data: &[u8], from: &EthAddress, method: &Method) -> Optio
             ),
             params,
         )
+    } else if !subaccount_nonce(dest).is_some_and(|n| n < crate::cosmos::SHOWN_TRADING_ACCOUNTS) {
+        // Into an own trading account the wallet doesn't read, by any of the four (run-8: the
+        // run-7 rule covered the deposit only).
+        finding(
+            "exchange_subaccount_unshown",
+            Level::Amber,
+            format!(
+                "Moves funds into your trading account {}, which this wallet doesn't show.",
+                subaccount_nonce(dest).map_or_else(|| "with that ID".to_owned(), |n| n.to_string())
+            ),
+            params,
+        )
     } else if u32::from_be_bytes(method.selector) == EXCHANGE_EXTERNAL_TRANSFER {
         finding(
             "precompile_call",
@@ -1965,6 +1977,18 @@ fn subaccount_owner(id: &[u8], sender: &EthAddress) -> Option<EthAddress> {
     Some(EthAddress::from_bytes(owner))
 }
 
+/// The trading account a subaccount ID names, read as the module reads it
+/// (`GetSubaccountNonce`): a short ID is the nonce itself, empty being 0; a full one ends in
+/// it. `None` when unreadable.
+fn subaccount_nonce(id: &[u8]) -> Option<u128> {
+    let t = std::str::from_utf8(id).ok()?;
+    if id.len() <= 3 {
+        if t.is_empty() { Some(0) } else { t.parse::<u128>().ok() }
+    } else {
+        u128::from_str_radix(t.get(t.len().checked_sub(24)?..)?, 16).ok()
+    }
+}
+
 /// A deposit into an INJ orderbook (exchange) account. The module takes it from the sender's
 /// bank balance into whichever subaccount the ID names, another account's included, and that
 /// account's owner can withdraw it: a deposit anywhere but the sender's own is a transfer.
@@ -1973,15 +1997,8 @@ fn deposit(data: &[u8], from: &EthAddress) -> Option<Finding> {
     let v = args(data, &[Word, Bytes, Bytes, Word])?;
     let (id, denom, amount) = (v[1].bytes().ok()?, v[2].bytes().ok()?, v[3].uint().ok()?);
     let owner = subaccount_owner(id, from)?;
-    // The trading account's number: a short ID is the nonce itself, a full one ends in it.
-    // Unreadable reads as one the wallet doesn't show.
-    let nonce = std::str::from_utf8(id).ok().and_then(|t| {
-        if id.len() <= 3 {
-            t.parse::<u128>().ok()
-        } else {
-            u128::from_str_radix(t.get(t.len() - 24..)?, 16).ok()
-        }
-    });
+    // The trading account's number. Unreadable reads as one the wallet doesn't show.
+    let nonce = subaccount_nonce(id);
     let shown = nonce.is_some_and(|n| n < crate::cosmos::SHOWN_TRADING_ACCOUNTS);
     let denom = String::from_utf8(denom.to_vec()).ok()?;
     let params = json!({
@@ -3624,6 +3641,7 @@ mod tests {
         // there is: by a full ID or a short nonce.
         let far = format!("0x{}{:024x}", hex::encode(FROM), 0x1000);
         for (own, level, rule) in [
+            ("", Level::Info, "precompile_call"),
             ("1", Level::Info, "precompile_call"),
             ("9", Level::Info, "precompile_call"),
             ("10", Level::Amber, "exchange_deposit_unshown"),
@@ -3697,6 +3715,24 @@ mod tests {
             }
             for bad in ["abcd".to_owned(), id(FROM, "0X")] {
                 assert_eq!(between(sel, "0", &bad).findings[0].rule, "precompile_unknown");
+            }
+            // Run-8: into an own trading account the wallet doesn't read, by a short or a full
+            // ID: amber, as the deposit is; out of one, or to an empty ID (nonce 0), info.
+            for dest in ["10", "999", far.as_str()] {
+                let a = between(sel, "1", dest);
+                assert_eq!(
+                    (a.level, a.findings[0].rule),
+                    (Level::Amber, "exchange_subaccount_unshown"),
+                    "{sel:x} {dest}"
+                );
+            }
+            for (source, dest) in [("10", "1"), ("1", "")] {
+                let a = between(sel, source, dest);
+                assert_eq!(
+                    (a.level, a.findings[0].rule),
+                    (Level::Info, "precompile_call"),
+                    "{sel:x}"
+                );
             }
             let short_form = req(precompile(EXCHANGE), call(sel.to_be_bytes(), &[addr_word(FROM)]));
             assert_eq!(grade(&short_form).findings[0].rule, "precompile_unknown");
