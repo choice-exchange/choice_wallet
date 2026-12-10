@@ -647,6 +647,8 @@ function reviewDenoms(network: NetworkId, display: DappReview["display"], change
     const c = d["call"];
     const key = (a: unknown) => (typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a) && !/^0x0{40}$/.test(a) ? `evm:${a.toLowerCase()}` : null);
     const keys = c["type"] === "swap" ? [key(c["token_in"]), key(c["token_out"])] : c["type"] === "approve" ? [key(d["to"])] : c["type"] === "permit2_approve" ? [key(c["token"])] : [];
+    // A position's two tokens, for its card's floors or caps (INJ, the zero address, is the fee's).
+    if (c["type"] === "cl_decrease" || c["type"] === "cl_increase") keys.push(key(c["currency0"]), key(c["currency1"]));
     for (const k of keys) if (k) out.add(k);
     // A precompile sale's tokens, as the host named them.
     if (c["type"] === "orderbook_swap") for (const k of [c["token_in_denom"], c["token_out_denom"]]) if (typeof k === "string") out.add(k);

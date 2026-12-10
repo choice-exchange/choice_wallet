@@ -28,7 +28,7 @@ import { TokenMark } from "./TokenMark";
 import type { Coin, CosmosDisplay, DappRequest, Finding, DappReview, DeviceRequest, DeviceSignature, ListedChain, NetworkId, NewChain, Status, TokenInfo } from "./protocol";
 import { attached, shown, visible } from "./review";
 import { ChainMark } from "./Chains";
-import { Figure, formName, networkName, realName, SwapCards } from "./Send";
+import { Figure, formName, networkName, PositionCard, realName, SwapCards } from "./Send";
 
 /** How often the window asks for the request and the lock state (it also keeps the
  *  service worker, which holds the request, awake). */
@@ -647,6 +647,9 @@ export function SignBody({ review, network, typed, onTyped, account }: { review:
       ))}
 
       {view && <SwapCards view={view} tokens={tokens} network={network} from={String(d["from"] ?? "")} compact />}
+      {/* A site's add to or removal from a Choice position: the floors or caps its notes cite,
+          and who is paid (run-8: these fell to the bare contract call). */}
+      {view?.positions?.map((p, i) => <PositionCard key={`p${i}`} line={p} info={review.position} tokens={tokens} network={network} from={String(d["from"] ?? "")} usd={() => null} />)}
       {/* The swap rule's note says what the swap card's last line says: there, not twice. */}
       {risk.findings.some((f) => f.level === "info" && !(f.rule === "swap" && view?.swaps.length) && !onScreen(f)) && (
         <div className="finding-notes">
