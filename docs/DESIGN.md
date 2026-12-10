@@ -499,6 +499,8 @@ A red request reads like: "inj1d7…z8h8 could send ALL your tokens, with no end
 | Desktop, Linux first (after the beta) | The same React UI in a Tauri 2 web view (WebKitGTK on Linux) | Linked natively in the Rust host; keys never enter the web view | WalletConnect (Reown WalletKit). Later, the extension as a thin connector over Chrome native messaging | A Rust HID transport: WebKitGTK has no WebHID, so DMK can't run there |
 | iOS, Android (phase 2) | Tauri mobile, or React Native with uniffi; decided at phase 2 | Linked natively | WalletConnect, in-app browser | Bluetooth (DMK or native) |
 
+The mobile plan, with the shell picked (Tauri 2), the Chrome API replacements and the phases, is in [MOBILE.md](MOBILE.md).
+
 What keeps this one codebase:
 - The vault protocol is the only interface between UI and keys, and it is the same JSON everywhere.
 - The React UI (`ui/`, its own package) reaches the vault, storage and windows only through a small host interface (`Backend`), with one implementation per platform. Its tsconfig loads no platform types, so a `chrome.*` call in the UI fails the type check. Its stylesheet sets no window size; the extension's 360px popup width lives in the extension.
