@@ -272,6 +272,8 @@ export function createService(d: Deps) {
       const list = custom_nfts?.[n];
       return Array.isArray(list) ? list.filter((a): a is string => typeof a === "string") : [];
     },
+    // Called once the services are made (nfts is made below).
+    talisHeld: (n, owner) => nfts.talis(n, owner),
     fetch: d.fetch,
   });
 

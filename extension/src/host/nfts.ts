@@ -319,5 +319,13 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
     return fail("bad_request", "Not an NFT the wallet lists.");
   }
 
-  return { list, add, prepare };
+  /** The Talis collections the NFT list finds `owner` holding one in (the hourly scan), for
+   *  Approvals to ask too: the tx index may not name them (run-8 NV8). */
+  async function talis(network: NetworkId, owner: string): Promise<{ held: string[]; incomplete: boolean }> {
+    const seen: { incomplete?: boolean } = {};
+    const held = await talisHeld(await d.sender.lcd(network), network, owner, seen);
+    return { held, incomplete: seen.incomplete === true };
+  }
+
+  return { list, add, prepare, talis };
 }
