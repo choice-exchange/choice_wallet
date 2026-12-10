@@ -333,7 +333,7 @@ export function SettingsView({
             <LinkRow icon={<ServerIcon />} label="Network servers" value={picked.name} onClick={() => open("servers")} />
             <LinkRow icon={<TrashIcon />} label="Reset Choice Wallet" danger onClick={() => open("reset")} />
           </Group>
-          <p className="footnote">Choice Wallet 0.1.0. Pre-alpha. Not for real funds.</p>
+          <p className="footnote">Choice Wallet 0.1.0. Beta. Keep to small amounts.</p>
         </div>
       )}
     </Screen>
