@@ -10,6 +10,7 @@ import type { createSender } from "../send";
 import type { Store } from "../service";
 import type { createSolana } from "../solana";
 import type { Turn } from "../util";
+import type { Metered } from "./meter";
 
 export type Sender = ReturnType<typeof createSender>;
 
@@ -25,6 +26,7 @@ export const UNRECOGNIZED_CHAIN = 4902;
 export const INVALID_PARAMS = -32602;
 export const INTERNAL = -32603;
 export const PENDING = -32002;
+export const LIMIT_EXCEEDED = -32005;
 
 export const no = (code: number, message: string): DappReply => ({ error: { code, message } });
 
@@ -144,4 +146,7 @@ export interface SiteCore {
   disconnect(origin: unknown): Promise<unknown>;
   /** Run `work` in the grants' turn, after any grant change already queued. */
   inGrantTurn<T>(work: () => Promise<T>): Promise<T>;
+  /** Send a site's request (a read it forwards, a transaction it broadcasts) on the user's
+   *  endpoints within its share (./meter.ts): over it, `Limited` is thrown and nothing goes. */
+  metered: Metered;
 }

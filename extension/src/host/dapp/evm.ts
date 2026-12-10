@@ -155,7 +155,7 @@ export function chainFloors(chain: AnyChain, prices: ReadonlyMap<string, string>
 }
 
 export function createEvmSite(core: SiteCore) {
-  const { h, isConnected, connect, ask, sign, disconnect, inGrantTurn } = core;
+  const { h, isConnected, connect, ask, sign, disconnect, inGrantTurn, metered } = core;
 
   /** The EVM chain a site is on, on this network: a connected site's own pick, Injective's
    *  EVM side otherwise. The pick is part of the grant: a site without one is served as one
@@ -773,7 +773,11 @@ export function createEvmSite(core: SiteCore) {
         return evmSign(origin, method, params);
     }
     if (REFUSED[method]) return no(UNSUPPORTED, REFUSED[method]);
-    if (READS.has(method)) return { result: await (await readerFor(origin, network, await siteChain(origin, network))).call(method, Array.isArray(params) ? params : []) };
+    if (READS.has(method)) {
+      const args = Array.isArray(params) ? params : [];
+      // Counted before the chain is read: an over-share read costs nothing (run-8 NV9).
+      return { result: await metered(origin, JSON.stringify(args).length, async () => (await readerFor(origin, network, await siteChain(origin, network))).call(method, args)) };
+    }
     return null;
   }
 

@@ -22,7 +22,8 @@ import { displayDenoms } from "../send";
 import { fail, randomId, turns, type Turn } from "../util";
 import { createCosmosSite } from "./cosmos";
 import { createEvmSite } from "./evm";
-import { INTERNAL, INVALID_PARAMS, no, PENDING, UNAUTHORIZED, UNSUPPORTED, USER_REJECTED, type DappHost, type DappReply, type Grants, type Named, type Waiting } from "./shared";
+import { createMeter, Limited } from "./meter";
+import { INTERNAL, INVALID_PARAMS, LIMIT_EXCEEDED, no, PENDING, UNAUTHORIZED, UNSUPPORTED, USER_REJECTED, type DappHost, type DappReply, type Grants, type Named, type Waiting } from "./shared";
 import { createSolanaSite } from "./solana";
 import { marketFacts, marketsOf } from "./markets";
 import { recipientsOf } from "./recipients";
@@ -184,7 +185,8 @@ export function createDapps(h: DappHost) {
     return ask({ build, finish, ...(named ? { named } : {}) }, { origin, network, kind: "sign", method });
   }
 
-  const core = { h, isConnected, connect, ask, sign, disconnect, inGrantTurn };
+  const metered = createMeter();
+  const core = { h, isConnected, connect, ask, sign, disconnect, inGrantTurn, metered };
   const sites = [createEvmSite(core), createCosmosSite(core), createSolanaSite(core)];
 
   /** Handle one message from a page, at `origin`. */
@@ -200,6 +202,7 @@ export function createDapps(h: DappHost) {
       return no(UNSUPPORTED, `${method} isn't supported.`);
     } catch (e) {
       if (e instanceof ChainError) return no(INTERNAL, e.message);
+      if (e instanceof Limited) return no(LIMIT_EXCEEDED, e.message);
       if (e instanceof Unreachable) return no(INTERNAL, "Couldn't reach the network.");
       if (e instanceof RangeError) return no(INVALID_PARAMS, e.message);
       throw e;

@@ -10,7 +10,7 @@ import { b64, bytesHex, CHAIN_DISCONNECTED, fromB64, INVALID_PARAMS, MAX_ARBITRA
 const METHODS = new Set(["choice_getKey", "choice_sendTx", "choice_signDirect", "choice_signAmino", "choice_signArbitrary", "choice_verifyArbitrary"]);
 
 export function createCosmosSite(core: SiteCore) {
-  const { h, isConnected, connect, sign } = core;
+  const { h, isConnected, connect, sign, metered } = core;
   /** Signatures this wallet gave sites lately (hex): a site's broadcast carrying one is the
    *  account's own transaction, followed and named as it; any other is the site's. */
   const given: string[] = [];
@@ -64,7 +64,8 @@ export function createCosmosSite(core: SiteCore) {
       const hex = tx.replace(/^0x/, "");
       const hash = await cosmosTxHash(hex);
       try {
-        await (await h.sender.lcd(network)).broadcast(hex, hash);
+        // On the user's LCDs within the site's share (run-8 NV13).
+        await metered(origin, hex.length, async () => (await h.sender.lcd(network)).broadcast(hex, hash));
       } catch (e) {
         // Sent, and its answer lost (run-5): followed, and the site gets its hash.
         if (!(e instanceof Unconfirmed)) throw e;
