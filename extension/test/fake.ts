@@ -466,6 +466,9 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       simulate: null as null | { address: string; topics: string[]; data: string }[],
       /** The simulated call reverts (with the logs above still null-or-not). */
       simulateReverted: false,
+      /** The node's error for eth_simulateV1 (a time limit, say), and how often it was asked. */
+      simulateError: null as null | { code: number; message: string },
+      simulateAsks: 0,
       /** Transactions on Base by hash, for history. */
       txs: {} as Record<string, { from: string; to: string; value: bigint; input: string; logs: { address: string; topics: string[]; data: string }[]; block: bigint }>,
       /** What a test's Base index finds: hashes of transactions and of token transfers. */
@@ -497,6 +500,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     if (r.method === "eth_maxPriorityFeePerGas") return answer("0xf4240");
     if (r.method === "eth_getBalance") return answer(r.params[0] as unknown as string === ME_EVM ? `0x${state.base.eth.toString(16)}` : "0x0");
     if (r.method === "eth_simulateV1") {
+      state.base.simulateAsks++;
+      if (state.base.simulateError) return { jsonrpc: "2.0", id: r.id, error: state.base.simulateError };
       if (state.base.simulateReverted) return answer([{ number: "0x1000", calls: [{ status: "0x0", returnData: "0x", gasUsed: "0x30000", logs: [], error: { code: 3, message: "execution reverted" } }] }]);
       return state.base.simulate ? answer([{ number: "0x1000", calls: [{ status: "0x1", returnData: "0x", gasUsed: "0x30000", logs: state.base.simulate }] }]) : { jsonrpc: "2.0", id: r.id, error: { code: -32601, message: "the method eth_simulateV1 does not exist" } };
     }

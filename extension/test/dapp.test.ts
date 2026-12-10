@@ -517,6 +517,31 @@ test("a site's EVM call that fails in simulation says so", async () => {
   assert.ok(r.risk.findings.some((f) => f.rule === "simulation_reverted"), JSON.stringify(r.risk));
 });
 
+// Run-8 NV11: geth answers a simulation past its time limit -32603, which the wallet read as
+// the network being down (amber, and asked of every endpoint). It is the node giving up on the
+// site's call: an unread simulation, as -32000's wording of the same limit already was.
+test("a site's EVM call the node gives up simulating is unread, not the network down", async () => {
+  const net = chain();
+  const { page, window, service } = await setup(net);
+  const site = page(SITE);
+  const asked = site("eth_requestAccounts");
+  ok(await service.handle({ type: "dapp_answer", id: (await window()).id, approve: true }));
+  await asked;
+  await site("wallet_switchEthereumChain", [{ chainId: "0x2105" }]);
+  for (const error of [{ code: -32603, message: "execution aborted (timeout = 5s)" }, { code: -32005, message: "limit exceeded" }, { code: -32000, message: "execution aborted (timeout = 5s)" }]) {
+    net.state.base.simulateError = error;
+    net.state.base.simulateAsks = 0;
+    const sending = site("eth_sendTransaction", [{ from: ME_EVM, to: `0x${"77".repeat(20)}`, data: `0x3593564c${"00".repeat(32)}` }]);
+    const w = await window();
+    const r = ok<DappReview>(await service.handle({ type: "dapp_review", id: w.id }));
+    ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+    await sending;
+    assert.equal(r.risk.level, "red", `${error.code}: ${JSON.stringify(r.risk)}`);
+    assert.ok(r.risk.findings.some((f) => f.rule === "simulation_unread"), `${error.code}: ${JSON.stringify(r.risk)}`);
+    assert.equal(net.state.base.simulateAsks, 1, `${error.code}: asked once`);
+  }
+});
+
 // Run-5: typed data the vault reads as an Injective transaction takes effect on Injective
 // whichever chain asked, so it is weighed against Injective's balances from Base too.
 test("an Injective EIP-712 transaction asked from Base is weighed on Injective", async () => {

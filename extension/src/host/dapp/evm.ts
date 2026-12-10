@@ -384,7 +384,9 @@ export function createEvmSite(core: SiteCore) {
   async function simulateMoves(rpc: EvmRpc, tx: { from: string; to: string; value: string; data: string }): Promise<Simulated | null> {
     const unreadable = { failed: "The node's simulation couldn't be read.", reverted: false, unread: true };
     try {
-      const out = await rpc.call("eth_simulateV1", [{ blockStateCalls: [{ calls: [{ from: tx.from, to: tx.to, value: tx.value, data: tx.data }] }], traceTransfers: true }, "latest"]);
+      // The node giving up on it (a time limit, -32603) is an unread simulation, as any other
+      // node error a site's call can cause: not the network down (run-8 NV11).
+      const out = await rpc.call("eth_simulateV1", [{ blockStateCalls: [{ calls: [{ from: tx.from, to: tx.to, value: tx.value, data: tx.data }] }], traceTransfers: true }, "latest"], { nodeErrors: true });
       const block = Array.isArray(out) && isObject(out[0]) ? out[0] : null;
       const call = block && Array.isArray(block["calls"]) && isObject(block["calls"][0]) ? block["calls"][0] : null;
       if (!call) return unreadable;
