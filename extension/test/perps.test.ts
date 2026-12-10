@@ -837,17 +837,30 @@ test("activity: an indexer listing thousands of liquidations costs a few small r
   assert.equal(new Set(net.state.blockLookups).size, 80);
 });
 
-test("activity: the indexer's fills are a list like the rest, so a page shows rows only down to where they reach", async () => {
+test("activity: the indexer's fills page on, but never hold back the rows the node confirmed", async () => {
   const net = chain({ balances: { inj: 5n * INJ } });
   // 70 market fills of ME's, all newer than its own rows: the first page reaches 60 of them.
+  // Run-8: they set the cutoff, so an indexer listing fills far above the chain's height hid
+  // every row. There is more to read, and the node's rows all show.
   net.state.perpTrades = Array.from({ length: 70 }, (_, i) => ({ ...liquidated(2000 - i, Date.now() - i * 1000), isLiquidation: false, tradeId: `${2000 - i}_1` }));
   const { service } = await wallet(net);
   const one = ok<Page>(await service.handle({ type: "activity", page: 1 }));
-  assert.deepEqual([one.more, one.cutoff], [true, "1941"]);
+  // The cutoff is where the account's own lists reach (the fake's page ends at 100), not the
+  // fills' 1941.
+  assert.deepEqual([one.more, one.cutoff], [true, "100"]);
   // Page 2 starts after page 1's own 50, overlapping by 10.
   const two = ok<Page>(await service.handle({ type: "activity", page: 2 }));
   assert.deepEqual(net.state.tradeAsks.map((a) => [a.skip, a.limit]), [["0", "60"], ["50", "60"]]);
   assert.notEqual(two.cutoff, "1941");
+  // Fills at heights no chain has reached: the account's own send still shows.
+  const far = chain({ balances: { inj: 5n * INJ } });
+  far.state.perpTrades = Array.from({ length: 70 }, (_, i) => ({ ...liquidated(9_000_000_000 - i, Date.now() - i * 1000), isLiquidation: false, tradeId: `${9_000_000_000 - i}_1` }));
+  far.state.spentTxs = [indexed(120, ME, THEM, "1inj")];
+  const w = await wallet(far);
+  const shown = ok<Page>(await w.service.handle({ type: "activity", page: 1 }));
+  assert.ok(shown.cutoff === null || BigInt(shown.cutoff) <= 120n, String(shown.cutoff));
+  assert.ok(shown.items.some((a) => a.height === "120"));
+  assert.equal(shown.more, true);
 });
 
 test("liquidation alerts: a liquidation said once it is confirmed on the user's node, with its size, price and the margin lost", async () => {

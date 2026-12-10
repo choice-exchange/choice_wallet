@@ -674,8 +674,11 @@ export function createHoldings(d: HoldingsDeps) {
       // The indexer's market fills are a list like the rest: rows show only down to where
       // they reach too, so a liquidation older than the fills read can't be missing above it.
       const liq = await liquidated;
-      if (liq?.stream) streams.push(liq.stream);
-      if (liq) lists.push(liq.items);
+      // The indexer's heights are its word alone: they bound only its own rows, never those the
+      // node confirmed (run-8: fills listed far above the chain's height hid every row). Its
+      // rows below where its page reaches come with a later page.
+      const liqLow = liq?.stream && !liq.stream.done && liq.stream.heights.length > 0 ? liq.stream.heights.reduce((m, h) => (h < m ? h : m)) : null;
+      if (liq) lists.push(liqLow === null ? liq.items : liq.items.filter((a) => BigInt(a.height) >= liqLow));
       const open = streams.filter((st) => !st.done && st.heights.length > 0);
       const lows = open.map((st) => st.heights.reduce((m, h) => (h < m ? h : m)));
       const cutoff = lows.length > 0 ? lows.reduce((a, b) => (a > b ? a : b)).toString() : null;
@@ -719,7 +722,7 @@ export function createHoldings(d: HoldingsDeps) {
       const liquidationsDown = liq !== null && liq.stream === null;
       return {
         ok: true,
-        result: { network, items, tokens, more: streams.some((st) => !st.done), cutoff, ...(indexDown ? { evmIndexDown: true as const } : {}), ...(liquidationsDown ? { liquidationsDown: true as const } : {}) },
+        result: { network, items, tokens, more: streams.some((st) => !st.done) || (liq?.stream ? !liq.stream.done : false), cutoff, ...(indexDown ? { evmIndexDown: true as const } : {}), ...(liquidationsDown ? { liquidationsDown: true as const } : {}) },
       };
     } catch (e) {
       return chainFailure(e);
