@@ -120,6 +120,26 @@ test("a conversion that pays someone else names them", async () => {
   assert.doesNotMatch(windowText(own), /Delivered to/);
 });
 
+// Run-8: Choice's CLMM manager issues each position as a CW721 with all its liquidity and
+// fees. The vault knows it from the chain the request is signed for: a site giving a position
+// away, letting someone take it, or paying its tokens elsewhere is red, as on EVM.
+test("a site's give-away of a Choice CLMM position is red", async () => {
+  const { review } = await connected();
+  const MANAGER = "inj1eag2kjzs5ma5sflxvlhaacdxxpvdjg4ny7yg3g";
+  const sign = (msg: unknown) => review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([execute(MANAGER, msg, [])]) });
+  for (const [msg, rule] of [
+    [{ transfer_nft: { recipient: THEM, token_id: "1234" } }, "position_give"],
+    [{ approve: { spender: THEM, token_id: "1234" } }, "position_approve"],
+    [{ collect: { token_id: "1234", recipient: THEM } }, "position_recipient"],
+  ] as const) {
+    const r = await sign(msg);
+    assert.equal(r.risk.level, "red", JSON.stringify(r.risk));
+    assert.ok(r.risk.findings.some((f) => f.rule === rule), JSON.stringify(r.risk));
+  }
+  const own = await sign({ collect: { token_id: "1234" } });
+  assert.ok(own.risk.findings.some((f) => f.rule === "position_collect" && f.level === "info"), JSON.stringify(own.risk));
+});
+
 /** A wallet with `SITE` connected through EIP-1193, and a review helper as above. */
 async function evmConnected(net = chain()) {
   const w = await wallet(net);

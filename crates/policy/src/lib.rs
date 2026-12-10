@@ -248,6 +248,10 @@ pub struct Context {
     /// chain (the probe failed): the review says it may cancel nothing (run-6).
     #[serde(default)]
     pub seaport_counter_unknown: bool,
+    /// Choice's CLMM position manager on the chain the transaction is signed for. Set by the
+    /// vault from the signed chain ID, never by the host (run-8).
+    #[serde(skip)]
+    pub clmm_manager: Option<&'static str>,
     /// The addresses above in their forms, worked out once when the rules first need them.
     #[serde(skip)]
     pub(crate) address_forms: addresses::AddressForms,

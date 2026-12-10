@@ -189,6 +189,25 @@ enum Kind {
 impl Checked {
     /// Run the risk rules over the decoded request.
     pub(crate) fn assess(&self, ctx: &Context) -> Assessment {
+        // Choice's CLMM manager is the one on the chain the transaction is signed for (run-8).
+        let chain_id = match &self.kind {
+            Kind::Direct { d, .. } => Some(d.chain_id()),
+            Kind::AminoTx { tx, .. } | Kind::Amino { tx, .. } => Some(tx.chain_id.as_str()),
+            Kind::TypedData {
+                injective_tx: Some(tx), ..
+            } => Some(tx.chain_id.as_str()),
+            _ => None,
+        };
+        let pinned;
+        let ctx = match chain_id.and_then(choice_wallet_injective::chain::clmm_manager_for) {
+            Some(m) => {
+                let mut c = ctx.clone();
+                c.clmm_manager = Some(m);
+                pinned = c;
+                &pinned
+            }
+            None => ctx,
+        };
         match &self.kind {
             Kind::Direct { d, signer } => {
                 let fee = d.fee();
