@@ -1,6 +1,6 @@
 // Inventory: chain decimals, a subaccount's ID, XYK shares valued from their pair (only when
-// the pair names the share), CLMM amounts from liquidity and price, and reads that go out side
-// by side within their limit.
+// the pair names the share and Choice's factory lists the pair), CLMM amounts from liquidity
+// and price, and reads that go out side by side within their limit.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -37,26 +37,64 @@ test("CLMM amounts: below the range all token0, above all token1, inside both", 
   assert.ok(inside.inRange && inside.amount0 > 0n && inside.amount1 > 0n);
 });
 
-test("XYK: a held share is valued from its pair; a token that only looks like one isn't", async () => {
-  const PAIR = "inj17lpu6atwwtdnn6t9fuedhstqkrzsqh42l2jz0w";
-  const FAKE = "inj1nk9x9ajk4rgkzhqjjn7hr6w0k0jg2kj0knl55v";
+// Run-8 NV1: anyone can deploy a contract that answers `pair` and `pool` as a pair does and
+// mint `factory/{it}/lp` to the user. A share counts only when Choice's factory lists its
+// contract for its two assets, and then only as far as the bank backs what the pair claims.
+test("XYK: a share counts only for a pair Choice's factory lists, held to the bank", async () => {
+  const FACTORY = `inj1${"f".repeat(38)}`;
+  const CW20 = "inj1nk9x9ajk4rgkzhqjjn7hr6w0k0jg2kj0knl55v";
+  const USDT = "peggy0xdAC17F958D2ee523a2206206994597C13D831ec7";
+  const at = (c: string) => `inj1${c.repeat(38)}`;
+  const PAIR = at("q");
+  const LOOKALIKE = at("p");
+  const IMPOSTOR = at("z"); // a pair-shaped contract the factory doesn't list
+  const THREE = at("r");
+  const OVERSTATED = at("y"); // claims more INJ than it holds
+  const INFLATED = at("9"); // claims more shares than were issued
+  const native = (denom: string) => ({ native_token: { denom } });
+  const USDC = "peggy0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+  const infos = (pool: string) => (pool === PAIR ? [native("inj"), { token: { contract_addr: CW20 } }] : pool === THREE ? [native("inj"), native(USDC)] : [native("inj"), native(USDT)]);
+  // The factory lists PAIR (inj/CW20), THREE (inj/USDC) and the inj/USDT pair, which is
+  // OVERSTATED and INFLATED in turn below, never IMPOSTOR.
+  let usdtPair = OVERSTATED;
+  const reserves = (pool: string) => {
+    const two = [{ info: infos(pool)[0], amount: "1000" }, { info: infos(pool)[1], amount: "500" }];
+    return pool === THREE ? [...two, { info: native(USDT), amount: "7" }] : two;
+  };
   const fetch: Fetch = async (input) => {
     const url = new URL(String(input));
-    if (url.pathname.endsWith("/node_info")) return json({ default_node_info: { network: "injective-1" } });
-    const m = /\/contract\/([^/]+)\/smart\/(.+)$/.exec(url.pathname)!;
-    const q = JSON.parse(atob(decodeURIComponent(m[2]!))) as Record<string, unknown>;
-    if (q["pair"]) return json({ data: { liquidity_token: m[1] === PAIR ? `factory/${PAIR}/lp` : "factory/somewhere/else" } });
-    return json({ data: { assets: [{ info: { native_token: { denom: "inj" } }, amount: "1000" }, { info: { token: { contract_addr: FAKE } }, amount: "500" }], total_share: "100" } });
+    const p = url.pathname;
+    if (p.endsWith("/node_info")) return json({ default_node_info: { network: "injective-1" } });
+    if (p === "/cosmos/bank/v1beta1/supply/by_denom") {
+      const denom = url.searchParams.get("denom")!;
+      return json({ amount: { denom, amount: denom === `factory/${INFLATED}/lp` ? "99" : "100" } });
+    }
+    const held = /^\/cosmos\/bank\/v1beta1\/balances\/([^/]+)\/by_denom$/.exec(p);
+    if (held) {
+      const denom = url.searchParams.get("denom")!;
+      return json({ balance: { denom, amount: held[1] === OVERSTATED && denom === "inj" ? "999" : "1000" } });
+    }
+    const m = /\/contract\/([^/]+)\/smart\/(.+)$/.exec(p)!;
+    const contract = m[1]!;
+    const q = JSON.parse(atob(decodeURIComponent(m[2]!))) as Record<string, Record<string, unknown>>;
+    if (contract === FACTORY) {
+      const asked = JSON.stringify(q["pair"]!["asset_infos"]);
+      const addr = [PAIR, THREE, usdtPair].find((x) => JSON.stringify(infos(x)) === asked);
+      return addr ? json({ data: { asset_infos: infos(addr), contract_addr: addr, liquidity_token: `factory/${addr}/lp` } }) : json({ code: 2, message: "not found: query wasm contract failed" }, 500);
+    }
+    if (q["pair"]) return json({ data: { asset_infos: infos(contract), liquidity_token: contract === LOOKALIKE ? "factory/somewhere/else" : `factory/${contract}/lp` } });
+    return json({ data: { assets: reserves(contract), total_share: "100" } });
   };
   const lcd = new Lcd(NETWORKS.mainnet, ["https://a.example"], fetch, 1000);
-  const got = await xykPositions(lcd, [
-    { denom: `factory/${PAIR}/lp`, amount: "10" },
-    { denom: `factory/${FAKE}/lp`, amount: "10" },
-    { denom: "inj", amount: "5" },
-  ]);
-  assert.deepEqual(got, [
-    { pool: PAIR, share: `factory/${PAIR}/lp`, amount: 10n, totalShare: 100n, assets: [{ denom: "inj", amount: 100n }, { denom: `cw20:${FAKE}`, amount: 50n }] },
-  ]);
+  const share = (pool: string) => ({ denom: `factory/${pool}/lp`, amount: "10" });
+  const held = [share(PAIR), share(LOOKALIKE), share(IMPOSTOR), share(THREE), share(OVERSTATED), { denom: "inj", amount: "5" }];
+  const pair = { pool: PAIR, share: `factory/${PAIR}/lp`, amount: 10n, totalShare: 100n, assets: [{ denom: "inj", amount: 100n }, { denom: `cw20:${CW20}`, amount: 50n }] };
+  assert.deepEqual(await xykPositions(lcd, held, FACTORY), [pair]);
+  usdtPair = INFLATED;
+  assert.deepEqual(await xykPositions(lcd, [share(PAIR), share(INFLATED)], FACTORY), [pair]);
+  // Where the wallet doesn't know Choice's factory (testnet), no share counts.
+  assert.equal(NETWORKS.testnet.choice.xykFactory, null);
+  assert.deepEqual(await xykPositions(lcd, held, null), []);
 });
 
 test("a limit runs every read, never more than n at once", async () => {

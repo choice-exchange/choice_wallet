@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { knownToken } from "@choice-wallet/chain";
+import { knownToken, NETWORKS } from "@choice-wallet/chain";
 
 import { positionDenom } from "../src/host/inventory";
 import { chain, code, INJ, INJ_PERP, ME, ME_EVM, ok, PERMIT2, USDC, USDC_ERC20, wallet } from "./fake";
@@ -135,13 +135,19 @@ test("a liquidity position with a token the filter hides is hidden, behind a cou
   const JUNK = "factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq/usdt";
   const net = chain({ balances: { inj: 5n * INJ, [LP]: 1000n } });
   const honest = net.fetch;
+  const infos = [{ native_token: { denom: "inj" } }, { native_token: { denom: JUNK } }];
   net.fetch = async (input: string, init?: RequestInit) => {
+    const answer = (data: unknown) => new Response(JSON.stringify(data), { status: 200 });
+    const url = new URL(String(input));
+    // Choice's factory lists the pair, and the bank backs what it claims.
+    if (url.pathname.endsWith("/cosmos/bank/v1beta1/supply/by_denom")) return answer({ amount: { denom: LP, amount: "10000" } });
+    if (url.pathname.includes(`/cosmos/bank/v1beta1/balances/${POOL}/by_denom`)) return answer({ balance: { denom: url.searchParams.get("denom"), amount: "1000000000000" } });
     const m = /\/contract\/([^/]+)\/smart\/([^/?]+)/.exec(String(input));
-    if (m && m[1] === POOL) {
+    if (m && (m[1] === POOL || m[1] === NETWORKS.mainnet.choice.xykFactory)) {
       const q = JSON.parse(atob(decodeURIComponent(m[2]!))) as Record<string, unknown>;
-      const answer = (data: unknown) => new Response(JSON.stringify({ data }), { status: 200 });
-      if ("pair" in q) return answer({ liquidity_token: LP });
-      if ("pool" in q) return answer({ total_share: "10000", assets: [{ info: { native_token: { denom: "inj" } }, amount: "1000000" }, { info: { native_token: { denom: JUNK } }, amount: "1000000000000" }] });
+      if (m[1] !== POOL) return answer({ data: { asset_infos: infos, contract_addr: POOL, liquidity_token: LP } });
+      if ("pair" in q) return answer({ data: { asset_infos: infos, liquidity_token: LP } });
+      if ("pool" in q) return answer({ data: { total_share: "10000", assets: [{ info: infos[0], amount: "1000000" }, { info: infos[1], amount: "1000000000000" }] } });
     }
     return honest(input, init);
   };

@@ -39,6 +39,9 @@ export interface Network {
     wrappedInj: string;
     /** Choice's CLMM position manager (CosmWasm): each position is an NFT it issues. */
     clmmManager: string;
+    /** Choice's XYK factory (CosmWasm): an XYK share counts only if its pair is one this
+     *  factory lists. Null where the wallet doesn't know it, and then none count. */
+    xykFactory: string | null;
     /** Choice's EVM pools (a PancakeSwap Infinity deployment): its CL position manager, whose
      *  ERC721s are the positions. Null where the wallet doesn't know it. */
     clPositionManager: string | null;
@@ -106,6 +109,8 @@ export const NETWORKS: Readonly<Record<NetworkId, Network>> = {
       wrappedInj: "0x0000000088827d2d103ee2d9A6b781773AE03FfB",
       // "Choice CLMM Manager", code 2041 (checked 2026-11-09).
       clmmManager: "inj1eag2kjzs5ma5sflxvlhaacdxxpvdjg4ny7yg3g",
+      // "Choice Factory", code 1693; its pairs issue `factory/{pair}/lp` (checked 2026-12-11).
+      xykFactory: "inj1k9lcqtn3y92h4t3tdsu7z8qx292mhxhgsssmxg",
       // "Pancakeswap Infinity Positions NFT" (PCS-INFINITY-POSM), CLPositionManager (checked 2026-12-07).
       clPositionManager: "0x97Bd3c29ad3826bcA9f548847f3734B10751841F",
       // LaunchPoolFeeHook and LaunchPoolGuardHook, as Choice's address book names them (2026-12-10).
@@ -165,6 +170,7 @@ export const NETWORKS: Readonly<Record<NetworkId, Network>> = {
       wrappedInj: "0x0000000088827d2d103ee2d9A6b781773AE03FfB",
       // "Choice CLMM Manager", code 39613, as Choice's testnet app uses it (2026-11-09).
       clmmManager: "inj1srtw4f8yzf4dvnmqr02n7qhpt2px0zf0v9lz5e",
+      xykFactory: null,
       clPositionManager: null,
       clHooks: [],
     },
