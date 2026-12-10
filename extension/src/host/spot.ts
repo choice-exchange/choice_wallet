@@ -3,7 +3,7 @@
 // credited to both of its tokens, as Choice's token table does. Whole lists only, the same for
 // every user, never about what one account holds; behind the USD-values setting, display only.
 
-import { NETWORKS, isObject, type Fetch, type NetworkId } from "@choice-wallet/chain";
+import { NETWORKS, isObject, readJson, type Fetch, type NetworkId } from "@choice-wallet/chain";
 import type { Balance } from "@choice-wallet/ui/protocol";
 
 const TTL_MS = 5 * 60_000;
@@ -40,7 +40,7 @@ export async function fetchSpotDay(fetch: Fetch, api: string): Promise<SpotDay> 
   const get = async (path: string): Promise<unknown> => {
     const r = await fetch(`${api}${path}`, { signal: AbortSignal.timeout(10_000) });
     if (!r.ok) throw new Error(`Choice ${path}: HTTP ${r.status}`);
-    return r.json();
+    return readJson(r);
   };
   const [tokens, spot, wasm, pumex] = await Promise.all([get("/tokens?exclude=dormant"), get("/markets?kind=spot").catch(() => null), get("/wasm-pools?limit=1000").catch(() => null), get("/pumex-pools?limit=500").catch(() => null)]);
   const idOf = new Map<string, string>([[WINJ, "inj"]]);

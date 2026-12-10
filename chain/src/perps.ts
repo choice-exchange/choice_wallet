@@ -27,7 +27,7 @@
 
 import type { Lcd } from "./lcd.ts";
 import type { NetworkId } from "./networks.ts";
-import { isObject, type Fetch } from "./pool.ts";
+import { isObject, readJson, type Fetch } from "./pool.ts";
 import { cleanText } from "./tokens.ts";
 
 export type PerpMarket = {
@@ -262,7 +262,7 @@ export type PerpActivity = { trades: number; volumeUsd: number; traders: number 
 export async function fetchPerpActivity(fetch: Fetch, api: string): Promise<Map<string, PerpActivity>> {
   const r = await fetch(`${api}/markets?kind=perp`, { signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`Choice markets: HTTP ${r.status}`);
-  const body: unknown = await r.json();
+  const body: unknown = await readJson(r);
   const list = Array.isArray(body) ? body : isObject(body) && Array.isArray(body["markets"]) ? body["markets"] : [];
   const out = new Map<string, PerpActivity>();
   for (const x of list) {
@@ -279,7 +279,7 @@ export async function fetchPerpActivity(fetch: Fetch, api: string): Promise<Map<
 export async function fetchPerpStats(fetch: Fetch, url: string): Promise<Map<string, PerpDay>> {
   const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`market data: HTTP ${r.status}`);
-  const body: unknown = await r.json();
+  const body: unknown = await readJson(r);
   if (!Array.isArray(body)) throw new Error("market data: unexpected response");
   const out = new Map<string, PerpDay>();
   for (const x of body) {

@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Busy, ChainError, Down, MAX_IN_FLIGHT, MAX_SITE_IN_FLIGHT, MAX_VALUES, Pool, siteBudget, TooLarge, Unconfirmed, Unreachable } from "../src/pool.ts";
+import { fetchPerpActivity, fetchPerpStats } from "../src/perps.ts";
+import { Busy, ChainError, Down, MAX_IN_FLIGHT, MAX_SITE_IN_FLIGHT, MAX_VALUES, Pool, readJson, siteBudget, TooLarge, Unconfirmed, Unreachable } from "../src/pool.ts";
+import { fetchPrices } from "../src/prices.ts";
 
 // Run-6: an answer bigger than the pool reads depends on the request, not the endpoint, so it
 // isn't the endpoint being down: no other endpoint is asked, and a caller can tell it from the
@@ -164,4 +166,33 @@ test("a write whose answer is lost ends unconfirmed", async () => {
     down.run(async () => 1, { write: true }),
     (e) => e instanceof Unreachable && !(e instanceof Unconfirmed),
   );
+});
+
+// Run-8: Choice's lists, the perp reads, prices, routes and chainlist parsed a fixed host's
+// answer whole, however large (an 8 KiB gzip body decoded to 32 MiB). Each now reads at most
+// `max` bytes as decoded, and so many values.
+test("a fixed host's JSON answer is read only up to its cap, as it decodes", async () => {
+  const MiB = 1024 * 1024;
+  // The decoded stream, as fetch hands it over: 1 MiB chunks of one long string.
+  const streamed = (mib: number) =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(new TextEncoder().encode('["'));
+          for (let i = 0; i < mib; i++) c.enqueue(new Uint8Array(MiB).fill(120));
+          c.enqueue(new TextEncoder().encode('"]'));
+          c.close();
+        },
+      }),
+    );
+  assert.deepEqual(await readJson(new Response('{"prices":[]}')), { prices: [] });
+  await assert.rejects(readJson(streamed(32)), (e) => e instanceof TooLarge);
+  await assert.rejects(readJson(streamed(2), MiB), (e) => e instanceof TooLarge);
+  // Small, but a flood of values.
+  await assert.rejects(readJson(new Response(`[${"0,".repeat(300_000)}0]`), MiB), (e) => e instanceof TooLarge);
+  // The readers that used to parse it whole.
+  const big = async () => streamed(8);
+  await assert.rejects(fetchPrices(big), (e) => e instanceof TooLarge);
+  await assert.rejects(fetchPerpActivity(big, "https://api.example"), (e) => e instanceof TooLarge);
+  await assert.rejects(fetchPerpStats(big, "https://stats.example"), (e) => e instanceof TooLarge);
 });
