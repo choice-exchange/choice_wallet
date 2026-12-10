@@ -189,6 +189,31 @@ test("removing an account leaves no record naming it", async () => {
   }
 });
 
+// Run-8: a removed account's unused Permit2 permits and open Seaport listings were dropped with
+// no marker, so the same address added back read as checked with none. They stay until each ends.
+test("a removed account's open permits and listings stay until they end", async () => {
+  const { service, local } = await wallet();
+  const two = ok<Status>(await service.handle({ type: "add_account" })).accounts;
+  const b = two[1]!.addresses["eip155:1776"]!.toLowerCase();
+  const later = Math.floor(Date.now() / 1000) + 3600;
+  const past = Math.floor(Date.now() / 1000) - 3600;
+  const permit = (deadline: number, nonce: string) => ({ token: "0x" + "11".repeat(20), spender: "0x" + "22".repeat(20), kind: "allowance", nonce, deadline, amount: "1" });
+  const listing = (end: number, hash: string) => ({ hash, order: {}, end, counter: "0", offer: [] });
+  await local.set({
+    permit2_signed: { [`eip155:1776 ${b}`]: [permit(past, "1"), permit(later, "2")], [`eip155:8453 ${b}`]: [permit(past, "3")] },
+    permit2_overflow: { [`eip155:1776 ${b}`]: later, [`eip155:8453 ${b}`]: past },
+    seaport_signed: { [`eip155:1776 ${b}`]: [listing(later, "0xaa"), listing(past, "0xbb")], [`eip155:8453 ${b}`]: [listing(past, "0xcc")] },
+    seaport_overflow: { [`eip155:1776 ${b}`]: later, [`eip155:8453 ${b}`]: past },
+  });
+  ok(await service.handle({ type: "remove_account", index: 1 }));
+  await service.settled();
+  const got = (await local.get(["permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow"])) as Record<string, Record<string, unknown>>;
+  assert.deepEqual(got["permit2_signed"], { [`eip155:1776 ${b}`]: [permit(later, "2")] });
+  assert.deepEqual(got["permit2_overflow"], { [`eip155:1776 ${b}`]: later });
+  assert.deepEqual(got["seaport_signed"], { [`eip155:1776 ${b}`]: [listing(later, "0xaa")] });
+  assert.deepEqual(got["seaport_overflow"], { [`eip155:1776 ${b}`]: later });
+});
+
 // Run-2 C14: a check that was waiting on the network when the wallet was reset writes
 // nothing afterwards; nor does one waiting when its account was removed.
 test("a background check waiting on the network writes nothing after a reset", async () => {
