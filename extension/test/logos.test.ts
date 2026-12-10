@@ -7,13 +7,18 @@ import { test } from "node:test";
 
 import { MAX_TRUST } from "@choice-wallet/chain";
 
-import { createLogos, MIN_LISTED } from "../src/host/logos";
+import { createLogos, logoMark, MIN_LISTED } from "../src/host/logos";
 import { memory } from "./fake";
 
 const API = "https://evm-api.choice.exchange";
 const img = (id: string) => `${API}/img?url=${id}&w=64&sig=s${id}`;
 const USDT = "peggy0xdAC17F958D2ee523a2206206994597C13D831ec7";
 const SAI = "factory/inj10aa0h5s0xwzv95a8pjhwluxcm5feeqygdk3lkm/SAI";
+const SAI_EVM = "evm:0x8dc3ecb97e6e5f08cd490ba3089da0bb9d59ccb4";
+/** Marks as the UI draws them: each token beside its listed symbol. */
+const SYMBOL: Record<string, string> = { [USDT]: "USDT", [SAI]: "SAI", [SAI_EVM]: "SAI", "factory/inj1x/BIG": "BIG", inj: "INJ" };
+const marks = (...ds: string[]) => ds.map((denom) => ({ denom, symbol: SYMBOL[denom] ?? denom }));
+const mark = (d: string) => logoMark(d, SYMBOL[d] ?? d);
 
 /** A PNG's first bytes, declaring `side` × `side`. */
 function png(side: number): Uint8Array {
@@ -52,12 +57,16 @@ test("logos come from Choice's whole lists, drawn and kept; the UI reads only wh
   const local = memory();
   const logos = createLogos({ fetch: c.fetch, local, allowed: async () => true });
   // Nothing kept yet: none, and the lists are fetched behind it (the UI asks again).
-  assert.deepEqual(await logos.logos("mainnet", [USDT, SAI]), { logos: {}, pending: true });
+  assert.deepEqual(await logos.logos("mainnet", marks(USDT, SAI)), { logos: {}, pending: true });
   await logos.settled("mainnet");
-  const { logos: got, pending } = await logos.logos("mainnet", [USDT, SAI, "evm:0x8dc3ecb97e6e5f08cd490ba3089da0bb9d59ccb4", "factory/inj1x/BIG", "inj"]);
+  const { logos: got, pending } = await logos.logos("mainnet", marks(USDT, SAI, SAI_EVM, "factory/inj1x/BIG", "inj"));
   assert.equal(pending, false);
-  assert.deepEqual(Object.keys(got).sort(), [SAI, USDT, "evm:0x8dc3ecb97e6e5f08cd490ba3089da0bb9d59ccb4"].sort());
-  assert.match(got[USDT]!, /^data:image\/png;base64,/);
+  assert.deepEqual(Object.keys(got).sort(), [mark(SAI), mark(USDT), mark(SAI_EVM)].sort());
+  assert.match(got[mark(USDT)]!, /^data:image\/png;base64,/);
+  // Run-8: beside another name (the token's chain metadata renamed it), no logo; a name that
+  // only looks different (spaces, case, a look-alike letter) folds the same and keeps it.
+  assert.deepEqual((await logos.logos("mainnet", [{ denom: SAI, symbol: "USDT" }])).logos, {});
+  assert.deepEqual(Object.keys((await logos.logos("mainnet", [{ denom: SAI, symbol: " sai" }])).logos), [logoMark(SAI, " sai")]);
   // Whole lists only: never a question naming a token the account holds.
   const lists = c.asked.filter((u) => !u.includes("/img?"));
   assert.deepEqual(lists.map((u) => new URL(u).pathname).sort(), ["/registry", "/route/tokens", "/tokens"]);
@@ -67,7 +76,7 @@ test("logos come from Choice's whole lists, drawn and kept; the UI reads only wh
   // A new worker reads them from disk, and asks nothing for a day.
   const again = createLogos({ fetch: c.fetch, local, allowed: async () => true });
   const before = c.asked.length;
-  assert.deepEqual(Object.keys((await again.logos("mainnet", [USDT])).logos), [USDT]);
+  assert.deepEqual(Object.keys((await again.logos("mainnet", marks(USDT))).logos), [mark(USDT)]);
   await again.settled("mainnet");
   assert.equal(c.asked.length, before);
 });
@@ -75,7 +84,7 @@ test("logos come from Choice's whole lists, drawn and kept; the UI reads only wh
 test("with USD values off, Choice isn't asked", async () => {
   const c = choice();
   const logos = createLogos({ fetch: c.fetch, local: memory(), allowed: async () => false });
-  assert.deepEqual(await logos.logos("mainnet", [USDT]), { logos: {}, pending: false });
+  assert.deepEqual(await logos.logos("mainnet", marks(USDT)), { logos: {}, pending: false });
   await logos.settled("mainnet");
   assert.deepEqual(c.asked, []);
 });
@@ -84,7 +93,7 @@ test("a stored record is read back only as the wallet writes one", async () => {
   const local = memory();
   await local.set({ cache_logos_mainnet: { at: Date.now(), keys: { [USDT]: img("usdt"), [SAI]: "javascript:alert(1)" }, images: { [img("usdt")]: "data:image/svg+xml;base64,PHN2Zz4=" } } });
   const logos = createLogos({ fetch: choice().fetch, local, allowed: async () => false });
-  assert.deepEqual(await logos.logos("mainnet", [USDT, SAI]), { logos: {}, pending: false });
+  assert.deepEqual(await logos.logos("mainnet", marks(USDT, SAI)), { logos: {}, pending: false });
 });
 
 // Review of 00f442a: the flags the swap picker weighs come only from a whole reading of every
@@ -183,6 +192,8 @@ test("the picker's flags are read back from disk only as the wallet writes them"
     return createLogos({ fetch: choice().fetch, local, allowed: async () => false }).trust("mainnet");
   };
   assert.deepEqual(await read(stored(ok)), ok);
+  // The logos' rules moved on (run-8), the flags' didn't: still read.
+  assert.deepEqual(await read(stored(ok, 6)), ok);
   // Kept under the rules before names were compared as they look: read again, not trusted.
   assert.equal(await read(stored(ok, 4)), null);
   for (const trust of [{ ...ok, ambiguous: undefined }, { ...ok, named: [] }, { ...ok, named: JSON.parse(`{"__proto__":["${FLAGGED}"]}`) as unknown }, { ...ok, named: { moss: [FLAGGED] } }, { ...ok, named: { MOSS: [] } }, { ...ok, named: { MOSS: Array(9).fill(FLAGGED) } }, { ...ok, flagged: [1] }]) {

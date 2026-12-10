@@ -223,6 +223,26 @@ test("look-alikes are named like the token they imitate: never On Choice, and no
     ),
   ]);
   assert.deepEqual([...logos.keys()].sort(), ["0x1000000000000000000000000000000000000004", "0x1000000000000000000000000000000000000006"]);
+  // Run-8: wholly in a script the fold didn't map (Lisu, Coptic), a look-alike folded to
+  // nothing and kept its logo. Those letters fold now; and an unverified name the fold can't
+  // read at all keeps its letters. An emoji alone isn't a name of letters.
+  assert.equal(confusableKey("\ua4f4\ua4e2\ua4d3\ua4d4"), "USDT");
+  assert.equal(confusableKey("\u2c80\u2ca6\u2c9e\u2c98"), "ATOM");
+  const scripts = choiceLogos("mainnet", [
+    tokenLogos(
+      {
+        tokens: [
+          sym("0x2000000000000000000000000000000000000001", "\ua4f4\ua4e2\ua4d3\ua4d4"),
+          sym("0x2000000000000000000000000000000000000002", "\u2c80\u2ca6\u2c9e\u2c98"),
+          sym("0x2000000000000000000000000000000000000003", "\u9f99"),
+          sym("0x2000000000000000000000000000000000000004", "\u9f99", "verified"),
+          sym("0x2000000000000000000000000000000000000005", "\ud83c\udf44"),
+        ],
+      },
+      API,
+    ),
+  ]);
+  assert.deepEqual([...scripts.keys()].sort(), ["0x2000000000000000000000000000000000000004", "0x2000000000000000000000000000000000000005"]);
 });
 
 // Review of 00f442a: a list that answers with nothing is no reading, never one flagging nothing.

@@ -44,21 +44,22 @@ export const LogoContext = createContext<LogoStore | null>(null);
 
 const never = () => () => {};
 
-/** Choice's logo for `denom`, as the host keeps it, once it has answered (asked only when
- *  `wanted`: not for a token whose logo ships with the wallet). */
-function useChoiceLogo(denom: string, wanted: boolean): string | undefined {
+/** Choice's logo for `denom` beside `symbol`, as the host keeps it, once it has answered
+ *  (asked only when `wanted`: not for a token whose logo ships with the wallet). None beside a
+ *  name other than the one it was vetted under. */
+function useChoiceLogo(denom: string, symbol: string, wanted: boolean): string | undefined {
   const store = useContext(LogoContext);
   useEffect(() => {
-    if (wanted) store?.want(denom);
-  }, [store, denom, wanted]);
-  const read = () => store?.peek(denom) ?? undefined;
+    if (wanted) store?.want(denom, symbol);
+  }, [store, denom, symbol, wanted]);
+  const read = () => store?.peek(denom, symbol) ?? undefined;
   return useSyncExternalStore(store ? (l) => store.subscribe(l) : never, read, read);
 }
 
 export function TokenMark({ denom, symbol, known, small }: { denom: string; symbol: string; known: boolean; small?: boolean }) {
   // USDC on another chain (`usdc:<chain>`), and an EVM chain's coin (`native:<chain>`).
   const shipped = known ? (LOGOS[denom] ?? (denom.startsWith("usdc:") ? usdc : denom.startsWith("native:") ? coinLogo(denom.slice("native:".length)) : undefined)) : undefined;
-  const choice = useChoiceLogo(denom, !shipped);
+  const choice = useChoiceLogo(denom, symbol, !shipped);
   const logo = shipped ?? choice;
   const cls = small ? "mark sm" : "mark";
   if (logo) {

@@ -7,7 +7,7 @@ import type { NftList } from "../../ui/src/protocol";
 
 import { talisCw721 } from "@choice-wallet/chain";
 
-import { chain, code, ME_EVM, ok, serviceOn, THEM_EVM, wallet } from "./fake";
+import { ADDED, chain, code, ME_EVM, ok, PASSWORD, serviceOn, THEM_EVM, USDT_ERC20, wallet } from "./fake";
 
 test("an ERC1155 send: how many, checked as held, read by the vault as that send", async () => {
   const net = chain();
@@ -95,4 +95,90 @@ test("Talis's CW721s: asked once an hour across a restart; one that fails is ask
   for (const s of Object.values(scans)) s.at -= 60 * 60 * 1000;
   await list(serviceOn(net, local, session));
   assert.equal(asked().length, 2 * talis.length + 2);
+});
+
+// Run-8: a Talis scan is an account record. One in flight across a Reset wrote it back, and a
+// removed account's stayed (forgetGone didn't prune it).
+test("a Talis scan goes with its account, and one in flight across a Reset writes nothing", async () => {
+  const net = chain();
+  const honest = net.fetch;
+  let gate: Promise<void> | null = null;
+  let waiting = false;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    if (gate && String(input).includes("/cosmwasm/wasm/v1/contract/")) {
+      waiting = true;
+      await gate;
+    }
+    return honest(input, init);
+  };
+  const { service, local } = await wallet(net);
+  const scanned = () => Object.keys((local.data.get("talis_scans") ?? {}) as Record<string, unknown>);
+  // Removed: its scan goes; the first account's stays.
+  const two = ok<{ accounts: { addresses: Record<string, string> }[] }>(await service.handle({ type: "add_account" }));
+  const second = two.accounts[1]!.addresses["cosmos:injective-1"]!;
+  ok(await service.handle({ type: "nfts" }));
+  ok(await service.handle({ type: "switch_account", index: 0 }));
+  ok(await service.handle({ type: "nfts" }));
+  assert.equal(scanned().length, 2);
+  ok(await service.handle({ type: "remove_account", index: 1 }));
+  assert.ok(!scanned().some((k) => k.endsWith(second)), scanned().join());
+  assert.equal(scanned().length, 1);
+  // In flight across a Reset: nothing written after.
+  await local.set({ talis_scans: {} });
+  let open!: () => void;
+  gate = new Promise((r) => (open = r));
+  const listing = service.handle({ type: "nfts" });
+  for (let i = 0; i < 200 && !waiting; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(waiting, "the scan is waiting on the network");
+  ok(await service.handle({ type: "reset", password: PASSWORD }));
+  open();
+  await listing;
+  assert.ok(!local.data.has("talis_scans"), JSON.stringify(local.data.get("talis_scans")));
+});
+
+// Run-8: an added token, the token filter, an NFT collection added by hand or a contact, whose
+// look-up was under way across a Reset, was written after it and showed in the next wallet.
+// Each is written in the records' turn, and only while a wallet exists.
+test("tokens, the filter and NFTs added across a Reset write nothing", async () => {
+  const net = chain();
+  const CATS = "0x1111111111111111111111111111111111111112";
+  const ENUM = "0x4444444444444444444444444444444444444444";
+  const me = ME_EVM.toLowerCase();
+  net.state.erc721 = { [`${CATS} 7`]: me, [`${ENUM} 3`]: me };
+  net.state.erc721Enumerable = [ENUM];
+  const honest = net.fetch;
+  let gate: Promise<void> | null = null;
+  let held = 0;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    if (gate) {
+      held++;
+      await gate;
+    }
+    return honest(input, init);
+  };
+  const { service, local } = await wallet(net);
+  const kept = ["custom_tokens", "token_filter", "custom_nft_ids", "custom_nfts"];
+  for (const k of kept) assert.ok(!local.data.has(k), k);
+  let open!: () => void;
+  gate = new Promise((r) => (open = r));
+  const added = [
+    service.handle({ type: "add_token", address: ADDED }),
+    service.handle({ type: "add_token", address: USDT_ERC20 }),
+    service.handle({ type: "add_nft_collection", address: CATS, tokenIds: "7" }),
+    service.handle({ type: "add_nft_collection", address: ENUM }),
+  ];
+  for (let i = 0; i < 200 && held < added.length; i++) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(held >= added.length, "each is waiting on the network");
+  gate = null;
+  ok(await service.handle({ type: "reset", password: PASSWORD }));
+  open();
+  const out = await Promise.all(added);
+  for (const k of kept) assert.ok(!local.data.has(k), `${k}: ${JSON.stringify(local.data.get(k))}`);
+  for (const r of out) assert.ok(!r.ok, JSON.stringify(r).slice(0, 120));
+  // Nor a filter or a contact saved with no wallet there.
+  const filter = { all: false, hideSmall: false, hidden: [], shown: [] };
+  assert.equal(code(await service.handle({ type: "save_token_filter", filter })), "locked");
+  assert.equal(code(await service.handle({ type: "save_contact", name: "Alice", address: THEM_EVM, memo: "" })), "locked");
+  for (const k of [...kept, "address_book"]) assert.ok(!local.data.has(k), `${k}: ${JSON.stringify(local.data.get(k))}`);
 });

@@ -106,9 +106,11 @@ export function createEvmChains(d: EvmChainsDeps) {
   /** The last prices DefiLlama gave, shown for up to 15 minutes while it doesn't answer. */
   let lastGood = { at: 0, prices: new Map<string, string>() };
   /** USD prices of every EVM chain's coin and USDC, by wallet key (mainnet, USD values on).
-   *  Never an error: a chain without a price shows amounts alone. */
-  async function prices(network: NetworkId): Promise<Map<string, string>> {
-    if (network !== "mainnet" || !(await d.prices())) return new Map();
+   *  Never an error: a chain without a price shows amounts alone. `evenWithoutUsd`: for the
+   *  risk rules' dollar floors, which a display setting must not remove (run-8); the same
+   *  fixed list and cache. */
+  async function prices(network: NetworkId, evenWithoutUsd = false): Promise<Map<string, string>> {
+    if (network !== "mainnet" || !(evenWithoutUsd || (await d.prices()))) return new Map();
     const chains = evmChains(network).filter((c) => c.llama);
     const keys = new Map<string, string>();
     for (const c of chains) {

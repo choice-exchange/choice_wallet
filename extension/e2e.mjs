@@ -1361,7 +1361,10 @@ try {
   await toWallet(p);
   await p.click("Positions");
   await p.click("Liquidity");
-  await p.waitText("No liquidity on Choice");
+  // The index holds more NFT transfers than the wallet reads (the spam below), so the EVM
+  // pools' read may be missing some: the pane says so, and never "No liquidity" beside it (run-8).
+  await p.waitText("Some positions in Choice's EVM pools may be missing.");
+  if (await p.eval(`document.body.innerText.includes("No liquidity on Choice")`)) throw new Error("no liquidity said beside positions that may be missing");
   await toWallet(p);
   await p.waitSel('button[aria-label="Sort tokens"]');
   // NFTs, Home's other pane: the index has more transfers than the wallet reads (spam), so the

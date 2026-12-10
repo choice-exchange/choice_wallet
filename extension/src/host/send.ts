@@ -393,6 +393,37 @@ export function createSender(d: SendDeps) {
     }
   }
 
+  /** Whether messages simulate for this account, each set built as prepareCosmos builds it
+   *  (provisional fee and gas, the fee from `feeGranter` if given). Nothing is signed or
+   *  kept. The account and gas price are read once. A chain refusal is false; a network
+   *  failure throws. */
+  async function simulator(network: NetworkId, account: AccountInfo, feeGranter: string | null): Promise<(messages: unknown[]) => Promise<boolean>> {
+    const net = NETWORKS[network];
+    const client = await lcd(network);
+    const [acct, price] = await Promise.all([client.account(cosmosAddress(network, account)), client.gasPrice()]);
+    return async (messages) => {
+      if (!acct) return false;
+      const sim = await d.vault<{ simulate_tx: string }>("build_cosmos", {
+        chain: net.cosmos,
+        signer: account.public_key,
+        messages,
+        account_number: acct.accountNumber.toString(),
+        sequence: acct.sequence.toString(),
+        fee: { amount: [{ denom: net.feeDenom, amount: (SIMULATION_GAS * price).toString() }], gas_limit: SIMULATION_GAS.toString(), ...(feeGranter ? { granter: feeGranter } : {}) },
+        memo: "",
+        ...(isLedger(account) ? { sign_mode: "amino_json" } : {}),
+      });
+      if (!sim.ok) return false;
+      try {
+        await client.simulate(sim.result.simulate_tx);
+        return true;
+      } catch (e) {
+        if (e instanceof ChainError) return false;
+        throw e;
+      }
+    };
+  }
+
   /** An EVM-only token's send: an ERC20 `transfer` on the EVM side, fee in INJ. Same shape
    *  as a bank send: build, estimate, build again with the real gas, decode and grade. With
    *  `revoke` (a spender), an `approve(spender, 0)` on the token instead, and no amount. */
@@ -904,6 +935,7 @@ export function createSender(d: SendDeps) {
     prepare,
     prepareConvert,
     prepareCosmos,
+    simulator,
     prepareEvm,
     prepareEvmCall,
     prepareSourceCall,

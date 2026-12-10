@@ -216,16 +216,25 @@ export function createSeaport(local: Store, now: () => number = () => Math.floor
     return isObject(seaport_signed) ? (seaport_signed as Records) : {};
   }
 
-  /** Keep the orders of a Seaport signature `owner` just made. */
+  /** Keep the orders of a Seaport signature `owner` just made, before it goes to the site, in
+   *  the records' turn. One the wallet can't keep, or whose keeping would push out a listing
+   *  signed before that hasn't ended, is refused (thrown), and the caller doesn't return the
+   *  signature (run-8: two windows each passed `crowds` at review, and signing both evicted an
+   *  open listing that has no cancel on Injective's EVM). */
   async function record(owner: string, typed: unknown): Promise<void> {
     const got = ordersOf(typed, owner);
-    if (!got || got === "unkept" || got.orders.length === 0) return;
+    if (got === "unkept") throw new RangeError("The wallet couldn't keep this Seaport listing to cancel it later, so it isn't sent.");
+    if (!got || got.orders.length === 0) return;
     const hashes = new Set(got.orders.map((o) => o.hash));
     await turn(async () => {
       const records = await all();
       const k = key(got.chain, owner);
       const at = now();
-      const kept = [...(records[k] ?? []).filter((o) => o.end >= at && !hashes.has(o.hash)), ...got.orders];
+      const before = (records[k] ?? []).filter((o) => o.end >= at && !hashes.has(o.hash));
+      if (before.length > 0 && before.length + got.orders.length > MAX_RECORDS) {
+        throw new RangeError("The wallet keeps at most 100 Seaport listings to cancel. This one would push out a listing you signed before that hasn't ended, so it isn't sent.");
+      }
+      const kept = [...before, ...got.orders];
       // Past the cap the oldest go, and until the last of them ends the wallet says it can't
       // tell they were all cancelled: an open listing is never dropped unsaid.
       const dropped = kept.slice(0, Math.max(0, kept.length - MAX_RECORDS));

@@ -221,6 +221,7 @@ pub(crate) fn permit2_approve(
     amount: U256,
     expiration: u64,
     own: bool,
+    over_balance: bool,
 ) -> Finding {
     let s = spender.to_checksum_hex();
     let name = choice
@@ -241,6 +242,13 @@ pub(crate) fn permit2_approve(
             "permit2_allowance",
             Level::Red,
             format!("{name} could take ALL of this token through Permit2, {until}."),
+            params,
+        )
+    } else if over_balance {
+        finding(
+            "allowance_over_balance",
+            Level::Red,
+            format!("{name} could take more of this token through Permit2 than you hold now, {until}."),
             params,
         )
     } else if own && choice.and_then(|c| known_name(c, spender)).is_some() {

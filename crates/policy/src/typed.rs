@@ -470,6 +470,26 @@ fn rule(td: &TypedData, signer: &EthAddress) -> Finding {
             json!({ "receiver": to, "contract": contract }),
         );
     }
+    // An operator permit (ERC721Permit's PermitForAll, as Infinity's and v4's position managers
+    // take, Choice's CL manager among them, or any shape that names an operator and approves
+    // it): setApprovalForAll's authority, which is red, given without a transaction (run-8).
+    // Read by its fields, not only its name; taking one back stays the default.
+    if let Some(operator) = text(msg, "operator")
+        && (primary == "PermitForAll" || msg.get("approved").is_some())
+        && !matches!(msg.get("approved"), Some(Value::Bool(false)))
+        && !matches!(msg.get("approved").and_then(Value::as_str), Some("false" | "0"))
+    {
+        return finding(
+            "operator_permit",
+            Level::Red,
+            format!(
+                "{} could take ALL your NFTs or tokens at {}, without a transaction from you.",
+                short(operator),
+                contract.map_or_else(|| "this contract".to_owned(), short)
+            ),
+            json!({ "operator": operator, "contract": contract, "primary_type": primary }),
+        );
+    }
     // Anything else: the wallet can't tell what the contract that checks it may do with it,
     // so it's never shown as safe (run-4).
     finding(
@@ -676,6 +696,39 @@ mod tests {
         assert_eq!((a.level, a.findings[0].rule), (Level::Red, "unlimited_permit"));
         let a = grade(&permit("5"));
         assert_eq!((a.level, a.findings[0].rule), (Level::Red, "permit"));
+    }
+
+    /// Run-8: an operator permit is setApprovalForAll by signature: Red, at Choice's CL
+    /// position manager as anywhere; a revoke stays the Amber default.
+    #[test]
+    fn operator_permits() {
+        let types = json!({ "PermitForAll": [
+            { "name": "operator", "type": "address" },
+            { "name": "approved", "type": "bool" },
+            { "name": "nonce", "type": "uint256" },
+            { "name": "deadline", "type": "uint256" }
+        ]});
+        let manager = "0x97Bd3c29ad3826bcA9f548847f3734B10751841F";
+        let permit = |primary: &str, approved: Value| {
+            let t = if primary == "PermitForAll" {
+                types.clone()
+            } else {
+                json!({ primary: types["PermitForAll"].clone() })
+            };
+            grade(&td(
+                json!({ "name": "Pancakeswap Infinity Positions NFT", "verifyingContract": manager }),
+                primary,
+                t,
+                json!({ "operator": SPENDER, "approved": approved, "nonce": 0, "deadline": 1 }),
+            ))
+        };
+        let a = permit("PermitForAll", json!(true));
+        assert_eq!((a.level, a.findings[0].rule), (Level::Red, "operator_permit"));
+        // The same fields under another name.
+        let a = permit("Permit", json!(true));
+        assert_eq!((a.level, a.findings[0].rule), (Level::Red, "operator_permit"));
+        let a = permit("PermitForAll", json!(false));
+        assert_eq!((a.level, a.findings[0].rule), (Level::Amber, "typed_data"));
     }
 
     #[test]

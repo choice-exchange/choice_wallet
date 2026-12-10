@@ -184,7 +184,7 @@ export function BridgeView({ network, canSign, prices, draft, onDraft, onReview,
       {note && <Callout level="amber">{note}</Callout>}
       {routes.error && <Callout level="amber">{routes.error}</Callout>}
       {(pending.value ?? []).map((p) => (
-        <PendingTransfer key={p.hash} item={p} network={network} onFinish={() => onFinish(p.from, p.hash)} onArrived={() => void pending.reload()} />
+        <PendingTransfer key={p.hash} item={p} network={network} onFinish={() => onFinish(p.from, p.hash)} onArrived={() => void pending.poll()} />
       ))}
       {(rent.value ?? []).map((x) => (
         <div className="surface" key={x.hash} style={{ display: "flex", alignItems: "center", gap: 10 }}>

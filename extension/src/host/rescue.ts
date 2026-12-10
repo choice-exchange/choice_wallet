@@ -15,10 +15,16 @@
 //   fee comes from the balance if there's enough INJ, else from the rescue allowance. It
 //   goes through prepare, review and confirm like any send.
 //
+// - **What the chain refuses is left out.** Anyone can send a coin to the account, and one
+//   the chain won't move (a denom whose sends are blocked, a paused CW20) would stop the whole
+//   transaction. When the rescue doesn't simulate, each coin and CW20 is simulated alone in
+//   halves (the wallet's own tokens first, at most `MAX_SIMULATIONS`), and only those shown
+//   to pass go; the rest are named in the review. INJ, rewards, stakes and revokes always go.
+//
 // Not moved here (phase 2, Rescue Mode): stakes once they finish unbonding, NFTs, EVM-only
 // tokens, orderbook subaccounts and liquidity positions.
 
-import { isObject, NETWORKS, type NetworkId } from "@choice-wallet/chain";
+import { isObject, NETWORKS, shortDenom, type NetworkId } from "@choice-wallet/chain";
 import type { AccountInfo, Coin, RescueSummary, Result, SendReview } from "@choice-wallet/ui/protocol";
 
 import type { createSender } from "./send";
@@ -43,6 +49,10 @@ export const RESCUE_MESSAGES = [
 ];
 /** Messages in one rescue transaction; what doesn't fit goes in the next one. */
 export const MAX_MESSAGES = 30;
+/** Simulations spent finding the coins and CW20s the chain refuses: dust sent ahead of one
+ *  costs a few more, never pushes it past a fixed count. Past it, what isn't shown to pass
+ *  is left out. */
+export const MAX_SIMULATIONS = 40;
 
 export interface RescueDeps {
   sender: Sender;
@@ -52,6 +62,9 @@ export interface RescueDeps {
   accounts(): Promise<AccountInfo[]>;
   /** The queue every writer of the account records shares. */
   turn?: Turn;
+  /** Whether an account on the list still holds an address, read in the turn: a write queued
+   *  behind a Reset, a forgotten password or the account's removal is dropped (run-8). */
+  owned?(address: string): Promise<boolean>;
 }
 
 export function createRescue(d: RescueDeps) {
@@ -111,7 +124,12 @@ export function createRescue(d: RescueDeps) {
     if (!r.ok) return fail("invalid_address", "That isn't an Injective account address.");
     const inj = r.result.addresses[NETWORKS.mainnet.cosmos]!;
     if (inj === key) return fail("same_account", "The rescue address must be another account.");
-    await turn(async () => d.local.set({ rescue: { ...(await stored()), [key]: inj } }));
+    const kept = await turn(async () => {
+      if (d.owned && !(await d.owned(key))) return false;
+      await d.local.set({ rescue: { ...(await stored()), [key]: inj } });
+      return true;
+    });
+    if (!kept) return fail("not_found", "That account is no longer in the wallet.");
     return { ok: true, result: { address: inj } };
   }
 
@@ -188,20 +206,54 @@ export function createRescue(d: RescueDeps) {
       const useGrant = inj < roughFee && gas !== null;
       if (inj < roughFee && !useGrant) return fail("no_gas", "Not enough INJ for the fee, and the rescue address hasn't given this account gas.");
 
-      const review = await d.sender.prepareCosmos(network, account, {
-        denom: net.feeDenom,
-        amount: "max",
-        allowZero: true,
-        recipient: to,
-        ...(useGrant ? { feeGranter: to } : {}),
-        messages: (amount) => {
-          const send = [...(amount > 0n ? [{ denom: net.feeDenom, amount: amount.toString() }] : []), ...others];
-          return [...fit, ...(send.length ? [{ type: "bank_send", to, amount: send }] : [])];
-        },
-      });
+      // Each coin and CW20 is an item the chain may refuse; the rest (the withdraw address,
+      // rewards, stakes, revokes) no one else can add to, and always go.
+      type Item = { denom: string; coin?: Coin; cw20?: unknown };
+      const isCw20 = (m: unknown) => isObject(m) && m["type"] === "cw20_transfer";
+      const base = fit.filter((m) => !isCw20(m));
+      const items: Item[] = [
+        ...others.map((coin) => ({ denom: coin.denom, coin })),
+        ...fit.filter(isCw20).map((m) => ({ denom: `cw20:${String((m as Record<string, unknown>)["contract"])}`, cw20: m })),
+      ];
+      const moves = (xs: Item[], amount: bigint) => {
+        const send = [...(amount > 0n ? [{ denom: net.feeDenom, amount: amount.toString() }] : []), ...xs.flatMap((x) => (x.coin ? [x.coin] : []))];
+        return [...xs.flatMap((x) => (x.cw20 ? [x.cw20] : [])), ...(send.length ? [{ type: "bank_send", to, amount: send }] : [])];
+      };
+      const build = (xs: Item[]) =>
+        d.sender.prepareCosmos(network, account, {
+          denom: net.feeDenom,
+          amount: "max",
+          allowZero: true,
+          recipient: to,
+          ...(useGrant ? { feeGranter: to } : {}),
+          messages: (amount) => [...base, ...moves(xs, amount)],
+        });
+      let kept = items;
+      let review = await build(kept);
+      // (A refusal can read as anything, "insufficient funds" included: a CW20's own error.)
+      if (!review.ok && (review.error.code === "chain" || review.error.code === "insufficient") && items.length > 0) {
+        // Refused: find what the chain won't move, by simulating the items alone in halves.
+        // The wallet's own tokens first, so dust sent here can't spend the budget before them.
+        const simulates = await d.sender.simulator(network, account, useGrant ? to : null);
+        let budget = MAX_SIMULATIONS;
+        const sendable = async (xs: Item[]): Promise<Item[]> => {
+          if (xs.length === 0 || budget <= 0) return [];
+          budget--;
+          if (await simulates(moves(xs, 0n))) return xs;
+          if (xs.length === 1) return [];
+          const mid = xs.length >> 1;
+          return [...(await sendable(xs.slice(0, mid))), ...(await sendable(xs.slice(mid)))];
+        };
+        const known = new Set(held.ok ? held.result.balances.filter((b) => b.known).map((b) => b.denom) : []);
+        const passed = new Set([...(await sendable(items.filter((x) => known.has(x.denom)))), ...(await sendable(items.filter((x) => !known.has(x.denom))))]);
+        kept = items.filter((x) => passed.has(x));
+        review = await build(kept);
+      }
+      const named = new Map(held.ok ? held.result.balances.map((b) => [b.denom, b]) : []);
+      const skipped = items.filter((x) => !kept.includes(x)).map((x) => (named.get(x.denom)?.known ? named.get(x.denom)!.symbol : shortDenom(x.denom)));
       // A grant naming no message type the wallet can tell can't be revoked: said, not skipped silently.
       const unrevocable = grants.filter((g) => !g.msgTypeUrl).length;
-      return review.ok ? { ok: true, result: { ...review.result, rescue: { to, rest, ...(unrevocable ? { unrevocable } : {}) } } } : review;
+      return review.ok ? { ok: true, result: { ...review.result, rescue: { to, rest, ...(skipped.length ? { skipped } : {}), ...(unrevocable ? { unrevocable } : {}) } } } : review;
     } catch (e) {
       return d.sender.chainFailure(e);
     }

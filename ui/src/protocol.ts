@@ -141,9 +141,9 @@ export type UiRequest =
   /** The account's trading fee tier and discount. */
   | { type: "perp_fees" }
   /** The account's orders resting on a market's book, by trading account. */
-  | { type: "perp_orders"; market: string }
+  | { type: "perp_orders"; market: string; poll?: boolean }
   /** Every order the account has on a perp market, in all its trading accounts. */
-  | { type: "perp_all_orders" }
+  | { type: "perp_all_orders"; poll?: boolean }
   /** What the account holds beside Injective (`balances` with `part: "injective"` leaves it
    *  out, so no other chain's endpoints hold Injective's answer up). `chain`: read again now,
    *  not from the minute's copy. */
@@ -229,7 +229,9 @@ export type UiRequest =
   | { type: "prepare_subaccount_withdraw"; nonce: number }
   /** Kept logos (WebP data URLs the wallet drew) of these denoms, those that have one. Read
    *  from disk only. */
-  | { type: "token_logos"; denoms: string[] }
+  /** Each token by its denom and the symbol drawn beside its logo: a logo shows only beside
+   *  the name it was vetted under. Answered by `${denom}|${symbol}`. */
+  | { type: "token_logos"; marks: { denom: string; symbol: string }[] }
   /** Coins between the balance and a trading account, or between two: by nonce, 0 for the
    *  balance (the default trading account). `amount` in base units, or "max". */
   | { type: "prepare_trading_move"; from: number; to: number; denom: string; amount: string }
@@ -614,8 +616,9 @@ export type SendReview = {
    *  where it goes). */
   nft?: { collection: string; tokenId: string; standard: NftStandard };
   /** A rescue: where everything goes, and how many messages didn't fit (run it again).
-   *  `unrevocable`: grants that name no message type the wallet can tell, so stay. */
-  rescue?: { to: string; rest: number; unrevocable?: number };
+   *  `unrevocable`: grants that name no message type the wallet can tell, so stay.
+   *  `skipped`: the coins and CW20s left out because the chain refuses to move them. */
+  rescue?: { to: string; rest: number; unrevocable?: number; skipped?: string[] };
   /** One step of a bridge transfer: where it goes, as the quote said (the vault's reading in
    *  `display` is held to it). */
   bridge?: BridgeStepInfo;
@@ -792,6 +795,9 @@ export type InventoryView = {
   }[];
   /** Trading-account deposits the token filter hides (anyone can deposit there). */
   hiddenDeposits?: number;
+  /** Liquidity positions with a token the token filter hides (anyone can send a share or a
+   *  position NFT). */
+  hiddenPositions?: number;
   xyk: { pool: string; share: string; amount: string; totalShare: string; assets: Coin[] }[];
   clmm: {
     id: string;
@@ -813,6 +819,9 @@ export type InventoryView = {
     fee?: number;
     dynamicFee?: true;
     tickSpacing?: number;
+    /** The hook contract running the pool when it isn't one of Choice's: a pool outside
+     *  Choice's, which the wallet won't add to. */
+    hooks?: string;
   }[];
   /** Choice's EVM pools couldn't be read (an EVM endpoint, or the LCD naming their tokens,
    *  didn't answer): positions there may be missing. */
@@ -821,6 +830,9 @@ export type InventoryView = {
    *  didn't give them all, the chain wouldn't describe one, or there are more than the wallet
    *  shows. */
   evmIncomplete?: true;
+  /** Some of the account's Choice CLMM positions weren't read: it holds more position NFTs
+   *  than the wallet reads, or more positions than it shows (anyone can send them). */
+  clmmIncomplete?: true;
   tokens: Record<string, TokenInfo>;
 };
 

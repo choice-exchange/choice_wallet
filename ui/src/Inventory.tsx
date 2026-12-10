@@ -11,7 +11,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Dropdown } from "./Dropdown";
 import { CloseIcon, MoveIcon, PencilIcon, TrendIcon } from "./icons";
-import { BackBar, Callout, formatUsd, ListedCheck, Screen, Segmented, shortAddress, signedUsd, WalletAmount } from "./kit";
+import { BackBar, Callout, formatUsd, ListedCheck, Screen, Segmented, shortAddress, signedUsd, tokenSub, WalletAmount } from "./kit";
 import { exitsOf, OrderRow, PositionCard, PositionRow, useMarkets } from "./Perps";
 import { useKept } from "./kept";
 import { NameEdit } from "./Accounts";
@@ -41,11 +41,17 @@ function TokenLine({ tokens, denom, amount, note, check = true }: { tokens: Toke
     <div className="token" title={denom}>
       <TokenMark denom={denom} symbol={symbol} known={t?.known ?? false} small />
       <span className="name">
-        {/* A token on the wallet's list is marked, as on Home; its contract is on hover. */}
+        {/* A token on the wallet's list is marked, as on Home; one that isn't says so, and
+            where it lives, since its symbol proves nothing (run-8). */}
         <span className="symbol">
           {symbol}
           {check && t?.known && <ListedCheck />}
         </span>
+        {!t?.known && (
+          <span className="sub">
+            <span className="flag">Unlisted</span> <span className="mono">{tokenSub({ denom, name: t?.name ?? "", known: false })}</span>
+          </span>
+        )}
         {note && <span className="sub">{note}</span>}
       </span>
       <span className="value">
@@ -121,10 +127,10 @@ const ORDERS_REFRESH_MS = 20_000;
  *  positions, so coming back draws both at once; read again every 20 s while it's open.
  *  `ready` once the first read is in (or failed). */
 function useAllOrders(): { orders: (OpenOrder & { nonce: number; market: string })[] | null; ready: boolean } {
-  const { value: all, error, reload } = useKept({ type: "perp_all_orders" });
+  const { value: all, error, poll } = useKept({ type: "perp_all_orders" });
   useEffect(() => {
     const t = setInterval(() => {
-      if (document.visibilityState === "visible") void reload();
+      if (document.visibilityState === "visible") void poll();
     }, ORDERS_REFRESH_MS);
     return () => clearInterval(t);
   }, []);
@@ -509,6 +515,7 @@ function PairTitle({ t, denoms }: { t: Tokens; denoms: string[] }) {
           <span className="pair-symbol" title={d}>
             {symbolOf(t, d)}
           </span>
+          {!t[d]?.known && <span className="flag">Unlisted</span>}
         </Fragment>
       ))}
     </>
@@ -534,7 +541,7 @@ function ClmmHead({ t, c }: { t: Tokens; c: Clmm }) {
     <CardHead
       marks={<PairMarks tokens={t} a={c.token0} b={c.token1} />}
       title={<PairTitle t={t} denoms={[c.token0, c.token1]} />}
-      sub={c.fee === undefined ? "CLMM" : `CLMM · ${feeTier(c.fee)}${c.dynamicFee ? " now" : ""}`}
+      sub={c.hooks ? "Not a Choice pool" : c.fee === undefined ? "CLMM" : `CLMM · ${feeTier(c.fee)}${c.dynamicFee ? " now" : ""}`}
       subTitle={`${c.pool} · #${c.id}`}
       value={clmmValue(t, c)}
       tag={<span className={c.inRange ? "side long" : "side out"}>{c.inRange ? "In range" : "Out of range"}</span>}
@@ -562,7 +569,8 @@ export function LiquidityPane({ onOpen }: { onOpen: (key: LiquidityKey) => void 
       )}
       {inv?.evmDown && <Callout level="amber">Positions in Choice's EVM pools may be missing: they couldn't be read.</Callout>}
       {inv?.evmIncomplete && <Callout level="amber">Some positions in Choice's EVM pools may be missing.</Callout>}
-      {inv && inv.xyk.length === 0 && inv.clmm.length === 0 && (
+      {inv?.clmmIncomplete && <Callout level="amber">Some Choice CLMM positions may be missing.</Callout>}
+      {inv && inv.xyk.length === 0 && inv.clmm.length === 0 && !inv.clmmIncomplete && !inv.evmIncomplete && !inv.evmDown && !inv.hiddenPositions && (
         <div className="empty-card">
           <strong>No liquidity on Choice</strong>
           <span>Your Choice pool positions show here.</span>
@@ -587,6 +595,7 @@ export function LiquidityPane({ onOpen }: { onOpen: (key: LiquidityKey) => void 
           </button>
         );
       })}
+      {inv?.hiddenPositions ? <p className="footnote">{inv.hiddenPositions === 1 ? "1 position" : `${inv.hiddenPositions} positions`} with a token your token filter hides.</p> : null}
     </>
   );
 }
@@ -740,18 +749,21 @@ function ClmmActions({ t, c, held, onReview, onAdd }: { t: Tokens; c: Clmm; held
   return (
     <>
       {error && <Callout level="amber">{error}</Callout>}
-      <div className="actions actions-three">
+      <div className={c.hooks ? "actions" : "actions actions-three"}>
         <button type="button" className="btn btn-gold" disabled={busy || !owes(c)} onClick={() => void collect()}>
           Collect
         </button>
-        <button type="button" className={open === "add" ? "btn pill-gold" : "btn"} disabled={busy} aria-expanded={open === "add"} onClick={() => setOpen(open === "add" ? null : "add")}>
-          Add
-        </button>
+        {/* A pool outside Choice's: its hook runs on every add (run-8). Taking out stays. */}
+        {!c.hooks && (
+          <button type="button" className={open === "add" ? "btn pill-gold" : "btn"} disabled={busy} aria-expanded={open === "add"} onClick={() => setOpen(open === "add" ? null : "add")}>
+            Add
+          </button>
+        )}
         <button type="button" className={removing ? "btn pill-gold" : "btn"} disabled={busy} aria-expanded={removing} onClick={() => setOpen(removing ? null : "remove")}>
           Remove
         </button>
       </div>
-      {open === "add" && <AddPanel t={t} c={c} held={held} onAdd={onAdd} />}
+      {open === "add" && !c.hooks && <AddPanel t={t} c={c} held={held} onAdd={onAdd} />}
       {removing && (
         <section className="inv-card inv-remove">
           <span className="eyebrow">How much to take out</span>
@@ -775,6 +787,7 @@ function ClmmDetail({ t, c }: { t: Tokens; c: Clmm }) {
   return (
     <section className="inv-card">
       <ClmmHead t={t} c={c} />
+      {c.hooks && <Callout level="amber">Not a Choice pool: contract {shortAddress(c.hooks)} runs it. The wallet won&apos;t add to it.</Callout>}
       {range ? (
         <RangeBar range={range} inRange={c.inRange} />
       ) : (
