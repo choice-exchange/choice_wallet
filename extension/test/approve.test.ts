@@ -289,6 +289,18 @@ test("a CW20 allowance over the balance stays red behind 64 other CW20 calls", a
   const allow = execute(CW, { increase_allowance: { spender: THEM, amount: "1000" } }, []);
   const behind = await cosmos.review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([...decoys, allow]) });
   assert.deepEqual([behind.risk.level, rules(behind).includes("allowance_over_balance")], ["red", true], JSON.stringify(behind.risk.findings.slice(-3)));
+  // Run-8: a transfer, send or burn behind them, or on a contract whose balance read fails, is
+  // weighed as unknown too: never as nothing to weigh.
+  for (const spend of [{ transfer: { amount: "400", recipient: THEM } }, { send: { amount: "400", contract: THEM, msg: "" } }, { burn: { amount: "400" } }]) {
+    const hidden = await cosmos.review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([...decoys, execute(CW, spend, [])]) });
+    assert.ok(rules(hidden).includes("balance_unread"), JSON.stringify(hidden.risk.findings.slice(-3)));
+    assert.notEqual(hidden.risk.level, "info");
+    const failed = await cosmos.review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([execute(decoys[0]!.value.contract, spend, [])]) });
+    assert.ok(rules(failed).includes("balance_unread"), JSON.stringify(failed.risk.findings));
+    // Read, it is weighed as before.
+    const read = await cosmos.review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([execute(CW, spend, [])]) });
+    assert.ok(rules(read).includes("most_of_balance") && !rules(read).includes("balance_unread"), JSON.stringify(read.risk.findings));
+  }
 });
 
 // Review: an NFT transfer that also sent coin showed only the coin; the NFT leaving the

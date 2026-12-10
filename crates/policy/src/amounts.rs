@@ -177,6 +177,20 @@ impl Outflows {
     pub(crate) fn check(&self, ctx: &Context, out: &mut Vec<Finding>) {
         for (token, total, used) in self.0.values() {
             let Some(bal) = balance(ctx, token) else {
+                // A balance the host asked for and couldn't read (past the review's cap, or
+                // the read failed) is not one with nothing to weigh: run-7 said so for an
+                // allowance, run-8 for what is sent, burned or held too.
+                if *used != Use::Move && ctx.balances_unread.iter().any(|c| c == token) {
+                    out.push(finding(
+                        "balance_unread",
+                        Level::Amber,
+                        format!(
+                            "Spends {}, and the wallet couldn't read how much of it this account holds.",
+                            ctx.token_name(token)
+                        ),
+                        json!({ "token": token, "amount": total.to_string() }),
+                    ));
+                }
                 continue;
             };
             let params = json!({ "token": token, "amount": total.to_string(), "balance": bal.to_string() });
@@ -289,6 +303,33 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    /// Run-8: a token the host couldn't read the balance of is weighed as unknown, not as
+    /// nothing to weigh, for what is sent as for an allowance (run-7).
+    #[test]
+    fn an_unread_balance_is_said() {
+        let cw = "inj1zz7ewwq7e5hr9jrz4mxhacgmhpqh3vk7tclw4w";
+        let ctx = Context {
+            balances_unread: vec![cw.to_owned()],
+            ..Default::default()
+        };
+        let check = |ctx: &Context, used: fn(&mut Outflows)| {
+            let mut o = Outflows::default();
+            used(&mut o);
+            let mut out = vec![];
+            o.check(ctx, &mut out);
+            out.iter().map(|f| (f.rule, f.level)).collect::<Vec<_>>()
+        };
+        let sent = |o: &mut Outflows| o.add_str("inj1zz7ewwq7e5hr9jrz4mxhacgmhpqh3vk7tclw4w", "400");
+        assert_eq!(check(&ctx, sent), [("balance_unread", Level::Amber)]);
+        // Read, it is weighed as before; neither read nor asked for, nothing to weigh.
+        let read = Context {
+            balances: [(cw.to_owned(), "500".to_owned())].into(),
+            ..ctx.clone()
+        };
+        assert_eq!(check(&read, sent), [("most_of_balance", Level::Amber)]);
+        assert_eq!(check(&Context::default(), sent), []);
     }
 
     #[test]
