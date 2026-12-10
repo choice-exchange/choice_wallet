@@ -72,6 +72,8 @@ export const STANDING_RULES: Readonly<Record<string, string>> = {
   exchange_grant: "section: authz grants",
   withdraw_address: "section: rewards address",
   nft_approval_all: "section: NFT operators",
+  // A position at a Choice CL manager is an NFT: its approval is read with the others (run-8).
+  position_approve: "section: NFT operators",
   permit2_allowance: "section: Permit2 allowances",
   permit2_rearms: "section: Permit2 allowances",
   permit2_signature: "section: Permit2 permits signed here",
@@ -100,6 +102,7 @@ export const STANDING_RULES: Readonly<Record<string, string>> = {
   arbitrary_tx: "permissions given in requests the wallet couldn't read",
   hash_signature: "permissions given in requests the wallet couldn't read",
   token_call_unreadable: "permissions given in requests the wallet couldn't read",
+  position_unreadable: "permissions given in requests the wallet couldn't read",
   precompile_unknown: "permissions given in requests the wallet couldn't read",
   solana_unreadable: "permissions given in requests the wallet couldn't read",
   solana_unread_unsimulated: "permissions given in requests the wallet couldn't read",
