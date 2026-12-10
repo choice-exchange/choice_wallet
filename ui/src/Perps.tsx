@@ -907,7 +907,8 @@ function ClosePanel({
           </div>
         )}
       </div>
-      {limit && crosses && <p className="meta" style={{ margin: 0 }}>At this price it fills at once, as a market close would.</p>}
+      {/* A limit close only ever reduces: say so, since a limit order elsewhere can open one. */}
+      {limit && <p className="meta" style={{ margin: 0 }}>{crosses ? "At this price it fills at once, as a market close would." : `Only closes the ${p.long ? "long" : "short"}: it can't open the other side.`}</p>}
       {problem && <p className="error">{problem}</p>}
       <button type="button" className="btn btn-gold" disabled={!ready} onClick={() => quantity && (limit ? onLimit(quantity, price.trim()) : onMarket(pct === 100 ? null : quantity))}>
         {busy ? "Checking…" : limit ? "Review limit close" : pct === 100 ? `Review close` : "Review reduce"}

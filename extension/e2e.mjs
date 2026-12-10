@@ -1300,7 +1300,7 @@ try {
   await p.click("Close long");
   await p.waitSel('[role="dialog"][aria-label="Close the long"]');
   await p.click("Limit");
-  await p.waitText("it can never open the other side");
+  await p.waitText("Only closes the long: it can't open the other side.");
   await p.waitText("Review limit close");
   await p.shot("16g2a3-close-limit");
   await p.click("Market");
@@ -1691,8 +1691,8 @@ try {
   await p.waitText("Enter an amount");
   const turned = await p.eval(`[...document.querySelectorAll(".swap-card .token-chip")].map((c) => c.textContent).join(" ")`);
   if (turned !== "USDT INJ" || (await p.eval(`document.querySelector('input[aria-label="Amount to pay"]').value`))) throw new Error(`turned around: ${turned}`);
-  await p.click("Half");
-  if ((await p.eval(`document.querySelector('input[aria-label="Amount to pay"]').value`)) !== "1.25") throw new Error("half of 2.5 USDT isn't 1.25");
+  await p.click("50%");
+  if ((await p.eval(`document.querySelector('input[aria-label="Amount to pay"]').value`)) !== "1.25") throw new Error("50% of 2.5 USDT isn't 1.25");
   await p.click("Swap the two tokens around");
   await p.fill('input[aria-label="Amount to pay"]', 0, "0.5");
   await p.waitText("Minimum received", 30000);
