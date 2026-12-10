@@ -10,6 +10,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { ActivityRow } from "../../ui/src/Activity";
+import { marketsOf } from "../src/host/dapp/markets";
 
 import { callVault, chain, code, handle, indexed, INJ, INJ_FUTURE, INJ_PERP, ME, ME_EVM, moved, ok, PASSWORD, PHRASE, THEM, USDC, wallet } from "./fake";
 
@@ -43,6 +44,28 @@ test("orders the balance can't cover, or the market won't take, stop before the 
   assert.equal(code(await service.handle({ type: "prepare_perp_order", market: INJ_PERP, long: true, quantity: "1", leverage: 2, slippage: 0.2 })), "bad_request");
   assert.equal(code(await service.handle({ type: "prepare_perp_order", market: `0x${"1".repeat(64)}`, long: true, quantity: "1", leverage: 2 })), "no_market");
   assert.equal(net.state.broadcasts.length, 0);
+});
+
+// Run-8 NV5: the wallet weighs margin as isolated. From a trading account the chain holds in
+// cross margin, everything there in the quote currency backs the order: said, amber. A mode
+// that couldn't be read is said too; a node without the query has no cross margin.
+test("an order from a trading account in cross margin says the margin shown doesn't bound it", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  net.state.perpPositions = { 2: [{ market_id: INJ_PERP, isLong: false, quantity: "3.5", entry_price: "6.5", margin: "10" }] };
+  const { service } = await wallet(net);
+  const id = `${ME_EVM.toLowerCase()}${"2".padStart(24, "0")}`;
+  const rules = async () => ok<Review>(await service.handle({ type: "prepare_perp_close", market: INJ_PERP, nonce: 2 })).risk.findings.map((f) => f.rule);
+  assert.ok(!(await rules()).some((r) => r.startsWith("cross_margin")));
+  net.state.riskModes[id] = "RISK_MODE_ISOLATED";
+  assert.ok(!(await rules()).some((r) => r.startsWith("cross_margin")));
+  net.state.riskModes[id] = "RISK_MODE_CROSS";
+  assert.ok((await rules()).includes("cross_margin"));
+  net.state.riskModesDown = true;
+  assert.ok((await rules()).includes("cross_margin_unread"));
+  // A site's perp order names its trading account for the same read; a spot order doesn't.
+  const sub = `0x${"ab".repeat(32)}`;
+  const named = marketsOf({ kind: "cosmos_amino", messages: [{ type: "exchange_order", book: "derivative", market_id: INJ_PERP, subaccount_id: sub.toUpperCase().replace("0X", "0x") }, { type: "exchange_order", book: "spot", market_id: INJ_PERP, subaccount_id: `0x${"cd".repeat(32)}` }] });
+  assert.deepEqual(named.perpAccounts, [sub]);
 });
 
 test("closing a short buys all of it back with no margin, from the account that holds it", async () => {

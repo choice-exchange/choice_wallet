@@ -9,7 +9,7 @@
 // (`planOpen`, `planClose`), built and graded by the vault with that market's mark price
 // beside it, and reviewed like a send.
 
-import { cancelRefund, closePrice, entryGuardProblem, fundingOwed, limit, marginRemovable, marketsWithOrders, NETWORKS, splitQuantity, fetchPerpActivity, fetchPerpStats, feeDiscount, formatUnits, maxLeverageOf, mostRemovable, openPerpOrders, openPerpTriggers, parseUnits, PERP_STATS, perpBook, perpMarkets, perpQuote, plainPrice, planClose, planLimit, planOpen, planStopLimit, planTrigger, READS_AT_ONCE, triggerKind, SUBACCOUNTS, subaccountId, subaccountPositions, subaccounts, toE18, type FeeDiscount, type OpenOrder, type Fetch, type NetworkId, type OrderPlan, type OrderProblem, type PerpActivity, type PerpBook, type PerpDay, type PerpMarket } from "@choice-wallet/chain";
+import { cancelRefund, closePrice, riskModes, entryGuardProblem, fundingOwed, limit, marginRemovable, marketsWithOrders, NETWORKS, splitQuantity, fetchPerpActivity, fetchPerpStats, feeDiscount, formatUnits, maxLeverageOf, mostRemovable, openPerpOrders, openPerpTriggers, parseUnits, PERP_STATS, perpBook, perpMarkets, perpQuote, plainPrice, planClose, planLimit, planOpen, planStopLimit, planTrigger, READS_AT_ONCE, triggerKind, SUBACCOUNTS, subaccountId, subaccountPositions, subaccounts, toE18, type FeeDiscount, type OpenOrder, type Fetch, type NetworkId, type OrderPlan, type OrderProblem, type PerpActivity, type PerpBook, type PerpDay, type PerpMarket } from "@choice-wallet/chain";
 import type { AccountInfo, Result, SendReview } from "@choice-wallet/ui/protocol";
 
 import { freeIn, isTradingNonce } from "./inventory";
@@ -214,7 +214,12 @@ export function createPerps(d: { sender: Sender; fetch: Fetch; prices(): Promise
       : resting
       ? { type: "derivative_limit_order", market_id: m.id, subaccount_id: sub, side: plan.side, price: plan.price, quantity: plan.quantity, margin: plan.margin, post_only: resting.postOnly }
       : { type: "derivative_market_order", market_id: m.id, subaccount_id: sub, side: plan.side, price: plan.price, quantity: plan.quantity, margin: plan.margin };
-    const { context, perp } = marketFacts(m);
+    const facts = marketFacts(m);
+    const { perp } = facts;
+    // A trading account in cross margin backs the order with everything it holds in the quote
+    // currency, not the margin shown (run-8 NV5).
+    const modes = nonce > 0 ? await riskModes(await d.sender.lcd(network), [sub]) : { cross: [], unread: [] };
+    const context = { ...facts.context, ...(modes.cross.length ? { cross_margin_subaccounts: modes.cross } : {}), ...(modes.unread.length ? { risk_modes_unread: modes.unread } : {}) };
     const r =
       plan.spend > 0n
         ? await d.sender.prepareCosmos(network, account, {

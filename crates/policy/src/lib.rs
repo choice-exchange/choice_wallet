@@ -176,6 +176,13 @@ pub struct Context {
     /// (`0x…`): what weighs an order's worst price. A market not here can't be weighed.
     #[serde(default)]
     pub perp_markets: BTreeMap<String, PerpMarketFacts>,
+    /// Trading accounts (subaccount IDs, lowercase) the chain holds in cross margin: an order
+    /// from one holds no margin of its own (run-8 NV5).
+    #[serde(default)]
+    pub cross_margin_subaccounts: Vec<String>,
+    /// Trading accounts whose margin mode the host couldn't read.
+    #[serde(default)]
+    pub risk_modes_unread: Vec<String>,
     /// INJ orderbook spot markets the host read from the user's endpoint, by market ID: what
     /// weighs a spot order's price. A market not here can't be weighed.
     #[serde(default)]

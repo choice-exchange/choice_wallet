@@ -327,6 +327,10 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     balanceAsked: [] as string[],
     /** Requests no route answered (501). */
     unhandled: [] as string[],
+    /** Trading accounts' margin modes by subaccount ID (none: the node has no such query, 501);
+     *  `riskModesDown`: the query answers 503. */
+    riskModes: {} as Record<string, string>,
+    riskModesDown: false,
     /** More indexed transactions in which ME received and spent coins (newest first). */
     receivedTxs: [] as unknown[],
     spentTxs: [] as unknown[],
@@ -726,6 +730,12 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     }
     // Derivative markets, and ME's trading accounts (`subDeposits`, `perpPositions`).
     if (p === "/injective/exchange/v2/derivative/markets") return json(200, { markets: [{ ...INJ_PERP_JSON, mark_price: state.perpMark }] });
+    // Down on every LCD (cosmos.directory's paths carry a prefix).
+    if (state.riskModesDown && p.includes("/exchange/v2/exchange/subaccount_risk_profile/")) return new Response("down", { status: 503 });
+    if (p.startsWith("/injective/exchange/v2/exchange/subaccount_risk_profile/")) {
+      const mode = state.riskModes[p.split("/").pop()!];
+      if (mode) return json(200, { profile: { mode, reservation_policy: "RESERVATION_POLICY_UNSPECIFIED", credit_line_id: "" }, is_default: false });
+    }
     if (p === "/injective/exchange/v2/exchange/subaccountDeposits") {
       const id = url.searchParams.get("subaccount_id") ?? "";
       const nonce = id.slice(2, 42) === ME_EVM.slice(2).toLowerCase() ? parseInt(id.slice(42), 16) : -1;

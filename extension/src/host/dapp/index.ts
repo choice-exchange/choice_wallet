@@ -14,7 +14,7 @@
 // Each chain's requests are handled in its own file (./evm.ts, ./cosmos.ts, ./solana.ts);
 // this one keeps the grants, the requests waiting and the approval window's side.
 
-import { boundErc20, chainByCaip2, ChainError, evmAddress, evmDenom, isObject, knownToken, knownTokens, NETWORKS, Unreachable, valueLost, type Coin, type NetworkId } from "@choice-wallet/chain";
+import { boundErc20, chainByCaip2, ChainError, riskModes, evmAddress, evmDenom, isObject, knownToken, knownTokens, NETWORKS, Unreachable, valueLost, type Coin, type NetworkId } from "@choice-wallet/chain";
 import type { AccountInfo, Connection, CosmosDisplay, DappRequest, DappReview, DeviceRequest, Result, Risk } from "@choice-wallet/ui/protocol";
 
 import { permitsOf } from "../permit2";
@@ -299,6 +299,13 @@ export function createDapps(h: DappHost) {
           Object.assign(more, { perp_markets: facts.perp_markets, spot_markets: facts.spot_markets, symbols: { ...symbols, ...facts.symbols } });
         } catch (e) {
           if (!(e instanceof Unreachable || e instanceof ChainError)) throw e;
+        }
+        // Which of its trading accounts are in cross margin, where the margin shown doesn't
+        // bound what an order risks (run-8 NV5).
+        if (named.perpAccounts?.length) {
+          const modes = await riskModes(await h.sender.lcd(network), named.perpAccounts);
+          if (modes.cross.length) more["cross_margin_subaccounts"] = modes.cross;
+          if (modes.unread.length) more["risk_modes_unread"] = modes.unread;
         }
         priced = named.orders;
       }
