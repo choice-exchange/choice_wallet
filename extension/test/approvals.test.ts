@@ -98,6 +98,8 @@ test("approvals: grants, fee grants, rewards address, CW20 and ERC20 allowances"
     "Safe transactions signed but not executed",
     // Run-7: a signed delegation leaves no log until it is used.
     "Aave credit delegations signed but not used",
+    // Run-8: an operator permit leaves no log until it is used.
+    "NFT operator permits (PermitForAll) signed but not used",
     "Permit2 permits signed outside this wallet",
     "Permit2 allowances and permits at other Permit2 deployments",
     "meta-transactions and forward requests signed but not sent",
