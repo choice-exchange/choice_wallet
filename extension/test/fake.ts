@@ -777,7 +777,7 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     if (p === `/injective/exchange/v2/spot/markets/${INJ_USDT_MARKET}`) return json(200, { market: { ticker: "INJ/USDT", base_denom: "inj", quote_denom: USDT, market_id: INJ_USDT_MARKET } });
     if (url.host === "sentry.exchange.grpc-web.injective.network" && p === "/api/exchange/derivative/v2/trades") {
       const ids = url.searchParams.getAll("subaccountIds");
-      const types = url.searchParams.get("executionTypes");
+      const types = url.searchParams.getAll("executionTypes").join(",") || null;
       const since = url.searchParams.get("startTime");
       state.tradeAsks.push({ subaccountIds: ids, skip: url.searchParams.get("skip"), limit: url.searchParams.get("limit"), startTime: since, executionTypes: types });
       if (state.indexerDown) return new Response("down", { status: 503 });

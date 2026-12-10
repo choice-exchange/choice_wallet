@@ -10,7 +10,7 @@ import { chainKey, keepsRecipient, UNKNOWN_CHAIN } from "./sendChain";
 import { ArrowDownIcon, ArrowRightIcon, BookIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, ExternalIcon, PlusIcon, SearchIcon } from "./icons";
 import { ChainMark, chainName } from "./Chains";
 import { Dropdown } from "./Dropdown";
-import { BackBar, Callout, compactAmount, Detailed, formatUsd, ListedCheck, Screen, shortAddress } from "./kit";
+import { BackBar, Callout, compactAmount, Detailed, grouped, readableAmount, formatUsd, ListedCheck, Screen, shortAddress } from "./kit";
 import { DeviceStep } from "./Ledger";
 import { BridgeCard, MintCard } from "./Bridge";
 import type { AccountInfo, Balance, BridgeStatus, BridgeStepInfo, ClReviewInfo, Coin, EvmDisplay, Contact, DeviceRequest, DeviceSignature, NetworkId, PerpReviewMarket, RecipientCheck, SendReview, Sent, SwapStepInfo, TokenInfo, TxState, WalletInfo } from "./protocol";
@@ -550,6 +550,18 @@ function AddCard({ line, info, tokens, network, usd }: { line: Extract<PositionL
   );
 }
 
+/** An unlisted token's contract (or denom), in full, as a quiet tag under its amount: its
+ *  symbol is whatever its creator chose. */
+function TokenId({ text }: { text: string }) {
+  const [kind, id] = text.includes(" ") ? [text.slice(0, text.lastIndexOf(" ")), text.slice(text.lastIndexOf(" ") + 1)] : ["Token", text];
+  return (
+    <div className="token-id">
+      <span className="token-id-kind">Unlisted · {kind}</span>
+      <span className="token-id-text">{id}</span>
+    </div>
+  );
+}
+
 function FullAddress({ address }: { address: string }) {
   return (
     <code className="mono recipient">
@@ -573,9 +585,9 @@ export function realName(denom: string, t: TokenInfo | undefined): string | null
 /** One amount, in full (never rounded), with its token, on one line: the type shrinks until
  *  it fits (down to 12px; past that, it breaks). `bare`: the number alone, the token named
  *  above it. */
-export function Figure({ coin, t, bare = false, short = false, max = 28 }: { coin: Coin; t: TokenInfo | undefined; bare?: boolean; /** Short (77.94K), the exact amount on hover. */ short?: boolean; /** The largest size it is drawn at. */ max?: number }) {
+export function Figure({ coin, t, bare = false, short = false, max = 28, group = false }: { coin: Coin; t: TokenInfo | undefined; bare?: boolean; /** Short (77.94K), the exact amount on hover. */ short?: boolean; /** The largest size it is drawn at. */ max?: number; /** The exact amount, its thousands grouped (152,099.479174). */ group?: boolean }) {
   const exact = t ? formatUnits(coin.amount, t.decimals) : coin.amount;
-  const figure = short && t ? compactAmount(coin.amount, t.decimals) : exact;
+  const figure = short && t ? compactAmount(coin.amount, t.decimals) : group ? grouped(exact) : exact;
   const unit = t?.symbol ?? shortDenom(coin.denom);
   const ref = useRef<HTMLSpanElement>(null);
   const [size, setSize] = useState(max);
@@ -1147,10 +1159,6 @@ export function SwapCards({
   compact?: boolean;
 }) {
   const max = compact ? 20 : 28;
-  const coin = (c: Coin) => {
-    const t = tokens[c.denom];
-    return t ? `${formatShort(c.amount, t.decimals, 6)} ${t.symbol}` : `${c.amount} ${shortDenom(c.denom)}`;
-  };
   // A minimum shown to 6 decimals, rounded down: what arrives is never less than it says.
   const floored = (c: Coin): Coin => {
     const t = tokens[c.denom];
@@ -1207,37 +1215,54 @@ export function SwapCards({
               )}
             </div>
           );
+        // The swap form's two cards, as signed: what goes, and the least that comes (the
+        // headline, exact); Choice's expected amount, the rate and the route beneath.
+        const tFrom = tokens[sw.from.denom];
+        const tTo = tokens[sw.minimum.denom];
+        const rate =
+          step && tFrom && tTo && BigInt(sw.from.amount) > 0n ? readableAmount(((BigInt(step.expectedOut) * 10n ** BigInt(tFrom.decimals)) / BigInt(sw.from.amount)).toString(), tTo.decimals) : null;
         return (
-          <div className="surface-hero" key={`w${i}`}>
-            <div className="eyebrow">You swap</div>
-            <Figure coin={sw.from} t={tokens[sw.from.denom]} max={max} />
-            {usd?.([sw.from]) && <div className="meta num" style={{ marginTop: 4, marginLeft: 46 }}>{usd?.([sw.from])}</div>}
-            {realName(sw.from.denom, tokens[sw.from.denom]) && (
-              <div className="meta mono" style={{ marginTop: 4, marginLeft: 46, wordBreak: "break-all" }}>
-                {realName(sw.from.denom, tokens[sw.from.denom])}
-              </div>
-            )}
-            <div className="convert-arrow" aria-hidden="true">
-              <ArrowDownIcon size={18} />
+          <div className="swap-review" key={`w${i}`}>
+            <section className="swap-card" aria-label="You swap">
+              <span className="eyebrow">You swap</span>
+              <Figure coin={sw.from} t={tFrom} max={max} group />
+              {usd?.([sw.from]) && <div className="meta num swap-review-sub">{usd?.([sw.from])}</div>}
+              {realName(sw.from.denom, tFrom) && <TokenId text={realName(sw.from.denom, tFrom)!} />}
+            </section>
+            <span className="swap-flip" aria-hidden="true">
+              <ArrowDownIcon size={16} />
+            </span>
+            <section className="swap-card swap-get ready" aria-label="You get at least">
+              <span className="eyebrow">You get at least</span>
+              <Figure coin={floored(sw.minimum)} t={tTo} max={max} group />
+              {usd?.([floored(sw.minimum)]) && <div className="meta num swap-review-sub">{usd?.([floored(sw.minimum)])}</div>}
+              {realName(sw.minimum.denom, tTo) && <TokenId text={realName(sw.minimum.denom, tTo)!} />}
+            </section>
+            {sw.recipient.toLowerCase() !== from.toLowerCase() && <div className="meta danger-text swap-review-paid">Paid to {sw.recipient}</div>}
+            <div className="rows swap-review-facts">
+              {step && tTo && (
+                <div className="row">
+                  <span>Expected</span>
+                  <span className="num">
+                    {readableAmount(step.expectedOut, tTo.decimals)} {tTo.symbol}
+                  </span>
+                </div>
+              )}
+              {rate && tFrom && tTo && (
+                <div className="row">
+                  <span>Rate</span>
+                  <span className="num">
+                    1 {tFrom.symbol} ≈ {rate} {tTo.symbol}
+                  </span>
+                </div>
+              )}
+              {sw.venues.length > 0 && (
+                <div className="row" title="If less than the minimum would arrive, the swap fails and only the network fee is spent.">
+                  <span>Route</span>
+                  <span>{sw.venues.map((v) => VENUE_TEXT[v] ?? v).join(", ")}</span>
+                </div>
+              )}
             </div>
-            <div className="eyebrow">You get at least</div>
-            <Figure coin={floored(sw.minimum)} t={tokens[sw.minimum.denom]} max={max} />
-            {step && <div className="meta num" style={{ marginTop: 4, marginLeft: 46 }}>Expected {coin({ denom: sw.minimum.denom, amount: step.expectedOut })}</div>}
-            {realName(sw.minimum.denom, tokens[sw.minimum.denom]) && (
-              <div className="meta mono" style={{ marginTop: 4, marginLeft: 46, wordBreak: "break-all" }}>
-                {realName(sw.minimum.denom, tokens[sw.minimum.denom])}
-              </div>
-            )}
-            {sw.recipient.toLowerCase() !== from.toLowerCase() && (
-              <div className="meta danger-text" style={{ marginTop: 8, wordBreak: "break-all" }}>
-                Paid to {sw.recipient}
-              </div>
-            )}
-            {sw.venues.length > 0 && (
-              <p className="meta" style={{ marginTop: 10 }} title="If less than the minimum would arrive, the swap fails and only the network fee is spent.">
-                Through {sw.venues.map((v) => VENUE_TEXT[v] ?? v).join(", ")}
-              </p>
-            )}
           </div>
         );
       })}

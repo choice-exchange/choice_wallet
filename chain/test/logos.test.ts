@@ -188,6 +188,31 @@ test("lists' flags: On Choice never for a flagged, look-alike or mixed-script to
   assert.deepEqual(both.verifiedSymbols, []);
 });
 
+test("lists' traded tokens: on /tokens, in a pool, flagged by no list (Choice routes these, CosmWasm-priced ones too)", () => {
+  const QUNT = "0x4a40d6a95f5f7a2990a36b7534df0e215f25d457";
+  const NOPOOL = "0x5555555555555555555555555555555555555555";
+  const FLAGGED_ELSEWHERE = "0x6666666666666666666666666666666666666666";
+  const ON_REGISTRY = "0x7777777777777777777777777777777777777777";
+  const trust = listTrust("mainnet", [
+    listedTokens(
+      {
+        tokens: [
+          { address: QUNT.toUpperCase().replace("0X", "0x"), symbol: "QUNT", verification: "verified", stats: { pools: 2 } },
+          { address: NOPOOL, symbol: "NOPE", verification: "verified", stats: { pools: 0 } },
+          { address: FLAGGED_ELSEWHERE, symbol: "FAKE", verification: "unverified", stats: { pools: 3 } },
+          { address: `0x${"88".repeat(20)}`, symbol: "ODD", stats: { pools: "2" } },
+        ],
+      },
+      "tokens",
+      1,
+    )!,
+    listedTokens({ entries: [{ address: ON_REGISTRY, symbol: "REG", stats: { pools: 4 } }] }, "entries", 1)!,
+    listedTokens({ tokens: [{ address: FLAGGED_ELSEWHERE, symbol: "FAKE", verification: "flagged" }] }, "tokens", 1)!,
+  ])!;
+  // Only from the first list (/tokens), with a pool counted as a number, and never flagged.
+  assert.deepEqual(trust.traded, [QUNT]);
+});
+
 // Review of 00f442a: a look-alike all of Latin letters (or digits drawn like letters) isn't
 // mixed-script, and folding to A-Z alone never mapped it to the letter it imitates.
 test("look-alikes are named like the token they imitate: never On Choice, and no logo", () => {

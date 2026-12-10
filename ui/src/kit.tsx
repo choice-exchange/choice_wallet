@@ -133,6 +133,19 @@ export function compactAmount(amount: string, decimals: number): string {
 }
 const UNITS = ["", "K", "M", "B", "T"];
 
+/** An amount to read at a glance: thousands grouped, and fewer decimals the larger it is
+ *  (152,863.79; 1,234.5678; 0.123456). Cut, never rounded up. */
+export function readableAmount(amount: string, decimals: number): string {
+  const whole = (formatUnits(amount, decimals).split(".")[0] ?? "0").replace(/^0+(?=\d)/, "");
+  return grouped(formatShort(amount, decimals, whole.length >= 6 ? 2 : whole.length >= 4 ? 4 : 6));
+}
+
+/** A plain decimal with its thousands grouped: "152099.479174" → "152,099.479174". */
+export function grouped(n: string): string {
+  const [w = "0", f] = n.split(".");
+  return `${w.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${f !== undefined ? `.${f}` : ""}`;
+}
+
 /** The install's safety words, when turned on in Settings, on the wallet's own screens: a page drawing a
  *  look-alike can't know it. */
 export function Phrase({ phrase }: { phrase: string | undefined }) {

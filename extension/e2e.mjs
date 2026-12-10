@@ -1295,7 +1295,16 @@ try {
   await p.shot("16g2a2-close-protection");
   await p.click("Done");
   await p.waitSel('button.icon-btn.warn[aria-label="Price protection: 5%"]');
+  // Close opens a sheet: at market or with a limit; a limit starts at the mark and says it
+  // only closes the long. At market, all of it.
   await p.click("Close long");
+  await p.waitSel('[role="dialog"][aria-label="Close the long"]');
+  await p.click("Limit");
+  await p.waitText("Only closes the long: it can't open the other side.");
+  await p.waitText("Review limit close");
+  await p.shot("16g2a3-close-limit");
+  await p.click("Market");
+  await p.click("Review close");
   await p.waitText("Review order", 15000);
   await p.waitText("Expected PnL");
   await p.waitText("At worst, 23.74 USDT");
@@ -1682,8 +1691,8 @@ try {
   await p.waitText("Enter an amount");
   const turned = await p.eval(`[...document.querySelectorAll(".swap-card .token-chip")].map((c) => c.textContent).join(" ")`);
   if (turned !== "USDT INJ" || (await p.eval(`document.querySelector('input[aria-label="Amount to pay"]').value`))) throw new Error(`turned around: ${turned}`);
-  await p.click("Half");
-  if ((await p.eval(`document.querySelector('input[aria-label="Amount to pay"]').value`)) !== "1.25") throw new Error("half of 2.5 USDT isn't 1.25");
+  await p.click("50%");
+  if ((await p.eval(`document.querySelector('input[aria-label="Amount to pay"]').value`)) !== "1.25") throw new Error("50% of 2.5 USDT isn't 1.25");
   await p.click("Swap the two tokens around");
   await p.fill('input[aria-label="Amount to pay"]', 0, "0.5");
   await p.waitText("Minimum received", 30000);

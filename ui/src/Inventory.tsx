@@ -316,7 +316,7 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
           {wide ? (
             <div className="positions-table">
               {held.map((h) => (
-                <button key={`${h.nonce} ${h.p.marketId}`} type="button" className="position-open" onClick={() => onMarket?.(h.p.marketId, h.nonce)} disabled={!onMarket} title={h.p.marketId}>
+                <button key={`${h.nonce} ${h.p.marketId}`} type="button" className="position-open" onClick={() => onMarket?.(h.p.marketId, h.nonce)} disabled={!onMarket}>
                   {/* Which account holds it, once more than one holds any. */}
                   <PositionCard position={h.p} market={h.m} {...(accounts > 1 ? { tag: tradingShort(h.nonce) } : {})} {...(h.m && orders ? { exits: exitsOf(orders, h.nonce, h.m, h.p) } : {})} />
                 </button>
@@ -325,7 +325,7 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
           ) : (
             <div className="position-list">
               {held.map((h) => (
-                <button key={`${h.nonce} ${h.p.marketId}`} type="button" className="position-list-item" onClick={() => onMarket?.(h.p.marketId, h.nonce)} disabled={!onMarket} title={h.p.marketId}>
+                <button key={`${h.nonce} ${h.p.marketId}`} type="button" className="position-list-item" onClick={() => onMarket?.(h.p.marketId, h.nonce)} disabled={!onMarket}>
                   <PositionRow position={h.p} market={h.m} {...(accounts > 1 ? { tag: tradingShort(h.nonce) } : {})} {...(h.m && orders ? { exits: exitsOf(orders, h.nonce, h.m, h.p) } : {})} />
                 </button>
               ))}
@@ -336,10 +336,10 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
       <OrderList
         rows={(orders ?? []).filter((o) => {
           if (scope !== "all" && o.nonce !== scope) return false;
-          // A held position's take profits and stop losses are on its card (and its TP / SL
-          // sheet, to change or cancel); a plain closing order stays here too.
+          // A held position's exits (take profits, stop losses, closing limits) are on its card,
+          // and changed or cancelled in its sheet on the market screen.
           const h = held.find((x) => x.nonce === o.nonce && x.p.marketId === o.market);
-          return !(h?.m && exitsOf([o], h.nonce, h.m, h.p).some((e) => e.kind !== "close"));
+          return !(h?.m && exitsOf([o], h.nonce, h.m, h.p).length > 0);
         })}
         markets={markets}
         canSign={canSign}

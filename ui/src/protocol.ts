@@ -1063,6 +1063,10 @@ export type ActivityItem = {
   evmHash?: string;
   /** For kind "approve": who may spend how much of which token ("0" takes it back). */
   approval?: { denom: string; spender: string; amount: string };
+  /** For an EVM swap: every token it moved, in order (0x addresses, this account's "self";
+   *  base units): the INJ the call paid, each ERC20 transfer in its logs, and the INJ that
+   *  came back. */
+  moves?: { denom: string; from: string; to: string; amount: string }[];
   /** For kind "bridge": USDC sent to another chain over Circle's CCTP. `chain` and
    *  `recipient` (a 0x address, or a Solana USDC account) when the wallet knows the domain. */
   bridge?: { domain: number; mintRecipient: string; incoming?: true; chain?: string; recipient?: string };
@@ -1099,9 +1103,16 @@ export type ActivityItem = {
     long: boolean;
     close: boolean;
     base?: string;
+    /** A limit order: the price it rests at and its size (plain decimals). */
+    limit?: { price: string; quantity: string };
+    /** A resting order of the account's (or a take profit or stop loss) that filled in someone
+     *  else's transaction: the row is Injective's indexer's, `hash` its key (`fill:<trade
+     *  ID>`) unless the payout into the balance folded in. `account`: the trading account. */
+    resting?: { tradeId: string; account: number };
     /** What it did, as Injective's indexer says: its size and average price (plain
-     *  decimals), and a close's PnL (quote token, signed base units). */
-    fill?: { quantity: string; price: string; pnl?: Coin };
+     *  decimals), and a close's PnL after fees, its trading fee, and what a close paid back
+     *  (quote token, base units; PnL signed). */
+    fill?: { quantity: string; price: string; pnl?: Coin; fee?: Coin; payout?: Coin };
   };
 };
 

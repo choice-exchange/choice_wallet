@@ -111,6 +111,8 @@ const FILTERS: readonly (readonly [ActivityFilter, string])[] = [
 export function txUrl(network: NetworkId, a: ActivityItem): string {
   // A liquidation: the liquidator's transaction, or its block when the node didn't confirm one.
   if (a.liquidation) return a.liquidation.tx ? explorerTxUrl(NETWORKS[network], a.liquidation.tx) : explorerBlockUrl(NETWORKS[network], a.height);
+  // A resting order's fill with no transaction to name: its block.
+  if (unkeyed(a)) return explorerBlockUrl(NETWORKS[network], a.height);
   return a.chain?.startsWith("eip155:")
     ? (chainByCaip2(network, a.chain)?.explorerTx ?? "").replace("{hash}", a.hash)
     : a.chain
@@ -303,24 +305,28 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
   const party = a.counterparty === undefined ? "" : partyName(a.counterparty, validators, network);
   const who = a.bridge?.recipient && !a.bridge.incoming ? ` · to ${shortAddress(a.bridge.recipient)}` : a.counterparty === undefined ? "" : ` · ${preposition} ${party}`;
   const lines = rowLines(a.changes, tokens);
-  // A perp order in its side's colour (closing one in neither); a close shows what it made.
+  // A perp order in its side's colour (closing one in neither); a close shows what it made,
+  // in place of the payout it brought back.
   const side = a.ok && a.perp && !a.perp.close ? (a.perp.long ? " long" : " short") : "";
   const pnl = a.ok ? a.perp?.fill?.pnl : undefined;
+  const state = a.ok ? perpState(a) : null;
   return (
     <button className={dim ? "activity is-hidden" : "activity"} data-hash={a.evmHash ?? a.hash} onClick={onOpen}>
-      <span className={`activity-icon${!a.ok ? " failed" : side || (incoming ? " in" : "")}`}>
+      <span className={`activity-icon${!a.ok ? " failed" : a.perp ? side : incoming ? " in" : ""}`}>
         <Icon size={18} />
       </span>
       <span className="name">
         <span className="title-line">
           <span className="title-text">{title}</span>
           {!a.ok && <span className="flag red">Failed</span>}
+          {/* A resting order's fill is the indexer's word alone, as an unconfirmed liquidation is. */}
+          {unkeyed(a) && <span className="flag quiet">Unconfirmed</span>}
         </span>
         <span className="sub">
           {/* A close says so where a liquidation does, in its PnL's colour. */}
-          {a.ok && a.perp?.close && a.perp.base && (
+          {state && (
             <>
-              <span className={pnl ? (pnl.amount.startsWith("-") ? "sub-flag" : "sub-flag up") : undefined}>Closed</span> ·{" "}
+              <span className={state === "Closed" && pnl ? (pnl.amount.startsWith("-") ? "sub-flag" : "sub-flag up") : undefined}>{state}</span> ·{" "}
             </>
           )}
           {timeLabel(a.time)}
@@ -328,7 +334,7 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
         </span>
       </span>
       <span className="value">
-        {lines.map((c) => (
+        {!pnl && lines.map((c) => (
           <span key={c.denom} className={c.amount.startsWith("-") ? "amount" : "amount in"}>
             {/* A token off the wallet's list keeps its address, under the amount so the row
                 doesn't squeeze. */}
@@ -336,7 +342,7 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
             {amountLabel(c, tokens).includes(" · ") && <span className="amount-addr">{amountLabel(c, tokens).split(" · ")[1]}</span>}
           </span>
         ))}
-        {pnl && lines.length === 0 && <span className={pnl.amount.startsWith("-") ? "amount down" : "amount in"}>{amountLabel(pnl, tokens)}</span>}
+        {pnl && <span className={pnl.amount.startsWith("-") ? "amount down" : "amount in"}>{amountLabel(pnl, tokens)}</span>}
         {/* Between two of its trading accounts: still the account's, so no sign. */}
         {lines.length === 0 &&
           (a.moved ?? []).slice(0, 2).map((c) => (
@@ -349,6 +355,22 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
       </span>
     </button>
   );
+}
+
+/** A perp order's row says what it came to: closed, a close or limit order placed and
+ *  waiting on the book (none of it filled in its own block), or a resting order that filled
+ *  later and opened. Null for anything else, and a market order that opened. */
+function perpState(a: ActivityItem): string | null {
+  const p = a.perp;
+  if (!p?.base) return null;
+  if (p.limit && !p.fill) return p.close ? "Close order" : "Limit order";
+  if (p.close) return "Closed";
+  return p.resting ? "Opened" : null;
+}
+
+/** A fill with no transaction to its name (its row's key, not a hash). */
+function unkeyed(a: ActivityItem): boolean {
+  return a.perp?.resting !== undefined && a.hash.startsWith("fill:");
 }
 
 /** What a row shows of what moved: what went out and what came in, one of each (the
@@ -403,7 +425,7 @@ export function TxSheet({ a, tokens, validators, network, onClose }: { a: Activi
     });
   // A liquidation row's own hash is only its key: the liquidator's transaction, when the
   // user's node confirmed it.
-  const hash = a.liquidation ? a.liquidation.tx : (a.evmHash ?? a.hash);
+  const hash = a.liquidation ? a.liquidation.tx : unkeyed(a) ? undefined : (a.evmHash ?? a.hash);
   const when = new Date(a.time);
   const loss = a.liquidation ? liquidationValue(a) : null;
   const exact = (c: Coin) => {
@@ -414,11 +436,19 @@ export function TxSheet({ a, tokens, validators, network, onClose }: { a: Activi
   const coins = a.changes.length > 0 ? a.changes : (a.moved ?? []);
   const Icon = a.ok ? ICON[a.kind] : WarningIcon;
   const incoming = a.ok && a.changes.length > 0 && a.changes.every((c) => !c.amount.startsWith("-"));
-  const title = a.liquidation ? `${a.liquidation.base} ${a.liquidation.long ? "long" : "short"} liquidated` : a.perp?.close && a.perp.base ? `${rowTitle(a)} closed` : rowTitle(a);
+  const state = a.ok ? perpState(a) : null;
+  const title = a.liquidation ? `${a.liquidation.base} ${a.liquidation.long ? "long" : "short"} liquidated` : state ? `${rowTitle(a)} ${state.toLowerCase()}` : rowTitle(a);
+  const p = a.perp;
+  const quote = (c: Coin) => `${formatUnits(c.amount.replace("-", ""), tokens[c.denom]?.decimals ?? 0)} ${rowSymbol(c.denom, tokens[c.denom])}`;
+  // A swap's rate: what came in for each of what went out, the largest of each.
+  const [paid, got] = a.kind === "swap" && a.ok ? rowLines(a.changes, tokens) : [];
+  const whole = (c: Coin) => Number(c.amount.replace("-", "")) / 10 ** (tokens[c.denom]?.decimals ?? 0);
+  const rate = paid && got && paid.amount.startsWith("-") && !got.amount.startsWith("-") && whole(paid) > 0 && whole(got) > 0 ? { paid, got, per: whole(paid) / whole(got) } : null;
+  const mover = (x: string) => (x === "self" ? "You" : partyName(x, validators, network));
   return (
     <PanelSheet title="Transaction" onClose={onClose}>
       <div className="tx-head">
-        <span className={`activity-icon${!a.ok || a.liquidation ? " failed" : a.perp && !a.perp.close ? (a.perp.long ? " long" : " short") : incoming ? " in" : ""}`}>
+        <span className={`activity-icon${!a.ok || a.liquidation ? " failed" : a.perp ? (a.perp.close ? "" : a.perp.long ? " long" : " short") : incoming ? " in" : ""}`}>
           <Icon size={18} />
         </span>
         <span className="tx-head-text">
@@ -477,25 +507,74 @@ export function TxSheet({ a, tokens, validators, network, onClose }: { a: Activi
             )}
           </>
         )}
-        {a.perp?.fill && (
+        {p?.limit && !p.fill && (
           <>
             <div className="row">
-              <span>{a.perp.close ? "Closed" : "Position"}</span>
+              <span>Order</span>
               <span className="num">
-                {(a.perp.long ? !a.perp.close : a.perp.close) ? "Long" : "Short"} {QTY.format(Number(a.perp.fill.quantity))} {a.perp.base}
+                {(p.long ? "Buy" : "Sell")} {QTY.format(Number(p.limit.quantity))} {p.base}
+              </span>
+            </div>
+            <div className="row">
+              <span>Limit price</span>
+              <span className="num">{p.limit.price}</span>
+            </div>
+          </>
+        )}
+        {p?.fill && (
+          <>
+            <div className="row">
+              <span>{p.close ? "Closed" : "Position"}</span>
+              <span className="num">
+                {(p.long ? !p.close : p.close) ? "Long" : "Short"} {QTY.format(Number(p.fill.quantity))} {p.base}
               </span>
             </div>
             <div className="row">
               <span>Filled at</span>
-              <span className="num">{a.perp.fill.price}</span>
+              <span className="num">{p.fill.price}</span>
             </div>
-            {a.perp.fill.pnl && (
+            {p.limit && (
               <div className="row">
-                <span>PnL</span>
-                <span className={`num ${a.perp.fill.pnl.amount.startsWith("-") ? "down" : "up"}`}>{amountLabel(a.perp.fill.pnl, tokens)}</span>
+                <span>Limit price</span>
+                <span className="num">{p.limit.price}</span>
+              </div>
+            )}
+            {p.fill.fee && (
+              <div className="row">
+                <span>Trading fee</span>
+                <span className="num">{quote(p.fill.fee)}</span>
+              </div>
+            )}
+            {p.fill.pnl && (
+              <div className="row">
+                <span>PnL, after fees</span>
+                <span className={`num ${p.fill.pnl.amount.startsWith("-") ? "down" : "up"}`}>
+                  {p.fill.pnl.amount.startsWith("-") ? "-" : "+"}
+                  {quote(p.fill.pnl)}
+                </span>
+              </div>
+            )}
+            {p.fill.payout && (
+              <div className="row">
+                <span>Paid back</span>
+                <span className="num">{quote(p.fill.payout)}</span>
+              </div>
+            )}
+            {p.resting && p.resting.account !== 0 && (
+              <div className="row">
+                <span>Trading account</span>
+                <span className="num">{accountName(p.resting.account) ? `${accountName(p.resting.account)} (${p.resting.account})` : p.resting.account}</span>
               </div>
             )}
           </>
+        )}
+        {rate && (
+          <div className="row">
+            <span>Rate</span>
+            <span className="num">
+              1 {rowSymbol(rate.got.denom, tokens[rate.got.denom])} = {QTY.format(rate.per)} {rowSymbol(rate.paid.denom, tokens[rate.paid.denom])}
+            </span>
+          </div>
         )}
         {a.counterparty !== undefined && (
           <div className="row">
@@ -532,8 +611,26 @@ export function TxSheet({ a, tokens, validators, network, onClose }: { a: Activi
           <span className="num">{Number(a.height).toLocaleString()}</span>
         </div>
       </div>
+      {a.moves && a.moves.length > 0 && (
+        <div className="tx-moves">
+          <span className="eyebrow">Step by step</span>
+          <ol>
+            {a.moves.map((m, i) => (
+              <li key={i} className={m.from === "self" || m.to === "self" ? "tx-move mine" : "tx-move"}>
+                <span className="num">{quote(m)}</span>
+                <span className="meta">
+                  {mover(m.from)} → {mover(m.to)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
       {a.liquidation && !a.liquidation.tx && <p className="footnote">From Injective&apos;s indexer. Your node didn&apos;t confirm it.</p>}
-      {a.perp?.fill && <p className="footnote">Fill and PnL from Injective&apos;s indexer.</p>}
+      {p?.limit && !p.fill && <p className="footnote">This placed the order. It waits on the book; when it fills, the fill shows here as its own row, with its PnL.</p>}
+      {p?.resting && <p className="footnote">Your order on the book filled in someone else&apos;s transaction{p.close && a.changes.length > 0 ? ", which paid it back to your balance" : ""}. From Injective&apos;s indexer.</p>}
+      {p?.fill && !p.resting && <p className="footnote">Fill and PnL from Injective&apos;s indexer.</p>}
+      {a.moves && a.moves.length > 0 && <p className="footnote">Every token the swap moved, in order, from its logs.</p>}
       <button type="button" className="btn" onClick={() => backend.openLink(txUrl(network, a))}>
         <GlobeIcon size={16} />
         View on explorer

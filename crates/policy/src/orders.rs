@@ -270,8 +270,10 @@ pub(crate) fn derivative_order(ctx: &Context, o: &PerpOrder, outflows: Option<&m
         None => (mark, "the mark price"),
     };
     // What the position is worth: at the worst price or the reference, whichever is more, so
-    // leverage is never read low (a sell's worst price is under the mark).
-    let exposure = p.max(reference) * q;
+    // leverage is never read low (a sell's worst price is under the mark). A limit buy at its
+    // own price: it never fills above it, so resting far under the mark (a stink bid) it is
+    // the position it opens, not one worth the mark.
+    let exposure = if o.limit && o.buy { p * q } else { p.max(reference) * q };
     let what = if reduce {
         let (held, act) = if o.buy { ("short", "buys") } else { ("long", "sells") };
         if o.limit {

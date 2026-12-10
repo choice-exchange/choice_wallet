@@ -286,7 +286,11 @@ test("refusals: no route, an answer for another pair, an old quote, more than he
   const net = chain({ balances: { inj: 3n * INJ } });
   const { service, session } = await wallet(net);
   assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: "7" })), "no_route");
-  assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: (5n * INJ).toString() })), "insufficient");
+  // More than held is quoted (the form shows the price), but not prepared.
+  net.state.balances = { inj: INJ / 2n };
+  const over = ok<Quote>(await service.handle({ type: "swap_quote", from: "inj", to: USDT, amount: INJ.toString() }));
+  assert.equal(code(await service.handle({ type: "prepare_swap", quote: over.id })), "insufficient");
+  net.state.balances = { inj: 3n * INJ };
   assert.equal(code(await service.handle({ type: "swap_quote", from: "inj", to: "inj", amount: "1" })), "bad_request");
   // INJ against WINJ isn't asked of Choice, which refuses it (wrapping isn't a swap).
   const asked = net.state.routeAsks.length;
@@ -355,7 +359,7 @@ test("swap tokens: what's held that Choice can trade, then the wallet's list", a
 type Picked = { denom: string; symbol: string; known: boolean; amount?: string; onChoice?: boolean; shown?: boolean };
 /** Choice's lists as read a moment ago (host/logos.ts keeps them): `flagged` keys, verified
  *  keys and names, names shared on the lists, and names one token there holds alone. */
-const trusted = (local: { data: Map<string, unknown> }, trust: { flagged?: string[]; verifiedKeys?: string[]; verifiedSymbols?: string[]; ambiguous?: string[]; named?: Record<string, string[]> } = {}) =>
+const trusted = (local: { data: Map<string, unknown> }, trust: { flagged?: string[]; verifiedKeys?: string[]; verifiedSymbols?: string[]; ambiguous?: string[]; named?: Record<string, string[]>; traded?: string[] } = {}) =>
   local.data.set("cache_logos_mainnet", { at: Date.now(), keys: {}, images: {}, names: {}, trust: { flagged: [], verifiedKeys: [], verifiedSymbols: [], ambiguous: [], named: {}, ...trust }, trustAt: Date.now(), rules: 5 });
 const fakeToken = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
 /** An ERC20 Choice prices (from an EVM pool, or another venue) that the EVM side answers for. */
@@ -382,11 +386,30 @@ test("swap tokens: Choice's other tokens by contract, each tagged, one entry per
   // An EVM-only token Choice prices from an EVM pool is offered by its contract, named by the contract.
   const luma = by(`evm:${LUMA}`);
   assert.ok(luma && luma.onChoice && !luma.known, JSON.stringify(list));
-  // Priced over CosmWasm only (SHROOM's pair): Choice's EVM swap may have no route, so not offered.
+  // Priced over CosmWasm only (SHROOM's pair), and off Choice's active markets: no route, so not offered.
   assert.ok(!by(`evm:${CW_PAIR}`), JSON.stringify(list.map((t) => t.denom)));
   // USDT's ERC20 is the held bank denom's pair: not offered again by its contract.
   assert.ok(!by(`evm:${USDT_ERC20}`), JSON.stringify(list.map((t) => t.denom)));
   assert.equal(new Set(list.map((t) => t.denom)).size, list.length);
+});
+
+test("swap tokens: one priced over CosmWasm but in a pool of Choice's active markets is offered, On Choice (QUNT, 2026-12-09)", async () => {
+  const QUNT = fakeToken(0x9a17);
+  const ZZTOP = fakeToken(0x9a18);
+  const run = async (trust: { traded: string[]; flagged?: string[] }) => {
+    const net = chain({ balances: { inj: 3n * INJ } });
+    priced(net, QUNT, "QUNT", "wasm");
+    priced(net, ZZTOP, "ZZTOP", "wasm");
+    const { service, local } = await wallet(net);
+    trusted(local, trust);
+    return ok<Picked[]>(await service.handle({ type: "swap_tokens" }));
+  };
+  const list = await run({ traded: [QUNT.toLowerCase()] });
+  assert.equal(list.find((t) => t.denom === `evm:${QUNT}`)?.onChoice, true, JSON.stringify(list.map((t) => t.denom)));
+  // Priced over CosmWasm too, but in none of Choice's active pools: no route, not offered.
+  assert.ok(!list.some((t) => t.denom === `evm:${ZZTOP}`));
+  // Traded, but the lists flag it: never.
+  assert.ok(!(await run({ traded: [QUNT.toLowerCase()], flagged: [QUNT.toLowerCase()] })).some((t) => t.denom === `evm:${QUNT}`));
 });
 
 // Review of #50: "On Choice" never lifts a look-alike, by the rules a logo is taken by.

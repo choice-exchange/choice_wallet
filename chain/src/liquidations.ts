@@ -16,8 +16,14 @@
 //
 // The same read gives the account's other market fills (`PerpFill`): a market order fills at
 // the end of its block, so the order's own transaction shows none of what it did; Activity
-// shows a perp order's fill and a close's PnL from these, as the indexer's word.
+// shows a perp order's fill and a close's PnL from these, as the indexer's word. Activity
+// also asks for limit orders' fills (`limits`): a resting order (or a take profit or stop
+// loss that fired) fills in someone else's transaction, at a later height, so it gets a row
+// of its own (`fillActivity`), with its PnL; for the default trading account, the payout that
+// transaction paid into the balance folds into it.
 //
+// - **Open or close.** A fill with `executionMargin` 0 only closed (checked on mainnet
+//   2026-12-09: a close has margin 0 and a payout; an open, margin and no payout).
 // - **Amounts.** `executionPrice`, `pnl` and `payout` are in the quote token's base units
 //   (USDC's 6 decimals: "140019" is 0.140019); `executionQuantity` is a plain decimal of the
 //   base asset.
@@ -36,7 +42,7 @@
 //   for, each once, and only for the trading accounts asked about. A time more than a day
 //   ahead is no time.
 
-import type { Activity, LiquidationInfo } from "./activity.ts";
+import type { Activity, LiquidationInfo, PerpOrder } from "./activity.ts";
 import type { Coin, IndexedTx, Lcd } from "./lcd.ts";
 import type { NetworkId } from "./networks.ts";
 import { isObject, readAtMost, values, type Fetch } from "./pool.ts";
@@ -91,13 +97,25 @@ export interface Liquidation {
 
 /** One of the account's own fills, not a liquidation: what an order of its did. */
 export interface PerpFill {
+  tradeId: string;
   height: bigint;
+  /** ISO 8601. */
+  time: string;
   subaccountId: string;
   marketId: string;
   /** A plain decimal of the base asset. */
   quantity: string;
   /** Quote base units per whole base unit. */
   price: string;
+  /** The order's side: a buy opens a long or closes a short. */
+  buy: boolean;
+  /** It only closed: it carried no margin. */
+  close: boolean;
+  /** The trading fee it paid, quote base units; null when the indexer gave none (or a rebate). */
+  fee: bigint | null;
+  /** How it filled: "market", or a limit order's "limitFill", "limitMatchNewOrder",
+   *  "limitMatchRestingOrder" (a resting one fills in whoever's transaction met it). */
+  type: string;
   /** What it made or lost (a close), in the quote token's base units, rounded toward zero;
    *  null when the indexer gave none. */
   pnl: bigint | null;
@@ -155,7 +173,23 @@ export function parseTrades(trades: readonly unknown[], subaccountIds: readonly 
     const payout = e18(t["payout"]);
     const pnl = e18(t["pnl"]);
     if (t["isLiquidation"] !== true) {
-      fills.push({ height: BigInt(height), subaccountId: sub, marketId: market, quantity, price, pnl: pnl === null ? null : pnl / 10n ** 18n, payout: payout === null ? null : payout / 10n ** 18n });
+      const margin = d["executionMargin"];
+      const fee = e18(t["fee"]);
+      fills.push({
+        tradeId,
+        height: BigInt(height),
+        time: new Date(at).toISOString(),
+        subaccountId: sub,
+        marketId: market,
+        quantity,
+        price,
+        buy: direction === "buy",
+        close: typeof margin === "string" && /^0+(?:\.0+)?$/.test(margin),
+        fee: fee !== null && fee > 0n ? fee / 10n ** 18n : null,
+        type: typeof t["tradeExecutionType"] === "string" ? t["tradeExecutionType"] : "",
+        pnl: pnl === null ? null : pnl / 10n ** 18n,
+        payout: payout === null ? null : payout / 10n ** 18n,
+      });
       continue;
     }
     const held = payout !== null && pnl !== null ? (payout - pnl) / 10n ** 18n : null;
@@ -211,7 +245,9 @@ export async function fetchLiquidations(
   fetch: Fetch,
   base: string,
   subaccountIds: readonly string[],
-  opts: { page?: number; size?: number; since?: number; now?: number } = {},
+  /** `limits`: limit orders' fills too (Activity's rows), not only market ones (enough for
+   *  liquidations, which the background check looks for). */
+  opts: { page?: number; size?: number; since?: number; now?: number; limits?: boolean } = {},
 ): Promise<{ liquidations: Liquidation[]; fills: PerpFill[]; heights: bigint[]; done: boolean }> {
   const page = opts.page ?? 1;
   const size = opts.size ?? LIQUIDATION_PAGE;
@@ -224,7 +260,8 @@ export async function fetchLiquidations(
   const asked = opts.since === undefined ? size + PAGE_OVERLAP : size;
   const q = [
     ...ids.map((s) => `subaccountIds=${s}`),
-    "executionTypes=market",
+    // Repeated: the indexer reads no comma-separated list (it answers none).
+    ...(opts.limits ? ["market", "limitFill", "limitMatchNewOrder", "limitMatchRestingOrder"] : ["market"]).map((x) => `executionTypes=${x}`),
     ...(opts.since !== undefined ? [`startTime=${Math.max(0, Math.floor(opts.since))}`] : []),
     `limit=${asked}`,
     `skip=${(page - 1) * size}`,
@@ -306,6 +343,50 @@ export function liquidationActivity(l: Liquidation, m: Pick<PerpMarket, "ticker"
       account: nonce,
       ...(tx ? { tx } : {}),
     },
+  };
+}
+
+/** The exchange module's account (the first 20 bytes of sha256("exchange"), on every
+ *  network): it pays a default trading account's close into the bank balance. */
+export const EXCHANGE_MODULE = "inj14vnmw2wee3xtrsqfvpcqg35jg9v7j2vdpzx0kk";
+
+/** A fill's row key: one per resting order filled in a block. */
+export function fillKey(f: Pick<PerpFill, "tradeId">): string {
+  return `fill:${f.tradeId}`;
+}
+
+/** What fills of one order did together, in its market's quote token: size, average price,
+ *  and a close's PnL, fee and payout. Null when they filled nothing. */
+export function fillSummary(fills: readonly PerpFill[], m: Pick<PerpMarket, "quoteDenom" | "quoteDecimals">): NonNullable<PerpOrder["fill"]> | null {
+  const quantity = fills.reduce((t, f) => t + Number(f.quantity), 0);
+  if (!(quantity > 0)) return null;
+  const price = fills.reduce((t, f) => t + Number(f.quantity) * Number(f.price), 0) / quantity / 10 ** m.quoteDecimals;
+  const sum = (k: "pnl" | "fee" | "payout") => (fills.some((f) => f[k] !== null) ? fills.reduce((t, f) => t + (f[k] ?? 0n), 0n) : null);
+  const coin = (v: bigint | null) => (v === null ? undefined : { denom: m.quoteDenom, amount: v.toString() });
+  const close = fills.every((f) => f.close);
+  const pnl = close ? coin(sum("pnl")) : undefined;
+  const fee = coin(sum("fee"));
+  const payout = close ? coin(sum("payout")) : undefined;
+  return { quantity: plainPrice(quantity), price: plainPrice(price), ...(pnl ? { pnl } : {}), ...(fee ? { fee } : {}), ...(payout ? { payout } : {}) };
+}
+
+/** A resting order's fills in one block, in someone else's transaction (a limit order the book
+ *  met, or a take profit or stop loss that fired), as an Activity row keyed by its first fill.
+ *  `nonce`: the trading account. Null when they filled nothing. */
+export function fillActivity(fills: readonly PerpFill[], m: Pick<PerpMarket, "base" | "quoteDenom" | "quoteDecimals">, nonce: number): Activity | null {
+  const f = fills[0];
+  const fill = f ? fillSummary(fills, m) : null;
+  if (!f || !fill) return null;
+  return {
+    hash: fillKey(f),
+    height: f.height.toString(),
+    time: f.time,
+    ok: true,
+    kind: "orderbook",
+    signed: false,
+    changes: [],
+    fee: [],
+    perp: { marketId: f.marketId, subaccountId: f.subaccountId, long: f.buy, close: fills.every((x) => x.close), base: m.base, resting: { tradeId: f.tradeId, account: nonce }, fill },
   };
 }
 
