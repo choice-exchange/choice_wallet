@@ -825,6 +825,9 @@ export type InventoryView = {
    *  didn't give them all, the chain wouldn't describe one, or there are more than the wallet
    *  shows. */
   evmIncomplete?: true;
+  /** Some of the account's Choice CLMM positions weren't read: it holds more position NFTs
+   *  than the wallet reads, or more positions than it shows (anyone can send them). */
+  clmmIncomplete?: true;
   tokens: Record<string, TokenInfo>;
 };
 

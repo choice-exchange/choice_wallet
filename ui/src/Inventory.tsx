@@ -562,7 +562,8 @@ export function LiquidityPane({ onOpen }: { onOpen: (key: LiquidityKey) => void 
       )}
       {inv?.evmDown && <Callout level="amber">Positions in Choice's EVM pools may be missing: they couldn't be read.</Callout>}
       {inv?.evmIncomplete && <Callout level="amber">Some positions in Choice's EVM pools may be missing.</Callout>}
-      {inv && inv.xyk.length === 0 && inv.clmm.length === 0 && (
+      {inv?.clmmIncomplete && <Callout level="amber">Some Choice CLMM positions may be missing.</Callout>}
+      {inv && inv.xyk.length === 0 && inv.clmm.length === 0 && !inv.clmmIncomplete && !inv.evmIncomplete && !inv.evmDown && (
         <div className="empty-card">
           <strong>No liquidity on Choice</strong>
           <span>Your Choice pool positions show here.</span>

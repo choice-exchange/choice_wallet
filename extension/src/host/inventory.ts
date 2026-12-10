@@ -82,10 +82,11 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
       const at = limit(READS_AT_ONCE);
       let evmDown = false;
       const evmSeen: { incomplete?: boolean } = {};
+      const clmmSeen: { incomplete?: boolean } = {};
       const [subs, xyk, clmm, cl] = await Promise.all([
         trading ? subaccounts(lcd, owner0x, SUBACCOUNTS, at) : [],
         liquidity ? lcd.balances(me).then((c) => xykPositions(lcd, c, at)) : [],
-        liquidity ? clmmPositions(lcd, net.choice.clmmManager, me, undefined, at) : [],
+        liquidity ? clmmPositions(lcd, net.choice.clmmManager, me, { seen: clmmSeen }, at) : [],
         // Choice's EVM pools answer on other endpoints: when they don't, the rest still shows.
         liquidity ? evmPositions(network, owner0x, evmSeen).catch(() => ((evmDown = true), [])) : [],
       ]);
@@ -114,6 +115,7 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
           subaccounts: kept.map((s) => ({ ...s, deposits: s.deposits.map((x) => ({ denom: x.denom, available: x.available.toString(), total: x.total.toString() })) })),
           ...(hiddenDeposits > 0 ? { hiddenDeposits } : {}),
           ...(evmDown ? { evmDown: true as const } : evmSeen.incomplete ? { evmIncomplete: true as const } : {}),
+          ...(clmmSeen.incomplete ? { clmmIncomplete: true as const } : {}),
           xyk: xyk.map((x) => ({ pool: x.pool, share: x.share, amount: x.amount.toString(), totalShare: x.totalShare.toString(), assets: x.assets.map((a) => ({ denom: a.denom, amount: a.amount.toString() })) })),
           clmm: [...clmm, ...cl].map((c) => ({ ...c, liquidity: c.liquidity.toString(), amount0: c.amount0.toString(), amount1: c.amount1.toString(), owed0: c.owed0.toString(), owed1: c.owed1.toString(), sqrtPrice: c.sqrtPrice.toString() })),
           tokens,
