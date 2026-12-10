@@ -260,6 +260,9 @@ pub struct Context {
     /// The addresses above in their forms, worked out once when the rules first need them.
     #[serde(skip)]
     pub(crate) address_forms: addresses::AddressForms,
+    /// `balances` by normalized key, worked out once when the rules first need them (run-8).
+    #[serde(skip)]
+    pub(crate) balance_keys: amounts::BalanceKeys,
 }
 
 /// One move in a simulated EVM transaction: an ERC20 or NFT `Transfer`, or a coin move.
