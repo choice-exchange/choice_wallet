@@ -119,9 +119,12 @@ export function symbolKey(s: string): string {
 }
 
 /** Letters drawn like a basic Latin one that no Unicode decomposition maps to it: Latin's own
- *  barred and small-capital letters, and Cyrillic's, Greek's and Cherokee's look-alikes, and
- *  the currency signs and bar drawn on a letter. */
+ *  barred and small-capital letters, and Cyrillic's, Greek's, Cherokee's, Lisu's and Coptic's
+ *  look-alikes (Unicode's confusables, TR39), and the currency signs and bar drawn on a
+ *  letter. */
 const HOMOGLYPHS: Readonly<Record<string, string>> = {
+  ...pairs("ꓮAꓐBꓚCꓓDꓰEꓝFꓖGꓧHꓲIꓙJꓗKꓡLꓟMꓠNꓳOꓑPꓣRꓢSꓔTꓴUꓦVꓪWꓫXꓬYꓜZ"),
+  ...pairs("ⲀAⲂBⲤCⲈEⲌZⲎHⲒIⲔKⲘMⲚNⲞOⲢPⲦTⲨYⲬXⲁaⲃbⲥcⲉeⲍzⲏhⲓiⲕkⲙmⲛnⲟoⲣpⲧtⲩyⲭx"),
   ...pairs("ıiȷjłlŁLđdĐDðdÐDħhĦHŧtŦTøoØOƀbɃBɨiƗIǀIǃIɑaɡgɩiɪIʟLʀRʏYʙBʜHɢGɴNǫQ|I"),
   ...pairs("ᴀAᴄCᴅDᴇEꜰFᴊJᴋKᴍMᴏOᴘPꜱSᴛTᴜUᴠVᴡWᴢZ"),
   ...pairs("АAВBЕEЅSІIЈJКKМMНHОOРPСCТTУYХXҮYӀIԀDԚQԜWаaвBеeѕsіiјjкkмMнHоoрpсcтTуyхxүyӏlԁdԛqԝwһh"),
@@ -230,7 +233,10 @@ function accepted(network: NetworkId, lists: readonly (readonly ListedLogo[])[])
     const own = keys.some((k) => ownKeys.has(k));
     const isVerified = l.verified || keys.some((k) => verifiedKeys.has(k));
     const named = symbol !== "" && (listed.has(symbol) || (!isVerified && verified.has(symbol)));
-    const lookalike = !own && (named || (!isVerified && mixedScript(l.symbol)));
+    // A name of letters or digits the fold can't read at all is no sign it is unlike a listed
+    // one: an unverified one keeps its letters, as the swap picker's rule refuses it (run-8).
+    const unread = !isVerified && symbol === "" && /[\p{L}\p{N}]/u.test(cleanText(l.symbol, 64));
+    const lookalike = !own && (named || unread || (!isVerified && mixedScript(l.symbol)));
     if (l.barred || lookalike) {
       // Barred by any list: no other list's logo for it either.
       for (const k of keys) barred.add(k);
