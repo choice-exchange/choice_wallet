@@ -18,6 +18,7 @@ import {
   foldLiquidations,
   limit,
   liquidationActivity,
+  liquidates,
   liquidationTx,
   perpMarket,
   plainPrice,
@@ -585,7 +586,7 @@ export function createHoldings(d: HoldingsDeps) {
       if (lookups >= LIQUIDATIONS_CHECKED) return null;
       lookups++;
       try {
-        const tx = await at(() => liquidationTx(client, l));
+        const tx = (await at(() => liquidationTx(client, l)))?.hash ?? null;
         if (tx !== null || Date.now() - Date.parse(l.time) > HOUR) await liqTxs.put(key, { tx });
         return tx;
       } catch (e) {
@@ -681,11 +682,13 @@ export function createHoldings(d: HoldingsDeps) {
       // A default trading account's liquidation the node didn't name here (past this page's
       // lookups, or one that failed): its liquidator's transaction settled through the bank
       // balance, so the account's own lists hold it, at that height. It folds in below.
-      const liquidating = (a: Activity) => !a.signed && a.kind === "orderbook" && a.label === "Liquidation";
+      // Only a transaction of the account's own at that height that liquidated its default
+      // trading account in that market (run-8: not any liquidation at that height).
+      const raw = pages.flatMap((p) => p.txs);
       for (const l of liq?.items ?? []) {
-        if (l.liquidation!.tx || l.liquidation!.account !== 0) continue;
-        const row = lists.flat().find((a) => a.height === l.height && liquidating(a));
-        if (row) l.liquidation!.tx = row.hash;
+        if (l.liquidation!.tx || l.liquidation!.account !== 0 || !me0x) continue;
+        const tx = raw.find((t) => t.height.toString() === l.height && liquidates(t, { subaccountId: subaccountId(me0x, 0), marketId: l.liquidation!.marketId }));
+        if (tx) l.liquidation!.tx = tx.hash;
       }
       const items = foldLiquidations(mergeActivity(lists)).map((a) => (a.bridge ? { ...a, bridge: { ...a.bridge, ...bridgeLabel(network, a.bridge.domain, a.bridge.mintRecipient) } } : a));
       // Perp orders by their market ("ZETA short"), and what each did, as Injective's indexer

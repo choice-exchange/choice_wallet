@@ -37,7 +37,7 @@
 //   ahead is no time.
 
 import type { Activity, LiquidationInfo } from "./activity.ts";
-import type { Coin, Lcd } from "./lcd.ts";
+import type { Coin, IndexedTx, Lcd } from "./lcd.ts";
 import type { NetworkId } from "./networks.ts";
 import { isObject, readAtMost, values, type Fetch } from "./pool.ts";
 import type { PerpMarket } from "./perps.ts";
@@ -247,19 +247,33 @@ export async function fetchLiquidations(
  *  nothing, so a single one comes first). Only transactions with those messages are asked
  *  for (a block can hold many liquidators racing for one position, the losers' failed). Null
  *  when the node has none such. */
-export async function liquidationTx(lcd: Lcd, l: Pick<Liquidation, "height" | "subaccountId" | "marketId">): Promise<string | null> {
-  const it = (x: unknown) => isObject(x) && String(x["subaccount_id"]).toLowerCase() === l.subaccountId && String(x["market_id"]).toLowerCase() === l.marketId;
+export async function liquidationTx(lcd: Lcd, l: Pick<Liquidation, "height" | "subaccountId" | "marketId">): Promise<{ hash: string; time: number } | null> {
   for (const action of [LIQUIDATE, BATCH_LIQUIDATE]) {
     const { txs } = await lcd.searchTxs(`tx.height=${l.height} AND message.action='${action}'`, 1, TX_LOOKUP);
-    for (const tx of txs) {
-      if (tx.code !== 0 || tx.height !== l.height) continue;
-      for (const m of tx.messages) {
-        if (m["@type"] !== action) continue;
-        if (action === LIQUIDATE ? it(m) : Array.isArray(m["liquidations"]) && m["liquidations"].some(it)) return tx.hash;
-      }
-    }
+    const tx = txs.find((t) => t.height === l.height && liquidates(t, l, action));
+    if (tx) return { hash: tx.hash, time: Date.parse(tx.time) };
   }
   return null;
+}
+
+/** Whether `tx` ran (code 0) and liquidated `l`'s trading account in its market: a
+ *  `MsgLiquidatePosition` for it, or a `MsgBatchLiquidatePositions` listing it (only that
+ *  `action`, if given). */
+export function liquidates(tx: IndexedTx, l: Pick<Liquidation, "subaccountId" | "marketId">, action?: string): boolean {
+  const sub = l.subaccountId.toLowerCase();
+  const market = l.marketId.toLowerCase();
+  const it = (x: unknown) => isObject(x) && String(x["subaccount_id"]).toLowerCase() === sub && String(x["market_id"]).toLowerCase() === market;
+  return (
+    tx.code === 0 &&
+    tx.messages.some((m) => (action === undefined || m["@type"] === action) && ((m["@type"] === LIQUIDATE && it(m)) || (m["@type"] === BATCH_LIQUIDATE && Array.isArray(m["liquidations"]) && m["liquidations"].some(it))))
+  );
+}
+
+/** One liquidated position as the node confirmed it: its transaction, trading account and
+ *  market. The indexer can list one under any number of trade IDs, at any time; this is
+ *  what a liquidation is said and shown once by (run-8). */
+export function liquidationOnce(hash: string, l: Pick<Liquidation, "subaccountId" | "marketId">): string {
+  return `${hash.toUpperCase()}|${l.subaccountId.toLowerCase()}|${l.marketId.toLowerCase()}`;
 }
 
 /** A liquidation's row key: one per liquidated position, whatever transaction did it. */
@@ -295,14 +309,25 @@ export function liquidationActivity(l: Liquidation, m: Pick<PerpMarket, "ticker"
   };
 }
 
-type Row = { hash: string; changes: readonly Coin[]; liquidation?: Pick<LiquidationInfo, "tx" | "account"> };
+type Row = { hash: string; changes: readonly Coin[]; liquidation?: Pick<LiquidationInfo, "tx" | "account"> & { marketId?: string } };
 
 /** Rows with the liquidator's transaction folded in. For the default trading account the
  *  chain settles a liquidation through the bank balance inside the liquidator's transaction,
  *  so the account's own lists hold that transaction too: its row goes, and what it moved in
  *  the balance goes onto the liquidation's (the default account's, when one transaction
  *  liquidated several positions; else the first). */
-export function foldLiquidations<T extends Row>(items: readonly T[]): T[] {
+export function foldLiquidations<T extends Row>(all: readonly T[]): T[] {
+  // One row per confirmed liquidation (transaction, trading account, market), however many
+  // trade IDs the indexer listed it under (run-8).
+  const once = new Set<string>();
+  const items = all.filter((a) => {
+    const l = a.liquidation;
+    if (!l?.tx) return true;
+    const k = `${l.tx.toUpperCase()}|${l.account}|${l.marketId ?? ""}`;
+    if (once.has(k)) return false;
+    once.add(k);
+    return true;
+  });
   const takes = new Map<string, T>();
   for (const a of items) {
     const tx = a.liquidation?.tx?.toUpperCase();

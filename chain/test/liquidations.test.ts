@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { Lcd } from "../src/lcd.ts";
-import { BATCH_LIQUIDATE, fetchLiquidations, foldLiquidations, LIQUIDATE, LIQUIDATION_PAGE, liquidationActivity, liquidationLoss, liquidationTx, PAGE_OVERLAP, parseFills, parseLiquidations, parseTrades, PERP_INDEXER } from "../src/liquidations.ts";
+import { BATCH_LIQUIDATE, fetchLiquidations, foldLiquidations, LIQUIDATE, LIQUIDATION_PAGE, liquidationActivity, liquidationLoss, liquidationOnce, liquidationTx, PAGE_OVERLAP, parseFills, parseLiquidations, parseTrades, PERP_INDEXER } from "../src/liquidations.ts";
 import { NETWORKS } from "../src/networks.ts";
 import { TooLarge } from "../src/pool.ts";
 
@@ -200,7 +200,7 @@ test("the liquidator's transaction: one that ran, at that height, liquidating th
     tx("CC".repeat(32), 5, liquidate(SUB)),
     tx("6EA996409AD31757FF2BFA2C427FFBFC3ECD28ED8AAE6208FAF5D94DEDC6BE21", 0, liquidate(SUB)),
   ];
-  assert.equal(await liquidationTx(lcd, l!), "6EA996409AD31757FF2BFA2C427FFBFC3ECD28ED8AAE6208FAF5D94DEDC6BE21");
+  assert.deepEqual(await liquidationTx(lcd, l!), { hash: "6EA996409AD31757FF2BFA2C427FFBFC3ECD28ED8AAE6208FAF5D94DEDC6BE21", time: Date.parse("2026-12-08T08:43:31Z") });
   // Only transactions with that message are asked for, a few.
   assert.deepEqual(queries, [[`tx.height=195151484 AND message.action='/injective.exchange.v2.MsgLiquidatePosition'`, "20"]]);
   assert.equal(await liquidationTx(lcd, { ...l!, marketId: `0x${"34".repeat(32)}` }), null);
@@ -227,7 +227,7 @@ test("the liquidator's transaction: else a batch that ran and lists it, never ah
   const [l] = parseLiquidations({ trades: [LIQUIDATED] }, [SUB], NOW);
   // Mainnet's batch shape (2E4BC08F…), listing this position beside another.
   batches = [tx("2E4BC08F273BB1D7D41086826D2B5281FC27C0850BD6F55B281000640A93D4F4", 0, batch([`0x${"93".repeat(32)}`, SUB]))];
-  assert.equal(await liquidationTx(lcd, l!), "2E4BC08F273BB1D7D41086826D2B5281FC27C0850BD6F55B281000640A93D4F4");
+  assert.equal((await liquidationTx(lcd, l!))?.hash, "2E4BC08F273BB1D7D41086826D2B5281FC27C0850BD6F55B281000640A93D4F4");
   assert.deepEqual(queries, [`tx.height=195151484 AND message.action='${LIQUIDATE}'`, `tx.height=195151484 AND message.action='${BATCH_LIQUIDATE}'`]);
   assert.equal(await liquidationTx(lcd, { ...l!, subaccountId: `0x${"77".repeat(32)}` }), null);
   // A failed batch is none.
@@ -238,7 +238,7 @@ test("the liquidator's transaction: else a batch that ran and lists it, never ah
   batches = [tx("2E4BC08F273BB1D7D41086826D2B5281FC27C0850BD6F55B281000640A93D4F4", 0, batch([SUB]))];
   singles = [tx("9CEFE3B15217".padEnd(64, "0"), 0, { "@type": LIQUIDATE, subaccount_id: SUB, market_id: MARKET })];
   queries.length = 0;
-  assert.equal(await liquidationTx(lcd, l!), "9CEFE3B15217".padEnd(64, "0"));
+  assert.equal((await liquidationTx(lcd, l!))?.hash, "9CEFE3B15217".padEnd(64, "0"));
   assert.equal(queries.length, 1);
 });
 
@@ -283,6 +283,21 @@ test("one liquidator transaction, two of the account's positions: two rows; its 
   // Nothing to fold: as it was.
   assert.deepEqual(foldLiquidations(rows), rows);
   assert.deepEqual(foldLiquidations([own]), [own]);
+});
+
+// Run-8: the indexer can list one liquidation under any number of trade IDs. The node confirms
+// the transaction, so a row (and a notice) is one per transaction, trading account and market.
+test("one liquidator transaction listed under several trade IDs: one row", () => {
+  const m = { ticker: "XRP/USDT PERP", base: "XRP", quoteDenom: "usdt", quoteDecimals: 6 };
+  const tx = "6EA996409AD31757FF2BFA2C427FFBFC3ECD28ED8AAE6208FAF5D94DEDC6BE21";
+  const [l] = parseLiquidations({ trades: [LIQUIDATED] }, [SUB], NOW);
+  const rows = ["195151484_1", "195151484_7", "195151484_9"].map((tradeId) => liquidationActivity({ ...l!, tradeId }, m, 0, tx));
+  assert.equal(new Set(rows.map((r) => r.hash)).size, 3);
+  assert.deepEqual(foldLiquidations(rows).map((r) => r.hash), ["liquidation:195151484_1"]);
+  // Not confirmed: each stays (nothing ties them together).
+  const loose = rows.map((r) => ({ ...r, liquidation: { ...r.liquidation!, tx: undefined } }));
+  assert.equal(foldLiquidations(loose).length, 3);
+  assert.equal(liquidationOnce(tx.toLowerCase(), l!), liquidationOnce(tx, { ...l!, subaccountId: l!.subaccountId.toUpperCase() }));
 });
 
 test("the account's other fills: size, price, and a close's PnL and payout, whole base units (195182515_1 on mainnet)", async () => {
