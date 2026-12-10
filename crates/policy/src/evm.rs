@@ -237,7 +237,7 @@ const TRANSFER_FROM_AND_CALL_DATA: [u8; 4] = 0xc1d34b89u32.to_be_bytes();
 /// Token calls a contract runs whatever their exact byte form: Solidity's decoder ignores
 /// bytes after the arguments, and ABI coder v1 masks an address's padding. The rules read
 /// each one only in its exact form, so any other form of these is graded as unreadable.
-const TOKEN_CALLS: [([u8; 4], &str); 18] = [
+const TOKEN_CALLS: [([u8; 4], &str); 19] = [
     (APPROVE, "approve"),
     (INCREASE_ALLOWANCE, "increaseAllowance"),
     (SET_APPROVAL_FOR_ALL, "setApprovalForAll"),
@@ -256,6 +256,8 @@ const TOKEN_CALLS: [([u8; 4], &str); 18] = [
     (TRANSFER_AND_CALL_DATA, "transferAndCall"),
     (TRANSFER_FROM_AND_CALL, "transferFromAndCall"),
     (TRANSFER_FROM_AND_CALL_DATA, "transferFromAndCall"),
+    // Aave credit delegation: a debt token runs a trailing byte too (run-8).
+    (APPROVE_DELEGATION, "approveDelegation"),
 ];
 
 /// Permit2: one address on every chain.
@@ -1425,6 +1427,9 @@ fn contract_call(
                     ));
                     return;
                 }
+                // An exact revoke anywhere else is read but not vouched for: an unread call
+                // (amber), not a malformed token call.
+                read_as_unread = true;
             }
         }
         // Permit2's cancel of one-off transfer permits: it only marks the sender's nonces used,
@@ -2721,10 +2726,26 @@ mod tests {
             grant.findings[0].message,
             "0x7777…7777 could borrow up to 5 base units on your credit, and the debt would be yours."
         );
+        // Run-8: a trailing byte or a dirty delegatee word still runs at a debt token: Red,
+        // never the Amber of an unread call.
+        let mut trailing = call(APPROVE_DELEGATION, &[addr_word(who), five]);
+        trailing.push(0);
+        let mut dirty = addr_word(who);
+        dirty[0] = 1;
+        for data in [trailing, call(APPROVE_DELEGATION, &[dirty, five])] {
+            let a = evm_transaction(&req(debt, data), &elsewhere, &Context::default());
+            assert_eq!((a.level, a.findings[0].rule), (Level::Red, "token_call_unreadable"));
+        }
         let revoke = req(debt, call(APPROVE_DELEGATION, &[addr_word(who), [0u8; 32]]));
         let unvouched = evm_transaction(&revoke, &elsewhere, &Context::default());
         assert!(!rules_of(&unvouched).contains(&"credit_delegation_revoke"));
-        assert_ne!(unvouched.level, Level::Info);
+        // The exact revoke at a token the wallet doesn't vouch for: read, so an unread call.
+        assert_eq!(unvouched.level, Level::Amber);
+        assert!(
+            rules_of(&unvouched).contains(&"contract_call_unread"),
+            "{:?}",
+            rules_of(&unvouched)
+        );
         let vouched = Context {
             erc20_contracts: vec![debt.to_checksum_hex()],
             ..Context::default()
