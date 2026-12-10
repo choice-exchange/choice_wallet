@@ -101,7 +101,7 @@ fn seaport_order(msg: &Value, signer: &EthAddress, ctx: &Context, talis: bool) -
     let coin = ctx.symbols.get("native").map_or("coin", String::as_str);
     let Some(gives) = offer
         .iter()
-        .map(|i| SeaportItem::read(i, false).map(|g| g.as_listed_token(ctx)))
+        .map(|i| SeaportItem::read(i, false).map(|g| g.into_listed_token(ctx)))
         .collect::<Option<Vec<_>>>()
     else {
         return unreadable();
@@ -316,7 +316,7 @@ impl SeaportItem {
     /// moves an ERC721 with `transferFrom(from, to, id)`, ERC20's selector too, so the "id" is
     /// an amount of it, as far as the allowance reaches. Weighed as such, not as an unpriced
     /// NFT (run-8 NV7: it skipped the weighing that makes its ERC20 twin red).
-    fn as_listed_token(self, ctx: &Context) -> Self {
+    fn into_listed_token(self, ctx: &Context) -> Self {
         if self.kind == 2 && ctx.symbols.contains_key(&self.token) {
             Self {
                 kind: 1,
