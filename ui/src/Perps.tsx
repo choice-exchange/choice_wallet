@@ -112,8 +112,8 @@ function PriceProtection({ value, onChange, onBad, note, bare = false }: { value
 export function useMarkets() {
   const kept = useKept({ type: "perp_markets" });
   useEffect(() => {
-    const soon = setTimeout(() => void kept.reload(), FIRST_REFRESH_MS);
-    const t = setInterval(() => document.visibilityState === "visible" && void kept.reload(), REFRESH_MS);
+    const soon = setTimeout(() => void kept.poll(), FIRST_REFRESH_MS);
+    const t = setInterval(() => document.visibilityState === "visible" && void kept.poll(), REFRESH_MS);
     return () => {
       clearTimeout(soon);
       clearInterval(t);
@@ -316,8 +316,8 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
         if (r.ok) setBook(r.result);
         setFirst((f) => (f.book ? f : { ...f, book: true }));
       });
-    const listed = () =>
-      void backend.send({ type: "perp_orders", market: id }).then((r) => {
+    const listed = (poll = false) =>
+      void backend.send({ type: "perp_orders", market: id, ...(poll ? { poll: true } : {}) }).then((r) => {
         if (!live) return;
         if (r.ok) setOrders(r.result);
         setFirst((f) => (f.orders ? f : { ...f, orders: true }));
@@ -327,7 +327,7 @@ export function PerpMarketView({ id, canSign, note, focus: startFocus, balances,
     const t = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       read();
-      listed();
+      listed(true); // the timer's read is not the user's use (run-2 C10)
     }, REFRESH_MS);
     const tick = setInterval(() => setNow(Date.now()), 1000);
     return () => {

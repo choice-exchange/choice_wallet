@@ -13,9 +13,9 @@ import { networkName } from "../../ui/src/Send";
 import { Phrase } from "../../ui/src/kit";
 import type { DappReview, NetworkId } from "../../ui/src/protocol";
 
-import { setAddedChains } from "@choice-wallet/chain";
+import { formatShort, setAddedChains } from "@choice-wallet/chain";
 
-import { BASE_USDC, chain, ME, ME_EVM, ok, THEM, THEM_EVM, USDT_ERC20, wallet } from "./fake";
+import { BASE_USDC, chain, INJ, ME, ME_EVM, ok, THEM, THEM_EVM, USDT_ERC20, wallet } from "./fake";
 
 const SITE = "https://app.example";
 // SHROOM's CW20 and the mainnet CW20 adapter (published contracts).
@@ -120,6 +120,26 @@ test("a conversion that pays someone else names them", async () => {
   assert.doesNotMatch(windowText(own), /Delivered to/);
 });
 
+// Run-8: Choice's CLMM manager issues each position as a CW721 with all its liquidity and
+// fees. The vault knows it from the chain the request is signed for: a site giving a position
+// away, letting someone take it, or paying its tokens elsewhere is red, as on EVM.
+test("a site's give-away of a Choice CLMM position is red", async () => {
+  const { review } = await connected();
+  const MANAGER = "inj1eag2kjzs5ma5sflxvlhaacdxxpvdjg4ny7yg3g";
+  const sign = (msg: unknown) => review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([execute(MANAGER, msg, [])]) });
+  for (const [msg, rule] of [
+    [{ transfer_nft: { recipient: THEM, token_id: "1234" } }, "position_give"],
+    [{ approve: { spender: THEM, token_id: "1234" } }, "position_approve"],
+    [{ collect: { token_id: "1234", recipient: THEM } }, "position_recipient"],
+  ] as const) {
+    const r = await sign(msg);
+    assert.equal(r.risk.level, "red", JSON.stringify(r.risk));
+    assert.ok(r.risk.findings.some((f) => f.rule === rule), JSON.stringify(r.risk));
+  }
+  const own = await sign({ collect: { token_id: "1234" } });
+  assert.ok(own.risk.findings.some((f) => f.rule === "position_collect" && f.level === "info"), JSON.stringify(own.risk));
+});
+
 /** A wallet with `SITE` connected through EIP-1193, and a review helper as above. */
 async function evmConnected(net = chain()) {
   const w = await wallet(net);
@@ -145,8 +165,52 @@ async function evmConnected(net = chain()) {
   return { ...w, site, window, review };
 }
 
+// [INCREASE #77 by 1000, at most 0.1 WINJ and 0.6 USDC; CLOSE_CURRENCY WINJ, CLOSE_CURRENCY USDC]
+const CL_ADD_77 = "0xdd46508f000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000ee6b280000000000000000000000000000000000000000000000000000000000000002600000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000030012120000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000300000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000140000000000000000000000000000000000000000000000000000000000000018000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000000000000000000000000000000000000000000004d00000000000000000000000000000000000000000000000000000000000003e8000000000000000000000000000000000000000000000000016345785d8a000000000000000000000000000000000000000000000000000000000000000927c000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000088827d2d103ee2d9a6b781773ae03ffb0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000a00c59ff5a080d2b954d0c75e46e22a0c371235a";
+
 const THEM_WORD = "0000000000000000000000009d8a62f656a8d1615c1294fd71e9cfb3e4855a4f";
 const ONE = "0".repeat(63) + "1";
+
+// Run-8: the manager lets anyone the owner approved add to a position, and what is added
+// becomes the owner's. A site's add is checked against who holds the position now.
+test("a site's add into a position the account doesn't hold is red", async () => {
+  const net = chain();
+  const { review } = await evmConnected(net);
+  const PM = "0x97Bd3c29ad3826bcA9f548847f3734B10751841F";
+  const add = CL_ADD_77;
+  const rules = async () => (await review("eth_sendTransaction", [{ from: ME_EVM, to: PM, data: add }])).risk;
+  net.state.cl77 = THEM_EVM.toLowerCase();
+  const theirs = await rules();
+  assert.equal(theirs.level, "red", JSON.stringify(theirs));
+  assert.ok(theirs.findings.some((f) => f.rule === "position_not_owned"), JSON.stringify(theirs));
+  net.state.cl77 = ME_EVM.toLowerCase();
+  const mine = await rules();
+  assert.ok(mine.findings.some((f) => f.rule === "position_increase"), JSON.stringify(mine));
+  assert.ok(!mine.findings.some((f) => f.rule === "position_not_owned" || f.rule === "position_owner_unread"), JSON.stringify(mine));
+});
+
+// Run-8: the notes on a site's removal cite "the minimums shown", and on its add "the amounts
+// shown", but the window drew neither: only the bare contract call. Each shows its position,
+// its floors or caps in the tokens' units, and who is paid.
+test("a site's removal from or add to a position shows its floors or caps and who is paid", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  net.state.cl77 = ME_EVM.toLowerCase();
+  const { review, service } = await evmConnected(net);
+  const PM = "0x97Bd3c29ad3826bcA9f548847f3734B10751841F";
+  // The wallet's own half removal, as a site would send it: floors 1% under what it frees.
+  const half = ok<{ display: { data: string; call: Record<string, string> } }>(await service.handle({ type: "prepare_cl_remove", id: "77", percent: 50 }));
+  const [min0, min1] = [half.display.call["amount0_min"]!, half.display.call["amount1_min"]!];
+  const removal = windowText(await review("eth_sendTransaction", [{ from: ME_EVM, to: PM, data: half.display.data }]));
+  assert.match(removal, /Position #77/, removal);
+  assert.match(removal, /At least/, removal);
+  assert.ok(removal.includes(`${formatShort(min0, 18, 6)} WINJ`) && removal.includes(`${formatShort(min1, 6, 6)} USDC`), removal);
+  assert.match(removal, /To This account/, removal);
+  // The add above: #77, at most 0.1 WINJ and 0.6 USDC.
+  const add = windowText(await review("eth_sendTransaction", [{ from: ME_EVM, to: PM, data: CL_ADD_77 }]));
+  assert.match(add, /You add/, add);
+  assert.match(add, /Position #77/, add);
+  assert.match(add, /At most 0\.1 WINJ 0\.6 USDC/, add);
+});
 
 // F4: native coin attached to a token transfer or approve was dropped from the window.
 test("native coin attached to a token call is shown and named", async () => {
@@ -195,6 +259,27 @@ test("a site's token approval or transfer is weighed against what the account ho
   assert.ok(rules(most).includes("most_of_balance"), JSON.stringify(most.risk));
 });
 
+// Run-8: Permit2's approve names its token in calldata, not as the contract called, so no
+// balance reached the rules and a site's over the balance read as capped. Injective EVM and Base.
+test("a site's Permit2 approve is weighed against what the account holds of its token", async () => {
+  const word = (n: bigint) => n.toString(16).padStart(64, "0");
+  const rules = (r: DappReview) => r.risk.findings.map((f) => f.rule);
+  const net = chain({ evm: { [USDT_ERC20]: 1_000_000n } });
+  net.state.base.usdc = 1_000_000n;
+  const { review, site } = await evmConnected(net);
+  const permit2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+  const weigh = async (token: string) => {
+    const approve = (n: bigint) => `0x87517c45${word(BigInt(token))}${THEM_WORD}${word(n)}${word(1_800_000_000n)}`;
+    const over = await review("eth_sendTransaction", [{ from: ME_EVM, to: permit2, data: approve(25_000_000n) }]);
+    assert.deepEqual([over.risk.level, rules(over).includes("allowance_over_balance")], ["red", true], JSON.stringify(over.risk));
+    const under = await review("eth_sendTransaction", [{ from: ME_EVM, to: permit2, data: approve(100_000n) }]);
+    assert.ok(rules(under).includes("permit2_limited") && !rules(under).includes("allowance_over_balance"), JSON.stringify(under.risk));
+  };
+  await weigh(USDT_ERC20);
+  assert.deepEqual(await site("wallet_switchEthereumChain", [{ chainId: "0x2105" }]), { result: null });
+  await weigh(BASE_USDC);
+});
+
 // Run-7: the balance read stopped at the first 64 CW20s the site's messages named, so 64
 // calls on other contracts ahead of an allowance hid the balance and the Red with it.
 test("a CW20 allowance over the balance stays red behind 64 other CW20 calls", async () => {
@@ -229,6 +314,18 @@ test("a CW20 allowance over the balance stays red behind 64 other CW20 calls", a
   const allow = execute(CW, { increase_allowance: { spender: THEM, amount: "1000" } }, []);
   const behind = await cosmos.review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([...decoys, allow]) });
   assert.deepEqual([behind.risk.level, rules(behind).includes("allowance_over_balance")], ["red", true], JSON.stringify(behind.risk.findings.slice(-3)));
+  // Run-8: a transfer, send or burn behind them, or on a contract whose balance read fails, is
+  // weighed as unknown too: never as nothing to weigh.
+  for (const spend of [{ transfer: { amount: "400", recipient: THEM } }, { send: { amount: "400", contract: THEM, msg: "" } }, { burn: { amount: "400" } }]) {
+    const hidden = await cosmos.review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([...decoys, execute(CW, spend, [])]) });
+    assert.ok(rules(hidden).includes("balance_unread"), JSON.stringify(hidden.risk.findings.slice(-3)));
+    assert.notEqual(hidden.risk.level, "info");
+    const failed = await cosmos.review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([execute(decoys[0]!.value.contract, spend, [])]) });
+    assert.ok(rules(failed).includes("balance_unread"), JSON.stringify(failed.risk.findings));
+    // Read, it is weighed as before.
+    const read = await cosmos.review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([execute(CW, spend, [])]) });
+    assert.ok(rules(read).includes("most_of_balance") && !rules(read).includes("balance_unread"), JSON.stringify(read.risk.findings));
+  }
 });
 
 // Review: an NFT transfer that also sent coin showed only the coin; the NFT leaving the

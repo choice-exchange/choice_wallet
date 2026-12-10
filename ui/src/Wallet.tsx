@@ -206,7 +206,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
    *  account and network while the popup is open. */
   const kept = useMemo(() => new Kept(), [address, status.network]);
   /** Choice's token logos the host keeps, asked for as marks show, per network. */
-  const logoStore = useMemo(() => new LogoStore((denoms) => backend.send({ type: "token_logos", denoms }).then((r) => (r.ok ? r.result : { logos: {}, pending: false }))), [status.network]);
+  const logoStore = useMemo(() => new LogoStore((marks) => backend.send({ type: "token_logos", marks }).then((r) => (r.ok ? r.result : { logos: {}, pending: false }))), [status.network]);
   /** Something happened (a send, the watcher's word): every screen asks again next time. */
   const activityStale = () => {
     if (activity.current) activity.current = { ...activity.current, at: 0 };

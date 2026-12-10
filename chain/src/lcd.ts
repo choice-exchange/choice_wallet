@@ -98,11 +98,11 @@ export class Lcd {
 
   /** GET or POST `path` and return the body of a 200 answer. A chain error is thrown as
    *  `ChainError`; anything else moves on to the next endpoint. */
-  #call(path: string, post?: unknown, onAnswer?: (body: unknown, tries: number) => unknown, write = false): Promise<unknown> {
-    return this.pool.run(async (base, tries) => {
+  #call(path: string, post?: unknown, onAnswer?: (body: unknown, maybeSent: boolean) => unknown, write = false): Promise<unknown> {
+    return this.pool.run(async (base, _tries, maybeSent) => {
       const init: RequestInit = post === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(post) };
       const { status, body } = await this.pool.json(`${base}${path}`, init, { write });
-      if (status === 200 && isObject(body)) return onAnswer ? onAnswer(body, tries) : body;
+      if (status === 200 && isObject(body)) return onAnswer ? onAnswer(body, maybeSent) : body;
       if (isObject(body) && typeof body["code"] === "number" && typeof body["message"] === "string") {
         if (NODE_TROUBLE.has(body["code"])) throw new Down(`code ${body["code"]}: ${body["message"]}`);
         throw new ChainError(body["code"], cleanMessage(body["message"]));
@@ -390,13 +390,15 @@ export class Lcd {
     const result = await this.#call(
       "/cosmos/tx/v1beta1/txs",
       { tx_bytes: hexToBase64(txRawHex), mode: "BROADCAST_MODE_SYNC" },
-      (body, tries) => {
+      (body, maybeSent) => {
         const r = isObject(body) ? body["tx_response"] : undefined;
         if (!isObject(r)) throw new Down("broadcast: no tx_response");
         const code = Number(r["code"] ?? 0);
         if (code === 0) return { hash, uncertain: false };
-        if (code === TX_IN_MEMPOOL) return { hash, uncertain: tries > 0 };
-        if (code === WRONG_SEQUENCE && tries > 0) return { hash, uncertain: true };
+        // Only an earlier endpoint that may have sent it makes these unsure: one that refused
+        // before sending (busy, the wrong chain) sent nothing (run-8).
+        if (code === TX_IN_MEMPOOL) return { hash, uncertain: maybeSent };
+        if (code === WRONG_SEQUENCE && maybeSent) return { hash, uncertain: true };
         throw new ChainError(code, cleanMessage(String(r["raw_log"] ?? "")));
       },
       true,

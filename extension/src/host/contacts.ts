@@ -13,7 +13,7 @@ import type { AccountInfo, Contact, RecipientCheck, Result } from "@choice-walle
 
 import type { Store } from "./service";
 import { isWatch } from "./wallets";
-import { fail, randomId } from "./util";
+import { fail, ownTurn, randomId, type Turn } from "./util";
 
 export const MAX_CONTACTS = 200;
 /** Injective's `max_memo_characters` (256 on mainnet and testnet, 2026-11-09). The chain
@@ -40,6 +40,9 @@ export interface ContactDeps {
   accounts(): Promise<AccountInfo[]>;
   /** The rescue address set for the account in use (inj1), if any. */
   rescue?(): Promise<string | null>;
+  /** The queue every writer of the wallet's records shares: the address book is written in it,
+   *  and only while a wallet exists, so a save under way across a Reset writes nothing (run-8). */
+  turn?: Turn;
 }
 
 /** A memo as the user typed it: trimmed, with no control characters, short enough for the chain. */
@@ -92,25 +95,36 @@ export function createContacts(d: ContactDeps) {
     if (!f) return fail("invalid_address", "That isn't an Injective address (inj1… or 0x…).");
     const own = await mine(f.inj);
     if (own) return fail("already_saved", `That's your account ${own}.`);
-    const all = await list();
-    const editing = req.id === undefined ? null : all.find((c) => c.id === req.id);
-    if (req.id !== undefined && !editing) return fail("not_found", "That contact is gone.");
-    const twin = all.find((c) => c.address === f.inj && c.id !== editing?.id);
-    if (twin) return fail("already_saved", `Already saved as ${twin.name}.`);
-    if (!editing && all.length >= MAX_CONTACTS) return fail("too_many", `At most ${MAX_CONTACTS} contacts.`);
-    const contact: Contact = { id: editing?.id ?? randomId(), name, address: f.inj, evm: f.evm, memo };
-    const next = editing ? all.map((c) => (c.id === editing.id ? contact : c)) : [...all, contact];
-    next.sort((a, b) => a.name.localeCompare(b.name));
-    await d.local.set({ address_book: next });
-    return { ok: true, result: next };
+    return (d.turn ?? ownTurn)(async (): Promise<Result<Contact[]>> => {
+      if (!(await walletHere())) return fail("locked", "Unlock the wallet first.");
+      const all = await list();
+      const editing = req.id === undefined ? null : all.find((c) => c.id === req.id);
+      if (req.id !== undefined && !editing) return fail("not_found", "That contact is gone.");
+      const twin = all.find((c) => c.address === f.inj && c.id !== editing?.id);
+      if (twin) return fail("already_saved", `Already saved as ${twin.name}.`);
+      if (!editing && all.length >= MAX_CONTACTS) return fail("too_many", `At most ${MAX_CONTACTS} contacts.`);
+      const contact: Contact = { id: editing?.id ?? randomId(), name, address: f.inj, evm: f.evm, memo };
+      const next = editing ? all.map((c) => (c.id === editing.id ? contact : c)) : [...all, contact];
+      next.sort((a, b) => a.name.localeCompare(b.name));
+      await d.local.set({ address_book: next });
+      return { ok: true, result: next };
+    });
   }
 
   async function remove(id: unknown): Promise<Result<Contact[]>> {
-    const all = await list();
-    const next = all.filter((c) => c.id !== id);
-    if (next.length === all.length) return fail("not_found", "That contact is gone.");
-    await d.local.set({ address_book: next });
-    return { ok: true, result: next };
+    return (d.turn ?? ownTurn)(async (): Promise<Result<Contact[]>> => {
+      if (!(await walletHere())) return fail("locked", "Unlock the wallet first.");
+      const all = await list();
+      const next = all.filter((c) => c.id !== id);
+      if (next.length === all.length) return fail("not_found", "That contact is gone.");
+      await d.local.set({ address_book: next });
+      return { ok: true, result: next };
+    });
+  }
+
+  /** Whether a wallet exists (none after a Reset). */
+  async function walletHere(): Promise<boolean> {
+    return Boolean((await d.local.get(["vault"]))["vault"]);
   }
 
   const memoCache = new Map<string, { at: number; value: boolean }>();

@@ -28,7 +28,7 @@ import { TokenMark } from "./TokenMark";
 import type { Coin, CosmosDisplay, DappRequest, Finding, DappReview, DeviceRequest, DeviceSignature, ListedChain, NetworkId, NewChain, Status, TokenInfo } from "./protocol";
 import { attached, shown, visible } from "./review";
 import { ChainMark } from "./Chains";
-import { Figure, formName, networkName, realName, SwapCards } from "./Send";
+import { Figure, formName, networkName, PositionCard, realName, SwapCards } from "./Send";
 
 /** How often the window asks for the request and the lock state (it also keeps the
  *  service worker, which holds the request, awake). */
@@ -647,6 +647,9 @@ export function SignBody({ review, network, typed, onTyped, account }: { review:
       ))}
 
       {view && <SwapCards view={view} tokens={tokens} network={network} from={String(d["from"] ?? "")} compact />}
+      {/* A site's add to or removal from a Choice position: the floors or caps its notes cite,
+          and who is paid (run-8: these fell to the bare contract call). */}
+      {view?.positions?.map((p, i) => <PositionCard key={`p${i}`} line={p} info={review.position} tokens={tokens} network={network} from={String(d["from"] ?? "")} usd={() => null} />)}
       {/* The swap rule's note says what the swap card's last line says: there, not twice. */}
       {risk.findings.some((f) => f.level === "info" && !(f.rule === "swap" && view?.swaps.length) && !onScreen(f)) && (
         <div className="finding-notes">
@@ -857,12 +860,12 @@ const STAKING_CARD: Record<string, { title: string }> = {
 /** Findings about one contract (by `params.contract`): shown on its call's card. */
 const CONTRACT_RULES = new Set(["contract_call_unread", "new_contract"]);
 /** Findings about one token's amount (by `params.token`): shown on its estimated change. */
-const TOKEN_RULES = new Set(["most_of_balance", "more_than_balance"]);
+const TOKEN_RULES = new Set(["most_of_balance", "more_than_balance", "balance_unread"]);
 /** What each says beside the thing it is about, which names the contract or token already. */
 const CONTRACT_SHORT: Record<string, string> = {
   contract_call_unread: "The wallet can't read what this does. It can move tokens you approved or deposited there.",
 };
-const TOKEN_SHORT: Record<string, string> = { most_of_balance: "Over half", more_than_balance: "More than you hold" };
+const TOKEN_SHORT: Record<string, string> = { most_of_balance: "Over half", more_than_balance: "More than you hold", balance_unread: "Balance unread" };
 
 /** The arrow MetaMask shows above its buttons while the request goes on below: the window
  *  stays small, and a click scrolls on. Gone at the bottom. */

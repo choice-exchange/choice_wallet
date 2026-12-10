@@ -155,6 +155,13 @@ fn message(
                     json!({ "contract": contract, "fields": ignored }),
                 ));
             }
+            // Choice's CLMM manager issues each position as a CW721 with all its liquidity and
+            // fees: giving one away, or its tokens, is never an ordinary NFT move (run-8).
+            if ctx.clmm_manager.is_some_and(|m| same(m, contract))
+                && clmm_position(call, json, signer, contract, memo, ctx, out)
+            {
+                return;
+            }
             match call {
                 ContractCall::Cw20Transfer { recipient: to, amount } => {
                     recipient(ctx, to, Some(memo), out);
@@ -981,6 +988,112 @@ fn describe_allowance(a: &Allowance) -> (&'static str, Option<i64>) {
 
 /// CW20 `increase_allowance`.
 /// An NFT's ID as a sentence names it: `#7`, or a long one cut short.
+/// A call at Choice's CLMM manager that moves a position or its tokens: Red when it gives
+/// the position away, lets someone take it, or pays its tokens to someone else (as the EVM
+/// manager's `position_recipient`); Info for a collect to this account or to the position's
+/// owner. True when it graded the call; any other call is graded as before.
+fn clmm_position(
+    call: &ContractCall,
+    json: &str,
+    signer: &str,
+    manager: &str,
+    memo: &str,
+    ctx: &Context,
+    out: &mut Vec<Finding>,
+) -> bool {
+    match call {
+        ContractCall::NftTransfer {
+            recipient: to,
+            token_id,
+        } if !same(to, signer) => {
+            recipient(ctx, to, Some(memo), out);
+            out.push(finding(
+                "position_give",
+                Level::Red,
+                format!(
+                    "Gives position {} in Choice's pools, with all its liquidity and fees, to {}.",
+                    nft_name(token_id),
+                    short(to)
+                ),
+                json!({ "collection": manager, "token_id": token_id, "to": to }),
+            ));
+            true
+        }
+        ContractCall::NftSend {
+            contract: to, token_id, ..
+        } => {
+            out.push(finding(
+                "position_give",
+                Level::Red,
+                format!(
+                    "Gives position {} in Choice's pools, with all its liquidity and fees, to contract {}, which runs its own code with it.",
+                    nft_name(token_id),
+                    short(to)
+                ),
+                json!({ "collection": manager, "token_id": token_id, "to": to }),
+            ));
+            true
+        }
+        ContractCall::NftApprove {
+            spender,
+            token_id,
+            expires,
+        } => {
+            out.push(finding(
+                "position_approve",
+                Level::Red,
+                format!(
+                    "{} could take position {} in Choice's pools, with all its liquidity and fees{}.",
+                    short(spender),
+                    nft_name(token_id),
+                    cw_until(expires.as_deref())
+                ),
+                json!({ "collection": manager, "spender": spender, "token_id": token_id, "expires": expires }),
+            ));
+            true
+        }
+        ContractCall::Other => {
+            /// The manager's `collect`: what the position is owed, to `recipient` or else to
+            /// its owner. Read only in exactly this shape.
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Collect {
+                token_id: String,
+                #[serde(default)]
+                recipient: Option<String>,
+            }
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "snake_case")]
+            enum Call {
+                Collect(Collect),
+            }
+            let Ok(Call::Collect(c)) = serde_json::from_str::<Call>(json) else {
+                return false;
+            };
+            let id = nft_name(&c.token_id);
+            match c.recipient.as_deref() {
+                Some(to) if !same(to, signer) => {
+                    recipient(ctx, to, Some(memo), out);
+                    out.push(finding(
+                        "position_recipient",
+                        Level::Red,
+                        format!("This pays position {id}'s tokens to {}, not this account.", short(to)),
+                        json!({ "collection": manager, "token_id": c.token_id, "recipient": to }),
+                    ));
+                }
+                _ => out.push(finding(
+                    "position_collect",
+                    Level::Info,
+                    format!("Collects what position {id} in Choice's pools is owed, for its owner."),
+                    json!({ "collection": manager, "token_id": c.token_id }),
+                )),
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
 fn nft_name(id: &str) -> String {
     let short: String = id.chars().take(24).collect();
     if short.len() < id.len() {
@@ -1066,6 +1179,88 @@ mod tests {
             json: String::new(),
             call,
         }
+    }
+
+    /// Run-8: Choice's CLMM manager issues each position as a CW721 with all its liquidity and
+    /// fees. Giving one away, letting someone take it, or paying its tokens to someone else is
+    /// Red; a collect for the owner is Info. The same calls elsewhere are graded as before.
+    #[test]
+    fn clmm_positions_at_the_manager() {
+        const MANAGER: &str = "inj1eag2kjzs5ma5sflxvlhaacdxxpvdjg4ny7yg3g";
+        let ctx = Context {
+            origin_known: true,
+            clmm_manager: Some(MANAGER),
+            ..Default::default()
+        };
+        let at = |contract: &str, call: ContractCall, json: &str| {
+            let m = Msg::ExecuteContract {
+                sender: ME.into(),
+                contract: contract.into(),
+                funds: vec![],
+                compat: false,
+                json: json.into(),
+                call,
+            };
+            let a = cosmos(&[m], ME, "", CosmosFee::default(), &ctx);
+            (a.level, a.findings.iter().map(|f| f.rule).collect::<Vec<_>>())
+        };
+        let give = || ContractCall::NftTransfer {
+            recipient: OTHER.into(),
+            token_id: "1234".into(),
+        };
+        let (level, rules) = at(MANAGER, give(), "");
+        assert_eq!(level, Level::Red);
+        assert!(rules.contains(&"position_give"), "{rules:?}");
+        let send = ContractCall::NftSend {
+            contract: OTHER.into(),
+            token_id: "1234".into(),
+            msg: String::new(),
+        };
+        assert_eq!(at(MANAGER, send, "").0, Level::Red);
+        let approve = ContractCall::NftApprove {
+            spender: OTHER.into(),
+            token_id: "1234".into(),
+            expires: None,
+        };
+        let (level, rules) = at(MANAGER, approve, "");
+        assert_eq!(
+            (level, rules.contains(&"position_approve")),
+            (Level::Red, true),
+            "{rules:?}"
+        );
+        let collect = |json: &str| at(MANAGER, ContractCall::Other, json);
+        let (level, rules) = collect(&format!(r#"{{"collect":{{"token_id":"1234","recipient":"{OTHER}"}}}}"#));
+        assert_eq!(
+            (level, rules.contains(&"position_recipient")),
+            (Level::Red, true),
+            "{rules:?}"
+        );
+        for own in [
+            r#"{"collect":{"token_id":"1234"}}"#.to_string(),
+            format!(r#"{{"collect":{{"token_id":"1234","recipient":"{ME}"}}}}"#),
+        ] {
+            let (level, rules) = collect(&own);
+            assert_eq!((level, rules), (Level::Info, vec!["position_collect"]), "{own}");
+        }
+        // A collect in another shape is read as before: never Info.
+        let (level, rules) = collect(r#"{"collect":{"token_id":"1234","to":"x"}}"#);
+        assert_ne!(level, Level::Info, "{rules:?}");
+        assert!(!rules.contains(&"position_collect"));
+        // To the signer itself: an ordinary NFT move. The same give-away at another
+        // collection, or with no manager pinned for the chain: the ordinary NFT gift.
+        let home = ContractCall::NftTransfer {
+            recipient: ME.into(),
+            token_id: "1234".into(),
+        };
+        assert!(!at(MANAGER, home, "").1.contains(&"position_give"));
+        assert_eq!(at(ADAPTER, give(), "").1, vec!["nft_send"]);
+        let unpinned = Context {
+            origin_known: true,
+            ..Default::default()
+        };
+        let m = exec(MANAGER, give());
+        let a = cosmos(&[m], ME, "", CosmosFee::default(), &unpinned);
+        assert_eq!((a.level, a.findings[0].rule), (Level::Info, "nft_send"));
     }
 
     /// F3, F6: a redeem is graded by its effects. Paying someone else is a send to them; a

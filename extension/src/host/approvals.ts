@@ -43,12 +43,14 @@ const TYPE_URL = /^\/[A-Za-z0-9._]{1,127}$/;
  *  elsewhere isn't. */
 export const NOT_READ_EVM = [
   "ERC-777 operators",
+  "ERC-6909 operators and allowances",
   "Seaport listings signed outside this wallet or validated on chain",
   "Seaport listings signed for Seaport contracts other than 1.6",
   "token permits and transfer authorizations (EIP-3009) signed but not used",
   "orders signed for other exchanges not yet filled",
   "Safe transactions signed but not executed",
   "Aave credit delegations signed but not used",
+  "NFT operator permits (PermitForAll) signed but not used",
   "Permit2 permits signed outside this wallet",
   "Permit2 allowances and permits at other Permit2 deployments",
   "meta-transactions and forward requests signed but not sent",
@@ -57,6 +59,7 @@ export const NOT_READ: readonly string[] = [
   "Solana token delegates, close, stake and nonce authorities",
   "Solana token accounts and accounts handed to another owner or program",
   "CW20 allowances on CW20s the wallet doesn't list or you no longer hold",
+  "CW721 operators and approvals in collections the wallet doesn't list",
   ...NOT_READ_EVM,
   "permissions given in requests the wallet couldn't read",
 ];
@@ -69,9 +72,12 @@ export const STANDING_RULES: Readonly<Record<string, string>> = {
   allowance_over_balance: "section: ERC20 and CW20 allowances",
   credit_delegation: "section: Aave borrow allowances",
   credit_delegation_signed: "Aave credit delegations signed but not used",
+  operator_permit: "NFT operator permits (PermitForAll) signed but not used",
   exchange_grant: "section: authz grants",
   withdraw_address: "section: rewards address",
   nft_approval_all: "section: NFT operators",
+  // A position at a Choice CL manager is an NFT: its approval is read with the others (run-8).
+  position_approve: "section: NFT operators",
   permit2_allowance: "section: Permit2 allowances",
   permit2_rearms: "section: Permit2 allowances",
   permit2_signature: "section: Permit2 permits signed here",
@@ -80,6 +86,8 @@ export const STANDING_RULES: Readonly<Record<string, string>> = {
   seaport_nothing_back: "section: Seaport listings signed here",
   seaport_call: "Seaport listings signed outside this wallet or validated on chain",
   token_operator: "ERC-777 operators",
+  erc6909_operator: "ERC-6909 operators and allowances",
+  erc6909_allowance: "ERC-6909 operators and allowances",
   permit: "token permits and transfer authorizations (EIP-3009) signed but not used",
   unlimited_permit: "token permits and transfer authorizations (EIP-3009) signed but not used",
   token_authorization: "token permits and transfer authorizations (EIP-3009) signed but not used",
@@ -100,6 +108,7 @@ export const STANDING_RULES: Readonly<Record<string, string>> = {
   arbitrary_tx: "permissions given in requests the wallet couldn't read",
   hash_signature: "permissions given in requests the wallet couldn't read",
   token_call_unreadable: "permissions given in requests the wallet couldn't read",
+  position_unreadable: "permissions given in requests the wallet couldn't read",
   precompile_unknown: "permissions given in requests the wallet couldn't read",
   solana_unreadable: "permissions given in requests the wallet couldn't read",
   solana_unread_unsimulated: "permissions given in requests the wallet couldn't read",
@@ -200,23 +209,27 @@ async function evmPermissions(index: EvmIndex | null, rpc: () => Promise<EvmRpc>
   return out;
 }
 
-/** CW721 operators and single NFT approvals `owner` gave, in the collections it holds NFTs in
- *  (found from its transactions) or added by hand. Expired ones are left out by the query. */
-async function cw721Permissions(lcd: Lcd, owner: string, added: readonly string[], unchecked: string[]): Promise<Pick<ApprovalsSummary, "cw721Operators" | "cw721Approvals">> {
+/** CW721 operators and single NFT approvals `owner` gave: at Choice's CLMM position manager
+ *  (`manager`, always asked first, as the Liquidity pane reads it: run-8), and in the
+ *  collections it holds NFTs in (found from its transactions) or added by hand. Expired ones
+ *  are left out by the query. */
+async function cw721Permissions(lcd: Lcd, owner: string, added: readonly string[], unchecked: string[], manager: string | null): Promise<Pick<ApprovalsSummary, "cw721Operators" | "cw721Approvals">> {
   const out: Pick<ApprovalsSummary, "cw721Operators" | "cw721Approvals"> = { cw721Operators: [], cw721Approvals: [] };
   const missing = (what: string) => {
     if (!unchecked.includes(what)) unchecked.push(what);
   };
+  const pinned = manager ? [manager] : [];
   let collections: string[];
   try {
     const found = await cw721CandidatesRead(lcd, owner);
     // The tx index's newest transactions only, or a query that failed: collections may be
     // missing, and the screen says so (run-4).
     if (!found.complete) missing("CW721 approvals in collections the tx index couldn't list in full (add a collection by hand)");
-    collections = [...new Set([...added, ...found.contracts])];
+    collections = [...new Set([...pinned, ...added, ...found.contracts])];
   } catch {
     missing("CW721 approvals");
-    return out;
+    // Choice's position manager and those added by hand are still read.
+    collections = [...new Set([...pinned, ...added])];
   }
   if (collections.length > CW721_COLLECTIONS) missing(`CW721 approvals past the first ${CW721_COLLECTIONS} collections`);
   const spenders = (r: unknown, key: string) =>
@@ -224,10 +237,16 @@ async function cw721Permissions(lcd: Lcd, owner: string, added: readonly string[
   let budget = CW721_TOKENS;
   for (const collection of collections.slice(0, CW721_COLLECTIONS)) {
     try {
-      const ops = spenders(await lcd.smart(collection, { all_operators: { owner, include_expired: false, limit: 100 } }), "operators");
-      if (ops === null) missing("some CW721 operators");
+      // Choice's position manager answers no operator query: its operators can't be listed,
+      // and the screen says so where the account holds a position there.
+      const ops = spenders(await lcd.smart(collection, { all_operators: { owner, include_expired: false, limit: 100 } }).catch((e: unknown) => {
+        if (collection === manager) return null;
+        throw e;
+      }), "operators");
       for (const operator of ops ?? []) out.cw721Operators.push({ collection, operator });
       const held = await cw721Tokens(lcd, collection, owner, budget);
+      if (ops === null && collection !== manager) missing("some CW721 operators");
+      if (ops === null && collection === manager && (held?.ids.length ?? 0) > 0) missing("operators at Choice's CLMM position manager (it can't list them)");
       for (const tokenId of held?.ids ?? []) {
         if (budget-- <= 0) break;
         const who = spenders(await lcd.smart(collection, { approvals: { token_id: tokenId, include_expired: false } }), "approvals");
@@ -377,7 +396,8 @@ export function createApprovals(sender: Sender, chains: ApprovalChains) {
         });
       }
 
-      const cw721 = await cw721Permissions(client, address, ((await chains.addedNfts?.(network)) ?? []).filter((a) => a.startsWith("inj1")), unchecked);
+      const manager = NETWORKS[network].choice.clmmManager || null;
+      const cw721 = await cw721Permissions(client, address, ((await chains.addedNfts?.(network)) ?? []).filter((a) => a.startsWith("inj1") && a !== manager), unchecked, manager);
 
       // Other EVM chains: those with a history index are picked above; the rest are named,
       // since the screen can't check them at all (run-6: "pick one above" pointed at tabs

@@ -6,7 +6,7 @@
 // the site's to make (nothing is signed by it, and every request names its chain in the
 // approval window); moving the whole wallet between mainnet and the test networks asks first.
 
-import { addedKey, boundErc20, Busy, chainByKey, chainCoin, ChainError, chainList, CHAINS, checkAddedChain, copiedChainName, chainUsdc, erc20Meta, evmDenom, isObject, knownTokens, MIN_GAS_PRICE, NETWORKS, SEAPORT, siteBudget, TooLarge, Unconfirmed, Unreachable, type AnyChain, type EvmRpc, type NetworkId } from "@choice-wallet/chain";
+import { addedKey, boundErc20, Busy, chainByKey, chainCoin, ChainError, chainList, CHAINS, checkAddedChain, copiedChainName, chainUsdc, erc20Meta, evmDenom, increasedId, isObject, knownTokens, MIN_GAS_PRICE, NETWORKS, positionOwner, SEAPORT, siteBudget, TooLarge, Unconfirmed, Unreachable, type AnyChain, type EvmRpc, type NetworkId } from "@choice-wallet/chain";
 import type { AccountInfo, NewChain, TokenInfo } from "@choice-wallet/ui/protocol";
 
 import { cleanName } from "../addedchains";
@@ -138,17 +138,35 @@ const FUNGIBLE_CALLS: ReadonlySet<string> = new Set(["0x095ea7b3", "0x39509351",
 /** Gas a dapp's EVM transaction may use, at most (Injective charges the whole limit). */
 const EVM_MAX_GAS = 10_000_000n;
 
+/** The dollar floors of an EVM chain other than Injective's, from the wallet's prices by key:
+ *  its coin (`native`) and, on a built-in chain, its USDC. On a chain whose coin is USDC
+ *  (Arc) the coin is priced as the USDC it is, at the coin's decimals (run-8: it had no price,
+ *  so a sliver of it back kept a drain amber). */
+export function chainFloors(chain: AnyChain, prices: ReadonlyMap<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  const usdcPrice = prices.get(chainUsdc(chain.caip2));
+  const coin = dollar(chain.gasIsUsdc ? usdcPrice : prices.get(chainCoin(chain.caip2)), chain.native.decimals);
+  if (coin) out["native"] = coin;
+  if (!chain.added && chain.usdc) {
+    const usdc = dollar(usdcPrice, 6);
+    if (usdc) out[chain.usdc.toLowerCase()] = usdc;
+  }
+  return out;
+}
+
 export function createEvmSite(core: SiteCore) {
   const { h, isConnected, connect, ask, sign, disconnect, inGrantTurn } = core;
 
   /** The EVM chain a site is on, on this network: a connected site's own pick, Injective's
    *  EVM side otherwise. The pick is part of the grant: a site without one is served as one
-   *  that never connected (run-2 C9). */
+   *  that never connected (run-2 C9), and so is one listed on a phishing blocklist since it
+   *  connected (run-8: its pick waits with its grant, in case the listing ends). */
   async function siteChain(origin: string, network: NetworkId): Promise<AnyChain> {
     const injective = chainByKey(network, "injective")!;
     // One read for both: the grant and the pick.
     const { connections, site_chains } = (await h.local.get(["connections", "site_chains"])) as { connections?: Record<string, unknown>; site_chains?: Record<string, Partial<Record<NetworkId, string>>> };
     if (!connections || !Object.hasOwn(connections, origin)) return injective;
+    if (!(await isConnected(origin))) return injective;
     const c = chainByKey(network, site_chains?.[origin]?.[network]);
     return c && c.kind !== "solana" ? c : injective;
   }
@@ -390,9 +408,12 @@ export function createEvmSite(core: SiteCore) {
           continue;
         }
         if (kind !== TRANSFER_TOPIC && kind !== TRANSFER_SINGLE && kind !== TRANSFER_BATCH && kind !== ERC6909_TRANSFER) continue;
-        // A transfer log that names the account but can't be read means the moves aren't all.
+        // A transfer log that names the account but can't be read means the moves aren't all:
+        // in a topic, or in its data (run-8: a Transfer with nothing indexed puts from and to
+        // there, and was dropped as if it moved nothing). Only Transfer-family logs get here,
+        // so a router's event naming the recipient doesn't mark every swap.
         const unread = () => {
-          if (topics.slice(1).includes(me)) partial = true;
+          if (topics.slice(1).includes(me) || (words(log["data"]) ?? []).some((w) => w === BigInt(me))) partial = true;
         };
         const token = typeof log["address"] === "string" && /^0x[0-9a-fA-F]{40}$/.test(log["address"]) ? log["address"].toLowerCase() : null;
         if (!token) {
@@ -532,13 +553,9 @@ export function createEvmSite(core: SiteCore) {
           if (f) out[t.key] = f;
         }
       } else if (h.chainPrices) {
-        const prices = await h.chainPrices(network);
-        const coin = dollar(prices.get(chainCoin(chain.caip2)), chain.native.decimals);
-        if (coin) out["native"] = coin;
-        if (!chain.added && chain.usdc) {
-          const usdc = dollar(prices.get(chainUsdc(chain.caip2)), 6);
-          if (usdc) out[chain.usdc.toLowerCase()] = usdc;
-        }
+        // Read whatever the USD display says, as Injective's are (run-8: with it off, every
+        // other chain lost its floors).
+        Object.assign(out, chainFloors(chain, await h.chainPrices(network)));
       }
     } catch {
       // No prices: the rules' own floor stands.
@@ -609,6 +626,14 @@ export function createEvmSite(core: SiteCore) {
             if (state === "stuck") funded = { ...funded, seaport_counter_stuck: true };
             if (state === "unknown") funded = { ...funded, seaport_counter_unknown: true };
           }
+          // Whose position a site's add pays into: the manager lets anyone the owner approved
+          // add, and what is added becomes the owner's (run-8). Unread, the rules say so.
+          const pm = chain.kind === "injective" ? net.choice.clPositionManager : undefined;
+          const added = pm && filled.tx.to.toLowerCase() === pm.toLowerCase() ? increasedId(filled.tx.data) : null;
+          if (pm && added !== null) {
+            const owner = await positionOwner(rpc, pm, added).catch(() => null);
+            if (owner) funded = { ...funded, cl_position_owners: { [added]: owner } };
+          }
           // What comes back is weighed against what leaves at the wallet's prices, and dust of
           // a listed token is nothing (review-3 left this open).
           if (moves && !("failed" in moves) && moves.moves.length > 0) {
@@ -618,10 +643,16 @@ export function createEvmSite(core: SiteCore) {
           // What the account holds of the token an approval or transfer is for, by its address,
           // so the rules weigh the amount against it as they do the wallet's own (run-6: a site's
           // review never carried it, so an approval over the balance read as capped).
+          // Permit2's approve(token, spender, amount, expiration) names its token in calldata,
+          // read in its exact form only (run-8: a site's over the balance read as capped).
           const held: Record<string, string> = {};
-          if (FUNGIBLE_CALLS.has(filled.tx.data.slice(0, 10).toLowerCase())) {
-            const [b] = await rpc.erc20Balances([filled.tx.to], from).catch(() => [null]);
-            if (typeof b === "bigint") held[filled.tx.to.toLowerCase()] = b.toString();
+          const sel = filled.tx.data.slice(0, 10).toLowerCase();
+          const arg0 = filled.tx.data.slice(10, 74);
+          const permit2Token = sel === "0x87517c45" && /^0x[0-9a-fA-F]{264}$/.test(filled.tx.data) && /^0{24}/.test(arg0) ? `0x${arg0.slice(24)}` : null;
+          const token = FUNGIBLE_CALLS.has(sel) ? filled.tx.to : permit2Token;
+          if (token) {
+            const [b] = await rpc.erc20Balances([token], from).catch(() => [null]);
+            if (typeof b === "bigint") held[token.toLowerCase()] = b.toString();
           }
           // What comes back counts only in a token the wallet lists here: name them for the rules.
           if (chain.kind === "injective") return { request, checkedBy: filled.checkedBy, ...sim, extra: { ...sim.extra, ...signatureContext(network, chain).extra, ...funded, balances: held } };
@@ -697,9 +728,11 @@ export function createEvmSite(core: SiteCore) {
       async (signed) => {
         // A Permit2 permit leaves no trace on chain until used: kept, so the swap and a later
         // approval to Permit2 know who holds one (run-5).
-        await h.permit2?.record(await me(), typed).catch(() => {});
         // A Seaport listing likewise: on Injective's EVM only its own cancel ends it (run-5).
-        await h.seaport?.record(await me(), typed).catch(() => {});
+        // Kept before the signature leaves: a keep that fails, or would push out an open
+        // listing, throws, and the site is answered with an error instead (run-8).
+        await h.permit2?.record(await me(), typed);
+        await h.seaport?.record(await me(), typed);
         return signed["signature"];
       },
       named(address),

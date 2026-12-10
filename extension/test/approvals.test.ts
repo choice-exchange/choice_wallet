@@ -50,7 +50,7 @@ const ONE_OFF_RED = new Set([
   "bridge_fee_all", "bridge_gas_drop_wrong", "bridge_receive_elsewhere", "bridge_recipient_unusable", "bridge_token", "bridge_unknown_chain", "bridge_unreadable",
   "chain_system_contract", "contract_admin", "contract_owner", "denom_admin", "token_minter", "transfer_stake",
   "exchange_deposit_other", "exchange_subaccount_other", "order_unweighed", "precompile_value", "subaccount_transfer_other",
-  "memo_missing", "memo_unsupported", "position_recipient", "sign_in_wrong_account", "sign_in_wrong_site",
+  "memo_missing", "memo_unsupported", "position_give", "position_not_owned", "position_recipient", "sign_in_wrong_account", "sign_in_wrong_site",
   "simulated_loss", "simulation_partial", "simulation_unread", "solana_close_elsewhere",
   "swap_adapter", "swap_fee_elsewhere", "swap_no_minimum", "swap_recipient", "swap_unreadable", "swap_value", "swap_value_lost",
 ]);
@@ -87,7 +87,11 @@ test("approvals: grants, fee grants, rewards address, CW20 and ERC20 allowances"
     "Solana token delegates, close, stake and nonce authorities",
     "Solana token accounts and accounts handed to another owner or program",
     "CW20 allowances on CW20s the wallet doesn't list or you no longer hold",
+    // Run-8: CW721 permissions are read only in collections the wallet lists.
+    "CW721 operators and approvals in collections the wallet doesn't list",
     "ERC-777 operators",
+    // Run-8: graded red when signed; nothing reads what stands.
+    "ERC-6909 operators and allowances",
     "Seaport listings signed outside this wallet or validated on chain",
     // Run-7: one signed here for another Seaport isn't kept, so it is named.
     "Seaport listings signed for Seaport contracts other than 1.6",
@@ -96,6 +100,8 @@ test("approvals: grants, fee grants, rewards address, CW20 and ERC20 allowances"
     "Safe transactions signed but not executed",
     // Run-7: a signed delegation leaves no log until it is used.
     "Aave credit delegations signed but not used",
+    // Run-8: an operator permit leaves no log until it is used.
+    "NFT operator permits (PermitForAll) signed but not used",
     "Permit2 permits signed outside this wallet",
     "Permit2 allowances and permits at other Permit2 deployments",
     "meta-transactions and forward requests signed but not sent",
@@ -360,7 +366,8 @@ test("approvals: CW721 operators and NFT approvals, read and revoked in one tran
   const s = ok<Cw>(await service.handle({ type: "approvals" }));
   assert.deepEqual(s.cw721Operators, [{ collection: NFT, operator: THEM }]);
   assert.deepEqual(s.cw721Approvals, [{ collection: NFT, tokenId: "7", spender: THEM }]);
-  assert.ok(!s.unchecked.some((u) => /CW721/.test(u)), s.unchecked.join());
+  // Only the standing line for collections the wallet doesn't list.
+  assert.deepEqual(s.unchecked.filter((u) => /CW721/.test(u)), ["CW721 operators and approvals in collections the wallet doesn't list"]);
   type Rev = { risk: { level: string; findings: { rule: string }[] } };
   const r = ok<Rev>(
     await service.handle({
@@ -373,6 +380,34 @@ test("approvals: CW721 operators and NFT approvals, read and revoked in one tran
   );
   assert.equal(r.risk.level, "info");
   assert.deepEqual(r.risk.findings.map((f) => f.rule).filter((x) => x === "nft_approval_revoke"), ["nft_approval_revoke", "nft_approval_revoke"]);
+});
+
+// Run-8: Approvals never asked Choice's CLMM position manager, which the Liquidity pane reads:
+// an approval on a position wasn't listed, nor said unchecked. It is asked first; it answers no
+// operator query, so its operators are named as unchecked when a position is held there.
+test("approvals: a position approval at Choice's CLMM manager is listed, and its operators named", async () => {
+  const net = chain();
+  const MANAGER = "inj1eag2kjzs5ma5sflxvlhaacdxxpvdjg4ny7yg3g";
+  // The manager's QueryMsg: tokens and approvals, no all_operators.
+  net.state.cw721 = { [MANAGER]: { tokens: ["41"], operators: [], approvals: { "41": [THEM] } } };
+  const honest = net.fetch;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    const m = /\/contract\/([^/]+)\/smart\/([^/?]+)/.exec(String(input));
+    if (m && m[1] === MANAGER && "all_operators" in JSON.parse(atob(decodeURIComponent(m[2]!)))) {
+      return new Response(JSON.stringify({ code: 2, message: "query wasm contract failed: unknown variant `all_operators`", details: [] }), { status: 500 });
+    }
+    return honest(input, init);
+  };
+  const { service } = await wallet(net);
+  type Cw = { cw721Operators: unknown[]; cw721Approvals: { collection: string; tokenId: string; spender: string }[]; unchecked: string[] };
+  const s = ok<Cw>(await service.handle({ type: "approvals" }));
+  assert.deepEqual(s.cw721Approvals, [{ collection: MANAGER, tokenId: "41", spender: THEM }]);
+  assert.ok(s.unchecked.includes("operators at Choice's CLMM position manager (it can't list them)"), s.unchecked.join("\n"));
+  assert.ok(!s.unchecked.includes("some CW721 approvals"), s.unchecked.join("\n"));
+  // No position there: nothing to say of its operators.
+  net.state.cw721[MANAGER]!.tokens = [];
+  const none = ok<Cw>(await service.handle({ type: "approvals" }));
+  assert.ok(!none.unchecked.some((u) => /CLMM/.test(u)), none.unchecked.join("\n"));
 });
 
 // Run-5: Seaport moves an account's counter by the last block's hash, and Injective's EVM
@@ -553,6 +588,15 @@ test("a Seaport signature whose keeping would push out an open listing isn't mad
   assert.equal(await seaport.crowds(ME_EVM, bulk(99)), false);
   // The same orders signed again push nothing out.
   assert.equal(await seaport.crowds(ME_EVM, seaportTyped(listingOrder)), false);
+  // Run-8: the keep is the gate. Two signatures that each passed the check at review: the
+  // first kept fills the records, the second is refused, and nothing open is pushed out.
+  const [a, b] = [bulk(99, 2000), bulk(1, 3000)];
+  assert.deepEqual([await seaport.crowds(ME_EVM, a), await seaport.crowds(ME_EVM, b)], [false, false]);
+  await seaport.record(ME_EVM, a);
+  const full = JSON.stringify(data["seaport_signed"]);
+  await assert.rejects(seaport.record(ME_EVM, b), /push out a listing you signed before/);
+  assert.equal(JSON.stringify(data["seaport_signed"]), full);
+  assert.equal(data["seaport_overflow"], undefined);
 });
 
 test("a site's Seaport bulk listing: each order kept, listed and cancellable where cancel-all does nothing (run-6)", async () => {
@@ -592,6 +636,52 @@ test("a site's Seaport bulk listing: each order kept, listed and cancellable whe
   assert.match(JSON.stringify(rr), /can't keep this Seaport listing/);
   ok(await service.handle({ type: "dapp_answer", id: rw, approve: false }));
   await refused;
+});
+
+// Run-8: two sites' windows each passed the keep check at review, and signing both pushed an
+// open listing out of the records (no cancel for it on Injective's EVM). The keep is the gate:
+// the second is refused when signed, and the site gets an error, not the signature.
+test("two Seaport windows open at once: the second one signed is refused if keeping it would push out a listing", async () => {
+  const net = chain();
+  net.state.seaport.stuck = true;
+  const { service, ui, local } = await wallet(net);
+  const window = async (seen: number) => {
+    for (let i = 0; i < 200 && ui.opened.length <= seen; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(ui.opened.length > seen, "no approval window opened");
+    return ui.opened.at(-1)!;
+  };
+  const sites = ["https://app.example", "https://other.example"].map((origin) => (method: string, params?: unknown) => service.dapp(origin, { method, params }));
+  for (const [i, site] of sites.entries()) {
+    const connecting = site("eth_requestAccounts");
+    ok(await service.handle({ type: "dapp_answer", id: await window(i), approve: true }));
+    await connecting;
+  }
+  // 99 open listings kept already: room for one more.
+  const own = Array.from({ length: 99 }, (_, i) => ({ ...listingOrder, offer: [], salt: String(5000 + i) }));
+  const tree = (xs: unknown[]): unknown[] => (xs.length <= 2 ? [xs[0] ?? emptyOrder, xs[1] ?? emptyOrder] : [tree(xs.slice(0, Math.ceil(xs.length / 2))), tree(xs.slice(Math.ceil(xs.length / 2)))]);
+  await createSeaport(local).record(ME_EVM, bulkTyped(tree([...own, ...Array.from({ length: 128 - 99 }, () => emptyOrder)]), 7));
+  // Two more, each in its own window, both reviewed before either is signed.
+  const second = { ...listingOrder, salt: "292", offer: [{ ...listingOrder.offer[0], identifierOrCriteria: "8" }] };
+  const third = { ...listingOrder, salt: "293", offer: [{ ...listingOrder.offer[0], identifierOrCriteria: "9" }] };
+  const review = async (seen: number, order: object) => {
+    const asked = sites[seen - 2]!("eth_signTypedData_v4", [ME_EVM, JSON.stringify(bulkTyped([order, emptyOrder]))]);
+    const w = await window(seen);
+    const r = ok<{ digest: string; risk: { confirm?: string } }>(await service.handle({ type: "dapp_review", id: w }));
+    return { asked, answer: { type: "dapp_answer", id: w, approve: true, digest: r.digest, ...(r.risk.confirm ? { confirm: r.risk.confirm } : {}) } as const };
+  };
+  const a = await review(2, second);
+  const b = await review(3, third);
+  ok(await service.handle(a.answer));
+  assert.equal(typeof ((await a.asked) as { result?: unknown }).result, "string");
+  const refused = await service.handle(b.answer);
+  assert.equal(refused.ok, false);
+  assert.match(JSON.stringify(refused), /push out a listing you signed before/);
+  const answered = (await b.asked) as { result?: unknown; error?: { message: string } };
+  assert.equal(answered.result, undefined);
+  assert.match(answered.error?.message ?? "", /push out a listing/);
+  // Every open listing is still kept, with its cancel.
+  const kept = (Object.values((await local.get(["seaport_signed"]))["seaport_signed"] as Record<string, unknown[]>)[0] ?? []).length;
+  assert.equal(kept, 100);
 });
 
 // Run-6: the probe failing read as "it works", so cancel-all was offered and reviewed as

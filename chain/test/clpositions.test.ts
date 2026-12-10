@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { keccak_256 } from "@noble/hashes/sha3.js";
 
-import { clPosition, clPositions, feeGrowthInside, feesOwed, MAX_CL_POSITIONS } from "../src/clpositions.ts";
+import { clPosition, clPositions, feeGrowthInside, feesOwed, increasedId, MAX_CL_POSITIONS } from "../src/clpositions.ts";
 import { EvmRpc } from "../src/evm.ts";
 import { EvmIndex } from "../src/evmindex.ts";
 import { NETWORKS } from "../src/networks.ts";
@@ -35,7 +35,7 @@ type Req = { id: number; method: string; params: [{ to: string; data: string }] 
 type Answer = { result: string } | { error: { code: number; message: string } };
 /** The chain as it answered for #77; `o` changes which transfers the index gives, each ID's
  *  `ownerOf` and `positions` answers, and whether the index answers at all. */
-function chain(calls: string[], o: { transfers?: unknown[]; indexDown?: boolean; ownerOf?: (id: bigint) => Answer; position?: (id: bigint) => string } = {}) {
+function chain(calls: string[], o: { transfers?: unknown[]; indexDown?: boolean; ownerOf?: (id: bigint) => Answer; position?: (id: bigint) => string; pool?: string } = {}) {
   const ownerOf = o.ownerOf ?? ((id) => ({ result: `0x${w(id === 77n ? ME : "0x2222222222222222222222222222222222222222")}` }));
   const position = o.position ?? ((id) => (id === 77n ? `0x${POSITION_77}` : "0x"));
   const fetch: Fetch = async (input, init) => {
@@ -53,7 +53,7 @@ function chain(calls: string[], o: { transfers?: unknown[]; indexDown?: boolean;
       let result = "0x";
       if (d.startsWith("0x6352211e")) return { jsonrpc: "2.0", id: r.id, ...ownerOf(id) };
       else if (d.startsWith("0x99fbab88")) result = position(id);
-      else if (to.toLowerCase() === POOLS && d.slice(10, 74) === POOL_ID) {
+      else if (to.toLowerCase() === POOLS && d.slice(10, 74) === (o.pool ?? POOL_ID)) {
         if (d.startsWith("0xc815641c")) result = `0x${SLOT0}`;
         else if (d.startsWith("0x9ec538c8")) result = `0x${GROWTH}`;
         else if (d.startsWith("0x5aa208a4")) result = `0x${TICK(d.slice(74) === w(neg(-887270)) ? "3e82fad563aa3" : neg(-1))}`;
@@ -117,6 +117,33 @@ test("one position, read fresh: held with liquidity, or null", async () => {
   await assert.rejects(clPosition(blank.rpc, PM, ME, "77", keccak_256, String));
   const refused = chain([], { ownerOf: () => ({ error: { code: -32000, message: "out of gas" } }) });
   await assert.rejects(clPosition(refused.rpc, PM, ME, "77", keccak_256, String));
+});
+
+// Run-8: the manager takes any pool key, so anyone can open a pool run by their own hook and
+// mint a position in it to this account. One keyed to a hook not Choice's (or with hook bits set
+// and no hook) is marked with the hook; one keyed to Choice's own is its pool.
+test("a position in a pool run by a hook outside Choice's is marked with the hook", async () => {
+  const hook = "0x5555555555555555555555555555555555555555";
+  const keyed = (hooks: string, parameters: string) => {
+    const words = POSITION_77.match(/.{64}/g)!;
+    words[2] = w(hooks);
+    words[5] = w(parameters);
+    const key = Uint8Array.from(words.slice(0, 6).join("").match(/../g)!, (h) => parseInt(h, 16));
+    const pool = Array.from(keccak_256(key), (b) => b.toString(16).padStart(2, "0")).join("");
+    return chain([], { position: (id) => (id === 77n ? `0x${words.join("")}` : "0x"), pool });
+  };
+  const ours = NETWORKS.mainnet.choice.clHooks;
+  const theirs = keyed(hook, "a0055");
+  assert.equal((await clPosition(theirs.rpc, PM, ME, "77", keccak_256, String, ours))?.hooks, hook);
+  const found = await clPositions(theirs.rpc, theirs.index, PM, ME, keccak_256, String, {}, ours);
+  assert.deepEqual(found.map((p) => [p.id, p.hooks]), [["77", hook]]);
+  const bitsOnly = keyed("0", "a0055");
+  assert.equal((await clPosition(bitsOnly.rpc, PM, ME, "77", keccak_256, String, ours))?.hooks, "0x0000000000000000000000000000000000000000");
+  // Choice's own launch fee hook, and no hook at all: Choice's pools.
+  const launch = keyed(ours[0]!, "a0055");
+  const p = await clPosition(launch.rpc, PM, ME, "77", keccak_256, String, ours);
+  assert.ok(p && p.hooks === undefined);
+  assert.equal((await clPosition(chain([]).rpc, PM, ME, "77", keccak_256, String, ours))?.hooks, undefined);
 });
 
 test("an index that doesn't answer: no positions, said to be incomplete", async () => {
@@ -198,4 +225,16 @@ test("fees owed: growth inside the range, wrapping as Uniswap v3's does", () => 
   // Growth wraps past 2^256: the difference still counts.
   assert.equal(feesOwed(2n, 5n * Q128, (1n << 256n) - Q128), 12n);
   assert.equal(feesOwed(10n, 3n * Q128, 3n * Q128), 0n);
+});
+
+// Run-8: a site's add names the position it pays into; the host asks who holds it.
+test("the position a modifyLiquidities add pays into", () => {
+  // [INCREASE #77, CLOSE_CURRENCY WINJ, CLOSE_CURRENCY USDC], canonically encoded.
+  const add = "0xdd46508f000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000ee6b280000000000000000000000000000000000000000000000000000000000000002600000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000030012120000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000300000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000140000000000000000000000000000000000000000000000000000000000000018000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000000000000000000000000000000000000000000004d00000000000000000000000000000000000000000000000000000000000003e8000000000000000000000000000000000000000000000000016345785d8a000000000000000000000000000000000000000000000000000000000000000927c000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000088827d2d103ee2d9a6b781773ae03ffb0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000a00c59ff5a080d2b954d0c75e46e22a0c371235a";
+  assert.equal(increasedId(add), "77");
+  // A plan that doesn't start with INCREASE (a DECREASE), another call, and cut calldata.
+  assert.equal(increasedId(add.slice(0, 2 + 2 * (4 + 0x60 + 0x60)) + "01" + add.slice(2 + 2 * (4 + 0x60 + 0x60) + 2)), null);
+  assert.equal(increasedId("0xa9059cbb" + add.slice(10)), null);
+  assert.equal(increasedId(add.slice(0, 600)), null);
+  assert.equal(increasedId("0xdd46508f"), null);
 });

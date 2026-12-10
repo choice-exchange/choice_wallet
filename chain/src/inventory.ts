@@ -198,15 +198,30 @@ export function clmmAmounts(liquidity: bigint, tickLower: number, tickUpper: num
 }
 
 /** `owner`'s Choice CLMM positions: the NFTs Choice's position manager issued it (every
- *  page), each read with its fees owed, valued at its pool's price. */
-export async function clmmPositions(lcd: Lcd, manager: string, owner: string, max = 200, at: Limit = limit(READS_AT_ONCE)): Promise<ClmmPosition[]> {
+ *  page, up to `ceiling` of them), each read with its fees owed, valued at its pool's price.
+ *  Emptied ones are dropped before the `max` shown is counted: anyone can send position NFTs
+ *  here, and empties can't push the account's own out. Past the ceiling or `max`,
+ *  `seen.incomplete` is set: some may be missing (run-8). */
+export async function clmmPositions(lcd: Lcd, manager: string, owner: string, o: { max?: number; ceiling?: number; seen?: { incomplete?: boolean } } = {}, at: Limit = limit(READS_AT_ONCE)): Promise<ClmmPosition[]> {
+  const max = o.max ?? 200;
+  const ceiling = o.ceiling ?? 500;
+  const seen = o.seen ?? {};
   const ids: string[] = [];
+  const have = new Set<string>();
   let after: string | undefined;
   for (;;) {
     const r = await at(() => lcd.smart(manager, { tokens: { owner, limit: 100, ...(after === undefined ? {} : { start_after: after }) } }));
     const page = isObject(r) && Array.isArray(r["tokens"]) ? (r["tokens"] as unknown[]).filter((t): t is string => typeof t === "string" && /^[0-9]{1,20}$/.test(t)) : [];
-    ids.push(...page.filter((t) => !ids.includes(t)));
-    if (page.length < 100 || ids.length >= max || page.at(-1) === after) break;
+    for (const t of page) {
+      if (have.has(t)) continue;
+      have.add(t);
+      ids.push(t);
+    }
+    if (page.length < 100 || page.at(-1) === after) break;
+    if (ids.length >= ceiling) {
+      seen.incomplete = true;
+      break;
+    }
     after = page.at(-1);
   }
   // Each pool's price is read once, however many positions are in it.
@@ -221,7 +236,7 @@ export async function clmmPositions(lcd: Lcd, manager: string, owner: string, ma
   };
   const uint = (v: unknown) => (typeof v === "string" && /^[0-9]{1,78}$/.test(v) ? BigInt(v) : 0n);
   const read = await Promise.all(
-    ids.slice(0, max).map(async (id): Promise<ClmmPosition | null> => {
+    ids.slice(0, ceiling).map(async (id): Promise<ClmmPosition | null> => {
       const r = await at(() => lcd.smart(manager, { position_with_fees: { token_id: id } }));
       const p = isObject(r) && isObject(r["position"]) ? r["position"] : null;
       if (!p || !isObject(r)) return null;
@@ -238,5 +253,7 @@ export async function clmmPositions(lcd: Lcd, manager: string, owner: string, ma
       return { id, pool, token0, token1, tickLower: p["tick_lower"], tickUpper: p["tick_upper"], liquidity, owed0, owed1, sqrtPrice: sqrt, ...clmmAmounts(liquidity, p["tick_lower"], p["tick_upper"], sqrt) };
     }),
   );
-  return read.filter((x) => x !== null);
+  const held = read.filter((x) => x !== null);
+  if (held.length > max) seen.incomplete = true;
+  return held.slice(0, max);
 }

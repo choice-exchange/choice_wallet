@@ -150,6 +150,50 @@ test("CLMM: positions read side by side, each pool's price once", async () => {
   assert.ok(peak > 1, `peak ${peak}`);
 });
 
+// Run-8: 200 emptied position NFTs sent ahead of the account's own pushed them out of the
+// list, with no word that any were missing. Empties don't count; past the ceiling or the cap,
+// the list says it is cut.
+test("CLMM positions: pushed empties don't push the account's own out, and a cut list says so", async () => {
+  const MANAGER = "inj1eag2kjzs5ma5sflxvlhaacdxxpvdjg4ny7yg3g";
+  const POOL = "inj17lpu6atwwtdnn6t9fuedhstqkrzsqh42l2jz0w";
+  const ME = "inj1nk9x9ajk4rgkzhqjjn7hr6w0k0jg2kj0knl55v";
+  let ids: string[] = [];
+  let full = new Set<string>();
+  const fetch: Fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/node_info")) return json({ default_node_info: { network: "injective-1" } });
+    const m = /\/contract\/([^/]+)\/smart\/(.+)$/.exec(url.pathname)!;
+    const q = JSON.parse(atob(decodeURIComponent(m[2]!))) as Record<string, Record<string, unknown>>;
+    if (q["tokens"]) {
+      const after = q["tokens"]["start_after"] as string | undefined;
+      const from = after === undefined ? 0 : ids.indexOf(after) + 1;
+      return json({ data: { tokens: ids.slice(from, from + Number(q["tokens"]["limit"])) } });
+    }
+    if (q["get_slot0"]) return json({ data: { sqrt_price: String(2n ** 96n) } });
+    const id = String(q["position_with_fees"]!["token_id"]);
+    return json({ data: { position: { pool_address: POOL, token0: { native_token: { denom: "inj" } }, token1: { native_token: { denom: "usdt" } }, tick_lower: -100, tick_upper: 100 }, liquidity: full.has(id) ? "1000000" : "0", tokens_owed_0: "0", tokens_owed_1: "0" } });
+  };
+  const lcd = new Lcd(NETWORKS.mainnet, ["https://a.example"], fetch, 1000);
+  // 200 empties listed first, then the account's own two.
+  ids = [...Array.from({ length: 200 }, (_, i) => String(1000 + i)), "5000", "5001"];
+  full = new Set(["5000", "5001"]);
+  const seen: { incomplete?: boolean } = {};
+  const got = await clmmPositions(lcd, MANAGER, ME, { seen });
+  assert.deepEqual(got.map((p) => p.id), ["5000", "5001"]);
+  assert.equal(seen.incomplete, undefined);
+  // Past the ceiling of IDs read: said.
+  ids = Array.from({ length: 700 }, (_, i) => String(1000 + i));
+  const cut: { incomplete?: boolean } = {};
+  assert.deepEqual(await clmmPositions(lcd, MANAGER, ME, { seen: cut }), []);
+  assert.equal(cut.incomplete, true);
+  // More positions than shown: said too.
+  ids = Array.from({ length: 205 }, (_, i) => String(1000 + i));
+  full = new Set(ids);
+  const many: { incomplete?: boolean } = {};
+  assert.equal((await clmmPositions(lcd, MANAGER, ME, { seen: many })).length, 200);
+  assert.equal(many.incomplete, true);
+});
+
 test("a subaccount is the address's own only when its 20 bytes are the address's", () => {
   // The BIP-39 test phrase's account and its EVM form (both published).
   const me = "inj1npvwllfr9dqr8erajqqr6s0vxnk2ak55re90dz";

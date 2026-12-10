@@ -442,7 +442,7 @@ function SwitchIcon() {
 /** A collect or removal from a position in Choice's EVM pools. The minimums and who gets paid
  *  are the vault's reading; what the liquidity should free and the fees owed are the host's
  *  read of the position, shown only for the tokens it named. */
-function PositionCard({ line, info, tokens, network, from, usd }: { line: PositionLine; info: ClReviewInfo | undefined; tokens: Record<string, TokenInfo>; network: NetworkId; from: string; usd: (cs: Coin[]) => string | null }) {
+export function PositionCard({ line, info, tokens, network, from, usd }: { line: PositionLine; info: ClReviewInfo | undefined; tokens: Record<string, TokenInfo>; network: NetworkId; from: string; usd: (cs: Coin[]) => string | null }) {
   if (line.kind === "increase") return <AddCard line={line} info={info} tokens={tokens} network={network} usd={usd} />;
   const collect = line.liquidity === "0";
   const [d0, d1] = positionDenoms(line, info, network);
@@ -793,6 +793,7 @@ export function Review({
         <Callout level="amber">
           Everything below goes to your rescue address.{review.rescue.rest > 0 ? ` ${review.rescue.rest} more ${review.rescue.rest === 1 ? "message didn't" : "messages didn't"} fit: rescue again after this one.` : ""}
           {review.rescue.unrevocable ? ` ${review.rescue.unrevocable === 1 ? "A permission the wallet can't read stays" : `${review.rescue.unrevocable} permissions the wallet can't read stay`}: it can't revoke ${review.rescue.unrevocable === 1 ? "it" : "them"}.` : ""}
+          {review.rescue.skipped?.length ? ` Left out, as the chain won't move ${review.rescue.skipped.length === 1 ? "it" : "them"}: ${review.rescue.skipped.join(", ")}.` : ""}
         </Callout>
       )}
       {/* What the risk rules found comes first: it must never sit below the fold. */}

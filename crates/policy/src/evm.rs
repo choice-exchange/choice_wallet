@@ -210,6 +210,11 @@ const PERMIT2_INVALIDATE: [u8; 4] = 0x65d9723cu32.to_be_bytes();
 const PERMIT2_INVALIDATE_UNORDERED: [u8; 4] = 0x3ff9dcb1u32.to_be_bytes();
 /// Aave debt tokens' `approveDelegation(address,uint256)`: credit delegation on chain.
 const APPROVE_DELEGATION: [u8; 4] = 0xc04a8a10u32.to_be_bytes();
+/// ERC-6909 `setOperator(address,bool)`: the operator may move every id the account holds at
+/// the contract.
+const SET_OPERATOR_6909: [u8; 4] = 0x558a7297u32.to_be_bytes();
+/// ERC-6909 `approve(address,uint256,uint256)`: an allowance of one id.
+const APPROVE_6909: [u8; 4] = 0x426a8493u32.to_be_bytes();
 /// ERC20 `transfer(address,uint256)`. Its exact form is `Call::Erc20Transfer`; any other form
 /// reaches `contract_call`.
 const TRANSFER: [u8; 4] = erc20::TRANSFER_SELECTOR;
@@ -237,7 +242,7 @@ const TRANSFER_FROM_AND_CALL_DATA: [u8; 4] = 0xc1d34b89u32.to_be_bytes();
 /// Token calls a contract runs whatever their exact byte form: Solidity's decoder ignores
 /// bytes after the arguments, and ABI coder v1 masks an address's padding. The rules read
 /// each one only in its exact form, so any other form of these is graded as unreadable.
-const TOKEN_CALLS: [([u8; 4], &str); 18] = [
+const TOKEN_CALLS: [([u8; 4], &str); 21] = [
     (APPROVE, "approve"),
     (INCREASE_ALLOWANCE, "increaseAllowance"),
     (SET_APPROVAL_FOR_ALL, "setApprovalForAll"),
@@ -256,6 +261,11 @@ const TOKEN_CALLS: [([u8; 4], &str); 18] = [
     (TRANSFER_AND_CALL_DATA, "transferAndCall"),
     (TRANSFER_FROM_AND_CALL, "transferFromAndCall"),
     (TRANSFER_FROM_AND_CALL_DATA, "transferFromAndCall"),
+    // Aave credit delegation: a debt token runs a trailing byte too (run-8).
+    (APPROVE_DELEGATION, "approveDelegation"),
+    // ERC-6909 grants (run-8).
+    (SET_OPERATOR_6909, "setOperator"),
+    (APPROVE_6909, "approve"),
 ];
 
 /// Permit2: one address on every chain.
@@ -487,7 +497,7 @@ pub fn evm_transaction(req: &TxRequest, chain: &EvmSide<'_>, ctx: &Context) -> A
         (_, _, Some(read), _, Some((c, local))) => bridge::receive(c, local, &req.from, read, &mut out),
         _ => match (&decreased, tx.call_kind()) {
             (Some(d), _) => position_decrease(d, &req.from, ctx, &mut out),
-            (None, _) if let Some(i) = &increased => position_increase(i, ctx, &mut out, &mut outflows),
+            (None, _) if let Some(i) = &increased => position_increase(i, &req.from, ctx, &mut out, &mut outflows),
             (None, Call::Transfer) => recipient(ctx, &to, None, &mut out),
             (None, Call::Erc20Transfer { to: r, amount }) => {
                 recipient(ctx, &r.to_checksum_hex(), None, &mut out);
@@ -614,7 +624,13 @@ fn position_decrease(d: &positions::Decrease, from: &EthAddress, ctx: &Context, 
 /// Findings about liquidity added to a position in Choice's EVM pools: at most its caps leave
 /// this account, to the pool, counted against what it holds. A site's caps can't be weighed
 /// against the price, so its add is a warning.
-fn position_increase(i: &positions::Increase, ctx: &Context, out: &mut Vec<Finding>, outflows: &mut Outflows) {
+fn position_increase(
+    i: &positions::Increase,
+    from: &EthAddress,
+    ctx: &Context,
+    out: &mut Vec<Finding>,
+    outflows: &mut Outflows,
+) {
     let id = i.token_id.to_string();
     out.push(finding(
         "position_increase",
@@ -622,6 +638,29 @@ fn position_increase(i: &positions::Increase, ctx: &Context, out: &mut Vec<Findi
         format!("Adds liquidity to position #{id} in Choice's pools: at most the amounts shown leave this account, and its fees are collected."),
         json!({ "token_id": id, "liquidity": i.liquidity.to_string() }),
     ));
+    // The manager lets anyone the owner approved add, and what is added becomes the owner's:
+    // a site's add is checked against who holds the position (run-8). The wallet's own add
+    // checks that before it asks.
+    if ctx.origin.is_some() {
+        match ctx.cl_position_owners.get(&id).map(|o| EthAddress::parse_hex(o)) {
+            Some(Ok(owner)) if owner == *from => {}
+            Some(Ok(owner)) => {
+                let o = owner.to_checksum_hex();
+                out.push(finding(
+                    "position_not_owned",
+                    Level::Red,
+                    format!("Position #{id} belongs to {}: what you add becomes theirs.", short(&o)),
+                    json!({ "token_id": id, "owner": o }),
+                ));
+            }
+            _ => out.push(finding(
+                "position_owner_unread",
+                Level::Amber,
+                format!("The wallet couldn't check who holds position #{id}: what you add goes to whoever does."),
+                json!({ "token_id": id }),
+            )),
+        }
+    }
     if ctx.origin.is_some() {
         out.push(finding(
             "position_site_caps",
@@ -632,6 +671,63 @@ fn position_increase(i: &positions::Increase, ctx: &Context, out: &mut Vec<Findi
     }
     outflows.add(&i.currency0.to_checksum_hex(), i.amount0_max);
     outflows.add(&i.currency1.to_checksum_hex(), i.amount1_max);
+}
+
+/// A transfer of a position this account owns, or an approval to take one, at Choice's CL
+/// position manager: Red, since a position carries all its liquidity and fees (run-8). A move
+/// to this account itself, a move of another account's position, and an approval for no one
+/// (a revoke) are left to the ordinary NFT rules. True when it graded the call.
+fn position_handover(
+    req: &TxRequest,
+    sel: [u8; 4],
+    data: &[u8],
+    manager: &str,
+    ctx: &Context,
+    out: &mut Vec<Finding>,
+) -> bool {
+    match sel {
+        SAFE_TRANSFER_FROM | SAFE_TRANSFER_FROM_DATA | TRANSFER_FROM => {
+            let (Some(from), Some(dest), Some(id)) = (address_arg(data, 0), address_arg(data, 1), uint_arg(data, 2))
+            else {
+                return false;
+            };
+            if from != req.from || dest == req.from {
+                return false;
+            }
+            let dest = dest.to_checksum_hex();
+            recipient(ctx, &dest, None, out);
+            out.push(finding(
+                "position_give",
+                Level::Red,
+                format!(
+                    "Gives position #{id} in Choice's pools, with all its liquidity and fees, to {}.",
+                    short(&dest)
+                ),
+                json!({ "collection": manager, "to": dest, "token_id": id.to_string() }),
+            ));
+            true
+        }
+        APPROVE => {
+            let (Some(spender), Some(id)) = (address_arg(data, 0), uint_arg(data, 1)) else {
+                return false;
+            };
+            if spender == EthAddress::from_bytes([0; 20]) {
+                return false;
+            }
+            let spender = spender.to_checksum_hex();
+            out.push(finding(
+                "position_approve",
+                Level::Red,
+                format!(
+                    "Lets {} take position #{id} in Choice's pools, with all its liquidity and fees.",
+                    short(&spender)
+                ),
+                json!({ "collection": manager, "spender": spender, "token_id": id.to_string() }),
+            ));
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Dollars for a review: whole above 100, else to the cent.
@@ -926,6 +1022,12 @@ fn contract_call(
         ));
         return;
     };
+    // Choice's CL position manager holds each position as an NFT with all its liquidity and
+    // fees: giving one away is never an ordinary NFT gift (run-8).
+    let at_manager = choice.and_then(|c| c.cl_position_manager()) == Some(tx.to);
+    if at_manager && position_handover(req, sel, data, &to, ctx, out) {
+        return;
+    }
     // A well-formed call whose reading here would say less than it may do: graded below as
     // one the wallet can't read, not as a malformed token call.
     let mut read_as_unread = false;
@@ -1251,10 +1353,12 @@ fn contract_call(
                 // so nothing that keys on an unread call (a failed simulation, Seaport) skips it.
                 let expiration = expiration.to_u64().expect("48 bits");
                 if !amount.is_zero() || tx.to == permit2() {
-                    // The wallet's own, within what the account holds of the token.
-                    let own = ctx.origin.is_none()
-                        && !crate::amounts::balance(ctx, &token.to_checksum_hex()).is_some_and(|b| amount > b);
-                    let mut f = swap::permit2_approve(choice, &token, &spender, amount, expiration, own);
+                    // Over what the account holds of the token: red, as the same grant made by
+                    // an ERC20 approve is, from a site or the wallet's own (run-8).
+                    let over_balance =
+                        crate::amounts::balance(ctx, &token.to_checksum_hex()).is_some_and(|b| amount > b);
+                    let own = ctx.origin.is_none() && !over_balance;
+                    let mut f = swap::permit2_approve(choice, &token, &spender, amount, expiration, own, over_balance);
                     // Turbo: the wallet's own, all of the token, to one of Choice's swap
                     // contracts (not its position manager), ending no later than Turbo does.
                     if ctx.origin.is_none()
@@ -1333,6 +1437,76 @@ fn contract_call(
                     ));
                     return;
                 }
+                // An exact revoke anywhere else is read but not vouched for: an unread call
+                // (amber), not a malformed token call.
+                read_as_unread = true;
+            }
+        }
+        // ERC-6909 (multi-token contracts, such as a vault's claims): an operator may move every
+        // id the account holds there, now and later; an allowance one id. The wallet never
+        // knows an id's balance, so any allowance is red (run-8).
+        SET_OPERATOR_6909 if data.len() == 4 + 2 * 32 => {
+            if let (Some(operator), Some(flag)) = (address_arg(data, 0), uint_arg(data, 1))
+                && flag <= U256::from_u128(1)
+            {
+                let o = operator.to_checksum_hex();
+                let who = chain.name(&operator).map_or_else(|| short(&o), str::to_owned);
+                let params = json!({ "contract": to, "operator": o });
+                out.push(if flag.is_zero() {
+                    finding(
+                        "erc6909_operator_revoke",
+                        Level::Info,
+                        format!("Takes back {who}'s right to move your tokens at {}.", short(&to)),
+                        params,
+                    )
+                } else {
+                    finding(
+                        "erc6909_operator",
+                        Level::Red,
+                        format!(
+                            "{who} could move ALL of every token this account holds at {}, now and later.",
+                            short(&to)
+                        ),
+                        params,
+                    )
+                });
+                return;
+            }
+        }
+        APPROVE_6909 if data.len() == 4 + 3 * 32 => {
+            if let (Some(spender), Some(id), Some(amount)) =
+                (address_arg(data, 0), uint_arg(data, 1), uint_arg(data, 2))
+            {
+                let s = spender.to_checksum_hex();
+                let who = chain.name(&spender).map_or_else(|| short(&s), str::to_owned);
+                let params =
+                    json!({ "contract": to, "spender": s, "id": id.to_string(), "amount": amount.to_string() });
+                out.push(if amount.is_zero() {
+                    finding(
+                        "erc6909_allowance_revoke",
+                        Level::Info,
+                        format!("Takes back {who}'s allowance of token #{id} at {}.", short(&to)),
+                        params,
+                    )
+                } else if amount >= UNLIMITED {
+                    finding(
+                        "erc6909_allowance",
+                        Level::Red,
+                        format!("{who} could take ALL of token #{id} at {}, now and later.", short(&to)),
+                        params,
+                    )
+                } else {
+                    finding(
+                        "erc6909_allowance",
+                        Level::Red,
+                        format!(
+                            "{who} could take up to {amount} base units of token #{id} at {}.",
+                            short(&to)
+                        ),
+                        params,
+                    )
+                });
+                return;
             }
         }
         // Permit2's cancel of one-off transfer permits: it only marks the sender's nonces used,
@@ -1410,6 +1584,17 @@ fn contract_call(
             Level::Red,
             format!("Calls {name} in a form the wallet can't read. The token may still run it."),
             json!({ "contract": to, "bytes": data.len() }),
+        ));
+    } else if at_manager {
+        // The position reader read neither an add nor a take-out: the manager can still pay a
+        // position this account owns to whoever the call names, as Choice's swap contracts
+        // can pay a swap out (run-8).
+        out.push(finding(
+            "position_unreadable",
+            Level::Red,
+            "Calls Choice's position manager in a way the wallet can't read. It can pay your positions to anyone."
+                .into(),
+            json!({ "contract": to, "selector": format!("0x{:08x}", u32::from_be_bytes(sel)) }),
         ));
     } else {
         // A pinned name says whose contract this is, not what the call does: still amber.
@@ -1749,6 +1934,18 @@ fn between_subaccounts(data: &[u8], from: &EthAddress, method: &Method) -> Optio
             ),
             params,
         )
+    } else if !subaccount_nonce(dest).is_some_and(|n| n < crate::cosmos::SHOWN_TRADING_ACCOUNTS) {
+        // Into an own trading account the wallet doesn't read, by any of the four (run-8: the
+        // run-7 rule covered the deposit only).
+        finding(
+            "exchange_subaccount_unshown",
+            Level::Amber,
+            format!(
+                "Moves funds into your trading account {}, which this wallet doesn't show.",
+                subaccount_nonce(dest).map_or_else(|| "with that ID".to_owned(), |n| n.to_string())
+            ),
+            params,
+        )
     } else if u32::from_be_bytes(method.selector) == EXCHANGE_EXTERNAL_TRANSFER {
         finding(
             "precompile_call",
@@ -1780,6 +1977,18 @@ fn subaccount_owner(id: &[u8], sender: &EthAddress) -> Option<EthAddress> {
     Some(EthAddress::from_bytes(owner))
 }
 
+/// The trading account a subaccount ID names, read as the module reads it
+/// (`GetSubaccountNonce`): a short ID is the nonce itself, empty being 0; a full one ends in
+/// it. `None` when unreadable.
+fn subaccount_nonce(id: &[u8]) -> Option<u128> {
+    let t = std::str::from_utf8(id).ok()?;
+    if id.len() <= 3 {
+        if t.is_empty() { Some(0) } else { t.parse::<u128>().ok() }
+    } else {
+        u128::from_str_radix(t.get(t.len().checked_sub(24)?..)?, 16).ok()
+    }
+}
+
 /// A deposit into an INJ orderbook (exchange) account. The module takes it from the sender's
 /// bank balance into whichever subaccount the ID names, another account's included, and that
 /// account's owner can withdraw it: a deposit anywhere but the sender's own is a transfer.
@@ -1788,15 +1997,8 @@ fn deposit(data: &[u8], from: &EthAddress) -> Option<Finding> {
     let v = args(data, &[Word, Bytes, Bytes, Word])?;
     let (id, denom, amount) = (v[1].bytes().ok()?, v[2].bytes().ok()?, v[3].uint().ok()?);
     let owner = subaccount_owner(id, from)?;
-    // The trading account's number: a short ID is the nonce itself, a full one ends in it.
-    // Unreadable reads as one the wallet doesn't show.
-    let nonce = std::str::from_utf8(id).ok().and_then(|t| {
-        if id.len() <= 3 {
-            t.parse::<u128>().ok()
-        } else {
-            u128::from_str_radix(t.get(t.len() - 24..)?, 16).ok()
-        }
-    });
+    // The trading account's number. Unreadable reads as one the wallet doesn't show.
+    let nonce = subaccount_nonce(id);
     let shown = nonce.is_some_and(|n| n < crate::cosmos::SHOWN_TRADING_ACCOUNTS);
     let denom = String::from_utf8(denom.to_vec()).ok()?;
     let params = json!({
@@ -2596,6 +2798,51 @@ mod tests {
         );
     }
 
+    /// Run-8: ERC-6909 grants are read whether or not the review has a simulation (Injective's
+    /// node has none): an operator or an allowance is Red, taking one back Info, and any other
+    /// byte form of either a token call the wallet can't read.
+    #[test]
+    fn erc6909_grants() {
+        assert_eq!(abi::selector("setOperator(address,bool)"), SET_OPERATOR_6909);
+        assert_eq!(abi::selector("approve(address,uint256,uint256)"), APPROVE_6909);
+        let vault = EthAddress::from_bytes([0x66; 20]);
+        let who = [0x77u8; 20];
+        let n = |v: u8| {
+            let mut w = [0u8; 32];
+            w[31] = v;
+            w
+        };
+        let first = |data: Vec<u8>| {
+            let a = grade(&req(vault, data));
+            (a.level, a.findings[0].rule)
+        };
+        assert_eq!(
+            first(call(SET_OPERATOR_6909, &[addr_word(who), n(1)])),
+            (Level::Red, "erc6909_operator")
+        );
+        assert_eq!(
+            first(call(SET_OPERATOR_6909, &[addr_word(who), n(0)])),
+            (Level::Info, "erc6909_operator_revoke")
+        );
+        assert_eq!(
+            first(call(APPROVE_6909, &[addr_word(who), n(9), n(5)])),
+            (Level::Red, "erc6909_allowance")
+        );
+        assert_eq!(
+            first(call(APPROVE_6909, &[addr_word(who), n(9), [0xff; 32]])),
+            (Level::Red, "erc6909_allowance")
+        );
+        assert_eq!(
+            first(call(APPROVE_6909, &[addr_word(who), n(9), n(0)])),
+            (Level::Info, "erc6909_allowance_revoke")
+        );
+        let mut trailing = call(SET_OPERATOR_6909, &[addr_word(who), n(1)]);
+        trailing.push(0);
+        for data in [trailing, call(SET_OPERATOR_6909, &[addr_word(who), n(2)])] {
+            assert_eq!(first(data), (Level::Red, "token_call_unreadable"));
+        }
+    }
+
     /// Aave credit delegation on chain is red, as the signed kind is; taking it back is info
     /// only at a debt token the wallet vouches for (its own revoke).
     #[test]
@@ -2618,10 +2865,26 @@ mod tests {
             grant.findings[0].message,
             "0x7777…7777 could borrow up to 5 base units on your credit, and the debt would be yours."
         );
+        // Run-8: a trailing byte or a dirty delegatee word still runs at a debt token: Red,
+        // never the Amber of an unread call.
+        let mut trailing = call(APPROVE_DELEGATION, &[addr_word(who), five]);
+        trailing.push(0);
+        let mut dirty = addr_word(who);
+        dirty[0] = 1;
+        for data in [trailing, call(APPROVE_DELEGATION, &[dirty, five])] {
+            let a = evm_transaction(&req(debt, data), &elsewhere, &Context::default());
+            assert_eq!((a.level, a.findings[0].rule), (Level::Red, "token_call_unreadable"));
+        }
         let revoke = req(debt, call(APPROVE_DELEGATION, &[addr_word(who), [0u8; 32]]));
         let unvouched = evm_transaction(&revoke, &elsewhere, &Context::default());
         assert!(!rules_of(&unvouched).contains(&"credit_delegation_revoke"));
-        assert_ne!(unvouched.level, Level::Info);
+        // The exact revoke at a token the wallet doesn't vouch for: read, so an unread call.
+        assert_eq!(unvouched.level, Level::Amber);
+        assert!(
+            rules_of(&unvouched).contains(&"contract_call_unread"),
+            "{:?}",
+            rules_of(&unvouched)
+        );
         let vouched = Context {
             erc20_contracts: vec![debt.to_checksum_hex()],
             ..Context::default()
@@ -3378,6 +3641,7 @@ mod tests {
         // there is: by a full ID or a short nonce.
         let far = format!("0x{}{:024x}", hex::encode(FROM), 0x1000);
         for (own, level, rule) in [
+            ("", Level::Info, "precompile_call"),
             ("1", Level::Info, "precompile_call"),
             ("9", Level::Info, "precompile_call"),
             ("10", Level::Amber, "exchange_deposit_unshown"),
@@ -3451,6 +3715,24 @@ mod tests {
             }
             for bad in ["abcd".to_owned(), id(FROM, "0X")] {
                 assert_eq!(between(sel, "0", &bad).findings[0].rule, "precompile_unknown");
+            }
+            // Run-8: into an own trading account the wallet doesn't read, by a short or a full
+            // ID: amber, as the deposit is; out of one, or to an empty ID (nonce 0), info.
+            for dest in ["10", "999", far.as_str()] {
+                let a = between(sel, "1", dest);
+                assert_eq!(
+                    (a.level, a.findings[0].rule),
+                    (Level::Amber, "exchange_subaccount_unshown"),
+                    "{sel:x} {dest}"
+                );
+            }
+            for (source, dest) in [("10", "1"), ("1", "")] {
+                let a = between(sel, source, dest);
+                assert_eq!(
+                    (a.level, a.findings[0].rule),
+                    (Level::Info, "precompile_call"),
+                    "{sel:x}"
+                );
             }
             let short_form = req(precompile(EXCHANGE), call(sel.to_be_bytes(), &[addr_word(FROM)]));
             assert_eq!(grade(&short_form).findings[0].rule, "precompile_unknown");
@@ -3682,7 +3964,8 @@ mod tests {
         assert_eq!(a.level, Level::Amber);
         assert!(!rules_of(&from_site(&base)).contains(&"position_site_minimums"));
 
-        // The same bytes to another contract, or another plan at the manager: unread, as before.
+        // The same bytes to another contract: unread, as before. Another plan at the manager,
+        // which can pay a position to anyone, is Red (run-8).
         let other = evm_transaction(
             &req(EthAddress::from_bytes([0x33; 20]), decrease_calldata(&base).unwrap()),
             &EvmSide::injective(&MAINNET),
@@ -3692,7 +3975,73 @@ mod tests {
         let mut plan = decrease_calldata(&base).unwrap();
         plan.push(0);
         let unread = evm_transaction(&req(pm, plan), &EvmSide::injective(&MAINNET), &Context::default());
-        assert!(rules_of(&unread).contains(&"contract_call_unread"));
+        assert!(
+            rules_of(&unread).contains(&"position_unreadable"),
+            "{:?}",
+            rules_of(&unread)
+        );
+        assert_eq!(unread.level, Level::Red);
+    }
+
+    /// Run-8: a position at Choice's CL position manager carries all its liquidity and fees.
+    /// Giving one away, or letting someone take it, is Red in every ERC721 form; a revoke, a
+    /// move to this account and another account's position keep the ordinary NFT rules.
+    #[test]
+    fn position_handovers_at_the_manager() {
+        let pm = MAINNET.choice.cl_position_manager().expect("pinned");
+        let id = {
+            let mut w = [0u8; 32];
+            w[31] = 7;
+            w
+        };
+        let them = [0x55; 20];
+        let bytes = |len: usize| {
+            let mut w = [0u8; 32];
+            w[31] = len as u8;
+            w
+        };
+        for (sel, extra) in [
+            (TRANSFER_FROM, vec![]),
+            (SAFE_TRANSFER_FROM, vec![]),
+            (
+                SAFE_TRANSFER_FROM_DATA,
+                vec![
+                    {
+                        let mut w = [0u8; 32];
+                        w[31] = 0x80;
+                        w
+                    },
+                    bytes(0),
+                ],
+            ),
+        ] {
+            let mut words = vec![addr_word(FROM), addr_word(them), id];
+            words.extend(extra);
+            let a = grade(&req(pm, call(sel, &words)));
+            assert!(rules_of(&a).contains(&"position_give"), "{sel:x?}: {:?}", rules_of(&a));
+            assert_eq!(a.level, Level::Red, "{sel:x?}");
+            // The same transfer at any other collection is still the ordinary NFT gift.
+            let elsewhere = grade(&req(EthAddress::from_bytes([0x33; 20]), call(sel, &words)));
+            assert!(!rules_of(&elsewhere).contains(&"position_give"), "{sel:x?}");
+        }
+        let a = grade(&req(pm, call(APPROVE, &[addr_word(them), id])));
+        assert_eq!(
+            (a.level, rules_of(&a).contains(&"position_approve")),
+            (Level::Red, true),
+            "{:?}",
+            rules_of(&a)
+        );
+        // A revoke, a move to this account, and another account's position: not a handover.
+        let revoke = grade(&req(pm, call(APPROVE, &[addr_word([0; 20]), id])));
+        assert!(
+            !rules_of(&revoke).contains(&"position_approve"),
+            "{:?}",
+            rules_of(&revoke)
+        );
+        let home = grade(&req(pm, call(TRANSFER_FROM, &[addr_word(FROM), addr_word(FROM), id])));
+        assert!(!rules_of(&home).contains(&"position_give"));
+        let theirs = grade(&req(pm, call(TRANSFER_FROM, &[addr_word(them), addr_word(FROM), id])));
+        assert!(!rules_of(&theirs).contains(&"position_give"));
     }
 
     /// Liquidity added: info, its caps counted as leaving; the review names the manager as a
@@ -3730,12 +4079,37 @@ mod tests {
         );
         assert!(rules_of(&a).contains(&"position_site_caps"), "{:?}", rules_of(&a));
         assert_eq!(a.level, Level::Amber);
+        // Run-8: what a site's add puts in becomes the position owner's. Held by this account:
+        // no more than the caps warning; by another: Red; owner unread: a warning that says so.
+        assert!(rules_of(&a).contains(&"position_owner_unread"), "{:?}", rules_of(&a));
+        let owned_by = |owner: &str| {
+            let ctx = Context {
+                cl_position_owners: [("77".to_string(), owner.to_string())].into(),
+                ..site.clone()
+            };
+            evm_transaction(
+                &req(pm, increase_calldata(&add).unwrap()),
+                &EvmSide::injective(&MAINNET),
+                &ctx,
+            )
+        };
+        let mine = owned_by(&EthAddress::from_bytes(FROM).to_checksum_hex().to_lowercase());
+        assert_eq!(rules_of(&mine), ["position_site_caps", "position_increase"]);
+        assert_eq!(mine.level, Level::Amber);
+        let theirs = owned_by("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        assert!(
+            rules_of(&theirs).contains(&"position_not_owned"),
+            "{:?}",
+            rules_of(&theirs)
+        );
+        assert_eq!(theirs.level, Level::Red);
         let named = crate::swap::permit2_approve(
             Some(&MAINNET.choice),
             &add.currency0,
             &pm,
             U256::from_u128(5),
             1_893_456_000,
+            false,
             false,
         );
         assert!(
@@ -3840,7 +4214,7 @@ mod tests {
             "{}",
             a.findings[0].message
         );
-        // The wallet's own swap step: said, not warned of; over the balance it stays amber.
+        // The wallet's own swap step: said, not warned of; over the balance it is red.
         let a = grade(&p2(small, soon));
         assert_eq!((a.level, a.findings[0].rule), (Level::Info, "permit2_limited"));
         assert_eq!(
@@ -3855,10 +4229,42 @@ mod tests {
             .into(),
             ..Context::default()
         };
-        assert_eq!(
-            evm_transaction(&p2(small, soon), &EvmSide::injective(&MAINNET), &poor).level,
-            Level::Amber
-        );
+        let a = evm_transaction(&p2(small, soon), &EvmSide::injective(&MAINNET), &poor);
+        assert_eq!((a.level, a.findings[0].rule), (Level::Red, "allowance_over_balance"));
+        // Run-8: a site's, over what the account holds, is red on Injective EVM and elsewhere,
+        // as the same grant made by an ERC20 approve is; within it, the amber it was.
+        let poor_site = Context {
+            origin: Some("https://app.example".into()),
+            origin_known: true,
+            ..poor.clone()
+        };
+        let elsewhere = EvmSide {
+            injective: None,
+            cctp: None,
+        };
+        for side in [EvmSide::injective(&MAINNET), elsewhere] {
+            let a = evm_transaction(&p2(small, soon), &side, &poor_site);
+            assert_eq!((a.level, a.findings[0].rule), (Level::Red, "allowance_over_balance"));
+            let erc20 = evm_transaction(
+                &req(
+                    EthAddress::from_bytes([0x11; 20]),
+                    call(APPROVE, &[addr_word(*aggregator.as_bytes()), small]),
+                ),
+                &side,
+                &poor_site,
+            );
+            assert_eq!((erc20.level, erc20.findings[0].rule), (a.level, a.findings[0].rule));
+            let rich = Context {
+                balances: [(
+                    EthAddress::from_bytes([0x11; 20]).to_checksum_hex(),
+                    "5000000".to_owned(),
+                )]
+                .into(),
+                ..poor_site.clone()
+            };
+            let a = evm_transaction(&p2(small, soon), &side, &rich);
+            assert_eq!((a.level, a.findings[0].rule), (Level::Amber, "permit2_limited"));
+        }
         // To a spender that isn't Choice's: amber, the wallet's own or not.
         let other = req(
             permit2,

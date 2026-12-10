@@ -550,6 +550,12 @@ export function createDapps(h: DappHost) {
       w.resolve({ result });
       return { ok: true, result: { done: true, ...(typeof result === "string" && result.startsWith("0x") && result.length === 66 ? { hash: result } : {}) } };
     } catch (e) {
+      // A refusal at the last step (a Seaport listing the wallet couldn't keep, run-8) is said
+      // as itself, to the window and the site.
+      if (e instanceof RangeError) {
+        w.resolve(no(INVALID_PARAMS, e.message));
+        return fail("bad_request", e.message);
+      }
       const r = e instanceof ChainError || e instanceof Unreachable ? h.sender.chainFailure(e) : fail("internal", String(e));
       w.resolve(no(INTERNAL, r.ok ? "failed" : r.error.message));
       return r;
@@ -641,6 +647,8 @@ function reviewDenoms(network: NetworkId, display: DappReview["display"], change
     const c = d["call"];
     const key = (a: unknown) => (typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a) && !/^0x0{40}$/.test(a) ? `evm:${a.toLowerCase()}` : null);
     const keys = c["type"] === "swap" ? [key(c["token_in"]), key(c["token_out"])] : c["type"] === "approve" ? [key(d["to"])] : c["type"] === "permit2_approve" ? [key(c["token"])] : [];
+    // A position's two tokens, for its card's floors or caps (INJ, the zero address, is the fee's).
+    if (c["type"] === "cl_decrease" || c["type"] === "cl_increase") keys.push(key(c["currency0"]), key(c["currency1"]));
     for (const k of keys) if (k) out.add(k);
     // A precompile sale's tokens, as the host named them.
     if (c["type"] === "orderbook_swap") for (const k of [c["token_in_denom"], c["token_out_denom"]]) if (typeof k === "string") out.add(k);

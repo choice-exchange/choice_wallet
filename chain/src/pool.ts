@@ -214,8 +214,9 @@ export class Pool {
    *  round trip on every new endpoint (each service worker start). A `write` (a broadcast)
    *  waits for the endpoint to be identified first, and once it went out to any endpoint, no
    *  answer read ends in `Unconfirmed`, not `Unreachable`: it may have landed (run-5). The same
-   *  bytes still go to the next endpoint, which can only relay them again. */
-  async run<T>(attempt: (base: string, tries: number) => Promise<T>, opts: { write?: boolean } = {}): Promise<T> {
+   *  bytes still go to the next endpoint, which can only relay them again. `attempt` is told
+   *  whether an earlier endpoint may have sent it (run-8: not merely that one was tried). */
+  async run<T>(attempt: (base: string, tries: number, maybeSent: boolean) => Promise<T>, opts: { write?: boolean } = {}): Promise<T> {
     const failures: string[] = [];
     /** A write went out to an endpoint that then gave no answer. */
     let sent = false;
@@ -228,9 +229,9 @@ export class Pool {
         if (opts.write) {
           await this.#identify(base);
           going = true;
-          value = await attempt(base, i);
+          value = await attempt(base, i, sent);
         } else {
-          const [identified, answered] = await Promise.allSettled([this.#identify(base), attempt(base, i)]);
+          const [identified, answered] = await Promise.allSettled([this.#identify(base), attempt(base, i, sent)]);
           if (identified.status === "rejected") throw identified.reason;
           if (answered.status === "rejected") throw answered.reason;
           value = answered.value;

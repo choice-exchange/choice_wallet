@@ -20,6 +20,7 @@ import {
   foldLiquidations,
   limit,
   liquidationActivity,
+  liquidates,
   liquidationTx,
   perpMarket,
   PERP_INDEXER,
@@ -586,7 +587,7 @@ export function createHoldings(d: HoldingsDeps) {
       if (lookups >= LIQUIDATIONS_CHECKED) return null;
       lookups++;
       try {
-        const tx = await at(() => liquidationTx(client, l));
+        const tx = (await at(() => liquidationTx(client, l)))?.hash ?? null;
         if (tx !== null || Date.now() - Date.parse(l.time) > HOUR) await liqTxs.put(key, { tx });
         return tx;
       } catch (e) {
@@ -674,19 +675,24 @@ export function createHoldings(d: HoldingsDeps) {
       // The indexer's market fills are a list like the rest: rows show only down to where
       // they reach too, so a liquidation older than the fills read can't be missing above it.
       const liq = await liquidated;
-      if (liq?.stream) streams.push(liq.stream);
-      if (liq) lists.push(liq.items);
+      // The indexer's heights are its word alone: they bound only its own rows, never those the
+      // node confirmed (run-8: fills listed far above the chain's height hid every row). Its
+      // rows below where its page reaches come with a later page.
+      const liqLow = liq?.stream && !liq.stream.done && liq.stream.heights.length > 0 ? liq.stream.heights.reduce((m, h) => (h < m ? h : m)) : null;
+      if (liq) lists.push(liqLow === null ? liq.items : liq.items.filter((a) => BigInt(a.height) >= liqLow));
       const open = streams.filter((st) => !st.done && st.heights.length > 0);
       const lows = open.map((st) => st.heights.reduce((m, h) => (h < m ? h : m)));
       const cutoff = lows.length > 0 ? lows.reduce((a, b) => (a > b ? a : b)).toString() : null;
       // A default trading account's liquidation the node didn't name here (past this page's
       // lookups, or one that failed): its liquidator's transaction settled through the bank
       // balance, so the account's own lists hold it, at that height. It folds in below.
-      const liquidating = (a: Activity) => !a.signed && a.kind === "orderbook" && a.label === "Liquidation";
+      // Only a transaction of the account's own at that height that liquidated its default
+      // trading account in that market (run-8: not any liquidation at that height).
+      const raw = pages.flatMap((p) => p.txs);
       for (const l of liq?.items ?? []) {
-        if (l.liquidation!.tx || l.liquidation!.account !== 0) continue;
-        const row = lists.flat().find((a) => a.height === l.height && liquidating(a));
-        if (row) l.liquidation!.tx = row.hash;
+        if (l.liquidation!.tx || l.liquidation!.account !== 0 || !me0x) continue;
+        const tx = raw.find((t) => t.height.toString() === l.height && liquidates(t, { subaccountId: subaccountId(me0x, 0), marketId: l.liquidation!.marketId }));
+        if (tx) l.liquidation!.tx = tx.hash;
       }
       let items = foldLiquidations(mergeActivity(lists)).map((a) => (a.bridge ? { ...a, bridge: { ...a.bridge, ...bridgeLabel(network, a.bridge.domain, a.bridge.mintRecipient) } } : a));
       // Perp orders by their market ("ZETA short"), and what each did, as Injective's indexer
@@ -748,7 +754,7 @@ export function createHoldings(d: HoldingsDeps) {
       const liquidationsDown = liq !== null && liq.stream === null;
       return {
         ok: true,
-        result: { network, items, tokens, more: streams.some((st) => !st.done), cutoff, ...(indexDown ? { evmIndexDown: true as const } : {}), ...(liquidationsDown ? { liquidationsDown: true as const } : {}) },
+        result: { network, items, tokens, more: streams.some((st) => !st.done) || (liq?.stream ? !liq.stream.done : false), cutoff, ...(indexDown ? { evmIndexDown: true as const } : {}), ...(liquidationsDown ? { liquidationsDown: true as const } : {}) },
       };
     } catch (e) {
       return chainFailure(e);

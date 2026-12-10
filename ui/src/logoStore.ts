@@ -1,37 +1,44 @@
 // Token logos the host keeps (Choice's, drawn again by the wallet), asked for as marks come on
-// screen: the denoms wanted in one moment go in one request, each is asked once while the
+// screen: the marks wanted in one moment go in one request, each is asked once while the
 // popup is open (again, a few seconds on, while the host is still fetching logos), and every
-// mark showing one is told when it arrives.
+// mark showing one is told when it arrives. A mark is a denom and the symbol drawn beside it:
+// the host gives a logo only beside the name it was vetted under (run-8).
 
 /** Denoms on other chains (Solana's, USDC elsewhere, an EVM chain's coin) and perp markets:
  *  Choice's lists are Injective's. */
 const ELSEWHERE = /^(spl:|usdc:|native:|perp:|sol$)/;
 
-/** The host's answer: the logos it keeps, and whether it is fetching more. */
+/** The host's answer: the logos it keeps, by `markKey`, and whether it is fetching more. */
 export type LogoAnswer = { logos: Record<string, string>; pending: boolean };
+export type Mark = { denom: string; symbol: string };
+/** A mark as the host's answer names it (a denom never holds "|"). */
+export const markKey = (denom: string, symbol: string) => `${denom}|${symbol}`;
 
 export class LogoStore {
-  readonly #ask: (denoms: string[]) => Promise<LogoAnswer>;
+  readonly #ask: (marks: Mark[]) => Promise<LogoAnswer>;
   readonly #retryMs: number;
+  /** By `markKey`. */
   readonly #logos = new Map<string, string | null>();
-  readonly #wanted = new Set<string>();
+  readonly #wanted = new Map<string, Mark>();
   readonly #listeners = new Set<() => void>();
   #scheduled = false;
 
-  constructor(ask: (denoms: string[]) => Promise<LogoAnswer>, retryMs = 5000) {
+  constructor(ask: (marks: Mark[]) => Promise<LogoAnswer>, retryMs = 5000) {
     this.#ask = ask;
     this.#retryMs = retryMs;
   }
 
-  /** The logo kept for `denom`: a data URL, null when it has none, undefined until asked. */
-  peek(denom: string): string | null | undefined {
-    return this.#logos.get(denom);
+  /** The logo kept for `denom` drawn beside `symbol`: a data URL, null when it has none,
+   *  undefined until asked. */
+  peek(denom: string, symbol: string): string | null | undefined {
+    return this.#logos.get(markKey(denom, symbol));
   }
 
-  /** Ask for `denom`'s logo, with every other wanted now. */
-  want(denom: string): void {
-    if (ELSEWHERE.test(denom) || this.#logos.has(denom) || this.#wanted.has(denom)) return;
-    this.#wanted.add(denom);
+  /** Ask for `denom`'s logo beside `symbol`, with every other wanted now. */
+  want(denom: string, symbol: string): void {
+    const k = markKey(denom, symbol);
+    if (ELSEWHERE.test(denom) || this.#logos.has(k) || this.#wanted.has(k)) return;
+    this.#wanted.set(k, { denom, symbol });
     if (this.#scheduled) return;
     this.#scheduled = true;
     setTimeout(() => void this.#flush(), 0);
@@ -44,37 +51,39 @@ export class LogoStore {
 
   async #flush(): Promise<void> {
     this.#scheduled = false;
-    const denoms = [...this.#wanted];
+    const marks = [...this.#wanted.values()];
     this.#wanted.clear();
-    for (const d of denoms) this.#logos.set(d, null);
+    for (const m of marks) this.#logos.set(markKey(m.denom, m.symbol), null);
     let logos: Record<string, unknown> = {};
     let pending = false;
     try {
-      const got = await this.#ask(denoms);
+      const got = await this.#ask(marks);
       if (typeof got?.logos === "object" && got.logos !== null) logos = got.logos;
       pending = got?.pending === true;
     } catch {
       // Letters, then: asked again only in a new popup.
     }
     let changed = false;
-    const missing: string[] = [];
-    for (const d of denoms) {
-      const logo = logos[d];
+    const missing: Mark[] = [];
+    for (const m of marks) {
+      const k = markKey(m.denom, m.symbol);
+      const logo = logos[k];
       if (typeof logo === "string" && logo.startsWith("data:image/")) {
-        this.#logos.set(d, logo);
+        this.#logos.set(k, logo);
         changed = true;
       } else {
-        missing.push(d);
+        missing.push(m);
       }
     }
     if (changed) for (const l of this.#listeners) l();
     // The host is still fetching Choice's logos: ask again for those it hadn't yet.
     if (pending && missing.length > 0) {
       setTimeout(() => {
-        for (const d of missing) {
-          if (this.#logos.get(d) !== null) continue;
-          this.#logos.delete(d);
-          this.want(d);
+        for (const m of missing) {
+          const k = markKey(m.denom, m.symbol);
+          if (this.#logos.get(k) !== null) continue;
+          this.#logos.delete(k);
+          this.want(m.denom, m.symbol);
         }
       }, this.#retryMs);
     }

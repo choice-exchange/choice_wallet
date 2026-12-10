@@ -299,13 +299,14 @@ export function createService(d: Deps) {
     await added.load();
     return wallets.status();
   };
-  const nfts = createNfts({ sender, local: d.local, vault: d.vault });
+  const nfts = createNfts({ sender, local: d.local, vault: d.vault, turn: records, owned });
   const inventory = createInventory({ sender, filter: tokenFilter, permit2 });
   const perps = createPerps({ sender, fetch: d.fetch, prices: showPrices, session: d.session });
-  const rescue = createRescue({ sender, local: d.local, vault: d.vault, accounts: async () => (await wallets.stored()).accounts, turn: records });
+  const rescue = createRescue({ sender, local: d.local, vault: d.vault, accounts: async () => (await wallets.stored()).accounts, turn: records, owned });
   const contacts = createContacts({
     vault: d.vault,
     local: d.local,
+    turn: records,
     lcd: sender.lcd,
     accounts: async () => (await wallets.stored()).accounts,
     rescue: async () => {
@@ -355,6 +356,7 @@ export function createService(d: Deps) {
     threshold: liqAlert,
     show: async (n) => (d.showNotice ? d.showNotice(n) : false),
     fetch: d.fetch,
+    turn: records,
   });
 
   /** After accounts went away: forget what was kept for them, in every per-account record,
@@ -372,19 +374,33 @@ export function createService(d: Deps) {
         const gone = solanaMintKeys(before).filter((k) => !kept.has(k));
         if (gone.length > 0) await d.local.remove(gone);
       }
-    const got = (await d.local.get(["votes_cast", "chain_sent", "bridge_transfers", "solana_rent", "rescue", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow", "account_prefs", "liq_watch"])) as Record<string, unknown>;
+    const got = (await d.local.get(["votes_cast", "chain_sent", "bridge_transfers", "solana_rent", "rescue", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow", "account_prefs", "liq_watch", "talis_scans"])) as Record<string, unknown>;
     const only = (o: unknown, keep: (k: string) => boolean) => Object.fromEntries(Object.entries(isObject(o) ? o : {}).filter(([k]) => keep(k)));
     const next: Record<string, unknown> = {};
     // votes_cast[network][inj1]; chain_sent["<network> <chain> <0x>"]; rescue[inj1].
     if (isObject(got["votes_cast"])) next["votes_cast"] = Object.fromEntries(Object.entries(got["votes_cast"]).map(([n, v]) => [n, only(v, has)]));
     if (isObject(got["chain_sent"])) next["chain_sent"] = only(got["chain_sent"], (k) => has(k.split(" ")[2]));
     if (isObject(got["rescue"])) next["rescue"] = only(got["rescue"], has);
-    // permit2_signed["<chain> <0x>"]: the Permit2 permits an account signed.
-    if (isObject(got["permit2_signed"])) next["permit2_signed"] = only(got["permit2_signed"], (k) => has(k.split(" ")[1]));
-    if (isObject(got["permit2_overflow"])) next["permit2_overflow"] = only(got["permit2_overflow"], (k) => has(k.split(" ")[1]));
-    // seaport_signed["<chain> <0x>"]: the Seaport listings an account signed.
-    if (isObject(got["seaport_signed"])) next["seaport_signed"] = only(got["seaport_signed"], (k) => has(k.split(" ")[1]));
-    if (isObject(got["seaport_overflow"])) next["seaport_overflow"] = only(got["seaport_overflow"], (k) => has(k.split(" ")[1]));
+    // permit2_signed and seaport_signed["<chain> <0x>"]: the Permit2 permits and Seaport
+    // listings an account signed, which the chain doesn't show until used. They outlive the
+    // account: added back, the address would read as checked with none. A removed address's
+    // stay until each ends, and its overflow markers until theirs do (run-8).
+    const at = Math.floor(Date.now() / 1000);
+    const open = (o: unknown, field: "deadline" | "end") =>
+      Object.fromEntries(
+        Object.entries(isObject(o) ? o : {}).flatMap(([k, v]) => {
+          if (has(k.split(" ")[1])) return [[k, v]];
+          const left = Array.isArray(v) ? v.filter((x: unknown) => isObject(x) && Number(x[field]) >= at) : [];
+          return left.length > 0 ? [[k, left]] : [];
+        }),
+      );
+    const marked = (o: unknown) => Object.fromEntries(Object.entries(isObject(o) ? o : {}).filter(([k, v]) => has(k.split(" ")[1]) || Number(v) >= at));
+    if (isObject(got["permit2_signed"])) next["permit2_signed"] = open(got["permit2_signed"], "deadline");
+    if (isObject(got["permit2_overflow"])) next["permit2_overflow"] = marked(got["permit2_overflow"]);
+    if (isObject(got["seaport_signed"])) next["seaport_signed"] = open(got["seaport_signed"], "end");
+    if (isObject(got["seaport_overflow"])) next["seaport_overflow"] = marked(got["seaport_overflow"]);
+    // talis_scans["<network> <inj1>"]: the Talis collections an account was found to hold (run-8).
+    if (isObject(got["talis_scans"])) next["talis_scans"] = only(got["talis_scans"], (k) => has(k.split(" ")[1]));
     if (Array.isArray(got["bridge_transfers"])) next["bridge_transfers"] = got["bridge_transfers"].filter((t: unknown) => isObject(t) && has(t["account"]));
     if (Array.isArray(got["solana_rent"])) next["solana_rent"] = got["solana_rent"].filter((t: unknown) => isObject(t) && has(t["owner"]));
     // account_prefs {pinned, hidden}: inj1 addresses; liq_watch.alerted["<network> <0x> <nonce> <market>"]
@@ -447,7 +463,8 @@ export function createService(d: Deps) {
     blocked: blocklist.blocked,
     permit2,
     seaport,
-    chainPrices: (n) => evmChains.prices(n),
+    // The rules' floors: read whatever the USD display says (run-8).
+    chainPrices: (n) => evmChains.prices(n, true),
     async evmIndexFor(n, key) {
       if (key === "injective") return sender.evmIndex(n);
       const urls = await evmChains.historyEndpoints(n, key);
@@ -479,12 +496,19 @@ export function createService(d: Deps) {
     const { denom } = found.result;
     const a = evmAddress(denom) ?? cw20Address(denom);
     if (a) {
-      const { custom_tokens } = (await d.local.get(["custom_tokens"])) as { custom_tokens?: Partial<Record<NetworkId, string[]>> };
-      const list = Array.isArray(custom_tokens?.[net]) ? custom_tokens[net] : [];
-      if (!list.includes(a)) {
-        if (list.length >= MAX_CUSTOM) return err("too_many", `At most ${MAX_CUSTOM} added tokens.`);
+      // In the records' turn, and only while a wallet exists: one whose look-up was under way
+      // across a Reset doesn't show in the next wallet (run-8).
+      const written = await records(async () => {
+        if (!(await walletHere())) return "gone" as const;
+        const { custom_tokens } = (await d.local.get(["custom_tokens"])) as { custom_tokens?: Partial<Record<NetworkId, string[]>> };
+        const list = Array.isArray(custom_tokens?.[net]) ? custom_tokens[net] : [];
+        if (list.includes(a)) return "kept" as const;
+        if (list.length >= MAX_CUSTOM) return "too_many" as const;
         await d.local.set({ custom_tokens: { ...(custom_tokens ?? {}), [net]: [...list, a] } });
-      }
+        return "kept" as const;
+      });
+      if (written === "gone") return err("locked", "Unlock the wallet first.");
+      if (written === "too_many") return err("too_many", `At most ${MAX_CUSTOM} added tokens.`);
     }
     const f = await tokenFilter(net);
     const next = { ...f, hidden: f.hidden.filter((x) => x !== denom), shown: f.shown.includes(denom) ? f.shown : [...f.shown, denom] };
@@ -502,9 +526,20 @@ export function createService(d: Deps) {
     const f = tokenFilterFrom(filter);
     if (!f) return err("bad_request", "Not a token filter.");
     const net = await network();
-    const { token_filter } = (await d.local.get(["token_filter"])) as { token_filter?: Partial<Record<NetworkId, unknown>> };
-    await d.local.set({ token_filter: { ...(token_filter ?? {}), [net]: f } });
+    // In the records' turn, and only while a wallet exists (run-8).
+    const written = await records(async () => {
+      if (!(await walletHere())) return false;
+      const { token_filter } = (await d.local.get(["token_filter"])) as { token_filter?: Partial<Record<NetworkId, unknown>> };
+      await d.local.set({ token_filter: { ...(token_filter ?? {}), [net]: f } });
+      return true;
+    });
+    if (!written) return err("locked", "Unlock the wallet first.");
     return { ok: true, result: f };
+  }
+
+  /** Whether a wallet exists (none after a Reset): records about it are written only then. */
+  async function walletHere(): Promise<boolean> {
+    return Boolean((await d.local.get(["vault"]))["vault"]);
   }
 
   async function lock(): Promise<UiResponse<Status>> {
@@ -713,8 +748,11 @@ export function createService(d: Deps) {
     const address = r.address;
     // Only an account in the wallet: the list never fills with addresses it doesn't have.
     if (!(await status()).accounts.some((a) => a.addresses["cosmos:injective-1"] === address)) return err("bad_request", "address must be an account's address.");
-    // In the records' turn, so it never puts back what an account's removal just pruned.
+    // In the records' turn, so it never puts back what an account's removal just pruned; the
+    // account is looked for again there, so one queued behind a Reset, a forgotten password or
+    // its removal writes nothing (run-8).
     return records(async () => {
+      if (!(await owned(address))) return err("bad_request", "address must be an account's address.");
       const p = await accountPrefs();
       const set = (list: string[], on: boolean | undefined) => (on === undefined ? list : on ? [...list.filter((x) => x !== address), address] : list.filter((x) => x !== address));
       // A hidden account isn't pinned, and pinning one shows it again.
@@ -851,8 +889,8 @@ export function createService(d: Deps) {
       case "perp_markets":
         return perps.markets(await network());
       case "token_logos":
-        if (!Array.isArray(r.denoms)) return err("bad_request", "Which tokens?");
-        return { ok: true, result: await logos.logos(await network(), r.denoms) };
+        if (!Array.isArray(r.marks)) return err("bad_request", "Which tokens?");
+        return { ok: true, result: await logos.logos(await network(), r.marks) };
       case "perp_book":
         return perps.book(await network(), r.market);
       case "add_chain":

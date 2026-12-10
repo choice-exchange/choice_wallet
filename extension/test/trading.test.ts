@@ -127,6 +127,33 @@ test("a token someone else deposited into a trading account is hidden as the tok
   assert.equal(code(await service.handle({ type: "inventory", part: "everything" } as never)), "bad_request");
 });
 
+// Run-8: anyone can send an XYK share (or a position NFT) too. A position with a token the
+// filter hides is hidden as its deposits are, behind a count; shown by the user, it's there.
+test("a liquidity position with a token the filter hides is hidden, behind a count", async () => {
+  const POOL = `inj1${"q".repeat(58)}`;
+  const LP = `factory/${POOL}/lp`;
+  const JUNK = "factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq/usdt";
+  const net = chain({ balances: { inj: 5n * INJ, [LP]: 1000n } });
+  const honest = net.fetch;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    const m = /\/contract\/([^/]+)\/smart\/([^/?]+)/.exec(String(input));
+    if (m && m[1] === POOL) {
+      const q = JSON.parse(atob(decodeURIComponent(m[2]!))) as Record<string, unknown>;
+      const answer = (data: unknown) => new Response(JSON.stringify({ data }), { status: 200 });
+      if ("pair" in q) return answer({ liquidity_token: LP });
+      if ("pool" in q) return answer({ total_share: "10000", assets: [{ info: { native_token: { denom: "inj" } }, amount: "1000000" }, { info: { native_token: { denom: JUNK } }, amount: "1000000000000" }] });
+    }
+    return honest(input, init);
+  };
+  const { service } = await wallet(net);
+  type Inv = { xyk: { pool: string }[]; hiddenPositions?: number };
+  const inv = ok<Inv>(await service.handle({ type: "inventory", part: "liquidity" }));
+  assert.deepEqual([inv.xyk, inv.hiddenPositions], [[], 1]);
+  ok(await service.handle({ type: "save_token_filter", filter: { all: false, hideSmall: false, shown: [JUNK], hidden: [] } }));
+  const shown = ok<Inv>(await service.handle({ type: "inventory", part: "liquidity" }));
+  assert.deepEqual([shown.xyk.map((x) => x.pool), shown.hiddenPositions], [[POOL], undefined]);
+});
+
 // A WINJ/USDC position in Choice's EVM pools (as #77 is): the EVM gives its currencies'
 // addresses in lowercase, and the list's keys are checksummed. Both show as listed, whatever
 // the LCD's pairs say, or with none.
@@ -183,6 +210,31 @@ test("a position in Choice's EVM pools: its fees collected, or part of it taken 
   net.state.cl77 = "0x2222222222222222222222222222222222222222";
   assert.equal(code(await service.handle({ type: "prepare_cl_collect", id: "77" })), "not_found");
   assert.deepEqual(net.state.unhandled, []);
+});
+
+// Run-8: the manager takes any pool key, so anyone can open a pool run by their own hook and
+// mint a position in it to this account. Listed as a pool outside Choice's, never added to;
+// taking out stays. Choice's own launch hooks are its pools.
+test("a position in a pool run by a hook outside Choice's: shown as such, never added to", async () => {
+  const WINJ = "0x0000000088827d2d103ee2d9a6b781773ae03ffb";
+  const net = chain({ balances: { inj: 5n * INJ }, evm: { [WINJ]: 10n ** 18n, [USDC_ERC20]: 5_000_000n } });
+  net.state.erc20Extra[WINJ] = { symbol: "WINJ", name: "Wrapped INJ", decimals: 18 };
+  net.state.cl77 = ME_EVM.toLowerCase();
+  const hook = "0x5555555555555555555555555555555555555555";
+  net.state.cl77Hooks = hook;
+  net.state.cl77Parameters = "a0055";
+  const { service } = await wallet(net);
+  // (Listing it as outside Choice's is chain/test/clpositions.test.ts's: the same read.)
+  const add = { type: "prepare_cl_add", id: "77", amount0: (10n ** 17n).toString(), amount1: "600000" } as const;
+  assert.equal(code(await service.handle(add)), "bad_request");
+  assert.equal(net.state.evmSent.length, 0);
+  ok(await service.handle({ type: "prepare_cl_remove", id: "77", percent: 100 }));
+  // No hook, but hook bits set: not a pool the wallet knows either.
+  net.state.cl77Hooks = "0";
+  assert.equal(code(await service.handle(add)), "bad_request");
+  // Choice's own launch fee hook: one of its pools.
+  net.state.cl77Hooks = "0x4baC811606b5b91A9cE6187330d255B8134169B4";
+  ok(await service.handle(add));
 });
 
 test("adding to a position: each token's two approvals for what the add may pull exactly, then the add", async () => {

@@ -81,12 +81,40 @@ fn key(token: &str) -> String {
     }
 }
 
+/// `ctx.balances` by normalized key, worked out once per context: the first entry for a key
+/// wins, as a scan in order would find it (run-8: each lookup normalized every key, so a
+/// site's long coin list times its own CW20 spends stalled the worker for seconds).
+#[derive(Default)]
+pub struct BalanceKeys(std::cell::OnceCell<BTreeMap<String, Option<U256>>>);
+
+// Derived data, as `AddressForms` is: a copy works it out again, and it never makes two
+// contexts differ.
+impl Clone for BalanceKeys {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+impl PartialEq for BalanceKeys {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for BalanceKeys {}
+impl std::fmt::Debug for BalanceKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BalanceKeys")
+    }
+}
+
 pub(crate) fn balance(ctx: &Context, token: &str) -> Option<U256> {
-    let k = key(token);
-    ctx.balances
-        .iter()
-        .find(|(t, _)| key(t) == k)
-        .and_then(|(_, a)| U256::from_dec_str(a).ok())
+    let keyed = ctx.balance_keys.0.get_or_init(|| {
+        let mut m = BTreeMap::new();
+        for (t, a) in &ctx.balances {
+            m.entry(key(t)).or_insert_with(|| U256::from_dec_str(a).ok());
+        }
+        m
+    });
+    keyed.get(&key(token)).copied().flatten()
 }
 
 /// What a token's total is for, as the warnings name it: sent, or held by the orderbook
@@ -149,6 +177,20 @@ impl Outflows {
     pub(crate) fn check(&self, ctx: &Context, out: &mut Vec<Finding>) {
         for (token, total, used) in self.0.values() {
             let Some(bal) = balance(ctx, token) else {
+                // A balance the host asked for and couldn't read (past the review's cap, or
+                // the read failed) is not one with nothing to weigh: run-7 said so for an
+                // allowance, run-8 for what is sent, burned or held too.
+                if *used != Use::Move && ctx.balances_unread.iter().any(|c| c == token) {
+                    out.push(finding(
+                        "balance_unread",
+                        Level::Amber,
+                        format!(
+                            "Spends {}, and the wallet couldn't read how much of it this account holds.",
+                            ctx.token_name(token)
+                        ),
+                        json!({ "token": token, "amount": total.to_string() }),
+                    ));
+                }
                 continue;
             };
             let params = json!({ "token": token, "amount": total.to_string(), "balance": bal.to_string() });
@@ -220,6 +262,74 @@ mod tests {
         assert_eq!(check(&["50"]), None);
         assert_eq!(check(&["30", "21"]), Some("most_of_balance"));
         assert_eq!(check(&["101"]), Some("more_than_balance"));
+    }
+
+    /// Run-8: the balances are keyed once per context. A lookup in either form of an address
+    /// finds the first entry for it, as the scan did, and a site's long coin list against 64
+    /// address-shaped keys no longer normalizes every key for every coin.
+    #[test]
+    fn balances_are_keyed_once() {
+        use choice_wallet_core::EthAddress;
+        let a = EthAddress::from_bytes([0x11; 20]);
+        let mut balances: BTreeMap<String, String> = (0..64u8)
+            .map(|i| (EthAddress::from_bytes([i; 20]).to_inj(), "7".to_owned()))
+            .collect();
+        // Both forms of one address: the first in order wins (the checksum hex sorts first).
+        balances.insert(a.to_checksum_hex(), "100".to_owned());
+        balances.insert(a.to_inj(), "5".to_owned());
+        let ctx = Context {
+            balances,
+            ..Default::default()
+        };
+        for form in [a.to_inj(), a.to_checksum_hex(), a.to_checksum_hex().to_lowercase()] {
+            assert_eq!(balance(&ctx, &form), Some(U256::from_u128(100)), "{form}");
+        }
+        assert_eq!(balance(&ctx, "inj"), None);
+        // A copy keys its own (derived data never travels with a clone).
+        let mut copy = ctx.clone();
+        copy.balances.insert(String::from("inj"), "3".to_owned());
+        assert_eq!(balance(&copy, "inj"), Some(U256::from_u128(3)));
+        // 20,000 coins against those keys: one map lookup each, about 70 ms in a debug build.
+        // Before, each lookup normalized all 66 keys: 72 s here.
+        let mut o = Outflows::default();
+        for i in 0..20_000 {
+            o.add_str(&format!("factory/{}/t{i}", a.to_inj()), "1");
+        }
+        let started = std::time::Instant::now();
+        let mut out = vec![];
+        o.check(&ctx, &mut out);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// Run-8: a token the host couldn't read the balance of is weighed as unknown, not as
+    /// nothing to weigh, for what is sent as for an allowance (run-7).
+    #[test]
+    fn an_unread_balance_is_said() {
+        let cw = "inj1zz7ewwq7e5hr9jrz4mxhacgmhpqh3vk7tclw4w";
+        let ctx = Context {
+            balances_unread: vec![cw.to_owned()],
+            ..Default::default()
+        };
+        let check = |ctx: &Context, used: fn(&mut Outflows)| {
+            let mut o = Outflows::default();
+            used(&mut o);
+            let mut out = vec![];
+            o.check(ctx, &mut out);
+            out.iter().map(|f| (f.rule, f.level)).collect::<Vec<_>>()
+        };
+        let sent = |o: &mut Outflows| o.add_str("inj1zz7ewwq7e5hr9jrz4mxhacgmhpqh3vk7tclw4w", "400");
+        assert_eq!(check(&ctx, sent), [("balance_unread", Level::Amber)]);
+        // Read, it is weighed as before; neither read nor asked for, nothing to weigh.
+        let read = Context {
+            balances: [(cw.to_owned(), "500".to_owned())].into(),
+            ..ctx.clone()
+        };
+        assert_eq!(check(&read, sent), [("most_of_balance", Level::Amber)]);
+        assert_eq!(check(&Context::default(), sent), []);
     }
 
     #[test]
