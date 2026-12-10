@@ -37,6 +37,10 @@ export function dollar(price: string | undefined, decimals: number): string | nu
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 /** The address eth_simulateV1's transfer tracing logs coin moves from. */
 const NATIVE_MOVES = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+/** Where Arc logs every move of its coin (USDC) as a Transfer at the coin's 18 decimals: a
+ *  native send, a call's value, its ERC20 face's transfers, mints and burns (Arc's "USDC
+ *  system events"). No contract can log from it. */
+const COIN_EMITTER = "0xfffffffffffffffffffffffffffffffffffffffe";
 /** keccak256("TransferSingle(address,address,address,uint256,uint256)"): ERC-1155. */
 const TRANSFER_SINGLE = "0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62";
 /** keccak256("TransferBatch(address,address,address,uint256[],uint256[])"): ERC-1155. */
@@ -55,7 +59,7 @@ const MAX_SIMULATED_LOGS = 512;
 /** The most moves read from one simulation (an ERC-1155 batch log holds up to 256): past it,
  *  the rest aren't read, and the simulation is only part of what it moves (run-5). */
 const MAX_SIMULATED_MOVES = 4096;
-type EvmMove = { token: string; from: string; to: string; amount: string; nft: boolean; id?: string };
+export type EvmMove = { token: string; from: string; to: string; amount: string; nft: boolean; id?: string };
 /** A simulation as read: its moves, and whether that is all of them; or why it didn't run
  *  (`reverted`: the call itself failed in it). */
 /** `unread`: the simulation ran, or may have, and its answer couldn't be read (too large, garbled,
@@ -137,6 +141,40 @@ const FUNGIBLE_CALLS: ReadonlySet<string> = new Set(["0x095ea7b3", "0x39509351",
 
 /** Gas a dapp's EVM transaction may use, at most (Injective charges the whole limit). */
 const EVM_MAX_GAS = 10_000_000n;
+
+/** A simulation's moves with a USDC-gas chain's coin (Arc's) as the one balance it is. The
+ *  simulation names it three ways: the system emitter's Transfer logs, its ERC20 face's
+ *  (0x3600…, 6 decimals) and eth_simulateV1's transfer tracing. Netted apart, one move could
+ *  count twice, or a drain pulled through the face and passed on as the coin not be seen as
+ *  passed on (run-8's deferred Arc unit). Each emitter log is one move of the coin; a face log
+ *  or a traced move that twins one (same from, to and amount at the coin's decimals) is that
+ *  move again, and one without a twin is a move of its own, at the coin's decimals. Other
+ *  chains' moves are as read. */
+export function oneCoin(moves: readonly EvmMove[], chain: AnyChain): EvmMove[] {
+  if (chain.added || !chain.gasIsUsdc || !chain.usdc) return [...moves];
+  const face = chain.usdc.toLowerCase();
+  const scale = 10n ** BigInt(chain.native.decimals - 6);
+  const key = (m: EvmMove, amount: bigint) => `${m.from} ${m.to} ${amount}`;
+  const logged = new Map<string, number>();
+  for (const m of moves) if (m.token === COIN_EMITTER && !m.nft) logged.set(key(m, BigInt(m.amount)), (logged.get(key(m, BigInt(m.amount))) ?? 0) + 1);
+  // A face log and a traced move may each twin the same emitter log.
+  const [faceLeft, tracedLeft] = [new Map(logged), new Map(logged)];
+  const twin = (left: Map<string, number>, k: string) => {
+    const n = left.get(k) ?? 0;
+    if (n > 0) left.set(k, n - 1);
+    return n > 0;
+  };
+  return moves.flatMap((m): EvmMove[] => {
+    if (m.nft) return [m];
+    if (m.token === COIN_EMITTER) return [{ ...m, token: "native" }];
+    if (m.token === face) {
+      const amount = BigInt(m.amount) * scale;
+      return twin(faceLeft, key(m, amount)) ? [] : [{ ...m, token: "native", amount: amount.toString() }];
+    }
+    if (m.token === "native") return twin(tracedLeft, key(m, BigInt(m.amount))) ? [] : [m];
+    return [m];
+  });
+}
 
 /** The dollar floors of an EVM chain other than Injective's, from the wallet's prices by key:
  *  its coin (`native`) and, on a built-in chain, its USDC. On a chain whose coin is USDC
@@ -608,7 +646,8 @@ export function createEvmSite(core: SiteCore) {
           const filled = await fillEvmTx(network, chain, await me(), tx);
           const request = { evm_transaction: { chain: chain.caip2, tx: filled.tx } };
           const rpc = await rpcFor(network, chain);
-          const moves = await simulateMoves(rpc, filled.tx);
+          const read = await simulateMoves(rpc, filled.tx);
+          const moves = read && "moves" in read ? { ...read, moves: oneCoin(read.moves, chain) } : read;
           const from = filled.tx.from.toLowerCase();
           const coin = chain.kind === "injective" ? "inj" : `native:${chain.caip2}`;
           const sim: { extra?: Record<string, unknown>; simulation?: { ok: true; changes: { denom: string; amount: string }[]; partial?: boolean } | { ok: false; error: string } } = !moves
