@@ -556,6 +556,10 @@ export function createEvmSite(core: SiteCore) {
           const f = dollar(priced[t.denom]?.priceUsd, t.decimals);
           if (f) out[t.key] = f;
         }
+        // WINJ is the account's own coin wrapped (sameCoin): INJ's price when Choice's list has
+        // none of its own, so it isn't unpriced past a millionth (run-8 NV10).
+        const winj = net.choice.wrappedInj.toLowerCase();
+        if (coin && !out[winj]) out[winj] = coin;
       } else if (h.chainPrices) {
         // Read whatever the USD display says, as Injective's are (run-8: with it off, every
         // other chain lost its floors).

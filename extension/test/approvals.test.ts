@@ -756,11 +756,16 @@ test("a Seaport listing for dust gives the NFT away; a real price reads in whole
   };
   const usdt = (amount: string, to = ME_EVM) => ({ itemType: 1, token: "0x88f7F2b685F9692caf8c478f5BADF09eE9B1Cc13", identifierOrCriteria: "0", startAmount: amount, endAmount: amount, recipient: to });
   const inj = (amount: string) => ({ itemType: 0, token: ZERO, identifierOrCriteria: "0", startAmount: amount, endAmount: amount, recipient: ME_EVM });
+  // Run-8 NV10: WINJ, the account's own coin wrapped, is INJ at INJ's price when Choice's list
+  // has none of its own (the fake's has none): before, it had no floor past a millionth.
+  const winj = (amount: string) => ({ itemType: 1, token: "0x0000000088827d2d103ee2d9A6b781773AE03FfB", identifierOrCriteria: "0", startAmount: amount, endAmount: amount, recipient: ME_EVM });
   for (const [consideration, why] of [
     [[usdt("1")], "one base unit"],
     [[usdt("900000")], "under a dollar"],
     [[inj("1")], "1 wei"],
     [[inj("100000000000000000")], "0.1 INJ, under a dollar at $8"],
+    [[winj("1000000000001")], "a WINJ sliver"],
+    [[winj("100000000000000000")], "0.1 WINJ, under a dollar at INJ's $8"],
   ] as const) {
     const risk = await review([...consideration]);
     assert.deepEqual([risk.level, risk.findings.some((f) => f.rule === "seaport_nothing_back")], ["red", true], `${why}: ${JSON.stringify(risk)}`);
