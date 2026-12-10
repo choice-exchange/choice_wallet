@@ -219,25 +219,41 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
     } catch (e) {
       return d.sender.chainFailure(e);
     }
-    const { custom_nft_ids } = (await d.local.get(["custom_nft_ids"])) as { custom_nft_ids?: Partial<Record<NetworkId, AddedTokens>> };
-    const now = await addedTokens(network);
-    const was = now[key];
-    if (!was && Object.keys(now).length >= MAX_ADDED) return fail("too_many", `At most ${MAX_ADDED} collections added by token ID.`);
-    const merged = [...new Set([...(was?.standard === standard ? was.ids : []), ...ids])];
-    if (merged.length > MAX_IDS) return fail("too_many", `At most ${MAX_IDS} token IDs per collection.`);
-    await d.local.set({ custom_nft_ids: { ...(custom_nft_ids ?? {}), [network]: { ...now, [key]: { standard, ids: merged } } } });
-    return list(network, account);
+    // In the records' turn, and only while a wallet exists: one whose reads were under way
+    // across a Reset doesn't show in the next wallet (run-8).
+    const refused = await (d.turn ?? ownTurn)(async () => {
+      if (!(await walletHere())) return fail("locked", "Unlock the wallet first.");
+      const { custom_nft_ids } = (await d.local.get(["custom_nft_ids"])) as { custom_nft_ids?: Partial<Record<NetworkId, AddedTokens>> };
+      const now = await addedTokens(network);
+      const was = now[key];
+      if (!was && Object.keys(now).length >= MAX_ADDED) return fail("too_many", `At most ${MAX_ADDED} collections added by token ID.`);
+      const merged = [...new Set([...(was?.standard === standard ? was.ids : []), ...ids])];
+      if (merged.length > MAX_IDS) return fail("too_many", `At most ${MAX_IDS} token IDs per collection.`);
+      await d.local.set({ custom_nft_ids: { ...(custom_nft_ids ?? {}), [network]: { ...now, [key]: { standard, ids: merged } } } });
+      return null;
+    });
+    return refused ?? list(network, account);
+  }
+
+  /** Whether a wallet exists (none after a Reset). */
+  async function walletHere(): Promise<boolean> {
+    return Boolean((await d.local.get(["vault"]))["vault"]);
   }
 
   /** Keep a collection by its contract, then list. */
   async function keep(network: NetworkId, account: AccountInfo, key: string): Promise<Result<NftList>> {
-    const { custom_nfts } = (await d.local.get(["custom_nfts"])) as { custom_nfts?: Partial<Record<NetworkId, string[]>> };
-    const now = await added(network);
-    if (!now.includes(key)) {
-      if (now.length >= MAX_ADDED) return fail("too_many", `At most ${MAX_ADDED} added collections.`);
-      await d.local.set({ custom_nfts: { ...(custom_nfts ?? {}), [network]: [...now, key] } });
-    }
-    return list(network, account);
+    // In the records' turn, and only while a wallet exists (run-8).
+    const refused = await (d.turn ?? ownTurn)(async () => {
+      if (!(await walletHere())) return fail("locked", "Unlock the wallet first.");
+      const { custom_nfts } = (await d.local.get(["custom_nfts"])) as { custom_nfts?: Partial<Record<NetworkId, string[]>> };
+      const now = await added(network);
+      if (!now.includes(key)) {
+        if (now.length >= MAX_ADDED) return fail("too_many", `At most ${MAX_ADDED} added collections.`);
+        await d.local.set({ custom_nfts: { ...(custom_nfts ?? {}), [network]: [...now, key] } });
+      }
+      return null;
+    });
+    return refused ?? list(network, account);
   }
 
   /** One NFT to `to`, checked as still this account's first. */

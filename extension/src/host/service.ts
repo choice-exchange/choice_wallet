@@ -306,6 +306,7 @@ export function createService(d: Deps) {
   const contacts = createContacts({
     vault: d.vault,
     local: d.local,
+    turn: records,
     lcd: sender.lcd,
     accounts: async () => (await wallets.stored()).accounts,
     rescue: async () => {
@@ -483,12 +484,19 @@ export function createService(d: Deps) {
     const { denom } = found.result;
     const a = evmAddress(denom) ?? cw20Address(denom);
     if (a) {
-      const { custom_tokens } = (await d.local.get(["custom_tokens"])) as { custom_tokens?: Partial<Record<NetworkId, string[]>> };
-      const list = Array.isArray(custom_tokens?.[net]) ? custom_tokens[net] : [];
-      if (!list.includes(a)) {
-        if (list.length >= MAX_CUSTOM) return err("too_many", `At most ${MAX_CUSTOM} added tokens.`);
+      // In the records' turn, and only while a wallet exists: one whose look-up was under way
+      // across a Reset doesn't show in the next wallet (run-8).
+      const written = await records(async () => {
+        if (!(await walletHere())) return "gone" as const;
+        const { custom_tokens } = (await d.local.get(["custom_tokens"])) as { custom_tokens?: Partial<Record<NetworkId, string[]>> };
+        const list = Array.isArray(custom_tokens?.[net]) ? custom_tokens[net] : [];
+        if (list.includes(a)) return "kept" as const;
+        if (list.length >= MAX_CUSTOM) return "too_many" as const;
         await d.local.set({ custom_tokens: { ...(custom_tokens ?? {}), [net]: [...list, a] } });
-      }
+        return "kept" as const;
+      });
+      if (written === "gone") return err("locked", "Unlock the wallet first.");
+      if (written === "too_many") return err("too_many", `At most ${MAX_CUSTOM} added tokens.`);
     }
     const f = await tokenFilter(net);
     const next = { ...f, hidden: f.hidden.filter((x) => x !== denom), shown: f.shown.includes(denom) ? f.shown : [...f.shown, denom] };
@@ -506,9 +514,20 @@ export function createService(d: Deps) {
     const f = tokenFilterFrom(filter);
     if (!f) return err("bad_request", "Not a token filter.");
     const net = await network();
-    const { token_filter } = (await d.local.get(["token_filter"])) as { token_filter?: Partial<Record<NetworkId, unknown>> };
-    await d.local.set({ token_filter: { ...(token_filter ?? {}), [net]: f } });
+    // In the records' turn, and only while a wallet exists (run-8).
+    const written = await records(async () => {
+      if (!(await walletHere())) return false;
+      const { token_filter } = (await d.local.get(["token_filter"])) as { token_filter?: Partial<Record<NetworkId, unknown>> };
+      await d.local.set({ token_filter: { ...(token_filter ?? {}), [net]: f } });
+      return true;
+    });
+    if (!written) return err("locked", "Unlock the wallet first.");
     return { ok: true, result: f };
+  }
+
+  /** Whether a wallet exists (none after a Reset): records about it are written only then. */
+  async function walletHere(): Promise<boolean> {
+    return Boolean((await d.local.get(["vault"]))["vault"]);
   }
 
   async function lock(): Promise<UiResponse<Status>> {
