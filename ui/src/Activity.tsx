@@ -319,6 +319,8 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
         <span className="title-line">
           <span className="title-text">{title}</span>
           {!a.ok && <span className="flag red">Failed</span>}
+          {/* A resting order's fill is the indexer's word alone, as an unconfirmed liquidation is. */}
+          {unkeyed(a) && <span className="flag quiet">Unconfirmed</span>}
         </span>
         <span className="sub">
           {/* A close says so where a liquidation does, in its PnL's colour. */}

@@ -5,6 +5,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { EXCHANGE_MODULE } from "@choice-wallet/chain";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { ActivityRow } from "../../ui/src/Activity";
+
 import { callVault, chain, code, handle, indexed, INJ, INJ_FUTURE, INJ_PERP, ME, ME_EVM, moved, ok, PASSWORD, PHRASE, THEM, USDC, wallet } from "./fake";
 
 type Review = { digest: string; display: { messages: Record<string, unknown>[] }; risk: { level: string; findings: { rule: string; message: string }[] }; perp?: Record<string, unknown> };
@@ -800,9 +806,13 @@ test("activity: a perp order by its market and side, with its fill and a close's
     // The default trading account's resting close, met in someone else's transaction, which
     // paid its payout into the balance.
     fill("126_1", "4", "6000000", "9000000", { subaccountId: MINE[0], payout: "260000000" }),
+    // Another, in a block where only someone else sent the account that token: not its payout.
+    fill("127_1", "4", "6000000", "9000000", { subaccountId: MINE[0], payout: "260000000" }),
   ];
-  const paid = indexed(126, THEM, ME, `260000000${USDC}`);
-  net.state.receivedTxs.push(paid);
+  // The exchange module pays a default account's close.
+  const paid = indexed(126, EXCHANGE_MODULE, ME, `260000000${USDC}`);
+  const stranger = indexed(127, THEM, ME, `260000000${USDC}`);
+  net.state.receivedTxs.push(paid, stranger);
   const { service } = await wallet(net);
   type Perp = { base?: string; long: boolean; close: boolean; fill?: { quantity: string; price: string; pnl?: { denom: string; amount: string } } };
   const page = ok<{ items: (Item & { perp?: Perp })[]; tokens: Record<string, { symbol: string }> }>(await service.handle({ type: "activity", page: 1 }));
@@ -816,14 +826,27 @@ test("activity: a perp order by its market and side, with its fill and a close's
   const folded = page.items.filter((a) => a.height === "126");
   assert.equal(folded.length, 1);
   assert.deepEqual([folded[0]!.hash, folded[0]!.perp?.fill?.payout?.amount, folded[0]!.changes], [paid.txhash.toUpperCase(), "260000000", [{ denom: USDC, amount: "260000000" }]]);
+  // A stranger's transfer at a fill's height stays its own row, and the fill its own (run-8 #55
+  // review: the fold matched on height and token alone).
+  const at127 = page.items.filter((a) => a.height === "127");
+  assert.deepEqual(at127.map((a) => [a.hash, a.kind, a.changes]).sort(), [
+    ["fill:127_1", "orderbook", []],
+    [stranger.txhash.toUpperCase(), "receive", [{ denom: USDC, amount: "260000000" }]],
+  ].sort());
   const resting = page.items.filter((a) => a.hash.startsWith("fill:"));
   assert.deepEqual(
     resting.map((a) => [a.hash, a.height, (a.perp as Perp & { resting?: unknown }).resting, a.perp?.fill?.pnl?.amount]),
     [
+      ["fill:127_1", "127", { tradeId: "127_1", account: 0 }, "9000000"],
       ["fill:125_4", "125", { tradeId: "125_4", account: 2 }, "9000000"],
       ["fill:124_1", "124", { tradeId: "124_1", account: 1 }, "9000000"],
     ],
   );
+  // The list says a fill is the indexer's word alone, as an unconfirmed liquidation does; the
+  // folded payout is the node's transaction.
+  const shown = (a: Item) => renderToStaticMarkup(createElement(ActivityRow, { a: a as never, tokens: page.tokens as never, validators: {}, dim: false, onOpen: () => {} }));
+  assert.match(shown(resting[0]!), /Unconfirmed/);
+  assert.doesNotMatch(shown(folded[0]!), /Unconfirmed/);
 });
 
 test("activity: an indexer listing thousands of liquidations costs a few small reads, a few at a time", async () => {

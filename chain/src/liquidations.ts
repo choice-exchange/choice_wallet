@@ -346,6 +346,10 @@ export function liquidationActivity(l: Liquidation, m: Pick<PerpMarket, "ticker"
   };
 }
 
+/** The exchange module's account (the first 20 bytes of sha256("exchange"), on every
+ *  network): it pays a default trading account's close into the bank balance. */
+export const EXCHANGE_MODULE = "inj14vnmw2wee3xtrsqfvpcqg35jg9v7j2vdpzx0kk";
+
 /** A fill's row key: one per resting order filled in a block. */
 export function fillKey(f: Pick<PerpFill, "tradeId">): string {
   return `fill:${f.tradeId}`;

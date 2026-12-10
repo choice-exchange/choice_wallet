@@ -14,6 +14,7 @@ import {
   EvmIndex,
   EvmRpc,
   evmAddress,
+  EXCHANGE_MODULE,
   fetchLiquidations,
   fillActivity,
   fillSummary,
@@ -717,7 +718,8 @@ export function createHoldings(d: HoldingsDeps) {
       // The rest filled in someone else's transaction: a resting order the book met, or a take
       // profit or stop loss that fired. Each order's fills in a block are a row of their own.
       // For the default trading account that transaction paid a close's payout into the
-      // balance, which the account's lists hold as a receive at that height: it folds in.
+      // balance, which the account's lists hold as a receive from the exchange module at that
+      // height: it folds in. Anyone else's transfer there stays a row of its own.
       if (me0x) {
         const groups = new Map<string, PerpFill[]>();
         for (const f of fills) {
@@ -740,7 +742,7 @@ export function createHoldings(d: HoldingsDeps) {
           const p = r.perp!;
           if (p.resting?.account !== 0 || !p.close || !p.fill?.payout) continue;
           const denom = p.fill.payout.denom;
-          const paid = items.find((a) => !folded.has(a.hash) && a.height === r.height && a.kind === "receive" && !a.signed && a.changes.length > 0 && a.changes.every((c) => c.denom === denom && !c.amount.startsWith("-")));
+          const paid = items.find((a) => !folded.has(a.hash) && a.height === r.height && a.kind === "receive" && !a.signed && a.counterparty === EXCHANGE_MODULE && a.changes.length > 0 && a.changes.every((c) => c.denom === denom && !c.amount.startsWith("-")));
           if (!paid) continue;
           folded.add(paid.hash);
           r.changes = paid.changes;
