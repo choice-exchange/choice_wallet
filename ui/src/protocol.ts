@@ -614,8 +614,9 @@ export type SendReview = {
    *  where it goes). */
   nft?: { collection: string; tokenId: string; standard: NftStandard };
   /** A rescue: where everything goes, and how many messages didn't fit (run it again).
-   *  `unrevocable`: grants that name no message type the wallet can tell, so stay. */
-  rescue?: { to: string; rest: number; unrevocable?: number };
+   *  `unrevocable`: grants that name no message type the wallet can tell, so stay.
+   *  `skipped`: the coins and CW20s left out because the chain refuses to move them. */
+  rescue?: { to: string; rest: number; unrevocable?: number; skipped?: string[] };
   /** One step of a bridge transfer: where it goes, as the quote said (the vault's reading in
    *  `display` is held to it). */
   bridge?: BridgeStepInfo;

@@ -293,6 +293,9 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     account: opts.account ?? true,
     broadcasts: [] as string[],
     simulations: 0,
+    /** Text whose presence in a simulated transaction makes the chain refuse it (a coin or
+     *  CW20 whose sends are blocked). */
+    simulateRefuses: [] as string[],
     priceCalls: 0,
     /** Choice's whole-list day reads (host/spot.ts), by path. */
     spotAsks: [] as string[],
@@ -1127,7 +1130,10 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       state.simulations++;
       // A bank send's events, as mainnet's simulate returns them: the fee, then the send.
       const { tx_bytes } = JSON.parse(String(init?.body)) as { tx_bytes: string };
-      const sendsTo = Buffer.from(tx_bytes, "base64").toString("latin1").includes(THEM);
+      const raw = Buffer.from(tx_bytes, "base64").toString("latin1");
+      const refused = state.simulateRefuses.find((x) => raw.includes(x));
+      if (refused) return json(400, { code: 3, message: `failed to execute message; message index: 0: ${refused} sends are disabled: unauthorized`, details: [] });
+      const sendsTo = raw.includes(THEM);
       const events = [
         ...moved(ME, FEE_COLLECTOR, "16000000000000inj"),
         { type: "tx", attributes: attrs({ fee: "16000000000000inj", fee_payer: ME }) },
