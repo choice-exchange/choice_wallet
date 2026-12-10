@@ -7,7 +7,7 @@ import type { NftList } from "../../ui/src/protocol";
 
 import { talisCw721 } from "@choice-wallet/chain";
 
-import { chain, code, ME_EVM, ok, serviceOn, THEM_EVM, wallet } from "./fake";
+import { chain, code, ME_EVM, ok, PASSWORD, serviceOn, THEM_EVM, wallet } from "./fake";
 
 test("an ERC1155 send: how many, checked as held, read by the vault as that send", async () => {
   const net = chain();
@@ -95,4 +95,43 @@ test("Talis's CW721s: asked once an hour across a restart; one that fails is ask
   for (const s of Object.values(scans)) s.at -= 60 * 60 * 1000;
   await list(serviceOn(net, local, session));
   assert.equal(asked().length, 2 * talis.length + 2);
+});
+
+// Run-8: a Talis scan is an account record. One in flight across a Reset wrote it back, and a
+// removed account's stayed (forgetGone didn't prune it).
+test("a Talis scan goes with its account, and one in flight across a Reset writes nothing", async () => {
+  const net = chain();
+  const honest = net.fetch;
+  let gate: Promise<void> | null = null;
+  let waiting = false;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    if (gate && String(input).includes("/cosmwasm/wasm/v1/contract/")) {
+      waiting = true;
+      await gate;
+    }
+    return honest(input, init);
+  };
+  const { service, local } = await wallet(net);
+  const scanned = () => Object.keys((local.data.get("talis_scans") ?? {}) as Record<string, unknown>);
+  // Removed: its scan goes; the first account's stays.
+  const two = ok<{ accounts: { addresses: Record<string, string> }[] }>(await service.handle({ type: "add_account" }));
+  const second = two.accounts[1]!.addresses["cosmos:injective-1"]!;
+  ok(await service.handle({ type: "nfts" }));
+  ok(await service.handle({ type: "switch_account", index: 0 }));
+  ok(await service.handle({ type: "nfts" }));
+  assert.equal(scanned().length, 2);
+  ok(await service.handle({ type: "remove_account", index: 1 }));
+  assert.ok(!scanned().some((k) => k.endsWith(second)), scanned().join());
+  assert.equal(scanned().length, 1);
+  // In flight across a Reset: nothing written after.
+  await local.set({ talis_scans: {} });
+  let open!: () => void;
+  gate = new Promise((r) => (open = r));
+  const listing = service.handle({ type: "nfts" });
+  for (let i = 0; i < 200 && !waiting; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(waiting, "the scan is waiting on the network");
+  ok(await service.handle({ type: "reset", password: PASSWORD }));
+  open();
+  await listing;
+  assert.ok(!local.data.has("talis_scans"), JSON.stringify(local.data.get("talis_scans")));
 });

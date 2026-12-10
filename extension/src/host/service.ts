@@ -299,7 +299,7 @@ export function createService(d: Deps) {
     await added.load();
     return wallets.status();
   };
-  const nfts = createNfts({ sender, local: d.local, vault: d.vault });
+  const nfts = createNfts({ sender, local: d.local, vault: d.vault, turn: records, owned });
   const inventory = createInventory({ sender, filter: tokenFilter, permit2 });
   const perps = createPerps({ sender, fetch: d.fetch, prices: showPrices, session: d.session });
   const rescue = createRescue({ sender, local: d.local, vault: d.vault, accounts: async () => (await wallets.stored()).accounts, turn: records, owned });
@@ -372,7 +372,7 @@ export function createService(d: Deps) {
         const gone = solanaMintKeys(before).filter((k) => !kept.has(k));
         if (gone.length > 0) await d.local.remove(gone);
       }
-    const got = (await d.local.get(["votes_cast", "chain_sent", "bridge_transfers", "solana_rent", "rescue", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow", "account_prefs", "liq_watch"])) as Record<string, unknown>;
+    const got = (await d.local.get(["votes_cast", "chain_sent", "bridge_transfers", "solana_rent", "rescue", "permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow", "account_prefs", "liq_watch", "talis_scans"])) as Record<string, unknown>;
     const only = (o: unknown, keep: (k: string) => boolean) => Object.fromEntries(Object.entries(isObject(o) ? o : {}).filter(([k]) => keep(k)));
     const next: Record<string, unknown> = {};
     // votes_cast[network][inj1]; chain_sent["<network> <chain> <0x>"]; rescue[inj1].
@@ -385,6 +385,8 @@ export function createService(d: Deps) {
     // seaport_signed["<chain> <0x>"]: the Seaport listings an account signed.
     if (isObject(got["seaport_signed"])) next["seaport_signed"] = only(got["seaport_signed"], (k) => has(k.split(" ")[1]));
     if (isObject(got["seaport_overflow"])) next["seaport_overflow"] = only(got["seaport_overflow"], (k) => has(k.split(" ")[1]));
+    // talis_scans["<network> <inj1>"]: the Talis collections an account was found to hold (run-8).
+    if (isObject(got["talis_scans"])) next["talis_scans"] = only(got["talis_scans"], (k) => has(k.split(" ")[1]));
     if (Array.isArray(got["bridge_transfers"])) next["bridge_transfers"] = got["bridge_transfers"].filter((t: unknown) => isObject(t) && has(t["account"]));
     if (Array.isArray(got["solana_rent"])) next["solana_rent"] = got["solana_rent"].filter((t: unknown) => isObject(t) && has(t["owner"]));
     // account_prefs {pinned, hidden}: inj1 addresses; liq_watch.alerted["<network> <0x> <nonce> <market>"]

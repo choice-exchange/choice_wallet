@@ -26,7 +26,7 @@ import type { AccountInfo, NftList, Result, SendReview } from "@choice-wallet/ui
 
 import type { createSender } from "./send";
 import type { Store } from "./service";
-import { fail } from "./util";
+import { fail, ownTurn, type Turn } from "./util";
 
 type Sender = ReturnType<typeof createSender>;
 
@@ -56,7 +56,10 @@ function tokenIdsOf(v: unknown): string[] | null {
   return [...new Set(parts.map((p) => BigInt(p).toString()))];
 }
 
-export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: string, params?: unknown): Promise<Result<T>> }) {
+/** `turn` and `owned`: a Talis scan is an account record, written in the records' turn and only
+ *  while an account still holds its owner, so one in flight across a Reset or the account's
+ *  removal doesn't write it back (run-8). */
+export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: string, params?: unknown): Promise<Result<T>>; turn?: Turn; owned?: (address: string) => Promise<boolean> }) {
   async function added(network: NetworkId): Promise<string[]> {
     const { custom_nfts } = (await d.local.get(["custom_nfts"])) as { custom_nfts?: Partial<Record<NetworkId, unknown>> };
     const list = custom_nfts?.[network];
@@ -106,9 +109,13 @@ export function createNfts(d: { sender: Sender; local: Store; vault<T>(method: s
     const asked = await cw721Holding(lcd, again ? kept.failed : all, owner);
     const heldNow = new Set([...(again ? kept.held : []), ...asked.held]);
     const scan: TalisScan = { at: again ? kept.at : now, held: all.filter((c) => heldNow.has(c)), failed: asked.failed };
-    // Read again just before writing: another account's scan may have finished meanwhile.
-    const stored = Object.fromEntries(Object.entries(await talisScansKept()).filter(([, s]) => fresh(s)));
-    await d.local.set({ talis_scans: { ...stored, [key]: scan } });
+    // Read again just before writing, in the records' turn: another account's scan may have
+    // finished meanwhile, and the account may have gone.
+    await (d.turn ?? ownTurn)(async () => {
+      if (d.owned && !(await d.owned(owner))) return;
+      const stored = Object.fromEntries(Object.entries(await talisScansKept()).filter(([, s]) => fresh(s)));
+      await d.local.set({ talis_scans: { ...stored, [key]: scan } });
+    });
     return { held: scan.held, failed: scan.failed.length };
   }
 
