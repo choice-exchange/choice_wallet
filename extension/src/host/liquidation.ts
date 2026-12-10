@@ -55,6 +55,7 @@ import type { AccountInfo, NotifyMode } from "@choice-wallet/ui/protocol";
 
 import type { createSender } from "./send";
 import type { Store } from "./service";
+import { ownTurn, type Turn } from "./util";
 import type { Notice } from "./watch";
 
 type Sender = ReturnType<typeof createSender>;
@@ -95,6 +96,9 @@ export interface LiquidationDeps {
   /** For the indexer's read of liquidations; without it, none are said. */
   fetch?: Fetch;
   now?(): number;
+  /** The queue every writer of the account records shares: the check's write is ordered with
+   *  a Reset's erase and an account's removal, and keeps only accounts held then (run-8). */
+  turn?: Turn;
 }
 
 /** Per `<network> <owner>`: `from`, when the next check reads the account's fills from (ms;
@@ -359,7 +363,15 @@ export function createLiquidationWatch(d: LiquidationDeps) {
       const key = `${network} ${a.addresses[NETWORKS[network].evm]!.toLowerCase()}`;
       if (!liquidated.some((r) => r?.key === key) && s.liquidated[key]) liq[key] = s.liquidated[key]!;
     }
-    await d.local.set({ [STATE]: { at: now(), alerted, liquidated: liq } });
+    // Written in the records' turn, for the accounts held then: a check that read the list
+    // before a Reset or a removal doesn't write the gone account's entries back (run-8).
+    await (d.turn ?? ownTurn)(async () => {
+      const held = new Set((await d.accounts()).accounts.flatMap((a) => Object.values(a.addresses)).map((x) => x.toLowerCase()));
+      if (held.size === 0) return;
+      const mine = (k: string) => held.has(k.split(" ")[1] ?? "");
+      const keep = <V>(o: Record<string, V>) => Object.fromEntries(Object.entries(o).filter(([k]) => mine(k)));
+      await d.local.set({ [STATE]: { at: now(), alerted: keep(alerted), liquidated: keep(liq) } });
+    });
     return shown;
   }
 

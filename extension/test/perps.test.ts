@@ -945,3 +945,41 @@ test("liquidation alerts: removing an account forgets where its alerts were", as
   ok(await service.handle({ type: "remove_account", index: 1 }));
   assert.deepEqual(kept(), []);
 });
+
+// Run-8: the check's write wasn't ordered with the account records: one in flight across a
+// removal or a Reset wrote the gone account's entries back from the list it read before.
+test("liquidation alerts: a check in flight across a removal or a Reset writes nothing of the gone account", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  const honest = net.fetch;
+  let gate: Promise<void> | null = null;
+  let waiting = false;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    if (gate) {
+      waiting = true;
+      await gate;
+    }
+    return honest(input, init);
+  };
+  const { service, local } = await wallet(net);
+  const check = () => (service as unknown as { liquidationCheck(): Promise<unknown[]> }).liquidationCheck();
+  const kept = () => Object.keys(((local.data.get("liq_watch") as { liquidated?: Record<string, unknown> } | undefined)?.liquidated) ?? {});
+  const held = async (during: () => Promise<unknown>) => {
+    let open!: () => void;
+    waiting = false;
+    gate = new Promise((r) => (open = r));
+    const running = check();
+    for (let i = 0; i < 200 && !waiting; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(waiting, "the check is waiting on the network");
+    await during();
+    gate = null;
+    open();
+    await running;
+  };
+  const two = ok<{ accounts: { addresses: Record<string, string> }[] }>(await service.handle({ type: "add_account" }));
+  const second = Object.values(two.accounts[1]!.addresses).find((a) => /^0x[0-9a-fA-F]{40}$/.test(a))!.toLowerCase();
+  ok(await service.handle({ type: "switch_account", index: 1 }));
+  await held(async () => ok(await service.handle({ type: "remove_account", index: 1 })));
+  assert.ok(!kept().includes(`mainnet ${second}`), kept().join());
+  await held(async () => ok(await service.handle({ type: "reset", password: PASSWORD })));
+  assert.ok(!local.data.has("liq_watch"), JSON.stringify(local.data.get("liq_watch")));
+});

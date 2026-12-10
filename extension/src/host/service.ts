@@ -355,6 +355,7 @@ export function createService(d: Deps) {
     threshold: liqAlert,
     show: async (n) => (d.showNotice ? d.showNotice(n) : false),
     fetch: d.fetch,
+    turn: records,
   });
 
   /** After accounts went away: forget what was kept for them, in every per-account record,
