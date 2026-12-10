@@ -889,8 +889,8 @@ export function createService(d: Deps) {
       case "perp_markets":
         return perps.markets(await network());
       case "token_logos":
-        if (!Array.isArray(r.denoms)) return err("bad_request", "Which tokens?");
-        return { ok: true, result: await logos.logos(await network(), r.denoms) };
+        if (!Array.isArray(r.marks)) return err("bad_request", "Which tokens?");
+        return { ok: true, result: await logos.logos(await network(), r.marks) };
       case "perp_book":
         return perps.book(await network(), r.market);
       case "add_chain":

@@ -229,7 +229,9 @@ export type UiRequest =
   | { type: "prepare_subaccount_withdraw"; nonce: number }
   /** Kept logos (WebP data URLs the wallet drew) of these denoms, those that have one. Read
    *  from disk only. */
-  | { type: "token_logos"; denoms: string[] }
+  /** Each token by its denom and the symbol drawn beside its logo: a logo shows only beside
+   *  the name it was vetted under. Answered by `${denom}|${symbol}`. */
+  | { type: "token_logos"; marks: { denom: string; symbol: string }[] }
   /** Coins between the balance and a trading account, or between two: by nonce, 0 for the
    *  balance (the default trading account). `amount` in base units, or "max". */
   | { type: "prepare_trading_move"; from: number; to: number; denom: string; amount: string }

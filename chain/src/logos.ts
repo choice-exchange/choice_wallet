@@ -176,6 +176,16 @@ export function choiceLogos(network: NetworkId, lists: readonly (readonly Listed
   return out;
 }
 
+/** The folded symbol (`confusableKey`) each logo of `choiceLogos` was accepted under, by the
+ *  same key: a logo shows only beside a name that folds the same (run-8: chain metadata can
+ *  rename a listed token after its logo was vetted). */
+export function choiceLogoSymbols(network: NetworkId, lists: readonly (readonly ListedLogo[])[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const { entries, barred } = accepted(network, lists);
+  for (const { keys, l } of entries) for (const k of keys) if (!barred.has(k) && !out.has(k)) out.set(k, confusableKey(l.symbol));
+  return out;
+}
+
 /** A launchpad token's symbol and name as its launch gave them, by bank denom, for a token the
  *  chain names only by its denom (Sprout's first launchpad: `factory/…/shroom_11_…` is BERB).
  *  Taken only where its logo would be: not barred, not named like a verified token or one on
