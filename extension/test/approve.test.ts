@@ -234,6 +234,27 @@ test("a site's token approval or transfer is weighed against what the account ho
   assert.ok(rules(most).includes("most_of_balance"), JSON.stringify(most.risk));
 });
 
+// Run-8: Permit2's approve names its token in calldata, not as the contract called, so no
+// balance reached the rules and a site's over the balance read as capped. Injective EVM and Base.
+test("a site's Permit2 approve is weighed against what the account holds of its token", async () => {
+  const word = (n: bigint) => n.toString(16).padStart(64, "0");
+  const rules = (r: DappReview) => r.risk.findings.map((f) => f.rule);
+  const net = chain({ evm: { [USDT_ERC20]: 1_000_000n } });
+  net.state.base.usdc = 1_000_000n;
+  const { review, site } = await evmConnected(net);
+  const permit2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+  const weigh = async (token: string) => {
+    const approve = (n: bigint) => `0x87517c45${word(BigInt(token))}${THEM_WORD}${word(n)}${word(1_800_000_000n)}`;
+    const over = await review("eth_sendTransaction", [{ from: ME_EVM, to: permit2, data: approve(25_000_000n) }]);
+    assert.deepEqual([over.risk.level, rules(over).includes("allowance_over_balance")], ["red", true], JSON.stringify(over.risk));
+    const under = await review("eth_sendTransaction", [{ from: ME_EVM, to: permit2, data: approve(100_000n) }]);
+    assert.ok(rules(under).includes("permit2_limited") && !rules(under).includes("allowance_over_balance"), JSON.stringify(under.risk));
+  };
+  await weigh(USDT_ERC20);
+  assert.deepEqual(await site("wallet_switchEthereumChain", [{ chainId: "0x2105" }]), { result: null });
+  await weigh(BASE_USDC);
+});
+
 // Run-7: the balance read stopped at the first 64 CW20s the site's messages named, so 64
 // calls on other contracts ahead of an allowance hid the balance and the Red with it.
 test("a CW20 allowance over the balance stays red behind 64 other CW20 calls", async () => {

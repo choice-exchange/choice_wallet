@@ -693,7 +693,10 @@ fn contract_display(entry: &Entry, r: &TxRequest, selector: Option<[u8; 4]>) -> 
                 return json!({ "type": "approve", "spender": hex_addr(&spender), "amount": amount.to_string() });
             }
         }
-        Some(choice::PERMIT2_APPROVE) if choice.is_some_and(|c| tx.to == c.permit2()) => {
+        // Permit2 sits at one address on every chain: its approve reads the same on each (run-8).
+        Some(choice::PERMIT2_APPROVE)
+            if EthAddress::parse_hex("0x000000000022D473030F116dDEE9F6B43aC78BA3").is_ok_and(|p| tx.to == p) =>
+        {
             if let Ok(v) = abi::decode(&[Ty::Word, Ty::Word, Ty::Word, Ty::Word], args)
                 && let (Ok(token), Ok(spender), Ok(amount), Ok(expiration)) =
                     (v[0].address(), v[1].address(), v[2].uint_bits(160), v[3].small(48))

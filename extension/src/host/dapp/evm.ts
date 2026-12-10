@@ -626,10 +626,16 @@ export function createEvmSite(core: SiteCore) {
           // What the account holds of the token an approval or transfer is for, by its address,
           // so the rules weigh the amount against it as they do the wallet's own (run-6: a site's
           // review never carried it, so an approval over the balance read as capped).
+          // Permit2's approve(token, spender, amount, expiration) names its token in calldata,
+          // read in its exact form only (run-8: a site's over the balance read as capped).
           const held: Record<string, string> = {};
-          if (FUNGIBLE_CALLS.has(filled.tx.data.slice(0, 10).toLowerCase())) {
-            const [b] = await rpc.erc20Balances([filled.tx.to], from).catch(() => [null]);
-            if (typeof b === "bigint") held[filled.tx.to.toLowerCase()] = b.toString();
+          const sel = filled.tx.data.slice(0, 10).toLowerCase();
+          const arg0 = filled.tx.data.slice(10, 74);
+          const permit2Token = sel === "0x87517c45" && /^0x[0-9a-fA-F]{264}$/.test(filled.tx.data) && /^0{24}/.test(arg0) ? `0x${arg0.slice(24)}` : null;
+          const token = FUNGIBLE_CALLS.has(sel) ? filled.tx.to : permit2Token;
+          if (token) {
+            const [b] = await rpc.erc20Balances([token], from).catch(() => [null]);
+            if (typeof b === "bigint") held[token.toLowerCase()] = b.toString();
           }
           // What comes back counts only in a token the wallet lists here: name them for the rules.
           if (chain.kind === "injective") return { request, checkedBy: filled.checkedBy, ...sim, extra: { ...sim.extra, ...signatureContext(network, chain).extra, ...funded, balances: held } };

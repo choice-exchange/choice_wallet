@@ -1353,10 +1353,12 @@ fn contract_call(
                 // so nothing that keys on an unread call (a failed simulation, Seaport) skips it.
                 let expiration = expiration.to_u64().expect("48 bits");
                 if !amount.is_zero() || tx.to == permit2() {
-                    // The wallet's own, within what the account holds of the token.
-                    let own = ctx.origin.is_none()
-                        && !crate::amounts::balance(ctx, &token.to_checksum_hex()).is_some_and(|b| amount > b);
-                    let mut f = swap::permit2_approve(choice, &token, &spender, amount, expiration, own);
+                    // Over what the account holds of the token: red, as the same grant made by
+                    // an ERC20 approve is, from a site or the wallet's own (run-8).
+                    let over_balance =
+                        crate::amounts::balance(ctx, &token.to_checksum_hex()).is_some_and(|b| amount > b);
+                    let own = ctx.origin.is_none() && !over_balance;
+                    let mut f = swap::permit2_approve(choice, &token, &spender, amount, expiration, own, over_balance);
                     // Turbo: the wallet's own, all of the token, to one of Choice's swap
                     // contracts (not its position manager), ending no later than Turbo does.
                     if ctx.origin.is_none()
@@ -4072,6 +4074,7 @@ mod tests {
             U256::from_u128(5),
             1_893_456_000,
             false,
+            false,
         );
         assert!(
             named.message.starts_with("Choice's position manager could spend"),
@@ -4175,7 +4178,7 @@ mod tests {
             "{}",
             a.findings[0].message
         );
-        // The wallet's own swap step: said, not warned of; over the balance it stays amber.
+        // The wallet's own swap step: said, not warned of; over the balance it is red.
         let a = grade(&p2(small, soon));
         assert_eq!((a.level, a.findings[0].rule), (Level::Info, "permit2_limited"));
         assert_eq!(
@@ -4190,10 +4193,42 @@ mod tests {
             .into(),
             ..Context::default()
         };
-        assert_eq!(
-            evm_transaction(&p2(small, soon), &EvmSide::injective(&MAINNET), &poor).level,
-            Level::Amber
-        );
+        let a = evm_transaction(&p2(small, soon), &EvmSide::injective(&MAINNET), &poor);
+        assert_eq!((a.level, a.findings[0].rule), (Level::Red, "allowance_over_balance"));
+        // Run-8: a site's, over what the account holds, is red on Injective EVM and elsewhere,
+        // as the same grant made by an ERC20 approve is; within it, the amber it was.
+        let poor_site = Context {
+            origin: Some("https://app.example".into()),
+            origin_known: true,
+            ..poor.clone()
+        };
+        let elsewhere = EvmSide {
+            injective: None,
+            cctp: None,
+        };
+        for side in [EvmSide::injective(&MAINNET), elsewhere] {
+            let a = evm_transaction(&p2(small, soon), &side, &poor_site);
+            assert_eq!((a.level, a.findings[0].rule), (Level::Red, "allowance_over_balance"));
+            let erc20 = evm_transaction(
+                &req(
+                    EthAddress::from_bytes([0x11; 20]),
+                    call(APPROVE, &[addr_word(*aggregator.as_bytes()), small]),
+                ),
+                &side,
+                &poor_site,
+            );
+            assert_eq!((erc20.level, erc20.findings[0].rule), (a.level, a.findings[0].rule));
+            let rich = Context {
+                balances: [(
+                    EthAddress::from_bytes([0x11; 20]).to_checksum_hex(),
+                    "5000000".to_owned(),
+                )]
+                .into(),
+                ..poor_site.clone()
+            };
+            let a = evm_transaction(&p2(small, soon), &side, &rich);
+            assert_eq!((a.level, a.findings[0].rule), (Level::Amber, "permit2_limited"));
+        }
         // To a spender that isn't Choice's: amber, the wallet's own or not.
         let other = req(
             permit2,
