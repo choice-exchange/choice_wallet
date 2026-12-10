@@ -184,6 +184,11 @@ test("broadcast: success, already relayed by a retry, and refusals", async () =>
   assert.deepEqual(await lcd(relayed.fetch).broadcast("0a00", "H"), { hash: "H", uncertain: true });
   const seq = fake({ "a.example": () => "network-error", "b.example": () => ok(32, "account sequence mismatch") });
   assert.deepEqual(await lcd(seq.fetch).broadcast("0a00", "H"), { hash: "H", uncertain: true });
+  // Run-8: after an endpoint that refused before sending (busy), a sequence mismatch is the
+  // refusal it would be at the first, and "already in the mempool" is sure.
+  const busy = () => ({ status: 429, body: {} });
+  await assert.rejects(lcd(fake({ "a.example": busy, "b.example": () => ok(32, "account sequence mismatch") }).fetch).broadcast("0a00", "H"), /sequence mismatch/);
+  assert.deepEqual(await lcd(fake({ "a.example": busy, "b.example": () => ok(19, "tx already exists in cache") }).fetch).broadcast("0a00", "H"), { hash: "H", uncertain: false });
   // On the first try, a sequence mismatch is a real refusal.
   await assert.rejects(lcd(fake({ "a.example": () => ok(32, "account sequence mismatch, expected 3, got 2: incorrect account sequence") }).fetch).broadcast("0a00", "H"), /sequence mismatch/);
   // The sentry's way of refusing a tx: HTTP 500 with the chain's error.
