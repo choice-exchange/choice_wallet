@@ -141,10 +141,16 @@ pub struct Context {
     /// contract address, or `native` for an EVM chain's coin.
     #[serde(default)]
     pub balances: BTreeMap<String, String>,
-    /// CW20 contracts a site's request spends whose balance the host didn't read (past its
-    /// cap, or unanswered): weighed as unknown, never as nothing to weigh (run-7).
+    /// Tokens a site's request spends whose balance the host didn't read (past its cap, or
+    /// unanswered): CW20 and ERC20 contracts, and `native`. Weighed as unknown, never as
+    /// nothing to weigh (run-7, run-8 NV12).
     #[serde(default)]
     pub balances_unread: Vec<String>,
+    /// The account's bank balances couldn't be read: every bank denom, and `native` (Injective's
+    /// coin), is weighed as unknown (run-8 NV12: a failed read had emptied `balances`, and the
+    /// rules that weigh amounts against them went quiet).
+    #[serde(default)]
+    pub bank_unread: bool,
     /// The user's address book, and the user's own accounts.
     #[serde(default)]
     pub address_book: Vec<Contact>,

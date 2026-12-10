@@ -117,6 +117,16 @@ pub(crate) fn balance(ctx: &Context, token: &str) -> Option<U256> {
     keyed.get(&key(token)).copied().flatten()
 }
 
+/// Whether the host asked for `token`'s balance and couldn't read it: weighed as unknown,
+/// never as nothing to weigh (run-7, run-8 NV12). A bank denom is unread with the bank's read;
+/// a CW20 or ERC20 contract (`inj1…`, `0x…`: no bank denom starts so) only by name, since each
+/// is read on its own.
+pub(crate) fn balance_unread(ctx: &Context, token: &str) -> bool {
+    let k = key(token);
+    ctx.balances_unread.iter().any(|c| key(c).eq_ignore_ascii_case(&k))
+        || (ctx.bank_unread && !token.starts_with("0x") && !token.starts_with("inj1"))
+}
+
 /// What a token's total is for, as the warnings name it: sent, or held by the orderbook
 /// (a position's margin, or what a spot order trades), which backs a trade rather than
 /// going to anyone. Ordered: a total with an order's hold in it is named for the orders.
@@ -180,7 +190,7 @@ impl Outflows {
                 // A balance the host asked for and couldn't read (past the review's cap, or
                 // the read failed) is not one with nothing to weigh: run-7 said so for an
                 // allowance, run-8 for what is sent, burned or held too.
-                if *used != Use::Move && ctx.balances_unread.iter().any(|c| c == token) {
+                if *used != Use::Move && balance_unread(ctx, token) {
                     out.push(finding(
                         "balance_unread",
                         Level::Amber,
@@ -330,6 +340,26 @@ mod tests {
         };
         assert_eq!(check(&read, sent), [("most_of_balance", Level::Amber)]);
         assert_eq!(check(&Context::default(), sent), []);
+        // Run-8 NV12: the bank's read failed: a bank denom, and Injective's coin, are unread;
+        // a CW20 is read on its own, so the bank's failure says nothing of it.
+        let bank = Context {
+            bank_unread: true,
+            ..Default::default()
+        };
+        let inj = |o: &mut Outflows| o.add_str("inj", "400");
+        let factory = |o: &mut Outflows| o.add_str("factory/inj1zz7ewwq7e5hr9jrz4mxhacgmhpqh3vk7tclw4w/t", "1");
+        let native = |o: &mut Outflows| o.add_str("native", "1");
+        for used in [inj, factory, native] {
+            assert_eq!(check(&bank, used), [("balance_unread", Level::Amber)]);
+        }
+        assert_eq!(check(&bank, sent), []);
+        // A contract named unread in another case or form is the same contract.
+        let upper = Context {
+            balances_unread: vec!["0xABCDEF0000000000000000000000000000000001".into()],
+            ..Default::default()
+        };
+        let erc20 = |o: &mut Outflows| o.add_str("0xabcdef0000000000000000000000000000000001", "1");
+        assert_eq!(check(&upper, erc20), [("balance_unread", Level::Amber)]);
     }
 
     #[test]

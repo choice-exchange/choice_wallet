@@ -436,15 +436,19 @@ export function createDapps(h: DappHost) {
   async function reviewContext(network: NetworkId, account: AccountInfo, origin: string, known: boolean) {
     const net = NETWORKS[network];
     const balances: Record<string, string> = {};
+    // Unread, the rules weigh every bank denom as unknown, not as nothing to weigh (run-8 NV12:
+    // a site that could fail this read took most_of_balance and its kin off its review).
+    let bank_unread = false;
     try {
       const me = account.addresses[net.cosmos]!;
       for (const c of await (await h.sender.lcd(network)).balances(me)) balances[c.denom] = c.amount;
       if (balances["inj"]) balances["native"] = balances["inj"];
     } catch (e) {
       if (!(e instanceof Unreachable || e instanceof ChainError)) throw e;
+      bank_unread = true;
     }
     // The pinned CW20 adapter is the wallet's conversion; any other redeem-shaped contract is new.
-    return { origin, origin_known: known, balances, known_contracts: [net.cw20Adapter], symbols: { native: "INJ", inj: "INJ" }, ...(await h.sender.riskFacts(network, null)) };
+    return { origin, origin_known: known, balances, ...(bank_unread ? { bank_unread } : {}), known_contracts: [net.cw20Adapter], symbols: { native: "INJ", inj: "INJ" }, ...(await h.sender.riskFacts(network, null)) };
   }
 
   /** Whether request `w` is still waiting: nothing has ended it since it was claimed. */
@@ -616,7 +620,9 @@ const balancesIn = (c: unknown): Record<string, string> => (isObject(c) && isObj
 /** A review context with a builder's extra facts added: its balances join the context's
  *  rather than replace them. */
 function withExtra(base: Record<string, unknown>, extra: Record<string, unknown> | undefined): Record<string, unknown> {
-  return { ...base, ...extra, balances: { ...balancesIn(base), ...balancesIn(extra) } };
+  // What either couldn't read stays unread: the other's list doesn't replace it (run-8 NV12).
+  const unread = [...new Set([base, extra ?? {}].flatMap((x) => (Array.isArray(x["balances_unread"]) ? x["balances_unread"].filter((t): t is string => typeof t === "string") : [])))];
+  return { ...base, ...extra, balances: { ...balancesIn(base), ...balancesIn(extra) }, ...(unread.length > 0 ? { balances_unread: unread } : {}) };
 }
 
 /** CW20 calls that spend the signer's own tokens, or let someone else take them. */

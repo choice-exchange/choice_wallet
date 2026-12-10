@@ -6,7 +6,7 @@ use choice_wallet_evm::U256;
 use serde_json::json;
 
 use crate::addresses::{known_contract, own_name, recipient, same};
-use crate::amounts::{Outflows, UNLIMITED, balance};
+use crate::amounts::{Outflows, UNLIMITED, balance, balance_unread};
 use crate::orders;
 use crate::text::{clip, date, msg_name, short};
 use crate::{Assessment, Context, Finding, Level, finding, site};
@@ -1139,7 +1139,7 @@ fn allowance(ctx: &Context, token: &str, spender: &str, amount: &str, expires: O
             format!("{s} could take more of this token than you hold now."),
             params,
         )
-    } else if ctx.balances_unread.iter().any(|c| c == token) {
+    } else if balance_unread(ctx, token) {
         // As the Approvals screen grades a balance it couldn't read: never below a read one.
         finding(
             "allowance_over_balance",

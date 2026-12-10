@@ -500,6 +500,8 @@ export function createEvmSite(core: SiteCore) {
       tokens,
       context: {
         balances: held === null ? {} : { native: held.toString() },
+        // Unread, weighed as unknown (run-8 NV12).
+        ...(held === null ? { balances_unread: ["native"] } : {}),
         symbols: { native: chain.native.symbol, ...(usdcKnown ? { [usdcKnown]: "USDC" } : {}) },
         ...(usdcKnown ? { decimals: { [usdcKnown]: 6 } } : {}),
         ...(from ? { endpoint_from: from } : {}),
@@ -646,6 +648,8 @@ export function createEvmSite(core: SiteCore) {
           // Permit2's approve(token, spender, amount, expiration) names its token in calldata,
           // read in its exact form only (run-8: a site's over the balance read as capped).
           const held: Record<string, string> = {};
+          // A balance the read didn't answer is weighed as unknown (run-8 NV12).
+          const unread: string[] = [];
           const sel = filled.tx.data.slice(0, 10).toLowerCase();
           const arg0 = filled.tx.data.slice(10, 74);
           const permit2Token = sel === "0x87517c45" && /^0x[0-9a-fA-F]{264}$/.test(filled.tx.data) && /^0{24}/.test(arg0) ? `0x${arg0.slice(24)}` : null;
@@ -653,11 +657,15 @@ export function createEvmSite(core: SiteCore) {
           if (token) {
             const [b] = await rpc.erc20Balances([token], from).catch(() => [null]);
             if (typeof b === "bigint") held[token.toLowerCase()] = b.toString();
+            else unread.push(token.toLowerCase());
           }
+          const unreadCtx = unread.length > 0 ? { balances_unread: unread } : {};
           // What comes back counts only in a token the wallet lists here: name them for the rules.
-          if (chain.kind === "injective") return { request, checkedBy: filled.checkedBy, ...sim, extra: { ...sim.extra, ...signatureContext(network, chain).extra, ...funded, balances: held } };
+          if (chain.kind === "injective") return { request, checkedBy: filled.checkedBy, ...sim, extra: { ...sim.extra, ...signatureContext(network, chain).extra, ...funded, balances: held, ...unreadCtx } };
           const extra = await elsewhere(network, chain, rpc, filled.tx.to, filled.held);
           Object.assign(extra.context, funded, { balances: { ...extra.context.balances, ...held } });
+          const unreadAll = [...(extra.context.balances_unread ?? []), ...unread];
+          if (unreadAll.length > 0) Object.assign(extra.context, { balances_unread: unreadAll });
           // The tokens the simulation moves, named (a few: each is a read of the token).
           for (const c of sim.simulation?.ok ? sim.simulation.changes : []) {
             if (!c.denom.startsWith("evm:") || extra.tokens[c.denom] || Object.keys(extra.tokens).length >= 8) continue;

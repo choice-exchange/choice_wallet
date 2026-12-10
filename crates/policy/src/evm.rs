@@ -11,7 +11,7 @@ use choice_wallet_injective::{choice, positions, talis};
 use serde_json::json;
 
 use crate::addresses::{known_contract, recipient};
-use crate::amounts::{Outflows, UNLIMITED, balance};
+use crate::amounts::{Outflows, UNLIMITED, balance, balance_unread};
 use crate::text::short;
 use crate::{Assessment, Context, Finding, Level, finding, site};
 use crate::{bridge, swap};
@@ -557,8 +557,8 @@ pub fn evm_transaction(req: &TxRequest, chain: &EvmSide<'_>, ctx: &Context) -> A
         ));
     }
     // The amount plus the most gas could cost, against the native balance.
+    let max_gas = U256::product(u128::from(tx.gas_limit), tx.max_fee_per_gas);
     if let Some(bal) = balance(ctx, "native") {
-        let max_gas = U256::product(u128::from(tx.gas_limit), tx.max_fee_per_gas);
         if tx.value.checked_add(&max_gas).is_none_or(|need| need > bal) {
             out.push(finding(
                 "gas_over_balance",
@@ -567,6 +567,14 @@ pub fn evm_transaction(req: &TxRequest, chain: &EvmSide<'_>, ctx: &Context) -> A
                 json!({ "value": tx.value.to_string(), "max_gas_cost": max_gas.to_string(), "balance": bal.to_string() }),
             ));
         }
+    } else if balance_unread(ctx, "native") && !out.iter().any(|f| f.rule == "balance_unread") {
+        // Unread, it is weighed as unknown, never as covered (run-8 NV12).
+        out.push(finding(
+            "balance_unread",
+            Level::Amber,
+            "The wallet couldn't read how much this account holds, so it can't tell whether it covers the amount and the maximum fee.".into(),
+            json!({ "token": "native", "value": tx.value.to_string(), "max_gas_cost": max_gas.to_string() }),
+        ));
     }
     Assessment::from(out)
 }
@@ -1645,6 +1653,18 @@ pub(crate) fn erc20_allowance(
             "allowance_over_balance",
             Level::Red,
             format!("{} could take more of this token than you hold now.", capitalized(&s)),
+            params,
+        )
+    } else if balance(ctx, token).is_none() && balance_unread(ctx, token) {
+        // As a CW20's (run-7): a balance the wallet couldn't read is never below a read one
+        // (run-8 NV12: a refused balanceOf left it amber).
+        finding(
+            "allowance_over_balance",
+            Level::Red,
+            format!(
+                "{} could spend this token, and the wallet couldn't read how much you hold.",
+                capitalized(&s)
+            ),
             params,
         )
     } else {
@@ -3861,6 +3881,57 @@ mod tests {
             .collect();
         // 60 is over half; 60 + 100,000 gas at 1 wei is over the balance.
         assert_eq!(rules, ["most_of_balance", "gas_over_balance"]);
+    }
+
+    /// Run-8 NV12: a native or ERC20 balance the host couldn't read is weighed as unknown:
+    /// the value, the fee and an approval aren't graded as covered by it.
+    #[test]
+    fn an_unread_balance_is_weighed_as_unknown() {
+        let rules = |r: &TxRequest, ctx: &Context| {
+            evm_transaction(r, &EvmSide::injective(&MAINNET), ctx)
+                .findings
+                .iter()
+                .map(|f| (f.rule, f.level))
+                .collect::<Vec<_>>()
+        };
+        // Injective's bank read failed: a value send, and a call paying only its fee.
+        let bank = Context {
+            bank_unread: true,
+            ..Default::default()
+        };
+        let mut send = req(EthAddress::from_bytes([0x55; 20]), vec![]);
+        send.tx.value = U256::from_u128(60);
+        assert_eq!(rules(&send, &bank), [("balance_unread", Level::Amber)]);
+        send.tx.value = U256::ZERO;
+        assert_eq!(rules(&send, &bank), [("balance_unread", Level::Amber)]);
+        // Elsewhere, its coin's read failed.
+        let native = Context {
+            balances_unread: vec!["native".into()],
+            ..Default::default()
+        };
+        assert_eq!(rules(&send, &native), [("balance_unread", Level::Amber)]);
+        // Read, or not asked for: as before.
+        assert_eq!(rules(&send, &Context::default()), []);
+        // An ERC20 whose balanceOf was refused: an approval is red, as over a read balance.
+        let token = EthAddress::from_bytes([0x44; 20]);
+        let approve = req(
+            token,
+            call(
+                APPROVE,
+                &[addr_word([0x66; 20]), U256::from_u128(5_000_000).to_be_bytes()],
+            ),
+        );
+        let unread = Context {
+            balances_unread: vec![token.to_checksum_hex().to_lowercase()],
+            ..Default::default()
+        };
+        let a = evm_transaction(&approve, &EvmSide::injective(&MAINNET), &unread);
+        assert_eq!((a.level, a.findings[0].rule), (Level::Red, "allowance_over_balance"));
+        let a = evm_transaction(&approve, &EvmSide::injective(&MAINNET), &Context::default());
+        assert_eq!((a.level, a.findings[0].rule), (Level::Amber, "allowance"));
+        // The bank's read says nothing of an ERC20's.
+        let a = evm_transaction(&approve, &EvmSide::injective(&MAINNET), &bank);
+        assert_eq!(a.findings[0].rule, "allowance");
     }
 
     fn route(name: &str) -> (EthAddress, U256, Vec<u8>, EthAddress) {
