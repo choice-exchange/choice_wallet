@@ -42,6 +42,10 @@ export interface Network {
     /** Choice's EVM pools (a PancakeSwap Infinity deployment): its CL position manager, whose
      *  ERC721s are the positions. Null where the wallet doesn't know it. */
     clPositionManager: string | null;
+    /** Choice's own pool hooks (its launch pools' fee hook and guard hook). A position in a
+     *  pool run by any other hook is in a pool outside Choice's, even at its manager, which
+     *  takes any pool key: anyone can open one and mint a position to this account (run-8). */
+    clHooks: readonly string[];
   };
   /** Circle's CCTP V2: native USDC (bank denom `erc20:` + `usdc`), TokenMessengerV2, which
    *  burns it to send it to another chain, and MessageTransmitterV2, which mints what comes
@@ -104,6 +108,8 @@ export const NETWORKS: Readonly<Record<NetworkId, Network>> = {
       clmmManager: "inj1eag2kjzs5ma5sflxvlhaacdxxpvdjg4ny7yg3g",
       // "Pancakeswap Infinity Positions NFT" (PCS-INFINITY-POSM), CLPositionManager (checked 2026-12-07).
       clPositionManager: "0x97Bd3c29ad3826bcA9f548847f3734B10751841F",
+      // LaunchPoolFeeHook and LaunchPoolGuardHook, as Choice's address book names them (2026-12-10).
+      clHooks: ["0x4baC811606b5b91A9cE6187330d255B8134169B4", "0x700924558Af21DB531090E19B104702414Aabf2B"],
     },
     cctp: {
       usdc: "0xa00C59fF5a080D2b954d0c75e46E22a0c371235a",
@@ -160,6 +166,7 @@ export const NETWORKS: Readonly<Record<NetworkId, Network>> = {
       // "Choice CLMM Manager", code 39613, as Choice's testnet app uses it (2026-11-09).
       clmmManager: "inj1srtw4f8yzf4dvnmqr02n7qhpt2px0zf0v9lz5e",
       clPositionManager: null,
+      clHooks: [],
     },
     cctp: {
       usdc: "0x0C382e685bbeeFE5d3d9C29e29E341fEE8E84C5d",

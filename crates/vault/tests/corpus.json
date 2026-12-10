@@ -607,7 +607,8 @@
     "level": "amber",
     "rules": [
      "contract_call_unread",
-     "new_contract"
+     "new_contract",
+     "position_collect"
     ]
    }
   },
@@ -625,10 +626,9 @@
    "auth_info_bytes": "Cl4KVAotL2luamVjdGl2ZS5jcnlwdG8udjFiZXRhMS5ldGhzZWNwMjU2azEuUHViS2V5EiMKIQI3sLt6gojTjtSaUktdyYz/PrXKgkyfncDf2z2c1gDymRIECgIIARgyEh0KFwoDaW5qEhAxMTg1MDQ5MDAwMDAwMDAwEJmqSA==",
    "account_number": "12345",
    "expect": {
-    "level": "amber",
+    "level": "info",
     "rules": [
-     "contract_call_unread",
-     "new_contract"
+     "position_collect"
     ]
    }
   },

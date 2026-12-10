@@ -11,6 +11,8 @@ import type { DappReview } from "../../ui/src/protocol";
 import { shown } from "../../ui/src/review";
 
 import { cw721Moves } from "../src/host/dapp/cosmos";
+import { chainFloors } from "../src/host/dapp/evm";
+import { chainCoin, CHAINS, chainUsdc } from "@choice-wallet/chain";
 import { BASE_USDC, base58Decode, BLOCKED_COSMOS_SITE, BLOCKED_SITE, bs58, callVault, chain, CHOICE_ROUTES, code, ERC20, exchangeDeposits, handle, INJ, INJ_PERP, INJ_USDT_MARKET, ME, ME_EVM, ME_SOL, ME_SOL_USDC, ok, PASSWORD, PHRASE, SOL_USDC, solTransfer, THEM, THEM_EVM, THEM_SOL, USDT, USDT_ERC20, wallet } from "./fake";
 
 const SITE = "https://app.example";
@@ -211,8 +213,12 @@ test("a site on a phishing blocklist isn't connected, and its requests are Block
   assert.equal((w.req as { blocked?: boolean }).blocked, undefined);
   ok(await s.service.handle({ type: "dapp_answer", id: w.id, approve: true }));
   assert.deepEqual(await asked, { result: [ME_EVM.toLowerCase()] });
+  // On Base before the listing (run-8: its pick kept answering after it).
+  assert.deepEqual(await s.page(SITE)("wallet_switchEthereumChain", [{ chainId: "0x2105" }]), { result: null });
+  assert.deepEqual(await s.page(SITE)("eth_chainId"), { result: "0x2105" });
   fresh.state.blocklists.down = false;
   fresh.state.blocklists.keplr.push("app.example");
+  assert.deepEqual([await s.page(SITE)("eth_chainId"), await s.page(SITE)("net_version")], [{ result: "0x6f0" }, { result: "1776" }]);
   assert.equal((await s.page(SITE)("personal_sign", ["0x6869", ME_EVM])).error?.code, 4100);
   assert.deepEqual(await s.page(SITE)("eth_accounts"), { result: [] });
   assert.deepEqual(await s.page(SITE)("wallet_getPermissions"), { result: [] });
@@ -343,6 +349,22 @@ test("each site on its own EVM chain: switched freely within the network, the ne
   assert.deepEqual(await page(OTHER)("eth_chainId"), { result: "0x59f" });
 });
 
+// Run-8: on Arc the coin is USDC (18 decimals); it had no price, so it had no dust floor and a
+// sliver of it back kept a USDC drain amber. Priced as the USDC it is.
+test("Arc's coin has a dollar floor, as USDC at the coin's decimals", () => {
+  const arc = CHAINS.mainnet.find((c) => c.key === "arc")!;
+  const base = CHAINS.mainnet.find((c) => c.key === "base")!;
+  const prices = new Map([
+    [chainUsdc(arc.caip2), "1"],
+    [chainUsdc(base.caip2), "1"],
+    [chainCoin(base.caip2), "4000"],
+  ]);
+  assert.deepEqual(chainFloors(arc, prices), { native: (10n ** 18n).toString(), [arc.usdc.toLowerCase()]: "1000000" });
+  assert.deepEqual(chainFloors(base, prices), { native: (25n * 10n ** 13n).toString(), [base.usdc.toLowerCase()]: "1000000" });
+  // Without USDC's price, Arc's coin has none either.
+  assert.deepEqual(chainFloors(arc, new Map()), {});
+});
+
 // Run-3: a site's EVM call the wallet can't read is simulated on the user's own node, and what
 // it would move is shown and weighed: the account's tokens paid to someone else is red.
 test("a site's EVM transaction is simulated: what leaves the account is shown and weighed", async () => {
@@ -380,6 +402,14 @@ test("a site's EVM transaction is simulated: what leaves the account is shown an
   const sliver = await review([move(ME_EVM, payee), eth(1n)]);
   assert.equal(sliver.risk.level, "red");
   assert.ok(rules(sliver).includes("simulated_loss") && !rules(sliver).includes("simulated_trade"), rules(sliver).join());
+  // Run-8: a sliver over a millionth of the coin is weighed by its dollar floor, which turning
+  // USD values off must not remove: red with them on or off.
+  for (const prices of [true, false]) {
+    ok(await service.handle({ type: "save_settings", prices }));
+    const priced = await review([move(ME_EVM, payee), eth(10n ** 12n + 1n)]);
+    assert.equal(priced.risk.level, "red", `prices ${prices}: ${rules(priced).join()}`);
+    assert.ok(rules(priced).includes("simulated_loss") && !rules(priced).includes("simulated_trade"), rules(priced).join());
+  }
   // Run-4: an unlisted token coming back is nothing the wallet can value. Paid to the
   // contract called: amber; to anyone else: red.
   const junk = { ...move(router, ME_EVM), address: `0x${"42".repeat(20)}` };
@@ -410,6 +440,15 @@ test("a site's EVM transaction is simulated: what leaves the account is shown an
   assert.ok(rules(given).includes("simulation_partial"), rules(given).join());
   const revoked = await review([{ ...operator, data: `0x${word(0n)}` }] as unknown as ReturnType<typeof move>[]);
   assert.ok(!rules(revoked).includes("simulation_partial"), rules(revoked).join());
+  // Run-8: a Transfer with nothing indexed (the old layout: from, to and amount all in its data)
+  // that moves the account's tokens can't be read, and was dropped as if nothing moved: it
+  // marks the read partial, red. One that doesn't name the account changes nothing.
+  const legacy = (from: string, to: string) => ({ address: usdc, topics: [move(from, to).topics[0]!], data: `0x${word(BigInt(from))}${word(BigInt(to))}${word(5_000_000n)}` });
+  const hidden = await review([legacy(ME_EVM, payee)] as unknown as ReturnType<typeof move>[]);
+  assert.equal(hidden.risk.level, "red", JSON.stringify(hidden.risk));
+  assert.ok(rules(hidden).includes("simulation_partial"), rules(hidden).join());
+  const elsewhere = await review([legacy(router, payee)] as unknown as ReturnType<typeof move>[]);
+  assert.ok(!rules(elsewhere).includes("simulation_partial"), rules(elsewhere).join());
   // Run-6: an answer larger than the wallet reads is the site's doing, not the network down:
   // red, nothing shows what the call moves.
   const flood = Array.from({ length: 130_000 }, () => ({ address: usdc, topics: [] as string[], data: "0x" }));
@@ -1240,6 +1279,20 @@ test("a wallet page's polls never restart the auto-lock timer", async () => {
   assert.deepEqual(ui.locks, [], "no poll restarts the timer");
   ok(await service.handle({ type: "balances" }));
   assert.equal(ui.locks.length, 1, "the user's own request does");
+});
+
+// Run-8: the Perps market screen and the Positions Trading pane re-read orders on a timer.
+// Those reads are polls too, or an open perps screen keeps the wallet unlocked for good.
+test("the perps screens' order reads on a timer never restart the auto-lock timer", async () => {
+  const { service, ui } = await connected();
+  ui.locks = [];
+  for (let i = 0; i < 3; i++) {
+    await service.handle({ type: "perp_orders", market: "0x" + "1".repeat(64), poll: true });
+    await service.handle({ type: "perp_all_orders", poll: true });
+  }
+  assert.deepEqual(ui.locks, [], "a perps screen's timer doesn't restart the timer");
+  await service.handle({ type: "perp_all_orders" });
+  assert.equal(ui.locks.length, 1, "the user's own read does");
 });
 
 test("sites and the approval window's poll never restart the auto-lock timer", async () => {

@@ -219,8 +219,10 @@ fn sign_in(text: &str, suffix: &str, is_signer: impl Fn(&str) -> bool, ctx: &Con
 
 /// Grade a message the window shows as text when it is UTF-8: the sign-in rules apply to all
 /// of it, and control characters (which the window can't show) get their own note rather
-/// than hiding a sign-in from those rules. Bytes that aren't UTF-8, or a 32-byte message that
-/// isn't plain text, are graded as binary.
+/// than hiding a sign-in from those rules. Bytes that aren't UTF-8 are graded as binary.
+/// A 32-byte message is a digest's size whatever it decodes as: a site can grind a free field
+/// of what it hashes until the digest decodes as text (about one in 2^36), so it is always
+/// graded as a hash, with its text still shown (run-8).
 fn text_message(
     message: &[u8],
     suffix: &str,
@@ -228,20 +230,23 @@ fn text_message(
     ctx: &Context,
     out: &mut Vec<crate::Finding>,
 ) {
+    let digest_sized = message.len() == 32;
+    if digest_sized {
+        binary(message, out);
+    }
     let Ok(text) = std::str::from_utf8(message) else {
-        return binary(message, out);
-    };
-    if as_text(message).is_none() {
-        if message.len() == 32 {
+        if !digest_sized {
             binary(message, out);
-        } else {
-            out.push(finding(
-                "message_control_characters",
-                Level::Amber,
-                "The message has hidden control characters.".into(),
-                json!({ "bytes": message.len() }),
-            ));
         }
+        return;
+    };
+    if as_text(message).is_none() && !digest_sized {
+        out.push(finding(
+            "message_control_characters",
+            Level::Amber,
+            "The message has hidden control characters.".into(),
+            json!({ "bytes": message.len() }),
+        ));
     }
     sign_in(text, suffix, is_signer, ctx, out);
 }
@@ -291,6 +296,34 @@ mod tests {
         assert_eq!(rule(&[0xab; 32], None), Some("hash_signature"));
         assert_eq!(rule(&[0xff, 0xfe, 0], None), Some("binary_message"));
         assert_eq!(rule(b"hello", None), None);
+    }
+
+    /// Run-8: whether a digest decodes as text is the site's choice (it grinds a free field of
+    /// what it hashes), so a 32-byte message is a hash however it decodes.
+    #[test]
+    fn a_digest_that_decodes_as_text_is_still_a_hash() {
+        let hex = "f0a49d9ef3a0bc8ff1a28d9df0b3aa86f2bf9aa0f19c8c8cf3b09faaf093b1b3";
+        let digest: Vec<u8> = (0..32)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect();
+        assert!(
+            std::str::from_utf8(&digest).is_ok(),
+            "the ground digest decodes as UTF-8"
+        );
+        assert_eq!(rule(&digest, None), Some("hash_signature"));
+        let printable = b"Sign in to example.com: 7f3a9b2c";
+        assert_eq!(printable.len(), 32);
+        assert_eq!(rule(printable, None), Some("hash_signature"));
+        // Solana's signMessage shares the rule.
+        let ctx = Context {
+            origin_known: true,
+            ..Default::default()
+        };
+        let a = solana_message(&digest, "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk", &ctx);
+        assert_eq!(a.level, Level::Red);
+        assert_eq!(a.findings.first().map(|f| f.rule), Some("hash_signature"));
+        // Other lengths are still read as text.
+        assert_eq!(rule(b"Sign in to example.com: 7f3a9b2c1", None), None);
     }
 
     #[test]

@@ -23,7 +23,9 @@
 //   each), and only after its market has been read there. A market the wallet doesn't read
 //   as a perp passes it over; a read that failed, or a node that doesn't have the
 //   transaction yet, tries again on the next check (for a quarter of an hour, for the node).
-// - Each liquidation is said once, by its trade ID. The next check reads from ten minutes
+// - Each liquidation is said once, by the transaction, trading account and market the node
+//   confirmed (the indexer's trade IDs and times only suggest), and only when that block is
+//   no older than the read starts from. The next check reads from ten minutes
 //   before this one (a fill the indexer lists late is still found), or from the oldest one
 //   waiting, never from ahead of now. The first check for an account looks back only a
 //   quarter of an hour, so turning alerts on doesn't replay old ones, and an account no
@@ -35,6 +37,7 @@ import {
   isObject,
   limit,
   liquidationDistance,
+  liquidationOnce,
   liquidationTx,
   NETWORKS,
   PERP_INDEXER,
@@ -55,6 +58,7 @@ import type { AccountInfo, NotifyMode } from "@choice-wallet/ui/protocol";
 
 import type { createSender } from "./send";
 import type { Store } from "./service";
+import { ownTurn, type Turn } from "./util";
 import type { Notice } from "./watch";
 
 type Sender = ReturnType<typeof createSender>;
@@ -71,6 +75,8 @@ const REARM = 1.5;
 /** The first check reads liquidations from this far back only; a node without the
  *  liquidator's transaction is asked again for this long. */
 const LOOK_BACK_MS = 15 * 60_000;
+/** A block's time may sit this far before the indexer's for the same trade (clocks, rounding). */
+const BLOCK_SLACK_MS = 60_000;
 /** Each check reads from this long before the last one. */
 const TRAIL_MS = 10 * 60_000;
 /** Market fills read per account on each check. */
@@ -95,6 +101,9 @@ export interface LiquidationDeps {
   /** For the indexer's read of liquidations; without it, none are said. */
   fetch?: Fetch;
   now?(): number;
+  /** The queue every writer of the account records shares: the check's write is ordered with
+   *  a Reset's erase and an account's removal, and keeps only accounts held then (run-8). */
+  turn?: Turn;
 }
 
 /** Per `<network> <owner>`: `from`, when the next check reads the account's fills from (ms;
@@ -116,7 +125,7 @@ function sentence(s: string): string {
 }
 
 /** "ZETA short liquidated": its size and price, and what it lost. */
-function liquidatedNotice(network: NetworkId, l: Liquidation, m: PerpMarket, extra: string): Notice {
+function liquidatedNotice(network: NetworkId, l: Liquidation, m: PerpMarket, extra: string, hash: string): Notice {
   const side = l.long ? "long" : "short";
   const at = price(Number(l.price) / 10 ** m.quoteDecimals);
   const quote = perpQuote(m.ticker);
@@ -127,7 +136,7 @@ function liquidatedNotice(network: NetworkId, l: Liquidation, m: PerpMarket, ext
         ? ` Up to ${formatShort(l.margin + l.shortfall, m.quoteDecimals, 4)} ${quote} lost.`
         : ` ${formatShort(l.margin, m.quoteDecimals, 4)} ${quote} of margin lost.`;
   return {
-    id: `liquidated|${network}|${l.tradeId}|${l.subaccountId}`,
+    id: `liquidated|${network}|${liquidationOnce(hash, l)}`,
     title: `${m.base} ${side} liquidated`,
     message: `${l.quantity} ${m.base} closed at ${at}.${lost}${sentence(extra)}`,
   };
@@ -253,14 +262,14 @@ export function createLiquidationWatch(d: LiquidationDeps) {
       ),
     );
     // Each fresh liquidation in a market read, confirmed on the LCD.
-    const confirmed = new Map<string, "yes" | "no" | "failed">();
+    const confirmed = new Map<string, { hash: string; time: number } | "no" | "failed">();
     await Promise.all(
       liquidated.flatMap((r) =>
         (r?.fresh ?? [])
           .filter((l) => markets.has(l.marketId))
           .map((l) =>
             at(() => liquidationTx(lcd, l)).then(
-              (tx) => void confirmed.set(l.tradeId, tx ? "yes" : "no"),
+              (tx) => void confirmed.set(l.tradeId, tx ?? "no"),
               () => void confirmed.set(l.tradeId, "failed"),
             ),
           ),
@@ -299,7 +308,7 @@ export function createLiquidationWatch(d: LiquidationDeps) {
     }
     // Liquidations: each one confirmed is said; one that can't be yet waits, and holds the
     // next check's start at it.
-    const told: { notice: Notice; key: string; id: string; time: number }[] = [];
+    const told: { notice: Notice; key: string; id: string; once: string; time: number }[] = [];
     const handled = new Map<string, Record<string, number>>();
     const waiting = new Map<string, number[]>();
     for (const r of liquidated) {
@@ -308,19 +317,27 @@ export function createLiquidationWatch(d: LiquidationDeps) {
       const wait: number[] = r.later.map((l) => Date.parse(l.time));
       handled.set(r.key, done);
       waiting.set(r.key, wait);
+      const said = s.liquidated[r.key]?.said ?? {};
       for (const l of r.fresh) {
         const time = Date.parse(l.time);
         const m = markets.get(l.marketId);
         const c = confirmed.get(l.tradeId);
+        // What the node confirmed is what's said once: the indexer can list one liquidation
+        // under any number of trade IDs, and at any time (run-8).
+        const once = typeof c === "object" ? liquidationOnce(c.hash, l) : null;
         if (notPerp.has(l.marketId) || (c === "no" && t0 - time >= LOOK_BACK_MS)) {
           // Not a perp the wallet reads, or not on the user's node: passed over.
           done[l.tradeId] = time;
-        } else if (!m || c === undefined || c === "failed" || c === "no") {
+        } else if (!m || c === undefined || c === "failed" || c === "no" || !once) {
           wait.push(time);
+        } else if (Object.hasOwn(said, once) || told.some((t) => t.once === once) || c.time < r.from - BLOCK_SLACK_MS) {
+          // Said already, under another trade ID; or its block is older than this read
+          // starts from (an old one the indexer dated as new): passed over.
+          done[l.tradeId] = time;
         } else {
           const nonce = r.ids.indexOf(l.subaccountId);
           const extra = [nonce === 0 ? "" : `trading account ${nonce}`, several ? r.account.name : ""].filter(Boolean).join(" · ");
-          told.push({ key: r.key, id: l.tradeId, time, notice: liquidatedNotice(network, l, m, extra) });
+          told.push({ key: r.key, id: l.tradeId, once, time, notice: liquidatedNotice(network, l, m, extra, c.hash) });
         }
       }
     }
@@ -336,10 +353,11 @@ export function createLiquidationWatch(d: LiquidationDeps) {
         else alerted[key] = before;
       }
     }
-    for (const { notice, key, id, time } of told) {
+    for (const { notice, key, id, once, time } of told) {
       if (await d.show(notice)) {
         shown.push(notice);
         handled.get(key)![id] = time;
+        handled.get(key)![once] = time;
       } else waiting.get(key)!.push(time); // the popup is open: said on a later check
     }
     // What the next check reads from, per account.
@@ -359,7 +377,15 @@ export function createLiquidationWatch(d: LiquidationDeps) {
       const key = `${network} ${a.addresses[NETWORKS[network].evm]!.toLowerCase()}`;
       if (!liquidated.some((r) => r?.key === key) && s.liquidated[key]) liq[key] = s.liquidated[key]!;
     }
-    await d.local.set({ [STATE]: { at: now(), alerted, liquidated: liq } });
+    // Written in the records' turn, for the accounts held then: a check that read the list
+    // before a Reset or a removal doesn't write the gone account's entries back (run-8).
+    await (d.turn ?? ownTurn)(async () => {
+      const held = new Set((await d.accounts()).accounts.flatMap((a) => Object.values(a.addresses)).map((x) => x.toLowerCase()));
+      if (held.size === 0) return;
+      const mine = (k: string) => held.has(k.split(" ")[1] ?? "");
+      const keep = <V>(o: Record<string, V>) => Object.fromEntries(Object.entries(o).filter(([k]) => mine(k)));
+      await d.local.set({ [STATE]: { at: now(), alerted: keep(alerted), liquidated: keep(liq) } });
+    });
     return shown;
   }
 

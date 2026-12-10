@@ -128,6 +128,29 @@ fn other_account(sender: &str, subaccount_id: &str, what: &str, params: &serde_j
     }
 }
 
+/// The signer's own trading account past the ones the wallet reads (run-8: the run-7 rule
+/// covered deposits and transfers only). What is moved or traded there the wallet never
+/// shows again: amber, naming it. An unreadable number counts as past them.
+fn unshown(sender: &str, subaccount_id: &str) -> Option<String> {
+    let (owner, _) = owner_and_nonce(subaccount_id);
+    let nonce = (subaccount_id.len() == 66)
+        .then(|| u128::from_str_radix(subaccount_id.get(42..)?, 16).ok())
+        .flatten();
+    (same(sender, &owner) && !nonce.is_some_and(|n| n < crate::cosmos::SHOWN_TRADING_ACCOUNTS))
+        .then(|| nonce.map_or_else(|| "with that ID".to_owned(), |n| n.to_string()))
+}
+
+fn unshown_order(sender: &str, subaccount_id: &str, params: &serde_json::Value, out: &mut Vec<Finding>) {
+    if let Some(n) = unshown(sender, subaccount_id) {
+        out.push(finding(
+            "exchange_order_unshown",
+            Level::Amber,
+            format!("Trades from your trading account {n}, which this wallet doesn't show."),
+            params.clone(),
+        ));
+    }
+}
+
 /// How far `price` is past `reference` against the trader, as a share: above it for a buy,
 /// below it for a sell.
 fn worse(buy: bool, price: f64, reference: f64) -> f64 {
@@ -186,6 +209,7 @@ pub(crate) fn derivative_order(ctx: &Context, o: &PerpOrder, outflows: Option<&m
     }
     let (owner, _) = owner_and_nonce(o.subaccount_id);
     other_account(o.sender, o.subaccount_id, "Trades from", &params, out);
+    unshown_order(o.sender, o.subaccount_id, &params, out);
     let (p, q, m) = (
         num(o.price).unwrap_or(0.0),
         num(o.quantity).unwrap_or(0.0),
@@ -246,8 +270,10 @@ pub(crate) fn derivative_order(ctx: &Context, o: &PerpOrder, outflows: Option<&m
         None => (mark, "the mark price"),
     };
     // What the position is worth: at the worst price or the reference, whichever is more, so
-    // leverage is never read low (a sell's worst price is under the mark).
-    let exposure = p.max(reference) * q;
+    // leverage is never read low (a sell's worst price is under the mark). A limit buy at its
+    // own price: it never fills above it, so resting far under the mark (a stink bid) it is
+    // the position it opens, not one worth the mark.
+    let exposure = if o.limit && o.buy { p * q } else { p.max(reference) * q };
     let what = if reduce {
         let (held, act) = if o.buy { ("short", "buys") } else { ("long", "sells") };
         if o.limit {
@@ -353,6 +379,7 @@ pub(crate) fn spot_order(ctx: &Context, o: &SpotOrder, outflows: Option<&mut Out
     });
     let (owner, _) = owner_and_nonce(o.subaccount_id);
     other_account(o.sender, o.subaccount_id, "Trades from", &params, out);
+    unshown_order(o.sender, o.subaccount_id, &params, out);
     let unit = |s: Option<&str>| {
         s.filter(|s| !s.is_empty())
             .map_or_else(String::new, |s| format!(" {s}"))
@@ -551,13 +578,33 @@ pub(crate) fn position_margin(ctx: &Context, mv: &MarginMove, outflows: Option<&
     let amount = mv.amount;
     let (_, position_nonce) = owner_and_nonce(if mv.add { mv.destination } else { mv.source });
     let at = in_account(position_nonce);
+    // Where a decrease's margin goes, when not back to the position's own account (run-8).
+    let (_, dest_nonce) = owner_and_nonce(mv.destination);
+    let into = if mv.add || dest_nonce == position_nonce {
+        String::new()
+    } else if dest_nonce == 0 {
+        " into the default trading account".to_owned()
+    } else {
+        format!(" into trading account {dest_nonce}")
+    };
+    // Margin moved into an own trading account the wallet doesn't read (run-8).
+    if let Some(n) = unshown(mv.sender, mv.destination) {
+        out.push(finding(
+            "position_margin_unshown",
+            Level::Amber,
+            format!("Moves margin into your trading account {n}, which this wallet doesn't show."),
+            params.clone(),
+        ));
+    }
     out.push(finding(
         "position_margin",
         Level::Info,
         if mv.add {
             format!("Adds {amount} {quote} of margin to the {name} position{at}.")
         } else {
-            format!("Takes {amount} {quote} of margin out of the {name} position{at}: it moves closer to liquidation.")
+            format!(
+                "Takes {amount} {quote} of margin out of the {name} position{at}{into}: it moves closer to liquidation."
+            )
         },
         params,
     ));
@@ -647,6 +694,7 @@ mod tests {
             .unwrap_or_default()
     }
 
+    #[derive(Clone)]
     struct O {
         book: Book,
         limit: bool,
@@ -699,6 +747,24 @@ mod tests {
                 trigger: self.trigger,
                 cid: String::new(),
             }
+        }
+    }
+
+    /// Run-8: an order from an own trading account the wallet doesn't read is amber, naming
+    /// it; from one it reads, the grade it had.
+    #[test]
+    fn orders_from_an_unshown_trading_account() {
+        for o in [O::spot(true, false, "50", "0.01"), O::perp(true, true, "1", "1", "1")] {
+            for nonce in [10, 0x1000, u32::MAX] {
+                let a = grade(O { nonce, ..o.clone() }.msg(), &ctx());
+                assert_eq!(a.level, Level::Amber, "{nonce}");
+                assert_eq!(
+                    said(&a, "exchange_order_unshown"),
+                    format!("Trades from your trading account {nonce}, which this wallet doesn't show.")
+                );
+            }
+            let a = grade(O { nonce: 9, ..o.clone() }.msg(), &ctx());
+            assert!(!rules(&a).contains(&"exchange_order_unshown"));
         }
     }
 
@@ -958,5 +1024,31 @@ mod tests {
         }
         let a = grade(theirs, &c);
         assert_eq!((a.level, rules(&a)), (Level::Amber, vec!["exchange_order_other"]));
+        // Run-8: into an own trading account the wallet doesn't read, either way: amber, and a
+        // decrease says where the margin goes.
+        let moved = |add: bool, source: u32, destination: u32| Msg::PositionMargin {
+            sender: ME.into(),
+            add,
+            market_id: PERP.into(),
+            source_subaccount_id: sub(MY_HEX, source),
+            destination_subaccount_id: sub(MY_HEX, destination),
+            amount: "70".into(),
+        };
+        for (add, source, destination) in [(true, 1, 10), (false, 1, 10), (false, 1, 0x1000), (true, 0, u32::MAX)] {
+            let a = grade(moved(add, source, destination), &c);
+            assert_eq!(
+                (a.level, rules(&a).contains(&"position_margin_unshown")),
+                (Level::Amber, true),
+                "{add} {source} {destination}"
+            );
+        }
+        let a = grade(moved(false, 1, 10), &c);
+        assert_eq!(
+            said(&a, "position_margin"),
+            "Takes 70 USDT of margin out of the INJ/USDT PERP position in trading account 1 into trading account 10: it moves closer to liquidation."
+        );
+        let a = grade(moved(false, 1, 9), &c);
+        assert_eq!((a.level, rules(&a)), (Level::Info, vec!["position_margin"]));
+        assert!(said(&a, "position_margin").contains(" into trading account 9:"));
     }
 }

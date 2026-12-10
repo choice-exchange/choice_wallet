@@ -9,10 +9,14 @@
 // size, never an SVG (as an added chain's logo, run-2 NV1), and kept only as the small WebP the
 // wallet draws of it.
 
-import { bytesToBase64, choiceLogos, choiceNames, cleanText, imageSize, isTokenLogo, listedTokens, listTrust, logoKey, MAX_IMAGE_SIDE, MAX_TOKEN_KEYS, MAX_TRUST, NETWORKS, registryLogos, routeLogos, tokenLogos, type Fetch, type ListTrust, type NetworkId } from "@choice-wallet/chain";
+import { bytesToBase64, choiceLogos, choiceLogoSymbols, choiceNames, cleanText, confusableKey, imageSize, isTokenLogo, listedTokens, listTrust, logoKey, MAX_IMAGE_SIDE, MAX_TOKEN_KEYS, MAX_TRUST, NETWORKS, registryLogos, routeLogos, tokenLogos, type Fetch, type ListTrust, type NetworkId } from "@choice-wallet/chain";
 
 import { capped } from "./addedchains";
 import type { Store } from "./service";
+
+/** How a logo answer names a mark: its denom and the symbol drawn beside it (a denom never
+ *  holds "|"). The UI's store keys its marks the same way. */
+export const logoMark = (denom: string, symbol: string) => `${denom}|${symbol}`;
 
 const HOUR = 60 * 60_000;
 /** The lists are fetched again after this long. */
@@ -35,13 +39,16 @@ const WIDTH = 64;
 /** `names`: launchpad tokens' symbols and names, by bank denom (`choiceNames`). `trust`: what
  *  the lists say of each token beyond its logo (`listTrust`), for the swap picker. */
 type Named = { symbol: string; name: string };
-type Kept = { at: number; keys: Record<string, string>; images: Record<string, string>; names?: Record<string, Named>; trust?: ListTrust; trustAt?: number; rules?: number };
+/** `symbols`: the folded name (`confusableKey`) each key's logo was vetted under. */
+type Kept = { at: number; keys: Record<string, string>; symbols?: Record<string, string>; images: Record<string, string>; names?: Record<string, Named>; trust?: ListTrust; trustAt?: number; rules?: number };
 
 /** How `choiceLogos` matches logos to tokens. A list kept under other rules is read again at
  *  once rather than after its day (2: a CW20 by its adapter denom, #43; 3: launch names; 4:
  *  the lists' flags kept for the swap picker; 5: names compared as they look, and the lists'
- *  shared names). */
-const LOGO_RULES = 5;
+ *  shared names; 6: each logo shown only beside the name it was vetted under, run-8). */
+const LOGO_RULES = 6;
+/** The first rules the lists' flags were kept under as they are now. */
+const TRUST_RULES = 5;
 /** The fewest tokens each list counts with for the flags (mainnet's have about 35, 1,100 and
  *  370): fewer is an answer cut short or empty, so no reading. */
 export const MIN_LISTED = { tokens: 15, registry: 500, route: 150 } as const;
@@ -84,6 +91,8 @@ export function createLogos(d: LogosDeps) {
     const o = v as Record<string, unknown>;
     if (typeof o["at"] === "number" && o["rules"] === LOGO_RULES) out.at = o["at"];
     for (const [k, u] of Object.entries((o["keys"] ?? {}) as Record<string, unknown>)) if (typeof u === "string" && u.startsWith("https://")) out.keys[k] = u;
+    out.symbols = {};
+    for (const [k, f] of Object.entries((o["symbols"] ?? {}) as Record<string, unknown>)) if (typeof f === "string" && /^[A-Z0-9]{0,64}$/.test(f)) out.symbols[k] = f;
     for (const [u, img] of Object.entries((o["images"] ?? {}) as Record<string, unknown>)) if (isTokenLogo(img)) out.images[u] = img;
     out.names = {};
     for (const [dn, n] of Object.entries((o["names"] ?? {}) as Record<string, unknown>)) {
@@ -94,9 +103,15 @@ export function createLogos(d: LogosDeps) {
     const strings = (v: unknown, max = MAX_TRUST) => (Array.isArray(v) && v.length <= max && v.every((x) => typeof x === "string") ? (v as string[]) : null);
     const [flagged, verifiedKeys, verifiedSymbols, ambiguous] = [strings(t?.flagged), strings(t?.verifiedKeys), strings(t?.verifiedSymbols), strings(t?.ambiguous)];
     const named = namedOf(t?.named);
-    if (out.at > 0 && typeof o["trustAt"] === "number" && flagged && verifiedKeys && verifiedSymbols && ambiguous && named) {
-      out.trust = { flagged, verifiedKeys, verifiedSymbols, ambiguous, named };
+    // The flags are as rules 5 wrote them: kept across a later bump of the logo rules.
+    const trustRules = typeof o["at"] === "number" && typeof o["rules"] === "number" && o["rules"] >= TRUST_RULES && o["rules"] <= LOGO_RULES;
+    if (trustRules && typeof o["trustAt"] === "number" && flagged && verifiedKeys && verifiedSymbols && ambiguous && named) {
+      // `traded` came later: a reading kept before it has none, so no token joins by it, and
+      // the lists are read again now rather than in a day (its flags still count meanwhile).
+      const traded = (strings(t?.traded) ?? []).filter((a) => /^0x[0-9a-f]{40}$/.test(a));
+      out.trust = { flagged, verifiedKeys, verifiedSymbols, ambiguous, named, traded };
       out.trustAt = o["trustAt"];
+      if (!Array.isArray(t?.traded)) out.at = 0;
     }
     return out;
   }
@@ -116,7 +131,7 @@ export function createLogos(d: LogosDeps) {
 
   async function save(network: NetworkId, k: Kept) {
     memory.set(network, Promise.resolve(k));
-    await d.local.set({ [item(network)]: { at: k.at, keys: k.keys, images: k.images, names: k.names ?? {}, ...(k.trust ? { trust: k.trust, trustAt: k.trustAt ?? 0 } : {}), rules: LOGO_RULES } });
+    await d.local.set({ [item(network)]: { at: k.at, keys: k.keys, symbols: k.symbols ?? {}, images: k.images, names: k.names ?? {}, ...(k.trust ? { trust: k.trust, trustAt: k.trustAt ?? 0 } : {}), rules: LOGO_RULES } });
   }
 
   /** A list's body. */
@@ -165,6 +180,8 @@ export function createLogos(d: LogosDeps) {
     const before = await kept(network);
     const answered = [tokens !== null ? tokenLogos(tokens, api) : null, registry !== null ? registryLogos(registry, api) : null, route !== null ? routeLogos(route, api) : null].filter((l) => l !== null);
     const keys = Object.fromEntries([...choiceLogos(network, answered)].slice(0, MAX_LOGOS));
+    const folds = choiceLogoSymbols(network, answered);
+    const symbols = Object.fromEntries(Object.keys(keys).map((k) => [k, folds.get(k) ?? ""]));
     const names = Object.fromEntries([...choiceNames(network, answered)].slice(0, MAX_LOGOS));
     // The flags count only from a whole reading: every list answered with as many tokens as it
     // plausibly has (an impersonator flagged on one that didn't would pass), and none past what
@@ -175,7 +192,7 @@ export function createLogos(d: LogosDeps) {
     const trustAt = reading ? now() : before.trustAt;
     const wanted = new Set(Object.values(keys));
     const images = Object.fromEntries(Object.entries(before.images).filter(([u]) => wanted.has(u)));
-    const k: Kept = { at: now(), keys, images, names, ...(trust && trustAt !== undefined ? { trust, trustAt } : {}), rules: LOGO_RULES };
+    const k: Kept = { at: now(), keys, symbols, images, names, ...(trust && trustAt !== undefined ? { trust, trustAt } : {}), rules: LOGO_RULES };
     await save(network, k);
     const todo = [...wanted].filter((u) => !images[u]);
     let since = 0;
@@ -207,17 +224,22 @@ export function createLogos(d: LogosDeps) {
     running.set(network, job);
   }
 
-  /** The kept logos of `denoms` that have one, and whether a refresh is fetching more (the UI
-   *  asks again for those it lacks). Reads only what is kept; a refresh may start behind it. */
-  async function logos(network: NetworkId, denoms: readonly string[]): Promise<{ logos: Record<string, string>; pending: boolean }> {
+  /** The kept logos of the tokens marked (each by its denom and the symbol drawn beside it)
+   *  that have one, by `logoMark`, and whether a refresh is fetching more (the UI asks again
+   *  for those it lacks). A logo shows only beside a name that folds as the one it was vetted
+   *  under: a token renamed since (its chain metadata changed) keeps its letters (run-8).
+   *  Reads only what is kept; a refresh may start behind it. */
+  async function logos(network: NetworkId, marks: readonly { denom: string; symbol: string }[]): Promise<{ logos: Record<string, string>; pending: boolean }> {
     const k = await kept(network);
     await freshen(network, k);
     const out: Record<string, string> = {};
-    for (const dn of denoms.slice(0, 500)) {
-      if (typeof dn !== "string") continue;
-      const u = k.keys[logoKey(dn)];
-      const img = u ? k.images[u] : undefined;
-      if (img) out[dn] = img;
+    for (const m of marks.slice(0, 500)) {
+      if (typeof m?.denom !== "string" || typeof m.symbol !== "string") continue;
+      const key = logoKey(m.denom);
+      const u = k.keys[key];
+      if (!u || k.symbols?.[key] !== confusableKey(m.symbol)) continue;
+      const img = k.images[u];
+      if (img) out[logoMark(m.denom, m.symbol)] = img;
     }
     return { logos: out, pending: running.has(network) };
   }

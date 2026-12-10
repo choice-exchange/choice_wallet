@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { Lcd } from "../src/lcd.ts";
-import { BATCH_LIQUIDATE, fetchLiquidations, foldLiquidations, LIQUIDATE, LIQUIDATION_PAGE, liquidationActivity, liquidationLoss, liquidationTx, PAGE_OVERLAP, parseFills, parseLiquidations, parseTrades, PERP_INDEXER } from "../src/liquidations.ts";
+import { BATCH_LIQUIDATE, fetchLiquidations, fillActivity, fillKey, fillSummary, foldLiquidations, LIQUIDATE, LIQUIDATION_PAGE, liquidationActivity, liquidationLoss, liquidationOnce, liquidationTx, PAGE_OVERLAP, parseFills, parseLiquidations, parseTrades, PERP_INDEXER } from "../src/liquidations.ts";
 import { NETWORKS } from "../src/networks.ts";
+import { plainPrice } from "../src/perps.ts";
 import { TooLarge } from "../src/pool.ts";
 
 const SUB = "0x6c9bd2cf268f1d2dc55ef79a2bbd8f83c2163500000000000000000000000000";
@@ -200,7 +201,7 @@ test("the liquidator's transaction: one that ran, at that height, liquidating th
     tx("CC".repeat(32), 5, liquidate(SUB)),
     tx("6EA996409AD31757FF2BFA2C427FFBFC3ECD28ED8AAE6208FAF5D94DEDC6BE21", 0, liquidate(SUB)),
   ];
-  assert.equal(await liquidationTx(lcd, l!), "6EA996409AD31757FF2BFA2C427FFBFC3ECD28ED8AAE6208FAF5D94DEDC6BE21");
+  assert.deepEqual(await liquidationTx(lcd, l!), { hash: "6EA996409AD31757FF2BFA2C427FFBFC3ECD28ED8AAE6208FAF5D94DEDC6BE21", time: Date.parse("2026-12-08T08:43:31Z") });
   // Only transactions with that message are asked for, a few.
   assert.deepEqual(queries, [[`tx.height=195151484 AND message.action='/injective.exchange.v2.MsgLiquidatePosition'`, "20"]]);
   assert.equal(await liquidationTx(lcd, { ...l!, marketId: `0x${"34".repeat(32)}` }), null);
@@ -227,7 +228,7 @@ test("the liquidator's transaction: else a batch that ran and lists it, never ah
   const [l] = parseLiquidations({ trades: [LIQUIDATED] }, [SUB], NOW);
   // Mainnet's batch shape (2E4BC08F…), listing this position beside another.
   batches = [tx("2E4BC08F273BB1D7D41086826D2B5281FC27C0850BD6F55B281000640A93D4F4", 0, batch([`0x${"93".repeat(32)}`, SUB]))];
-  assert.equal(await liquidationTx(lcd, l!), "2E4BC08F273BB1D7D41086826D2B5281FC27C0850BD6F55B281000640A93D4F4");
+  assert.equal((await liquidationTx(lcd, l!))?.hash, "2E4BC08F273BB1D7D41086826D2B5281FC27C0850BD6F55B281000640A93D4F4");
   assert.deepEqual(queries, [`tx.height=195151484 AND message.action='${LIQUIDATE}'`, `tx.height=195151484 AND message.action='${BATCH_LIQUIDATE}'`]);
   assert.equal(await liquidationTx(lcd, { ...l!, subaccountId: `0x${"77".repeat(32)}` }), null);
   // A failed batch is none.
@@ -238,7 +239,7 @@ test("the liquidator's transaction: else a batch that ran and lists it, never ah
   batches = [tx("2E4BC08F273BB1D7D41086826D2B5281FC27C0850BD6F55B281000640A93D4F4", 0, batch([SUB]))];
   singles = [tx("9CEFE3B15217".padEnd(64, "0"), 0, { "@type": LIQUIDATE, subaccount_id: SUB, market_id: MARKET })];
   queries.length = 0;
-  assert.equal(await liquidationTx(lcd, l!), "9CEFE3B15217".padEnd(64, "0"));
+  assert.equal((await liquidationTx(lcd, l!))?.hash, "9CEFE3B15217".padEnd(64, "0"));
   assert.equal(queries.length, 1);
 });
 
@@ -285,6 +286,21 @@ test("one liquidator transaction, two of the account's positions: two rows; its 
   assert.deepEqual(foldLiquidations([own]), [own]);
 });
 
+// Run-8: the indexer can list one liquidation under any number of trade IDs. The node confirms
+// the transaction, so a row (and a notice) is one per transaction, trading account and market.
+test("one liquidator transaction listed under several trade IDs: one row", () => {
+  const m = { ticker: "XRP/USDT PERP", base: "XRP", quoteDenom: "usdt", quoteDecimals: 6 };
+  const tx = "6EA996409AD31757FF2BFA2C427FFBFC3ECD28ED8AAE6208FAF5D94DEDC6BE21";
+  const [l] = parseLiquidations({ trades: [LIQUIDATED] }, [SUB], NOW);
+  const rows = ["195151484_1", "195151484_7", "195151484_9"].map((tradeId) => liquidationActivity({ ...l!, tradeId }, m, 0, tx));
+  assert.equal(new Set(rows.map((r) => r.hash)).size, 3);
+  assert.deepEqual(foldLiquidations(rows).map((r) => r.hash), ["liquidation:195151484_1"]);
+  // Not confirmed: each stays (nothing ties them together).
+  const loose = rows.map((r) => ({ ...r, liquidation: { ...r.liquidation!, tx: undefined } }));
+  assert.equal(foldLiquidations(loose).length, 3);
+  assert.equal(liquidationOnce(tx.toLowerCase(), l!), liquidationOnce(tx, { ...l!, subaccountId: l!.subaccountId.toUpperCase() }));
+});
+
 test("the account's other fills: size, price, and a close's PnL and payout, whole base units (195182515_1 on mainnet)", async () => {
   const close = {
     ...LIQUIDATED,
@@ -296,10 +312,59 @@ test("the account's other fills: size, price, and a close's PnL and payout, whol
     tradeId: "195182515_1",
   };
   const fills = parseFills({ trades: [LIQUIDATED, close, { ...close, subaccountId: `0x${"99".repeat(32)}` }, { ...close, tradeId: "bad" }] }, [SUB], NOW);
-  assert.deepEqual(fills, [{ height: 195182515n, subaccountId: SUB, marketId: MARKET, quantity: "171", price: "118626", pnl: 10236381n, payout: 12248426n }]);
+  assert.deepEqual(fills, [
+    { tradeId: "195182515_1", height: 195182515n, time: new Date(LIQUIDATED.executedAt).toISOString(), subaccountId: SUB, marketId: MARKET, quantity: "171", price: "118626", buy: false, close: true, fee: null, type: "market", pnl: 10236381n, payout: 12248426n },
+  ]);
   // A loss rounds toward zero, like the chain's own coins.
   assert.equal(parseFills({ trades: [{ ...close, pnl: "-284141.9" }] }, [SUB], NOW)[0]!.pnl, -284141n);
   // The same read as the liquidations: one page gives both.
   const r = await fetchLiquidations(answering({ trades: [LIQUIDATED, close], paging: { total: 2 } }), PERP_INDEXER.mainnet, [SUB], { now: NOW });
   assert.deepEqual([r.liquidations.map((x) => x.tradeId), r.fills.map((f) => f.height), r.heights], [["195151484_1"], [195182515n], [195151484n, 195182515n]]);
+});
+
+test("a resting order's fills: limit fills asked for too, each repeated; open or close, fee; a row of their own", async () => {
+  const asked: URL[] = [];
+  await fetchLiquidations(answering({ paging: { total: 0 } }, asked), PERP_INDEXER.mainnet, [SUB], { now: NOW, limits: true });
+  assert.deepEqual(asked[0]!.searchParams.getAll("executionTypes"), ["market", "limitFill", "limitMatchNewOrder", "limitMatchRestingOrder"]);
+  // Repeated, not a comma list: the indexer answers none to that.
+  assert.ok(!asked[0]!.search.includes("%2C") && !asked[0]!.search.includes(","));
+  // A resting close of a short, met in two fills; and an open (margin, no payout).
+  const close = {
+    ...LIQUIDATED,
+    tradeExecutionType: "limitFill",
+    isLiquidation: false,
+    positionDelta: { tradeDirection: "buy", executionPrice: "35000", executionQuantity: "3000", executionMargin: "0" },
+    payout: "200000000.4",
+    pnl: "30000000.9",
+    fee: "21000.5",
+    tradeId: "195300000_1",
+  };
+  const second = { ...close, positionDelta: { ...close.positionDelta, executionPrice: "36000", executionQuantity: "1039" }, payout: "60000000", pnl: "9000000", fee: "7000", tradeId: "195300000_2" };
+  const open = { ...close, positionDelta: { ...close.positionDelta, executionMargin: "50000000" }, payout: "0", pnl: "0", tradeId: "195300001_1" };
+  const fills = parseFills({ trades: [close, second, open] }, [SUB], NOW);
+  assert.deepEqual(
+    fills.map((f) => [f.buy, f.close, f.fee, f.type]),
+    [
+      [true, true, 21000n, "limitFill"],
+      [true, true, 7000n, "limitFill"],
+      [true, false, 21000n, "limitFill"],
+    ],
+  );
+  const m = { base: "ZETA", quoteDenom: "usdc", quoteDecimals: 6 };
+  const row = fillActivity(fills.slice(0, 2), m, 0)!;
+  assert.equal(row.hash, fillKey(fills[0]!));
+  assert.equal(row.height, "195300000");
+  assert.equal(row.signed, false);
+  // A buy that closes: the short's.
+  assert.deepEqual([row.perp!.long, row.perp!.close, row.perp!.resting], [true, true, { tradeId: "195300000_1", account: 0 }]);
+  assert.deepEqual(row.perp!.fill, {
+    quantity: "4039",
+    price: plainPrice((3000 * 35000 + 1039 * 36000) / 4039 / 1e6),
+    pnl: { denom: "usdc", amount: "39000000" },
+    fee: { denom: "usdc", amount: "28000" },
+    payout: { denom: "usdc", amount: "260000000" },
+  });
+  // An open made nothing yet: no PnL or payout.
+  assert.deepEqual(fillSummary([fills[2]!], m), { quantity: "3000", price: "0.035", fee: { denom: "usdc", amount: "21000" } });
+  assert.equal(fillActivity([], m, 0), null);
 });

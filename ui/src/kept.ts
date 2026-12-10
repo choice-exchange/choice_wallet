@@ -44,10 +44,11 @@ export function useKept<R extends UiRequest>(req: R) {
   const [busy, setBusy] = useState(false);
   const live = useRef(true);
 
-  async function load() {
+  async function load(poll = false) {
     setBusy(true);
     try {
-      const r = await backend.send(req);
+      // A timer's read is a poll: same kept key, but it doesn't restart the auto-lock.
+      const r = await backend.send(poll ? ({ ...req, poll: true } as R) : req);
       if (!live.current) return;
       if (r.ok) {
         setValue(r.result);
@@ -74,5 +75,6 @@ export function useKept<R extends UiRequest>(req: R) {
     setValue(v);
     kept?.set(key, v);
   };
-  return { value, error, busy, reload: load, update };
+  /** `reload` is the user's own (it restarts the auto-lock); `poll` is a timer's. */
+  return { value, error, busy, reload: () => load(), poll: () => load(true), update };
 }

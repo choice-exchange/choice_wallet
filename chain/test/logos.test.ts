@@ -188,6 +188,31 @@ test("lists' flags: On Choice never for a flagged, look-alike or mixed-script to
   assert.deepEqual(both.verifiedSymbols, []);
 });
 
+test("lists' traded tokens: on /tokens, in a pool, flagged by no list (Choice routes these, CosmWasm-priced ones too)", () => {
+  const QUNT = "0x4a40d6a95f5f7a2990a36b7534df0e215f25d457";
+  const NOPOOL = "0x5555555555555555555555555555555555555555";
+  const FLAGGED_ELSEWHERE = "0x6666666666666666666666666666666666666666";
+  const ON_REGISTRY = "0x7777777777777777777777777777777777777777";
+  const trust = listTrust("mainnet", [
+    listedTokens(
+      {
+        tokens: [
+          { address: QUNT.toUpperCase().replace("0X", "0x"), symbol: "QUNT", verification: "verified", stats: { pools: 2 } },
+          { address: NOPOOL, symbol: "NOPE", verification: "verified", stats: { pools: 0 } },
+          { address: FLAGGED_ELSEWHERE, symbol: "FAKE", verification: "unverified", stats: { pools: 3 } },
+          { address: `0x${"88".repeat(20)}`, symbol: "ODD", stats: { pools: "2" } },
+        ],
+      },
+      "tokens",
+      1,
+    )!,
+    listedTokens({ entries: [{ address: ON_REGISTRY, symbol: "REG", stats: { pools: 4 } }] }, "entries", 1)!,
+    listedTokens({ tokens: [{ address: FLAGGED_ELSEWHERE, symbol: "FAKE", verification: "flagged" }] }, "tokens", 1)!,
+  ])!;
+  // Only from the first list (/tokens), with a pool counted as a number, and never flagged.
+  assert.deepEqual(trust.traded, [QUNT]);
+});
+
 // Review of 00f442a: a look-alike all of Latin letters (or digits drawn like letters) isn't
 // mixed-script, and folding to A-Z alone never mapped it to the letter it imitates.
 test("look-alikes are named like the token they imitate: never On Choice, and no logo", () => {
@@ -223,6 +248,26 @@ test("look-alikes are named like the token they imitate: never On Choice, and no
     ),
   ]);
   assert.deepEqual([...logos.keys()].sort(), ["0x1000000000000000000000000000000000000004", "0x1000000000000000000000000000000000000006"]);
+  // Run-8: wholly in a script the fold didn't map (Lisu, Coptic), a look-alike folded to
+  // nothing and kept its logo. Those letters fold now; and an unverified name the fold can't
+  // read at all keeps its letters. An emoji alone isn't a name of letters.
+  assert.equal(confusableKey("\ua4f4\ua4e2\ua4d3\ua4d4"), "USDT");
+  assert.equal(confusableKey("\u2c80\u2ca6\u2c9e\u2c98"), "ATOM");
+  const scripts = choiceLogos("mainnet", [
+    tokenLogos(
+      {
+        tokens: [
+          sym("0x2000000000000000000000000000000000000001", "\ua4f4\ua4e2\ua4d3\ua4d4"),
+          sym("0x2000000000000000000000000000000000000002", "\u2c80\u2ca6\u2c9e\u2c98"),
+          sym("0x2000000000000000000000000000000000000003", "\u9f99"),
+          sym("0x2000000000000000000000000000000000000004", "\u9f99", "verified"),
+          sym("0x2000000000000000000000000000000000000005", "\ud83c\udf44"),
+        ],
+      },
+      API,
+    ),
+  ]);
+  assert.deepEqual([...scripts.keys()].sort(), ["0x2000000000000000000000000000000000000004", "0x2000000000000000000000000000000000000005"]);
 });
 
 // Review of 00f442a: a list that answers with nothing is no reading, never one flagging nothing.

@@ -14,13 +14,16 @@ import {
   EvmIndex,
   EvmRpc,
   evmAddress,
+  EXCHANGE_MODULE,
   fetchLiquidations,
+  fillActivity,
+  fillSummary,
   foldLiquidations,
   limit,
   liquidationActivity,
+  liquidates,
   liquidationTx,
   perpMarket,
-  plainPrice,
   PERP_INDEXER,
   READS_AT_ONCE,
   SUBACCOUNTS,
@@ -571,7 +574,7 @@ export function createHoldings(d: HoldingsDeps) {
     const ids = Array.from({ length: SUBACCOUNTS }, (_, nonce) => subaccountId(owner0x, nonce));
     let found: Awaited<ReturnType<typeof fetchLiquidations>>;
     try {
-      found = await fetchLiquidations(d.fetch, PERP_INDEXER[network], ids, { page });
+      found = await fetchLiquidations(d.fetch, PERP_INDEXER[network], ids, { page, limits: true });
     } catch {
       return { items: [], fills: [], stream: null };
     }
@@ -585,7 +588,7 @@ export function createHoldings(d: HoldingsDeps) {
       if (lookups >= LIQUIDATIONS_CHECKED) return null;
       lookups++;
       try {
-        const tx = await at(() => liquidationTx(client, l));
+        const tx = (await at(() => liquidationTx(client, l)))?.hash ?? null;
         if (tx !== null || Date.now() - Date.parse(l.time) > HOUR) await liqTxs.put(key, { tx });
         return tx;
       } catch (e) {
@@ -673,25 +676,32 @@ export function createHoldings(d: HoldingsDeps) {
       // The indexer's market fills are a list like the rest: rows show only down to where
       // they reach too, so a liquidation older than the fills read can't be missing above it.
       const liq = await liquidated;
-      if (liq?.stream) streams.push(liq.stream);
-      if (liq) lists.push(liq.items);
+      // The indexer's heights are its word alone: they bound only its own rows, never those the
+      // node confirmed (run-8: fills listed far above the chain's height hid every row). Its
+      // rows below where its page reaches come with a later page.
+      const liqLow = liq?.stream && !liq.stream.done && liq.stream.heights.length > 0 ? liq.stream.heights.reduce((m, h) => (h < m ? h : m)) : null;
+      if (liq) lists.push(liqLow === null ? liq.items : liq.items.filter((a) => BigInt(a.height) >= liqLow));
       const open = streams.filter((st) => !st.done && st.heights.length > 0);
       const lows = open.map((st) => st.heights.reduce((m, h) => (h < m ? h : m)));
       const cutoff = lows.length > 0 ? lows.reduce((a, b) => (a > b ? a : b)).toString() : null;
       // A default trading account's liquidation the node didn't name here (past this page's
       // lookups, or one that failed): its liquidator's transaction settled through the bank
       // balance, so the account's own lists hold it, at that height. It folds in below.
-      const liquidating = (a: Activity) => !a.signed && a.kind === "orderbook" && a.label === "Liquidation";
+      // Only a transaction of the account's own at that height that liquidated its default
+      // trading account in that market (run-8: not any liquidation at that height).
+      const raw = pages.flatMap((p) => p.txs);
       for (const l of liq?.items ?? []) {
-        if (l.liquidation!.tx || l.liquidation!.account !== 0) continue;
-        const row = lists.flat().find((a) => a.height === l.height && liquidating(a));
-        if (row) l.liquidation!.tx = row.hash;
+        if (l.liquidation!.tx || l.liquidation!.account !== 0 || !me0x) continue;
+        const tx = raw.find((t) => t.height.toString() === l.height && liquidates(t, { subaccountId: subaccountId(me0x, 0), marketId: l.liquidation!.marketId }));
+        if (tx) l.liquidation!.tx = tx.hash;
       }
-      const items = foldLiquidations(mergeActivity(lists)).map((a) => (a.bridge ? { ...a, bridge: { ...a.bridge, ...bridgeLabel(network, a.bridge.domain, a.bridge.mintRecipient) } } : a));
+      let items = foldLiquidations(mergeActivity(lists)).map((a) => (a.bridge ? { ...a, bridge: { ...a.bridge, ...bridgeLabel(network, a.bridge.domain, a.bridge.mintRecipient) } } : a));
       // Perp orders by their market ("ZETA short"), and what each did, as Injective's indexer
       // says: its fills at its own block (a market order fills at the block's end), in its
       // market and trading account.
       const fills = liq?.fills ?? [];
+      /** Fills an order row of the account's own accounts for. */
+      const used = new Set<string>();
       await Promise.all(
         items.map(async (a) => {
           if (!a.perp) return;
@@ -700,23 +710,53 @@ export function createHoldings(d: HoldingsDeps) {
           if (!m) return;
           p.base = m.base;
           const mine = fills.filter((f) => f.height.toString() === a.height && f.marketId === p.marketId && f.subaccountId === p.subaccountId);
-          const quantity = mine.reduce((t, f) => t + Number(f.quantity), 0);
-          if (!(quantity > 0)) return;
-          const price = mine.reduce((t, f) => t + Number(f.quantity) * Number(f.price), 0) / quantity / 10 ** m.quoteDecimals;
-          const pnl = mine.some((f) => f.pnl !== null) ? mine.reduce((t, f) => t + (f.pnl ?? 0n), 0n) : null;
-          p.fill = {
-            quantity: plainPrice(quantity),
-            price: plainPrice(price),
-            ...(p.close && pnl !== null ? { pnl: { denom: m.quoteDenom, amount: pnl.toString() } } : {}),
-          };
+          for (const f of mine) used.add(f.tradeId);
+          const fill = fillSummary(mine, m);
+          if (fill) p.fill = fill;
         }),
       );
-      const denoms = new Set(items.flatMap((a) => [...a.changes, ...a.fee, ...(a.moved ?? []), ...(a.liquidation?.margin ? [a.liquidation.margin] : []), ...(a.perp?.fill?.pnl ? [a.perp.fill.pnl] : [])].map((c) => c.denom).concat(a.approval ? [a.approval.denom] : [])));
+      // The rest filled in someone else's transaction: a resting order the book met, or a take
+      // profit or stop loss that fired. Each order's fills in a block are a row of their own.
+      // For the default trading account that transaction paid a close's payout into the
+      // balance, which the account's lists hold as a receive from the exchange module at that
+      // height: it folds in. Anyone else's transfer there stays a row of its own.
+      if (me0x) {
+        const groups = new Map<string, PerpFill[]>();
+        for (const f of fills) {
+          if (used.has(f.tradeId)) continue;
+          const key = `${f.height} ${f.marketId} ${f.subaccountId} ${f.buy} ${f.close}`;
+          groups.set(key, [...(groups.get(key) ?? []), f]);
+        }
+        const own = Array.from({ length: SUBACCOUNTS }, (_, nonce) => subaccountId(me0x, nonce).toLowerCase());
+        const rows = (
+          await Promise.all(
+            [...groups.values()].map(async (g) => {
+              const m = await perpMarketOf(network, client, g[0]!.marketId, at);
+              const nonce = own.indexOf(g[0]!.subaccountId);
+              return m && nonce >= 0 ? fillActivity(g, m, nonce) : null;
+            }),
+          )
+        ).filter((a): a is Activity => a !== null);
+        const folded = new Set<string>();
+        for (const r of rows) {
+          const p = r.perp!;
+          if (p.resting?.account !== 0 || !p.close || !p.fill?.payout) continue;
+          const denom = p.fill.payout.denom;
+          const paid = items.find((a) => !folded.has(a.hash) && a.height === r.height && a.kind === "receive" && !a.signed && a.counterparty === EXCHANGE_MODULE && a.changes.length > 0 && a.changes.every((c) => c.denom === denom && !c.amount.startsWith("-")));
+          if (!paid) continue;
+          folded.add(paid.hash);
+          r.changes = paid.changes;
+          r.hash = paid.hash;
+          if (paid.evmHash) r.evmHash = paid.evmHash;
+        }
+        if (rows.length > 0) items = mergeActivity([rows, items.filter((a) => !folded.has(a.hash))]);
+      }
+      const denoms = new Set(items.flatMap((a) => [...a.changes, ...a.fee, ...(a.moved ?? []), ...(a.liquidation?.margin ? [a.liquidation.margin] : []), ...(a.perp?.fill?.pnl ? [a.perp.fill.pnl] : []), ...(a.perp?.fill?.fee ? [a.perp.fill.fee] : []), ...(a.moves ?? [])].map((c) => c.denom).concat(a.approval ? [a.approval.denom] : [])));
       const tokens = await labels(network, denoms);
       const liquidationsDown = liq !== null && liq.stream === null;
       return {
         ok: true,
-        result: { network, items, tokens, more: streams.some((st) => !st.done), cutoff, ...(indexDown ? { evmIndexDown: true as const } : {}), ...(liquidationsDown ? { liquidationsDown: true as const } : {}) },
+        result: { network, items, tokens, more: streams.some((st) => !st.done) || (liq?.stream ? !liq.stream.done : false), cutoff, ...(indexDown ? { evmIndexDown: true as const } : {}), ...(liquidationsDown ? { liquidationsDown: true as const } : {}) },
       };
     } catch (e) {
       return chainFailure(e);

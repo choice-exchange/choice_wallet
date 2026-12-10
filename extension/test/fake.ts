@@ -293,6 +293,9 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     account: opts.account ?? true,
     broadcasts: [] as string[],
     simulations: 0,
+    /** Text whose presence in a simulated transaction makes the chain refuse it (a coin or
+     *  CW20 whose sends are blocked). */
+    simulateRefuses: [] as string[],
     priceCalls: 0,
     /** Choice's whole-list day reads (host/spot.ts), by path. */
     spotAsks: [] as string[],
@@ -407,6 +410,9 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     /** Position #77 in Choice's EVM pools, as the chain answered for it on 2026-12-07 (WINJ/
      *  USDC, full range), held by this owner (lowercase); none when null. */
     cl77: null as string | null,
+    /** The hook contract #77's pool key names, and its parameters word ("0", "a0000": none). */
+    cl77Hooks: "0",
+    cl77Parameters: "a0000",
     /** What other accounts (inj1…) received, newest first (indexed txs), and whose were asked. */
     deposits: {} as Record<string, unknown[]>,
     depositChecks: [] as string[],
@@ -586,7 +592,7 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       if (to.toLowerCase() === "0x97bd3c29ad3826bca9f548847f3734b10751841f") {
         if (data.startsWith("0x6352211e")) return is77 ? answer(`0x${w(state.cl77)}`) : { jsonrpc: "2.0", id: r.id, error: { code: 3, message: "execution reverted" } };
         if (data.startsWith("0x99fbab88") && is77) {
-          return answer(`0x${["0x0000000088827d2d103ee2d9a6b781773ae03ffb", "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a", "0", pools, "1f4", "a0000", neg(-887270), "d89e6", "85cb2d2dbb", "8cf1d977d0546fdef7bd722e5690be8c7b2", "4a6b98ad17cbf792dc423cadb5", "0"].map(w).join("")}`);
+          return answer(`0x${["0x0000000088827d2d103ee2d9a6b781773ae03ffb", "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a", state.cl77Hooks, pools, "1f4", state.cl77Parameters, neg(-887270), "d89e6", "85cb2d2dbb", "8cf1d977d0546fdef7bd722e5690be8c7b2", "4a6b98ad17cbf792dc423cadb5", "0"].map(w).join("")}`);
         }
       }
       if (to.toLowerCase() === pools) {
@@ -771,7 +777,7 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     if (p === `/injective/exchange/v2/spot/markets/${INJ_USDT_MARKET}`) return json(200, { market: { ticker: "INJ/USDT", base_denom: "inj", quote_denom: USDT, market_id: INJ_USDT_MARKET } });
     if (url.host === "sentry.exchange.grpc-web.injective.network" && p === "/api/exchange/derivative/v2/trades") {
       const ids = url.searchParams.getAll("subaccountIds");
-      const types = url.searchParams.get("executionTypes");
+      const types = url.searchParams.getAll("executionTypes").join(",") || null;
       const since = url.searchParams.get("startTime");
       state.tradeAsks.push({ subaccountIds: ids, skip: url.searchParams.get("skip"), limit: url.searchParams.get("limit"), startTime: since, executionTypes: types });
       if (state.indexerDown) return new Response("down", { status: 503 });
@@ -1124,7 +1130,10 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       state.simulations++;
       // A bank send's events, as mainnet's simulate returns them: the fee, then the send.
       const { tx_bytes } = JSON.parse(String(init?.body)) as { tx_bytes: string };
-      const sendsTo = Buffer.from(tx_bytes, "base64").toString("latin1").includes(THEM);
+      const raw = Buffer.from(tx_bytes, "base64").toString("latin1");
+      const refused = state.simulateRefuses.find((x) => raw.includes(x));
+      if (refused) return json(400, { code: 3, message: `failed to execute message; message index: 0: ${refused} sends are disabled: unauthorized`, details: [] });
+      const sendsTo = raw.includes(THEM);
       const events = [
         ...moved(ME, FEE_COLLECTOR, "16000000000000inj"),
         { type: "tx", attributes: attrs({ fee: "16000000000000inj", fee_payer: ME }) },

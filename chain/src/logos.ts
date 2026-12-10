@@ -119,9 +119,12 @@ export function symbolKey(s: string): string {
 }
 
 /** Letters drawn like a basic Latin one that no Unicode decomposition maps to it: Latin's own
- *  barred and small-capital letters, and Cyrillic's, Greek's and Cherokee's look-alikes, and
- *  the currency signs and bar drawn on a letter. */
+ *  barred and small-capital letters, and Cyrillic's, Greek's, Cherokee's, Lisu's and Coptic's
+ *  look-alikes (Unicode's confusables, TR39), and the currency signs and bar drawn on a
+ *  letter. */
 const HOMOGLYPHS: Readonly<Record<string, string>> = {
+  ...pairs("ꓮAꓐBꓚCꓓDꓰEꓝFꓖGꓧHꓲIꓙJꓗKꓡLꓟMꓠNꓳOꓑPꓣRꓢSꓔTꓴUꓦVꓪWꓫXꓬYꓜZ"),
+  ...pairs("ⲀAⲂBⲤCⲈEⲌZⲎHⲒIⲔKⲘMⲚNⲞOⲢPⲦTⲨYⲬXⲁaⲃbⲥcⲉeⲍzⲏhⲓiⲕkⲙmⲛnⲟoⲣpⲧtⲩyⲭx"),
   ...pairs("ıiȷjłlŁLđdĐDðdÐDħhĦHŧtŦTøoØOƀbɃBɨiƗIǀIǃIɑaɡgɩiɪIʟLʀRʏYʙBʜHɢGɴNǫQ|I"),
   ...pairs("ᴀAᴄCᴅDᴇEꜰFᴊJᴋKᴍMᴏOᴘPꜱSᴛTᴜUᴠVᴡWᴢZ"),
   ...pairs("АAВBЕEЅSІIЈJКKМMНHОOРPСCТTУYХXҮYӀIԀDԚQԜWаaвBеeѕsіiјjкkмMнHоoрpсcтTуyхxүyӏlԁdԛqԝwһh"),
@@ -176,6 +179,16 @@ export function choiceLogos(network: NetworkId, lists: readonly (readonly Listed
   return out;
 }
 
+/** The folded symbol (`confusableKey`) each logo of `choiceLogos` was accepted under, by the
+ *  same key: a logo shows only beside a name that folds the same (run-8: chain metadata can
+ *  rename a listed token after its logo was vetted). */
+export function choiceLogoSymbols(network: NetworkId, lists: readonly (readonly ListedLogo[])[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const { entries, barred } = accepted(network, lists);
+  for (const { keys, l } of entries) for (const k of keys) if (!barred.has(k) && !out.has(k)) out.set(k, confusableKey(l.symbol));
+  return out;
+}
+
 /** A launchpad token's symbol and name as its launch gave them, by bank denom, for a token the
  *  chain names only by its denom (Sprout's first launchpad: `factory/…/shroom_11_…` is BERB).
  *  Taken only where its logo would be: not barred, not named like a verified token or one on
@@ -220,7 +233,10 @@ function accepted(network: NetworkId, lists: readonly (readonly ListedLogo[])[])
     const own = keys.some((k) => ownKeys.has(k));
     const isVerified = l.verified || keys.some((k) => verifiedKeys.has(k));
     const named = symbol !== "" && (listed.has(symbol) || (!isVerified && verified.has(symbol)));
-    const lookalike = !own && (named || (!isVerified && mixedScript(l.symbol)));
+    // A name of letters or digits the fold can't read at all is no sign it is unlike a listed
+    // one: an unverified one keeps its letters, as the swap picker's rule refuses it (run-8).
+    const unread = !isVerified && symbol === "" && /[\p{L}\p{N}]/u.test(cleanText(l.symbol, 64));
+    const lookalike = !own && (named || unread || (!isVerified && mixedScript(l.symbol)));
     if (l.barred || lookalike) {
       // Barred by any list: no other list's logo for it either.
       for (const k of keys) barred.add(k);
@@ -232,7 +248,8 @@ function accepted(network: NetworkId, lists: readonly (readonly ListedLogo[])[])
 }
 
 /** One token as a list names it, with a logo or without: what the swap picker weighs. */
-export type ListedToken = { denom: string | null; address: string | null; symbol: string; verified: boolean; suspect: boolean };
+/** `pools`: how many pools Choice prices it in (`/tokens`' `stats.pools`; 0 elsewhere). */
+export type ListedToken = { denom: string | null; address: string | null; symbol: string; verified: boolean; suspect: boolean; pools: number };
 
 /** Every token a list names (`/registry`'s entries, `/tokens`' and `/route/tokens`' tokens):
  *  suspect when Choice hides it, calls it an impersonator or flags it. Null unless the body's
@@ -247,8 +264,15 @@ export function listedTokens(body: unknown, field: "entries" | "tokens", min: nu
     symbol: text(e["symbol"]) ?? "",
     verified: e["verification"] === "verified",
     suspect: e["hidden"] === true || e["impersonates"] != null || e["verification"] === "flagged",
+    pools: poolsOf(e["stats"]),
   }));
   return out.length >= min ? out : null;
+}
+
+/** A `/tokens` entry's pool count, when it gives one: a whole number up to 1,000. */
+function poolsOf(stats: unknown): number {
+  const n = isObject(stats) ? stats["pools"] : undefined;
+  return typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 1000 ? n : 0;
 }
 
 /** What Choice's lists say of tokens beyond their logos, kept for the swap picker. By
@@ -257,7 +281,11 @@ export function listedTokens(body: unknown, field: "entries" | "tokens", min: nu
  *  folded (`confusableKey`): `verifiedSymbols`, verified tokens' names; `ambiguous`, names two
  *  or more unverified tokens on the lists share; `named`, each other name one unverified token
  *  on the lists holds alone, with that token's keys. */
-export type ListTrust = { flagged: string[]; verifiedKeys: string[]; verifiedSymbols: string[]; ambiguous: string[]; named: Record<string, string[]> };
+/** `traded`: the addresses (lowercase) of the tokens on the first list (`/tokens`, Choice's
+ *  active markets) that are in at least one of its pools and flagged by no list: Choice's swap
+ *  routes these, including tokens it prices over CosmWasm (checked on mainnet 2026-12-09:
+ *  QUNT, SHROOM, SAI, 1MORE and MOTION route; the CosmWasm-priced tokens off that list don't). */
+export type ListTrust = { flagged: string[]; verifiedKeys: string[]; verifiedSymbols: string[]; ambiguous: string[]; named: Record<string, string[]>; traded: string[] };
 
 /** The most of each kind kept (Choice's lists name a few thousand tokens), and the most keys
  *  one token has (its denom, its CW20 form, its address). */
@@ -329,8 +357,12 @@ export function listTrust(network: NetworkId, lists: readonly (readonly ListedTo
     if (ts.length > 1 || ts[0]!.keys.size > MAX_TOKEN_KEYS) ambiguous.push(n);
     else named[n] = [...ts[0]!.keys];
   }
-  const out: ListTrust = { flagged: [...flagged], verifiedKeys: [...verifiedKeys], verifiedSymbols: [...verifiedSymbols], ambiguous, named };
-  return [out.flagged, out.verifiedKeys, out.verifiedSymbols, out.ambiguous, Object.keys(named)].every((x) => x.length <= MAX_TRUST) ? out : null;
+  const traded = new Set<string>();
+  (lists[0] ?? []).forEach((l, i) => {
+    if (l.address && l.pools > 0 && !l.suspect && !tokens.get(root(i))?.suspect) traded.add(l.address.toLowerCase());
+  });
+  const out: ListTrust = { flagged: [...flagged], verifiedKeys: [...verifiedKeys], verifiedSymbols: [...verifiedSymbols], ambiguous, named, traded: [...traded] };
+  return [out.flagged, out.verifiedKeys, out.verifiedSymbols, out.ambiguous, Object.keys(named), out.traded].every((x) => x.length <= MAX_TRUST) ? out : null;
 }
 
 /** What the rule says of a token: `ok`, it may be named "On Choice"; `verified`, Choice

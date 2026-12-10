@@ -291,6 +291,47 @@ fn own_choice_swap_builds_decodes_and_signs() {
     assert_eq!(rules_of(&d), ["swap"]);
 }
 
+/// Run-8: Permit2 sits at one address on every chain, so its approve shows its token and
+/// amount on Base as on Injective EVM, and a site's over what the account holds is red there.
+#[test]
+fn a_sites_permit2_approve_on_base() {
+    use choice_wallet_core::{EthAddress, hexutil};
+    use choice_wallet_evm::U256;
+    let me = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
+    let token = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+    let spender = EthAddress::from_bytes([0x33; 20]);
+    let data = choice_wallet_injective::choice::permit2_approve_calldata(
+        &EthAddress::parse_hex(token).unwrap(),
+        &spender,
+        U256::from_u128(5_000_000),
+        1_800_000_000,
+    )
+    .unwrap();
+    let request = json!({ "evm_transaction": { "chain": "eip155:8453", "tx": {
+        "type": "0x2", "chainId": "0x2105", "from": me, "to": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+        "value": "0x0", "data": format!("0x{}", hexutil::encode(&data)),
+        "nonce": "0x0", "gas": "0x30d40", "maxFeePerGas": "0x1", "maxPriorityFeePerGas": "0x0",
+    } } });
+    let site =
+        |held: &str| json!({ "origin": "https://app.example", "origin_known": true, "balances": { token: held } });
+    let d = ok("decode", json!({ "request": request, "context": site("4999999") }));
+    assert_eq!(
+        (
+            &d["display"]["call"]["type"],
+            &d["display"]["call"]["token"],
+            &d["display"]["call"]["amount"]
+        ),
+        (&json!("permit2_approve"), &json!(token), &json!("5000000"))
+    );
+    assert_eq!(d["risk"]["level"], "red");
+    assert_eq!(rules_of(&d)[0], "allowance_over_balance");
+    let d = ok("decode", json!({ "request": request, "context": site("5000000") }));
+    assert_eq!(
+        (d["risk"]["level"].as_str(), rules_of(&d)[0].as_str()),
+        (Some("amber"), "permit2_limited")
+    );
+}
+
 #[test]
 fn own_swap_approvals_are_exact() {
     let me = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";

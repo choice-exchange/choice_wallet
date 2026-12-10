@@ -65,7 +65,7 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
     const manager = NETWORKS[network].choice.clPositionManager;
     if (!manager || !owner0x) return [];
     const [rpc, index, pairs] = await Promise.all([d.sender.evm(network), d.sender.evmIndex(network), d.sender.pairs(network)]);
-    return clPositions(rpc, index, manager, owner0x, keccak_256, positionDenom(network, pairs), seen);
+    return clPositions(rpc, index, manager, owner0x, keccak_256, positionDenom(network, pairs), seen, NETWORKS[network].choice.clHooks);
   }
 
   /** The trading accounts and the liquidity, or only one `part` of them. */
@@ -82,10 +82,11 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
       const at = limit(READS_AT_ONCE);
       let evmDown = false;
       const evmSeen: { incomplete?: boolean } = {};
+      const clmmSeen: { incomplete?: boolean } = {};
       const [subs, xyk, clmm, cl] = await Promise.all([
         trading ? subaccounts(lcd, owner0x, SUBACCOUNTS, at) : [],
         liquidity ? lcd.balances(me).then((c) => xykPositions(lcd, c, at)) : [],
-        liquidity ? clmmPositions(lcd, net.choice.clmmManager, me, undefined, at) : [],
+        liquidity ? clmmPositions(lcd, net.choice.clmmManager, me, { seen: clmmSeen }, at) : [],
         // Choice's EVM pools answer on other endpoints: when they don't, the rest still shows.
         liquidity ? evmPositions(network, owner0x, evmSeen).catch(() => ((evmDown = true), [])) : [],
       ]);
@@ -108,14 +109,22 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
           return { ...s, deposits };
         })
         .filter((s) => s.deposits.length > 0 || s.positions.length > 0);
+      // Anyone can send an XYK share or a position NFT here too: a position any of whose
+      // tokens the filter hides is hidden, behind a count (run-8: a pushed junk token showed
+      // on a liquidity card under the symbol its maker chose).
+      let hiddenPositions = 0;
+      const xykShown = xyk.filter((x) => x.assets.every((a) => shows(a.denom)) || (hiddenPositions++, false));
+      const clShown = [...clmm, ...cl].filter((c) => (shows(c.token0) && shows(c.token1)) || (hiddenPositions++, false));
       return {
         ok: true,
         result: {
           subaccounts: kept.map((s) => ({ ...s, deposits: s.deposits.map((x) => ({ denom: x.denom, available: x.available.toString(), total: x.total.toString() })) })),
           ...(hiddenDeposits > 0 ? { hiddenDeposits } : {}),
+          ...(hiddenPositions > 0 ? { hiddenPositions } : {}),
           ...(evmDown ? { evmDown: true as const } : evmSeen.incomplete ? { evmIncomplete: true as const } : {}),
-          xyk: xyk.map((x) => ({ pool: x.pool, share: x.share, amount: x.amount.toString(), totalShare: x.totalShare.toString(), assets: x.assets.map((a) => ({ denom: a.denom, amount: a.amount.toString() })) })),
-          clmm: [...clmm, ...cl].map((c) => ({ ...c, liquidity: c.liquidity.toString(), amount0: c.amount0.toString(), amount1: c.amount1.toString(), owed0: c.owed0.toString(), owed1: c.owed1.toString(), sqrtPrice: c.sqrtPrice.toString() })),
+          ...(clmmSeen.incomplete ? { clmmIncomplete: true as const } : {}),
+          xyk: xykShown.map((x) => ({ pool: x.pool, share: x.share, amount: x.amount.toString(), totalShare: x.totalShare.toString(), assets: x.assets.map((a) => ({ denom: a.denom, amount: a.amount.toString() })) })),
+          clmm: clShown.map((c) => ({ ...c, liquidity: c.liquidity.toString(), amount0: c.amount0.toString(), amount1: c.amount1.toString(), owed0: c.owed0.toString(), owed1: c.owed1.toString(), sqrtPrice: c.sqrtPrice.toString() })),
           tokens,
         },
       };
@@ -199,7 +208,7 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
     let p: ClPosition | null;
     try {
       const [rpc, pairs] = await Promise.all([d.sender.evm(network), d.sender.pairs(network)]);
-      p = await clPosition(rpc, manager, me, id, keccak_256, positionDenom(network, pairs));
+      p = await clPosition(rpc, manager, me, id, keccak_256, positionDenom(network, pairs), net.choice.clHooks);
     } catch (e) {
       return d.sender.chainFailure(e);
     }
@@ -277,8 +286,10 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
     const same = (a: unknown, b: string) => String(a).toLowerCase() === b.toLowerCase();
     try {
       const [rpc, pairs] = await Promise.all([d.sender.evm(network), d.sender.pairs(network)]);
-      const p = await clPosition(rpc, manager, me, r.id, keccak_256, positionDenom(network, pairs));
+      const p = await clPosition(rpc, manager, me, r.id, keccak_256, positionDenom(network, pairs), net.choice.clHooks);
       if (!p) return fail("not_found", "This account doesn't hold that position any more.");
+      // A pool outside Choice's: its hook runs on every add and can take what is added (run-8).
+      if (p.hooks) return fail("bad_request", "This pool isn't one of Choice's. The wallet won't add to it.");
       if (/^0x0{40}$/.test(p.currency0) || /^0x0{40}$/.test(p.currency1)) return fail("bad_request", "Adding INJ itself to a position isn't supported yet.");
       const [sa, sb] = [sqrtAtTick(p.tickLower), sqrtAtTick(p.tickUpper)];
       const room = (v: bigint) => (v * (10_000n - CL_ADD_ROOM_BPS)) / 10_000n;

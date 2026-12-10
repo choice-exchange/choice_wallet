@@ -4,14 +4,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { chain, code, INJ, ME, ok, THEM, USDT, VAL_A, wallet } from "./fake";
+import { chain, CW, code, INJ, ME, ok, THEM, USDT, VAL_A, wallet } from "./fake";
 
 type Status = { accounts: { addresses: Record<string, string>; name: string }[]; active: number };
 type Summary = { address: string | null; name?: string; canGrant?: boolean; gas?: { limit: { amount: string }[]; current: boolean } | null; stakesMove?: boolean };
 type Review = {
   display: { signer: string; fee: { granter: string | null }; messages: { type: string; [k: string]: unknown }[] };
   risk: { level: string; confirm?: string; findings: { rule: string; message: string }[] };
-  rescue?: { to: string; rest: number; unrevocable?: number };
+  rescue?: { to: string; rest: number; unrevocable?: number; skipped?: string[] };
 };
 
 const COSMOS = "cosmos:injective-1";
@@ -85,4 +85,39 @@ test("a rescue address: another account, gas from it, and a rescue to it", async
   const onGas = ok<Review>(await service.handle({ type: "prepare_rescue" }));
   assert.equal(onGas.display.fee.granter, rescue);
   assert.deepEqual(onGas.display.messages.map((m) => m.type), ["set_withdraw_address", "withdraw_rewards", "undelegate", "bank_send"]);
+});
+
+// Run-8: one coin or CW20 the chain won't move, sent here by anyone, stopped the whole rescue.
+// It is left out and named; the rest goes. Dust sent ahead of it can't push the wallet's own
+// tokens out: they are checked first, and the search has a fixed budget.
+test("a rescue leaves out what the chain refuses to move, and names it", async () => {
+  const BLOCKED = "factory/inj1junkjunkjunkjunk/blocked";
+  const DUST = "factory/inj1junkjunkjunkjunk/dust";
+  const net = chain({ balances: { inj: 3n * INJ, [USDT]: 2_500_000n, [BLOCKED]: 1n, [DUST]: 5n }, cw20: { [CW]: 3n * INJ } });
+  net.state.delegations[VAL_A] = 2n * INJ;
+  const { service } = await wallet(net);
+  const two = ok<Status>(await service.handle({ type: "add_account" }));
+  const rescue = two.accounts[1]!.addresses[COSMOS]!;
+  net.state.funded.add(rescue);
+  ok(await service.handle({ type: "switch_account", index: 0 }));
+  ok(await service.handle({ type: "set_rescue", address: rescue }));
+  net.state.simulateRefuses = [BLOCKED, CW];
+
+  const r = ok<Review>(await service.handle({ type: "prepare_rescue" }));
+  assert.deepEqual(r.display.messages.map((m) => m.type), ["set_withdraw_address", "undelegate", "bank_send"]);
+  const sent = r.display.messages.at(-1)!["amount"] as { denom: string }[];
+  assert.deepEqual(sent.map((c) => c.denom).sort(), ["inj", USDT, DUST].sort());
+  assert.deepEqual(r.rescue?.skipped?.sort(), ["factory/inj1…locked", "inj1300x…7xm8"].sort());
+
+  // Sixty refused coins: the wallet's own still go, within the budget.
+  const junk = Array.from({ length: 60 }, (_, i) => `factory/inj1junkjunkjunkjunk/j${String(i).padStart(2, "0")}`);
+  net.state.balances = { inj: 3n * INJ, [USDT]: 2_500_000n, ...Object.fromEntries(junk.map((d) => [d, 1n])) };
+  net.state.cw20 = {};
+  net.state.simulateRefuses = junk;
+  const before = net.state.simulations;
+  const flood = ok<Review>(await service.handle({ type: "prepare_rescue" }));
+  const moved = flood.display.messages.at(-1)!["amount"] as { denom: string }[];
+  assert.deepEqual(moved.map((c) => c.denom).sort(), ["inj", USDT].sort());
+  assert.equal(flood.rescue?.skipped?.length, 60);
+  assert.ok(net.state.simulations - before <= 2 + 40, `${net.state.simulations - before} simulations`);
 });

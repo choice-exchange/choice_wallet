@@ -206,7 +206,7 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
    *  account and network while the popup is open. */
   const kept = useMemo(() => new Kept(), [address, status.network]);
   /** Choice's token logos the host keeps, asked for as marks show, per network. */
-  const logoStore = useMemo(() => new LogoStore((denoms) => backend.send({ type: "token_logos", denoms }).then((r) => (r.ok ? r.result : { logos: {}, pending: false }))), [status.network]);
+  const logoStore = useMemo(() => new LogoStore((marks) => backend.send({ type: "token_logos", marks }).then((r) => (r.ok ? r.result : { logos: {}, pending: false }))), [status.network]);
   /** Something happened (a send, the watcher's word): every screen asks again next time. */
   const activityStale = () => {
     if (activity.current) activity.current = { ...activity.current, at: 0 };
@@ -503,7 +503,6 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
   /** Chains to read history on: Injective, Solana, and wherever something is held. */
   const histories = chainRows.filter((r) => r.address && (r.chain === "injective" || r.chain === "solana" || all.holdings.some((h) => h.chain === r.chain)));
 
-  /** The next step of a swap, once the last one landed; back to the form if its quote ran out. */
   /** A market order's take profit and stop loss, once it has filled: their review, or back to
    *  the market saying why not (it filled nothing, or a price is now on the wrong side). */
   async function nextTriggers(t: Triggers) {
@@ -516,13 +515,16 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
     setView({ name: "perp", market: t.market, position: t.nonce, note: `The take profit and stop loss weren't set: ${r.error.message}` });
   }
 
+  /** The next step of a swap, once the last one landed; back to the form if its quote ran out. */
   async function nextSwapStep(quote: string) {
     const r = await backend.send({ type: "prepare_swap", quote });
     if (r.ok) {
       setView({ name: "review", review: r.result, entered: "", back: { name: "home" }, quote });
       return;
     }
-    setSwapNote(r.error.message);
+    // The quote went while the approval landed: the form asks Choice again on its own, so
+    // the note points at its button rather than at nothing.
+    setSwapNote(r.error.code === "not_found" ? "The approval went through, but its quote ran out. A new one is below: review it to swap." : r.error.message);
     setTab("swap");
     setView({ name: "home" });
   }
@@ -547,7 +549,9 @@ export function Wallet({ status, onLock, onStatus }: { status: Status; onLock: (
       setView({ name: "review", review: r.result, entered: "", back: { name: "home" }, bridgeQuote: quote });
       return;
     }
-    setBridgeNote(r.error.message);
+    // The quote went while the approval landed: the form asks Choice again on its own, so
+    // the note points at its button rather than at nothing.
+    setBridgeNote(r.error.code === "not_found" ? "The approval went through, but its quote ran out. A new one is below: review it to send." : r.error.message);
     setTab("bridge");
     setView({ name: "home" });
   }
