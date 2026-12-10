@@ -436,6 +436,15 @@ test("a site's EVM transaction is simulated: what leaves the account is shown an
   assert.ok(rules(given).includes("simulation_partial"), rules(given).join());
   const revoked = await review([{ ...operator, data: `0x${word(0n)}` }] as unknown as ReturnType<typeof move>[]);
   assert.ok(!rules(revoked).includes("simulation_partial"), rules(revoked).join());
+  // Run-8: a Transfer with nothing indexed (the old layout: from, to and amount all in its data)
+  // that moves the account's tokens can't be read, and was dropped as if nothing moved: it
+  // marks the read partial, red. One that doesn't name the account changes nothing.
+  const legacy = (from: string, to: string) => ({ address: usdc, topics: [move(from, to).topics[0]!], data: `0x${word(BigInt(from))}${word(BigInt(to))}${word(5_000_000n)}` });
+  const hidden = await review([legacy(ME_EVM, payee)] as unknown as ReturnType<typeof move>[]);
+  assert.equal(hidden.risk.level, "red", JSON.stringify(hidden.risk));
+  assert.ok(rules(hidden).includes("simulation_partial"), rules(hidden).join());
+  const elsewhere = await review([legacy(router, payee)] as unknown as ReturnType<typeof move>[]);
+  assert.ok(!rules(elsewhere).includes("simulation_partial"), rules(elsewhere).join());
   // Run-6: an answer larger than the wallet reads is the site's doing, not the network down:
   // red, nothing shows what the call moves.
   const flood = Array.from({ length: 130_000 }, () => ({ address: usdc, topics: [] as string[], data: "0x" }));

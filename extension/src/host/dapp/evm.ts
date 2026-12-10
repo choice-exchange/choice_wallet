@@ -406,9 +406,12 @@ export function createEvmSite(core: SiteCore) {
           continue;
         }
         if (kind !== TRANSFER_TOPIC && kind !== TRANSFER_SINGLE && kind !== TRANSFER_BATCH && kind !== ERC6909_TRANSFER) continue;
-        // A transfer log that names the account but can't be read means the moves aren't all.
+        // A transfer log that names the account but can't be read means the moves aren't all:
+        // in a topic, or in its data (run-8: a Transfer with nothing indexed puts from and to
+        // there, and was dropped as if it moved nothing). Only Transfer-family logs get here,
+        // so a router's event naming the recipient doesn't mark every swap.
         const unread = () => {
-          if (topics.slice(1).includes(me)) partial = true;
+          if (topics.slice(1).includes(me) || (words(log["data"]) ?? []).some((w) => w === BigInt(me))) partial = true;
         };
         const token = typeof log["address"] === "string" && /^0x[0-9a-fA-F]{40}$/.test(log["address"]) ? log["address"].toLowerCase() : null;
         if (!token) {
