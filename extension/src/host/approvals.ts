@@ -43,6 +43,7 @@ const TYPE_URL = /^\/[A-Za-z0-9._]{1,127}$/;
  *  elsewhere isn't. */
 export const NOT_READ_EVM = [
   "ERC-777 operators",
+  "ERC-6909 operators and allowances",
   "Seaport listings signed outside this wallet or validated on chain",
   "Seaport listings signed for Seaport contracts other than 1.6",
   "token permits and transfer authorizations (EIP-3009) signed but not used",
@@ -82,6 +83,8 @@ export const STANDING_RULES: Readonly<Record<string, string>> = {
   seaport_nothing_back: "section: Seaport listings signed here",
   seaport_call: "Seaport listings signed outside this wallet or validated on chain",
   token_operator: "ERC-777 operators",
+  erc6909_operator: "ERC-6909 operators and allowances",
+  erc6909_allowance: "ERC-6909 operators and allowances",
   permit: "token permits and transfer authorizations (EIP-3009) signed but not used",
   unlimited_permit: "token permits and transfer authorizations (EIP-3009) signed but not used",
   token_authorization: "token permits and transfer authorizations (EIP-3009) signed but not used",

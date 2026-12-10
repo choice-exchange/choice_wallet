@@ -88,6 +88,8 @@ test("approvals: grants, fee grants, rewards address, CW20 and ERC20 allowances"
     "Solana token accounts and accounts handed to another owner or program",
     "CW20 allowances on CW20s the wallet doesn't list or you no longer hold",
     "ERC-777 operators",
+    // Run-8: graded red when signed; nothing reads what stands.
+    "ERC-6909 operators and allowances",
     "Seaport listings signed outside this wallet or validated on chain",
     // Run-7: one signed here for another Seaport isn't kept, so it is named.
     "Seaport listings signed for Seaport contracts other than 1.6",

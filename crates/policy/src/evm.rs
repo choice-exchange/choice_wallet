@@ -210,6 +210,11 @@ const PERMIT2_INVALIDATE: [u8; 4] = 0x65d9723cu32.to_be_bytes();
 const PERMIT2_INVALIDATE_UNORDERED: [u8; 4] = 0x3ff9dcb1u32.to_be_bytes();
 /// Aave debt tokens' `approveDelegation(address,uint256)`: credit delegation on chain.
 const APPROVE_DELEGATION: [u8; 4] = 0xc04a8a10u32.to_be_bytes();
+/// ERC-6909 `setOperator(address,bool)`: the operator may move every id the account holds at
+/// the contract.
+const SET_OPERATOR_6909: [u8; 4] = 0x558a7297u32.to_be_bytes();
+/// ERC-6909 `approve(address,uint256,uint256)`: an allowance of one id.
+const APPROVE_6909: [u8; 4] = 0x426a8493u32.to_be_bytes();
 /// ERC20 `transfer(address,uint256)`. Its exact form is `Call::Erc20Transfer`; any other form
 /// reaches `contract_call`.
 const TRANSFER: [u8; 4] = erc20::TRANSFER_SELECTOR;
@@ -237,7 +242,7 @@ const TRANSFER_FROM_AND_CALL_DATA: [u8; 4] = 0xc1d34b89u32.to_be_bytes();
 /// Token calls a contract runs whatever their exact byte form: Solidity's decoder ignores
 /// bytes after the arguments, and ABI coder v1 masks an address's padding. The rules read
 /// each one only in its exact form, so any other form of these is graded as unreadable.
-const TOKEN_CALLS: [([u8; 4], &str); 19] = [
+const TOKEN_CALLS: [([u8; 4], &str); 21] = [
     (APPROVE, "approve"),
     (INCREASE_ALLOWANCE, "increaseAllowance"),
     (SET_APPROVAL_FOR_ALL, "setApprovalForAll"),
@@ -258,6 +263,9 @@ const TOKEN_CALLS: [([u8; 4], &str); 19] = [
     (TRANSFER_FROM_AND_CALL_DATA, "transferFromAndCall"),
     // Aave credit delegation: a debt token runs a trailing byte too (run-8).
     (APPROVE_DELEGATION, "approveDelegation"),
+    // ERC-6909 grants (run-8).
+    (SET_OPERATOR_6909, "setOperator"),
+    (APPROVE_6909, "approve"),
 ];
 
 /// Permit2: one address on every chain.
@@ -1430,6 +1438,73 @@ fn contract_call(
                 // An exact revoke anywhere else is read but not vouched for: an unread call
                 // (amber), not a malformed token call.
                 read_as_unread = true;
+            }
+        }
+        // ERC-6909 (multi-token contracts, such as a vault's claims): an operator may move every
+        // id the account holds there, now and later; an allowance one id. The wallet never
+        // knows an id's balance, so any allowance is red (run-8).
+        SET_OPERATOR_6909 if data.len() == 4 + 2 * 32 => {
+            if let (Some(operator), Some(flag)) = (address_arg(data, 0), uint_arg(data, 1))
+                && flag <= U256::from_u128(1)
+            {
+                let o = operator.to_checksum_hex();
+                let who = chain.name(&operator).map_or_else(|| short(&o), str::to_owned);
+                let params = json!({ "contract": to, "operator": o });
+                out.push(if flag.is_zero() {
+                    finding(
+                        "erc6909_operator_revoke",
+                        Level::Info,
+                        format!("Takes back {who}'s right to move your tokens at {}.", short(&to)),
+                        params,
+                    )
+                } else {
+                    finding(
+                        "erc6909_operator",
+                        Level::Red,
+                        format!(
+                            "{who} could move ALL of every token this account holds at {}, now and later.",
+                            short(&to)
+                        ),
+                        params,
+                    )
+                });
+                return;
+            }
+        }
+        APPROVE_6909 if data.len() == 4 + 3 * 32 => {
+            if let (Some(spender), Some(id), Some(amount)) =
+                (address_arg(data, 0), uint_arg(data, 1), uint_arg(data, 2))
+            {
+                let s = spender.to_checksum_hex();
+                let who = chain.name(&spender).map_or_else(|| short(&s), str::to_owned);
+                let params =
+                    json!({ "contract": to, "spender": s, "id": id.to_string(), "amount": amount.to_string() });
+                out.push(if amount.is_zero() {
+                    finding(
+                        "erc6909_allowance_revoke",
+                        Level::Info,
+                        format!("Takes back {who}'s allowance of token #{id} at {}.", short(&to)),
+                        params,
+                    )
+                } else if amount >= UNLIMITED {
+                    finding(
+                        "erc6909_allowance",
+                        Level::Red,
+                        format!("{who} could take ALL of token #{id} at {}, now and later.", short(&to)),
+                        params,
+                    )
+                } else {
+                    finding(
+                        "erc6909_allowance",
+                        Level::Red,
+                        format!(
+                            "{who} could take up to {amount} base units of token #{id} at {}.",
+                            short(&to)
+                        ),
+                        params,
+                    )
+                });
+                return;
             }
         }
         // Permit2's cancel of one-off transfer permits: it only marks the sender's nonces used,
@@ -2702,6 +2777,51 @@ mod tests {
             !rules_of(&on(421_614, hex20("09e9222e96e7b4ae2a407b98d48e330053351eee"), 42_161))
                 .contains(&"chain_system_contract")
         );
+    }
+
+    /// Run-8: ERC-6909 grants are read whether or not the review has a simulation (Injective's
+    /// node has none): an operator or an allowance is Red, taking one back Info, and any other
+    /// byte form of either a token call the wallet can't read.
+    #[test]
+    fn erc6909_grants() {
+        assert_eq!(abi::selector("setOperator(address,bool)"), SET_OPERATOR_6909);
+        assert_eq!(abi::selector("approve(address,uint256,uint256)"), APPROVE_6909);
+        let vault = EthAddress::from_bytes([0x66; 20]);
+        let who = [0x77u8; 20];
+        let n = |v: u8| {
+            let mut w = [0u8; 32];
+            w[31] = v;
+            w
+        };
+        let first = |data: Vec<u8>| {
+            let a = grade(&req(vault, data));
+            (a.level, a.findings[0].rule)
+        };
+        assert_eq!(
+            first(call(SET_OPERATOR_6909, &[addr_word(who), n(1)])),
+            (Level::Red, "erc6909_operator")
+        );
+        assert_eq!(
+            first(call(SET_OPERATOR_6909, &[addr_word(who), n(0)])),
+            (Level::Info, "erc6909_operator_revoke")
+        );
+        assert_eq!(
+            first(call(APPROVE_6909, &[addr_word(who), n(9), n(5)])),
+            (Level::Red, "erc6909_allowance")
+        );
+        assert_eq!(
+            first(call(APPROVE_6909, &[addr_word(who), n(9), [0xff; 32]])),
+            (Level::Red, "erc6909_allowance")
+        );
+        assert_eq!(
+            first(call(APPROVE_6909, &[addr_word(who), n(9), n(0)])),
+            (Level::Info, "erc6909_allowance_revoke")
+        );
+        let mut trailing = call(SET_OPERATOR_6909, &[addr_word(who), n(1)]);
+        trailing.push(0);
+        for data in [trailing, call(SET_OPERATOR_6909, &[addr_word(who), n(2)])] {
+            assert_eq!(first(data), (Level::Red, "token_call_unreadable"));
+        }
     }
 
     /// Aave credit delegation on chain is red, as the signed kind is; taking it back is info
