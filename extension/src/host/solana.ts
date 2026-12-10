@@ -672,6 +672,10 @@ export function createSolana(d: SolanaDeps) {
           }
           // Named by who owns it now, before the transaction.
           accounts[a] = { owner: t.owner, mint: t.mint, ...(t0 ? { amount: t0.amount.toString() } : {}) };
+          // A Token-2022 account's extensions, past its 165 base bytes, hold what the base
+          // layout doesn't (a confidential transfer's encrypted balances): changed on one of the
+          // account's own, the change list is only part of what moves (run-8 NV17).
+          if ((t0?.owner === owner || t1?.owner === owner) && pre && post && !equalBytes(pre.data.subarray(165), post.data.subarray(165))) partial = true;
           // What the account holds before and after, by ownership: a token account it owned
           // before but not after is its whole balance leaving.
           const had = t0?.owner === owner ? t0.amount : 0n;
@@ -784,8 +788,10 @@ function simulationReason(e: SolanaSimulationError): string {
   return "This would fail on Solana now. Check your balances and try again.";
 }
 
-/** SPL Account Compression and Metaplex's copy of it: the trees compressed NFTs live in. */
-const COMPRESSION_PROGRAMS = new Set(["cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK", "mcmt6YrQEMKw8Mw43FmpRLmf7BqRnFMKmAcbxE3xkAW"]);
+/** SPL Account Compression and Metaplex's copy of it, the trees compressed NFTs live in; and
+ *  Light Protocol's account compression, whose state trees and queues hold ZK-compressed
+ *  tokens and SOL as hashed leaves, with no owner key in plain (run-8 NV15). */
+const COMPRESSION_PROGRAMS = new Set(["cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK", "mcmt6YrQEMKw8Mw43FmpRLmf7BqRnFMKmAcbxE3xkAW", "compr6CUsB5m2jS4Y3831ztGSTnDpnKJTKS95d64XVq"]);
 
 const equalBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 

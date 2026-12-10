@@ -1127,6 +1127,32 @@ test("a Solana transaction that changes another program's record of the account 
   // A pool account that never named the account, as every swap writes: as before.
   const pool = await review(POOL, new Uint8Array(64).fill(6));
   assert.deepEqual([pool.level, pool.partial], ["amber", false], JSON.stringify(pool));
+  // Run-8 NV15: Light Protocol's state trees hold ZK-compressed tokens as hashed leaves, no key
+  // in plain: one changing is a compressed tree changing, red and only partly read.
+  const LIGHT = bs58(new Uint8Array(32).fill(0x56));
+  net.state.solana.accounts[LIGHT] = raw("compr6CUsB5m2jS4Y3831ztGSTnDpnKJTKS95d64XVq", new Uint8Array(64).fill(1));
+  const light = await review(LIGHT, new Uint8Array(64).fill(4));
+  assert.deepEqual([light.level, light.partial], ["red", true], JSON.stringify(light));
+  assert.ok(light.rules.includes("solana_compressed_tree"), JSON.stringify(light));
+  // Run-8 NV17: a Token-2022 account of the account's whose extensions change (a confidential
+  // transfer's encrypted balances), its public amount the same: only partly read. Unchanged
+  // past its base bytes, as before.
+  const CT = bs58(new Uint8Array(32).fill(0x54));
+  const t22 = (fill: number) => {
+    const d = new Uint8Array(200);
+    d.set(new Uint8Array(32).fill(0x55), 0);
+    d.set(base58Decode(ME_SOL), 32);
+    new DataView(d.buffer).setBigUint64(64, 5n, true);
+    d[108] = 1;
+    d[165] = 2;
+    d.fill(fill, 170);
+    return d;
+  };
+  net.state.solana.accounts[CT] = raw("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", t22(1));
+  const confidential = await review(CT, t22(2));
+  assert.equal(confidential.partial, true, JSON.stringify(confidential));
+  const untouched = await review(CT, t22(1));
+  assert.equal(untouched.partial, false, JSON.stringify(untouched));
 
   // Run-6: a CLMM position held as an NFT (Raydium's personal position, Orca's Position) names
   // the NFT's mint, not the account, and the account passes the NFT read-only to withdraw from
