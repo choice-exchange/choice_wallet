@@ -50,6 +50,8 @@ export type ClPosition = ClmmPosition & {
   currency1: string;
 };
 
+const MODIFY_LIQUIDITIES = "0xdd46508f"; // modifyLiquidities(bytes,uint256)
+
 const call = (to: string, data: string) => ({ method: "eth_call", params: [{ to, data }, "latest"] });
 const u256 = (n: bigint) => (n & M256).toString(16).padStart(64, "0");
 /** An ABI return's words, or null if it isn't `n` or more of them. */
@@ -116,6 +118,43 @@ export async function clPositions(
     return w !== null && address(w[0]!) === me;
   });
   return described(rpc, pm, held, keccak256, denomOf, missing);
+}
+
+/** The position a `modifyLiquidities` call adds liquidity to when its first action is an
+ *  INCREASE, read by following its ABI offsets; null for anything else. The rules read the same
+ *  calldata themselves and look its owner up by the ID they read, so an ID read differently
+ *  here only leaves the owner unchecked there (run-8). */
+export function increasedId(data: string): string | null {
+  if (!/^0x[0-9a-fA-F]*$/.test(data) || data.slice(0, 10).toLowerCase() !== MODIFY_LIQUIDITIES) return null;
+  const b = data.slice(10);
+  const size = b.length / 2;
+  const word = (at: number): bigint | null => (at >= 0 && at + 32 <= size ? BigInt(`0x${b.slice(at * 2, at * 2 + 64)}`) : null);
+  // An ABI offset is counted from the start of the encoding that holds it.
+  const offset = (base: number, at: number): number | null => {
+    const v = word(base + at);
+    return v === null || v >= BigInt(size) ? null : base + Number(v);
+  };
+  const payload = offset(0, 0);
+  if (payload === null) return null;
+  // The payload's bytes are abi.encode(bytes actions, bytes[] params).
+  const plan = payload + 32;
+  const actions = offset(plan, 0);
+  const params = offset(plan, 32);
+  if (actions === null || params === null || !word(actions) || b.slice((actions + 32) * 2, (actions + 33) * 2) !== "00") return null;
+  if (!word(params)) return null;
+  // params[0]'s bytes are abi.encode(tokenId, liquidity, amount0Max, amount1Max, hookData).
+  const first = offset(params + 32, 0);
+  const id = first === null ? null : word(first + 32);
+  return id === null ? null : id.toString();
+}
+
+/** Who holds position `id` at `manager` now (lowercase), or null when the chain won't say: a
+ *  burned position, or an endpoint that's down. */
+export async function positionOwner(rpc: EvmRpc, manager: string, id: string): Promise<string | null> {
+  if (!/^[0-9]{1,78}$/.test(id) || BigInt(id) > M256) return null;
+  const [r] = await rpc.batch([call(manager, `${OWNER_OF}${u256(BigInt(id))}`)]);
+  const w = r instanceof ChainError ? null : words(r, 1);
+  return w === null ? null : address(w[0]!);
 }
 
 /** Position `id` at `manager` if `owner` holds it now with liquidity in it, valued as

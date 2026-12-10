@@ -6,7 +6,7 @@
 // the site's to make (nothing is signed by it, and every request names its chain in the
 // approval window); moving the whole wallet between mainnet and the test networks asks first.
 
-import { addedKey, boundErc20, Busy, chainByKey, chainCoin, ChainError, chainList, CHAINS, checkAddedChain, copiedChainName, chainUsdc, erc20Meta, evmDenom, isObject, knownTokens, MIN_GAS_PRICE, NETWORKS, SEAPORT, siteBudget, TooLarge, Unconfirmed, Unreachable, type AnyChain, type EvmRpc, type NetworkId } from "@choice-wallet/chain";
+import { addedKey, boundErc20, Busy, chainByKey, chainCoin, ChainError, chainList, CHAINS, checkAddedChain, copiedChainName, chainUsdc, erc20Meta, evmDenom, increasedId, isObject, knownTokens, MIN_GAS_PRICE, NETWORKS, positionOwner, SEAPORT, siteBudget, TooLarge, Unconfirmed, Unreachable, type AnyChain, type EvmRpc, type NetworkId } from "@choice-wallet/chain";
 import type { AccountInfo, NewChain, TokenInfo } from "@choice-wallet/ui/protocol";
 
 import { cleanName } from "../addedchains";
@@ -608,6 +608,14 @@ export function createEvmSite(core: SiteCore) {
             const state = await cancelAllState(rpc, from, chain.caip2);
             if (state === "stuck") funded = { ...funded, seaport_counter_stuck: true };
             if (state === "unknown") funded = { ...funded, seaport_counter_unknown: true };
+          }
+          // Whose position a site's add pays into: the manager lets anyone the owner approved
+          // add, and what is added becomes the owner's (run-8). Unread, the rules say so.
+          const pm = chain.kind === "injective" ? net.choice.clPositionManager : undefined;
+          const added = pm && filled.tx.to.toLowerCase() === pm.toLowerCase() ? increasedId(filled.tx.data) : null;
+          if (pm && added !== null) {
+            const owner = await positionOwner(rpc, pm, added).catch(() => null);
+            if (owner) funded = { ...funded, cl_position_owners: { [added]: owner } };
           }
           // What comes back is weighed against what leaves at the wallet's prices, and dust of
           // a listed token is nothing (review-3 left this open).

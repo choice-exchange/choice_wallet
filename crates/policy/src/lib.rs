@@ -248,6 +248,11 @@ pub struct Context {
     /// chain (the probe failed): the review says it may cancel nothing (run-6).
     #[serde(default)]
     pub seaport_counter_unknown: bool,
+    /// Who holds each position, by token ID, that a site's add to Choice's CL position
+    /// manager names, read from the manager's `ownerOf` (run-8). An add into a position the
+    /// account doesn't hold pays whoever does.
+    #[serde(default)]
+    pub cl_position_owners: BTreeMap<String, String>,
     /// Choice's CLMM position manager on the chain the transaction is signed for. Set by the
     /// vault from the signed chain ID, never by the host (run-8).
     #[serde(skip)]

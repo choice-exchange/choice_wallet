@@ -487,7 +487,7 @@ pub fn evm_transaction(req: &TxRequest, chain: &EvmSide<'_>, ctx: &Context) -> A
         (_, _, Some(read), _, Some((c, local))) => bridge::receive(c, local, &req.from, read, &mut out),
         _ => match (&decreased, tx.call_kind()) {
             (Some(d), _) => position_decrease(d, &req.from, ctx, &mut out),
-            (None, _) if let Some(i) = &increased => position_increase(i, ctx, &mut out, &mut outflows),
+            (None, _) if let Some(i) = &increased => position_increase(i, &req.from, ctx, &mut out, &mut outflows),
             (None, Call::Transfer) => recipient(ctx, &to, None, &mut out),
             (None, Call::Erc20Transfer { to: r, amount }) => {
                 recipient(ctx, &r.to_checksum_hex(), None, &mut out);
@@ -614,7 +614,13 @@ fn position_decrease(d: &positions::Decrease, from: &EthAddress, ctx: &Context, 
 /// Findings about liquidity added to a position in Choice's EVM pools: at most its caps leave
 /// this account, to the pool, counted against what it holds. A site's caps can't be weighed
 /// against the price, so its add is a warning.
-fn position_increase(i: &positions::Increase, ctx: &Context, out: &mut Vec<Finding>, outflows: &mut Outflows) {
+fn position_increase(
+    i: &positions::Increase,
+    from: &EthAddress,
+    ctx: &Context,
+    out: &mut Vec<Finding>,
+    outflows: &mut Outflows,
+) {
     let id = i.token_id.to_string();
     out.push(finding(
         "position_increase",
@@ -622,6 +628,29 @@ fn position_increase(i: &positions::Increase, ctx: &Context, out: &mut Vec<Findi
         format!("Adds liquidity to position #{id} in Choice's pools: at most the amounts shown leave this account, and its fees are collected."),
         json!({ "token_id": id, "liquidity": i.liquidity.to_string() }),
     ));
+    // The manager lets anyone the owner approved add, and what is added becomes the owner's:
+    // a site's add is checked against who holds the position (run-8). The wallet's own add
+    // checks that before it asks.
+    if ctx.origin.is_some() {
+        match ctx.cl_position_owners.get(&id).map(|o| EthAddress::parse_hex(o)) {
+            Some(Ok(owner)) if owner == *from => {}
+            Some(Ok(owner)) => {
+                let o = owner.to_checksum_hex();
+                out.push(finding(
+                    "position_not_owned",
+                    Level::Red,
+                    format!("Position #{id} belongs to {}: what you add becomes theirs.", short(&o)),
+                    json!({ "token_id": id, "owner": o }),
+                ));
+            }
+            _ => out.push(finding(
+                "position_owner_unread",
+                Level::Amber,
+                format!("The wallet couldn't check who holds position #{id}: what you add goes to whoever does."),
+                json!({ "token_id": id }),
+            )),
+        }
+    }
     if ctx.origin.is_some() {
         out.push(finding(
             "position_site_caps",
@@ -3871,6 +3900,30 @@ mod tests {
         );
         assert!(rules_of(&a).contains(&"position_site_caps"), "{:?}", rules_of(&a));
         assert_eq!(a.level, Level::Amber);
+        // Run-8: what a site's add puts in becomes the position owner's. Held by this account:
+        // no more than the caps warning; by another: Red; owner unread: a warning that says so.
+        assert!(rules_of(&a).contains(&"position_owner_unread"), "{:?}", rules_of(&a));
+        let owned_by = |owner: &str| {
+            let ctx = Context {
+                cl_position_owners: [("77".to_string(), owner.to_string())].into(),
+                ..site.clone()
+            };
+            evm_transaction(
+                &req(pm, increase_calldata(&add).unwrap()),
+                &EvmSide::injective(&MAINNET),
+                &ctx,
+            )
+        };
+        let mine = owned_by(&EthAddress::from_bytes(FROM).to_checksum_hex().to_lowercase());
+        assert_eq!(rules_of(&mine), ["position_site_caps", "position_increase"]);
+        assert_eq!(mine.level, Level::Amber);
+        let theirs = owned_by("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        assert!(
+            rules_of(&theirs).contains(&"position_not_owned"),
+            "{:?}",
+            rules_of(&theirs)
+        );
+        assert_eq!(theirs.level, Level::Red);
         let named = crate::swap::permit2_approve(
             Some(&MAINNET.choice),
             &add.currency0,
