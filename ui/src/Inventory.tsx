@@ -11,7 +11,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Dropdown } from "./Dropdown";
 import { CloseIcon, MoveIcon, PencilIcon, TrendIcon } from "./icons";
-import { BackBar, Callout, formatUsd, ListedCheck, Screen, Segmented, shortAddress, signedUsd, WalletAmount } from "./kit";
+import { BackBar, Callout, formatUsd, ListedCheck, Screen, Segmented, shortAddress, signedUsd, tokenSub, WalletAmount } from "./kit";
 import { exitsOf, OrderRow, PositionCard, PositionRow, useMarkets } from "./Perps";
 import { useKept } from "./kept";
 import { NameEdit } from "./Accounts";
@@ -41,11 +41,17 @@ function TokenLine({ tokens, denom, amount, note, check = true }: { tokens: Toke
     <div className="token" title={denom}>
       <TokenMark denom={denom} symbol={symbol} known={t?.known ?? false} small />
       <span className="name">
-        {/* A token on the wallet's list is marked, as on Home; its contract is on hover. */}
+        {/* A token on the wallet's list is marked, as on Home; one that isn't says so, and
+            where it lives, since its symbol proves nothing (run-8). */}
         <span className="symbol">
           {symbol}
           {check && t?.known && <ListedCheck />}
         </span>
+        {!t?.known && (
+          <span className="sub">
+            <span className="flag">Unlisted</span> <span className="mono">{tokenSub({ denom, name: t?.name ?? "", known: false })}</span>
+          </span>
+        )}
         {note && <span className="sub">{note}</span>}
       </span>
       <span className="value">
@@ -509,6 +515,7 @@ function PairTitle({ t, denoms }: { t: Tokens; denoms: string[] }) {
           <span className="pair-symbol" title={d}>
             {symbolOf(t, d)}
           </span>
+          {!t[d]?.known && <span className="flag">Unlisted</span>}
         </Fragment>
       ))}
     </>
@@ -563,7 +570,7 @@ export function LiquidityPane({ onOpen }: { onOpen: (key: LiquidityKey) => void 
       {inv?.evmDown && <Callout level="amber">Positions in Choice's EVM pools may be missing: they couldn't be read.</Callout>}
       {inv?.evmIncomplete && <Callout level="amber">Some positions in Choice's EVM pools may be missing.</Callout>}
       {inv?.clmmIncomplete && <Callout level="amber">Some Choice CLMM positions may be missing.</Callout>}
-      {inv && inv.xyk.length === 0 && inv.clmm.length === 0 && !inv.clmmIncomplete && !inv.evmIncomplete && !inv.evmDown && (
+      {inv && inv.xyk.length === 0 && inv.clmm.length === 0 && !inv.clmmIncomplete && !inv.evmIncomplete && !inv.evmDown && !inv.hiddenPositions && (
         <div className="empty-card">
           <strong>No liquidity on Choice</strong>
           <span>Your Choice pool positions show here.</span>
@@ -588,6 +595,7 @@ export function LiquidityPane({ onOpen }: { onOpen: (key: LiquidityKey) => void 
           </button>
         );
       })}
+      {inv?.hiddenPositions ? <p className="footnote">{inv.hiddenPositions === 1 ? "1 position" : `${inv.hiddenPositions} positions`} with a token your token filter hides.</p> : null}
     </>
   );
 }

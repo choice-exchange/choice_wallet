@@ -795,6 +795,9 @@ export type InventoryView = {
   }[];
   /** Trading-account deposits the token filter hides (anyone can deposit there). */
   hiddenDeposits?: number;
+  /** Liquidity positions with a token the token filter hides (anyone can send a share or a
+   *  position NFT). */
+  hiddenPositions?: number;
   xyk: { pool: string; share: string; amount: string; totalShare: string; assets: Coin[] }[];
   clmm: {
     id: string;

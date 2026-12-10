@@ -127,6 +127,33 @@ test("a token someone else deposited into a trading account is hidden as the tok
   assert.equal(code(await service.handle({ type: "inventory", part: "everything" } as never)), "bad_request");
 });
 
+// Run-8: anyone can send an XYK share (or a position NFT) too. A position with a token the
+// filter hides is hidden as its deposits are, behind a count; shown by the user, it's there.
+test("a liquidity position with a token the filter hides is hidden, behind a count", async () => {
+  const POOL = `inj1${"q".repeat(58)}`;
+  const LP = `factory/${POOL}/lp`;
+  const JUNK = "factory/inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq/usdt";
+  const net = chain({ balances: { inj: 5n * INJ, [LP]: 1000n } });
+  const honest = net.fetch;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    const m = /\/contract\/([^/]+)\/smart\/([^/?]+)/.exec(String(input));
+    if (m && m[1] === POOL) {
+      const q = JSON.parse(atob(decodeURIComponent(m[2]!))) as Record<string, unknown>;
+      const answer = (data: unknown) => new Response(JSON.stringify({ data }), { status: 200 });
+      if ("pair" in q) return answer({ liquidity_token: LP });
+      if ("pool" in q) return answer({ total_share: "10000", assets: [{ info: { native_token: { denom: "inj" } }, amount: "1000000" }, { info: { native_token: { denom: JUNK } }, amount: "1000000000000" }] });
+    }
+    return honest(input, init);
+  };
+  const { service } = await wallet(net);
+  type Inv = { xyk: { pool: string }[]; hiddenPositions?: number };
+  const inv = ok<Inv>(await service.handle({ type: "inventory", part: "liquidity" }));
+  assert.deepEqual([inv.xyk, inv.hiddenPositions], [[], 1]);
+  ok(await service.handle({ type: "save_token_filter", filter: { all: false, hideSmall: false, shown: [JUNK], hidden: [] } }));
+  const shown = ok<Inv>(await service.handle({ type: "inventory", part: "liquidity" }));
+  assert.deepEqual([shown.xyk.map((x) => x.pool), shown.hiddenPositions], [[POOL], undefined]);
+});
+
 // A WINJ/USDC position in Choice's EVM pools (as #77 is): the EVM gives its currencies'
 // addresses in lowercase, and the list's keys are checksummed. Both show as listed, whatever
 // the LCD's pairs say, or with none.

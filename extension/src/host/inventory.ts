@@ -109,15 +109,22 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
           return { ...s, deposits };
         })
         .filter((s) => s.deposits.length > 0 || s.positions.length > 0);
+      // Anyone can send an XYK share or a position NFT here too: a position any of whose
+      // tokens the filter hides is hidden, behind a count (run-8: a pushed junk token showed
+      // on a liquidity card under the symbol its maker chose).
+      let hiddenPositions = 0;
+      const xykShown = xyk.filter((x) => x.assets.every((a) => shows(a.denom)) || (hiddenPositions++, false));
+      const clShown = [...clmm, ...cl].filter((c) => (shows(c.token0) && shows(c.token1)) || (hiddenPositions++, false));
       return {
         ok: true,
         result: {
           subaccounts: kept.map((s) => ({ ...s, deposits: s.deposits.map((x) => ({ denom: x.denom, available: x.available.toString(), total: x.total.toString() })) })),
           ...(hiddenDeposits > 0 ? { hiddenDeposits } : {}),
+          ...(hiddenPositions > 0 ? { hiddenPositions } : {}),
           ...(evmDown ? { evmDown: true as const } : evmSeen.incomplete ? { evmIncomplete: true as const } : {}),
           ...(clmmSeen.incomplete ? { clmmIncomplete: true as const } : {}),
-          xyk: xyk.map((x) => ({ pool: x.pool, share: x.share, amount: x.amount.toString(), totalShare: x.totalShare.toString(), assets: x.assets.map((a) => ({ denom: a.denom, amount: a.amount.toString() })) })),
-          clmm: [...clmm, ...cl].map((c) => ({ ...c, liquidity: c.liquidity.toString(), amount0: c.amount0.toString(), amount1: c.amount1.toString(), owed0: c.owed0.toString(), owed1: c.owed1.toString(), sqrtPrice: c.sqrtPrice.toString() })),
+          xyk: xykShown.map((x) => ({ pool: x.pool, share: x.share, amount: x.amount.toString(), totalShare: x.totalShare.toString(), assets: x.assets.map((a) => ({ denom: a.denom, amount: a.amount.toString() })) })),
+          clmm: clShown.map((c) => ({ ...c, liquidity: c.liquidity.toString(), amount0: c.amount0.toString(), amount1: c.amount1.toString(), owed0: c.owed0.toString(), owed1: c.owed1.toString(), sqrtPrice: c.sqrtPrice.toString() })),
           tokens,
         },
       };
