@@ -813,6 +813,9 @@ export type InventoryView = {
     fee?: number;
     dynamicFee?: true;
     tickSpacing?: number;
+    /** The hook contract running the pool when it isn't one of Choice's: a pool outside
+     *  Choice's, which the wallet won't add to. */
+    hooks?: string;
   }[];
   /** Choice's EVM pools couldn't be read (an EVM endpoint, or the LCD naming their tokens,
    *  didn't answer): positions there may be missing. */

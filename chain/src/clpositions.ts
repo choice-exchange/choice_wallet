@@ -48,6 +48,10 @@ export type ClPosition = ClmmPosition & {
    *  what a decrease pays out. */
   currency0: string;
   currency1: string;
+  /** The hook contract running the pool, when it isn't one of Choice's (lowercase): a pool
+   *  outside Choice's that anyone could have opened, with a position minted to this account.
+   *  The wallet won't add to it; taking out stays possible (run-8). */
+  hooks?: string;
 };
 
 const MODIFY_LIQUIDITIES = "0xdd46508f"; // modifyLiquidities(bytes,uint256)
@@ -90,6 +94,7 @@ export async function clPositions(
   keccak256: (bytes: Uint8Array) => Uint8Array,
   denomOf: (address: string) => string,
   seen: { incomplete?: boolean } = {},
+  ownHooks: readonly string[] = [],
 ): Promise<ClPosition[]> {
   if (!index) return [];
   const pm = manager.toLowerCase();
@@ -117,7 +122,7 @@ export async function clPositions(
     if (w === null) missing();
     return w !== null && address(w[0]!) === me;
   });
-  return described(rpc, pm, held, keccak256, denomOf, missing);
+  return described(rpc, pm, held, keccak256, denomOf, missing, ownHooks);
 }
 
 /** The position a `modifyLiquidities` call adds liquidity to when its first action is an
@@ -167,6 +172,7 @@ export async function clPosition(
   id: string,
   keccak256: (bytes: Uint8Array) => Uint8Array,
   denomOf: (address: string) => string,
+  ownHooks: readonly string[] = [],
 ): Promise<ClPosition | null> {
   if (!/^[0-9]{1,78}$/.test(id) || BigInt(id) > M256) return null;
   const pm = manager.toLowerCase();
@@ -180,13 +186,14 @@ export async function clPosition(
   if (w === null) throw new ChainError(-1, "the position manager's answer couldn't be read");
   if (address(w[0]!) !== owner.toLowerCase()) return null;
   let unread = false;
-  const [p] = await described(rpc, pm, [n], keccak256, denomOf, () => void (unread = true));
+  const [p] = await described(rpc, pm, [n], keccak256, denomOf, () => void (unread = true), ownHooks);
   if (unread) throw new ChainError(-1, "the chain wouldn't describe this position");
   return p ?? null;
 }
 
 /** Positions `held` (IDs, each held now) at manager `pm`, with liquidity, valued. `missing`
- *  is called for one the chain wouldn't describe. */
+ *  is called for one the chain wouldn't describe. A pool keyed to a hook not in `ownHooks`
+ *  (or with hook bits set and no hook) is marked as outside Choice's. */
 async function described(
   rpc: EvmRpc,
   pm: string,
@@ -194,21 +201,25 @@ async function described(
   keccak256: (bytes: Uint8Array) => Uint8Array,
   denomOf: (address: string) => string,
   missing: () => void,
+  ownHooks: readonly string[],
 ): Promise<ClPosition[]> {
+  const own = new Set(ownHooks.map((h) => h.toLowerCase()));
   if (held.length === 0) return [];
 
   const answers = await rpc.batch(held.map((id) => call(pm, `${POSITIONS}${u256(BigInt(id))}`)));
   const all = held.flatMap((id, i) => {
     const w = words(answers[i], 11);
-    const [c0, c1, poolManager] = w ? [address(w[0]!), address(w[1]!), address(w[3]!)] : [];
-    if (!w || !c0 || !c1 || !poolManager) return (missing(), []);
+    const [c0, c1, hooks, poolManager] = w ? [address(w[0]!), address(w[1]!), address(w[2]!), address(w[3]!)] : [];
+    if (!w || !c0 || !c1 || !hooks || !poolManager) return (missing(), []);
     const liquidity = uint(w[8]!);
     if (liquidity === 0n) return [];
     const key = Uint8Array.from(w.slice(0, 6).join("").match(/../g)!, (h) => parseInt(h, 16));
     const poolId = Array.from(keccak256(key), (b) => b.toString(16).padStart(2, "0")).join("");
     // The key's parameters: the hooks' bitmap in the low 16 bits, the tick spacing (int24) next.
     const spacing = Number(BigInt.asIntN(24, uint(w[5]!) >> 16n));
-    return [{ id, c0, c1, poolManager, poolId, fee: Number(uint(w[4]!) & 0xffffffn), spacing, lower: Number(int(w[6]!)), upper: Number(int(w[7]!)), liquidity, last0: uint(w[9]!), last1: uint(w[10]!) }];
+    const hookBits = uint(w[5]!) & 0xffffn;
+    const outside = hooks === ZERO ? hookBits !== 0n : !own.has(hooks);
+    return [{ id, c0, c1, hooks: outside ? hooks : null, poolManager, poolId, fee: Number(uint(w[4]!) & 0xffffffn), spacing, lower: Number(int(w[6]!)), upper: Number(int(w[7]!)), liquidity, last0: uint(w[9]!), last1: uint(w[10]!) }];
   });
   if (all.length > MAX_CL_POSITIONS) missing();
   const read = all.slice(0, MAX_CL_POSITIONS);
@@ -272,6 +283,7 @@ async function described(
         ...(p.spacing > 0 ? { tickSpacing: p.spacing } : {}),
         currency0: p.c0,
         currency1: p.c1,
+        ...(p.hooks ? { hooks: p.hooks } : {}),
       },
     ];
   });

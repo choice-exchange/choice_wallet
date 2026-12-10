@@ -65,7 +65,7 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
     const manager = NETWORKS[network].choice.clPositionManager;
     if (!manager || !owner0x) return [];
     const [rpc, index, pairs] = await Promise.all([d.sender.evm(network), d.sender.evmIndex(network), d.sender.pairs(network)]);
-    return clPositions(rpc, index, manager, owner0x, keccak_256, positionDenom(network, pairs), seen);
+    return clPositions(rpc, index, manager, owner0x, keccak_256, positionDenom(network, pairs), seen, NETWORKS[network].choice.clHooks);
   }
 
   /** The trading accounts and the liquidity, or only one `part` of them. */
@@ -199,7 +199,7 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
     let p: ClPosition | null;
     try {
       const [rpc, pairs] = await Promise.all([d.sender.evm(network), d.sender.pairs(network)]);
-      p = await clPosition(rpc, manager, me, id, keccak_256, positionDenom(network, pairs));
+      p = await clPosition(rpc, manager, me, id, keccak_256, positionDenom(network, pairs), net.choice.clHooks);
     } catch (e) {
       return d.sender.chainFailure(e);
     }
@@ -277,8 +277,10 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
     const same = (a: unknown, b: string) => String(a).toLowerCase() === b.toLowerCase();
     try {
       const [rpc, pairs] = await Promise.all([d.sender.evm(network), d.sender.pairs(network)]);
-      const p = await clPosition(rpc, manager, me, r.id, keccak_256, positionDenom(network, pairs));
+      const p = await clPosition(rpc, manager, me, r.id, keccak_256, positionDenom(network, pairs), net.choice.clHooks);
       if (!p) return fail("not_found", "This account doesn't hold that position any more.");
+      // A pool outside Choice's: its hook runs on every add and can take what is added (run-8).
+      if (p.hooks) return fail("bad_request", "This pool isn't one of Choice's. The wallet won't add to it.");
       if (/^0x0{40}$/.test(p.currency0) || /^0x0{40}$/.test(p.currency1)) return fail("bad_request", "Adding INJ itself to a position isn't supported yet.");
       const [sa, sb] = [sqrtAtTick(p.tickLower), sqrtAtTick(p.tickUpper)];
       const room = (v: bigint) => (v * (10_000n - CL_ADD_ROOM_BPS)) / 10_000n;

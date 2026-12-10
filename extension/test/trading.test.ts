@@ -185,6 +185,31 @@ test("a position in Choice's EVM pools: its fees collected, or part of it taken 
   assert.deepEqual(net.state.unhandled, []);
 });
 
+// Run-8: the manager takes any pool key, so anyone can open a pool run by their own hook and
+// mint a position in it to this account. Listed as a pool outside Choice's, never added to;
+// taking out stays. Choice's own launch hooks are its pools.
+test("a position in a pool run by a hook outside Choice's: shown as such, never added to", async () => {
+  const WINJ = "0x0000000088827d2d103ee2d9a6b781773ae03ffb";
+  const net = chain({ balances: { inj: 5n * INJ }, evm: { [WINJ]: 10n ** 18n, [USDC_ERC20]: 5_000_000n } });
+  net.state.erc20Extra[WINJ] = { symbol: "WINJ", name: "Wrapped INJ", decimals: 18 };
+  net.state.cl77 = ME_EVM.toLowerCase();
+  const hook = "0x5555555555555555555555555555555555555555";
+  net.state.cl77Hooks = hook;
+  net.state.cl77Parameters = "a0055";
+  const { service } = await wallet(net);
+  // (Listing it as outside Choice's is chain/test/clpositions.test.ts's: the same read.)
+  const add = { type: "prepare_cl_add", id: "77", amount0: (10n ** 17n).toString(), amount1: "600000" } as const;
+  assert.equal(code(await service.handle(add)), "bad_request");
+  assert.equal(net.state.evmSent.length, 0);
+  ok(await service.handle({ type: "prepare_cl_remove", id: "77", percent: 100 }));
+  // No hook, but hook bits set: not a pool the wallet knows either.
+  net.state.cl77Hooks = "0";
+  assert.equal(code(await service.handle(add)), "bad_request");
+  // Choice's own launch fee hook: one of its pools.
+  net.state.cl77Hooks = "0x4baC811606b5b91A9cE6187330d255B8134169B4";
+  ok(await service.handle(add));
+});
+
 test("adding to a position: each token's two approvals for what the add may pull exactly, then the add", async () => {
   const WINJ = "0x0000000088827d2d103ee2d9a6b781773ae03ffb";
   const PM = "0x97bd3c29ad3826bca9f548847f3734b10751841f";

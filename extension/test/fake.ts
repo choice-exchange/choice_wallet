@@ -407,6 +407,9 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     /** Position #77 in Choice's EVM pools, as the chain answered for it on 2026-12-07 (WINJ/
      *  USDC, full range), held by this owner (lowercase); none when null. */
     cl77: null as string | null,
+    /** The hook contract #77's pool key names, and its parameters word ("0", "a0000": none). */
+    cl77Hooks: "0",
+    cl77Parameters: "a0000",
     /** What other accounts (inj1…) received, newest first (indexed txs), and whose were asked. */
     deposits: {} as Record<string, unknown[]>,
     depositChecks: [] as string[],
@@ -586,7 +589,7 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       if (to.toLowerCase() === "0x97bd3c29ad3826bca9f548847f3734b10751841f") {
         if (data.startsWith("0x6352211e")) return is77 ? answer(`0x${w(state.cl77)}`) : { jsonrpc: "2.0", id: r.id, error: { code: 3, message: "execution reverted" } };
         if (data.startsWith("0x99fbab88") && is77) {
-          return answer(`0x${["0x0000000088827d2d103ee2d9a6b781773ae03ffb", "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a", "0", pools, "1f4", "a0000", neg(-887270), "d89e6", "85cb2d2dbb", "8cf1d977d0546fdef7bd722e5690be8c7b2", "4a6b98ad17cbf792dc423cadb5", "0"].map(w).join("")}`);
+          return answer(`0x${["0x0000000088827d2d103ee2d9a6b781773ae03ffb", "0xa00c59ff5a080d2b954d0c75e46e22a0c371235a", state.cl77Hooks, pools, "1f4", state.cl77Parameters, neg(-887270), "d89e6", "85cb2d2dbb", "8cf1d977d0546fdef7bd722e5690be8c7b2", "4a6b98ad17cbf792dc423cadb5", "0"].map(w).join("")}`);
         }
       }
       if (to.toLowerCase() === pools) {

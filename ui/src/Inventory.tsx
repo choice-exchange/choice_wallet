@@ -534,7 +534,7 @@ function ClmmHead({ t, c }: { t: Tokens; c: Clmm }) {
     <CardHead
       marks={<PairMarks tokens={t} a={c.token0} b={c.token1} />}
       title={<PairTitle t={t} denoms={[c.token0, c.token1]} />}
-      sub={c.fee === undefined ? "CLMM" : `CLMM · ${feeTier(c.fee)}${c.dynamicFee ? " now" : ""}`}
+      sub={c.hooks ? "Not a Choice pool" : c.fee === undefined ? "CLMM" : `CLMM · ${feeTier(c.fee)}${c.dynamicFee ? " now" : ""}`}
       subTitle={`${c.pool} · #${c.id}`}
       value={clmmValue(t, c)}
       tag={<span className={c.inRange ? "side long" : "side out"}>{c.inRange ? "In range" : "Out of range"}</span>}
@@ -740,18 +740,21 @@ function ClmmActions({ t, c, held, onReview, onAdd }: { t: Tokens; c: Clmm; held
   return (
     <>
       {error && <Callout level="amber">{error}</Callout>}
-      <div className="actions actions-three">
+      <div className={c.hooks ? "actions" : "actions actions-three"}>
         <button type="button" className="btn btn-gold" disabled={busy || !owes(c)} onClick={() => void collect()}>
           Collect
         </button>
-        <button type="button" className={open === "add" ? "btn pill-gold" : "btn"} disabled={busy} aria-expanded={open === "add"} onClick={() => setOpen(open === "add" ? null : "add")}>
-          Add
-        </button>
+        {/* A pool outside Choice's: its hook runs on every add (run-8). Taking out stays. */}
+        {!c.hooks && (
+          <button type="button" className={open === "add" ? "btn pill-gold" : "btn"} disabled={busy} aria-expanded={open === "add"} onClick={() => setOpen(open === "add" ? null : "add")}>
+            Add
+          </button>
+        )}
         <button type="button" className={removing ? "btn pill-gold" : "btn"} disabled={busy} aria-expanded={removing} onClick={() => setOpen(removing ? null : "remove")}>
           Remove
         </button>
       </div>
-      {open === "add" && <AddPanel t={t} c={c} held={held} onAdd={onAdd} />}
+      {open === "add" && !c.hooks && <AddPanel t={t} c={c} held={held} onAdd={onAdd} />}
       {removing && (
         <section className="inv-card inv-remove">
           <span className="eyebrow">How much to take out</span>
@@ -775,6 +778,7 @@ function ClmmDetail({ t, c }: { t: Tokens; c: Clmm }) {
   return (
     <section className="inv-card">
       <ClmmHead t={t} c={c} />
+      {c.hooks && <Callout level="amber">Not a Choice pool: contract {shortAddress(c.hooks)} runs it. The wallet won&apos;t add to it.</Callout>}
       {range ? (
         <RangeBar range={range} inRange={c.inRange} />
       ) : (
