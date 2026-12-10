@@ -1242,6 +1242,20 @@ test("a wallet page's polls never restart the auto-lock timer", async () => {
   assert.equal(ui.locks.length, 1, "the user's own request does");
 });
 
+// Run-8: the Perps market screen and the Positions Trading pane re-read orders on a timer.
+// Those reads are polls too, or an open perps screen keeps the wallet unlocked for good.
+test("the perps screens' order reads on a timer never restart the auto-lock timer", async () => {
+  const { service, ui } = await connected();
+  ui.locks = [];
+  for (let i = 0; i < 3; i++) {
+    await service.handle({ type: "perp_orders", market: "0x" + "1".repeat(64), poll: true });
+    await service.handle({ type: "perp_all_orders", poll: true });
+  }
+  assert.deepEqual(ui.locks, [], "a perps screen's timer doesn't restart the timer");
+  await service.handle({ type: "perp_all_orders" });
+  assert.equal(ui.locks.length, 1, "the user's own read does");
+});
+
 test("sites and the approval window's poll never restart the auto-lock timer", async () => {
   const { page, window, service, ui } = await connected();
   const site = page(SITE);

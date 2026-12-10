@@ -141,9 +141,9 @@ export type UiRequest =
   /** The account's trading fee tier and discount. */
   | { type: "perp_fees" }
   /** The account's orders resting on a market's book, by trading account. */
-  | { type: "perp_orders"; market: string }
+  | { type: "perp_orders"; market: string; poll?: boolean }
   /** Every order the account has on a perp market, in all its trading accounts. */
-  | { type: "perp_all_orders" }
+  | { type: "perp_all_orders"; poll?: boolean }
   /** What the account holds beside Injective (`balances` with `part: "injective"` leaves it
    *  out, so no other chain's endpoints hold Injective's answer up). `chain`: read again now,
    *  not from the minute's copy. */

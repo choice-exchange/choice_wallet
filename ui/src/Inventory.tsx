@@ -121,10 +121,10 @@ const ORDERS_REFRESH_MS = 20_000;
  *  positions, so coming back draws both at once; read again every 20 s while it's open.
  *  `ready` once the first read is in (or failed). */
 function useAllOrders(): { orders: (OpenOrder & { nonce: number; market: string })[] | null; ready: boolean } {
-  const { value: all, error, reload } = useKept({ type: "perp_all_orders" });
+  const { value: all, error, poll } = useKept({ type: "perp_all_orders" });
   useEffect(() => {
     const t = setInterval(() => {
-      if (document.visibilityState === "visible") void reload();
+      if (document.visibilityState === "visible") void poll();
     }, ORDERS_REFRESH_MS);
     return () => clearInterval(t);
   }, []);
