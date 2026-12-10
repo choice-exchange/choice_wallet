@@ -11,6 +11,8 @@ import type { DappReview } from "../../ui/src/protocol";
 import { shown } from "../../ui/src/review";
 
 import { cw721Moves } from "../src/host/dapp/cosmos";
+import { chainFloors } from "../src/host/dapp/evm";
+import { chainCoin, CHAINS, chainUsdc } from "@choice-wallet/chain";
 import { BASE_USDC, base58Decode, BLOCKED_COSMOS_SITE, BLOCKED_SITE, bs58, callVault, chain, CHOICE_ROUTES, code, ERC20, exchangeDeposits, handle, INJ, INJ_PERP, INJ_USDT_MARKET, ME, ME_EVM, ME_SOL, ME_SOL_USDC, ok, PASSWORD, PHRASE, SOL_USDC, solTransfer, THEM, THEM_EVM, THEM_SOL, USDT, USDT_ERC20, wallet } from "./fake";
 
 const SITE = "https://app.example";
@@ -343,6 +345,22 @@ test("each site on its own EVM chain: switched freely within the network, the ne
   assert.deepEqual(await page(OTHER)("eth_chainId"), { result: "0x59f" });
 });
 
+// Run-8: on Arc the coin is USDC (18 decimals); it had no price, so it had no dust floor and a
+// sliver of it back kept a USDC drain amber. Priced as the USDC it is.
+test("Arc's coin has a dollar floor, as USDC at the coin's decimals", () => {
+  const arc = CHAINS.mainnet.find((c) => c.key === "arc")!;
+  const base = CHAINS.mainnet.find((c) => c.key === "base")!;
+  const prices = new Map([
+    [chainUsdc(arc.caip2), "1"],
+    [chainUsdc(base.caip2), "1"],
+    [chainCoin(base.caip2), "4000"],
+  ]);
+  assert.deepEqual(chainFloors(arc, prices), { native: (10n ** 18n).toString(), [arc.usdc.toLowerCase()]: "1000000" });
+  assert.deepEqual(chainFloors(base, prices), { native: (25n * 10n ** 13n).toString(), [base.usdc.toLowerCase()]: "1000000" });
+  // Without USDC's price, Arc's coin has none either.
+  assert.deepEqual(chainFloors(arc, new Map()), {});
+});
+
 // Run-3: a site's EVM call the wallet can't read is simulated on the user's own node, and what
 // it would move is shown and weighed: the account's tokens paid to someone else is red.
 test("a site's EVM transaction is simulated: what leaves the account is shown and weighed", async () => {
@@ -380,6 +398,14 @@ test("a site's EVM transaction is simulated: what leaves the account is shown an
   const sliver = await review([move(ME_EVM, payee), eth(1n)]);
   assert.equal(sliver.risk.level, "red");
   assert.ok(rules(sliver).includes("simulated_loss") && !rules(sliver).includes("simulated_trade"), rules(sliver).join());
+  // Run-8: a sliver over a millionth of the coin is weighed by its dollar floor, which turning
+  // USD values off must not remove: red with them on or off.
+  for (const prices of [true, false]) {
+    ok(await service.handle({ type: "save_settings", prices }));
+    const priced = await review([move(ME_EVM, payee), eth(10n ** 12n + 1n)]);
+    assert.equal(priced.risk.level, "red", `prices ${prices}: ${rules(priced).join()}`);
+    assert.ok(rules(priced).includes("simulated_loss") && !rules(priced).includes("simulated_trade"), rules(priced).join());
+  }
   // Run-4: an unlisted token coming back is nothing the wallet can value. Paid to the
   // contract called: amber; to anyone else: red.
   const junk = { ...move(router, ME_EVM), address: `0x${"42".repeat(20)}` };

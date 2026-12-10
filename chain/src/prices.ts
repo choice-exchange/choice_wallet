@@ -1,6 +1,7 @@
-// USD prices, from Choice's price index (oracle-anchored; see choice.exchange). Display
-// only: a price never reaches a transaction, and with no prices the wallet shows amounts
-// alone.
+// USD prices, from Choice's price index (oracle-anchored; see choice.exchange). A price
+// never reaches a transaction; besides the display, the risk rules use them only as dollar
+// floors (what counts as dust), read whatever the USD display says. With no prices the
+// wallet shows amounts alone.
 //
 // The whole list is fetched, never a question about particular tokens, so the server
 // learns nothing about what this wallet holds. It is keyed by EVM address (native INJ is

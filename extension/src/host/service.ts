@@ -447,7 +447,8 @@ export function createService(d: Deps) {
     blocked: blocklist.blocked,
     permit2,
     seaport,
-    chainPrices: (n) => evmChains.prices(n),
+    // The rules' floors: read whatever the USD display says (run-8).
+    chainPrices: (n) => evmChains.prices(n, true),
     async evmIndexFor(n, key) {
       if (key === "injective") return sender.evmIndex(n);
       const urls = await evmChains.historyEndpoints(n, key);

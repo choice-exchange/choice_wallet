@@ -138,6 +138,22 @@ const FUNGIBLE_CALLS: ReadonlySet<string> = new Set(["0x095ea7b3", "0x39509351",
 /** Gas a dapp's EVM transaction may use, at most (Injective charges the whole limit). */
 const EVM_MAX_GAS = 10_000_000n;
 
+/** The dollar floors of an EVM chain other than Injective's, from the wallet's prices by key:
+ *  its coin (`native`) and, on a built-in chain, its USDC. On a chain whose coin is USDC
+ *  (Arc) the coin is priced as the USDC it is, at the coin's decimals (run-8: it had no price,
+ *  so a sliver of it back kept a drain amber). */
+export function chainFloors(chain: AnyChain, prices: ReadonlyMap<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  const usdcPrice = prices.get(chainUsdc(chain.caip2));
+  const coin = dollar(chain.gasIsUsdc ? usdcPrice : prices.get(chainCoin(chain.caip2)), chain.native.decimals);
+  if (coin) out["native"] = coin;
+  if (!chain.added && chain.usdc) {
+    const usdc = dollar(usdcPrice, 6);
+    if (usdc) out[chain.usdc.toLowerCase()] = usdc;
+  }
+  return out;
+}
+
 export function createEvmSite(core: SiteCore) {
   const { h, isConnected, connect, ask, sign, disconnect, inGrantTurn } = core;
 
@@ -532,13 +548,9 @@ export function createEvmSite(core: SiteCore) {
           if (f) out[t.key] = f;
         }
       } else if (h.chainPrices) {
-        const prices = await h.chainPrices(network);
-        const coin = dollar(prices.get(chainCoin(chain.caip2)), chain.native.decimals);
-        if (coin) out["native"] = coin;
-        if (!chain.added && chain.usdc) {
-          const usdc = dollar(prices.get(chainUsdc(chain.caip2)), 6);
-          if (usdc) out[chain.usdc.toLowerCase()] = usdc;
-        }
+        // Read whatever the USD display says, as Injective's are (run-8: with it off, every
+        // other chain lost its floors).
+        Object.assign(out, chainFloors(chain, await h.chainPrices(network)));
       }
     } catch {
       // No prices: the rules' own floor stands.
