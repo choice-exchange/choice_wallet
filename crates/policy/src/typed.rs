@@ -163,7 +163,10 @@ fn seaport_order(
         let which = if p.criteria {
             "any position in Choice's pools the buyer picks".to_owned()
         } else {
-            format!("position #{} in Choice's pools", if p.kind == 1 { p.amount } else { p.id })
+            format!(
+                "position #{} in Choice's pools",
+                if p.kind == 1 { p.amount } else { p.id }
+            )
         };
         out.push(finding(
             "position_give",
@@ -1194,13 +1197,27 @@ mod tests {
             let order = json!({ "offerer": me, "zone": zero, "offer": [item], "consideration": [pay], "orderType": 0, "startTime": "0", "endTime": "9999999999",
                     "zoneHash": word, "salt": "1", "conduitKey": word, "counter": "0" });
             let domain = json!({ "name": "Seaport", "chainId": chain, "verifyingContract": "0x0000000000000068F116a894984e2DB1123eB395" });
-            typed_data(&td(domain, "OrderComponents", types.clone(), order), None, &signer, &ctx)
+            typed_data(
+                &td(domain, "OrderComponents", types.clone(), order),
+                None,
+                &signer,
+                &ctx,
+            )
         };
-        for (kind, id, amount, named) in [(2, "77", "1", "#77"), (3, "77", "1", "#77"), (1, "0", "77", "#77"), (4, "0", "1", "any position")] {
+        for (kind, id, amount, named) in [
+            (2, "77", "1", "#77"),
+            (3, "77", "1", "#77"),
+            (1, "0", "77", "#77"),
+            (4, "0", "1", "any position"),
+        ] {
             let a = grade(1776, kind, &pm, id, amount);
             let f = a.findings.iter().find(|f| f.rule == "position_give");
             assert_eq!(a.level, Level::Red, "kind {kind}: {:?}", a.findings);
-            assert!(f.is_some_and(|f| f.message.contains(named)), "kind {kind}: {:?}", a.findings);
+            assert!(
+                f.is_some_and(|f| f.message.contains(named)),
+                "kind {kind}: {:?}",
+                a.findings
+            );
         }
         let nft = "0x4444444444444444444444444444444444444444";
         let elsewhere = grade(1776, 2, nft, "77", "1");

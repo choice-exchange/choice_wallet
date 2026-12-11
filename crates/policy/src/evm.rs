@@ -4196,13 +4196,23 @@ mod tests {
                 rules_of(&a)
             );
         }
-        let off = grade(&req(pm, call(SET_APPROVAL_FOR_ALL, &[addr_word(*talis::seaport().as_bytes()), [0; 32]])));
+        let off = grade(&req(
+            pm,
+            call(
+                SET_APPROVAL_FOR_ALL,
+                &[addr_word(*talis::seaport().as_bytes()), [0; 32]],
+            ),
+        ));
         assert_eq!((off.level, off.findings[0].rule), (Level::Info, "nft_approval_revoke"));
         let elsewhere = grade(&req(
             EthAddress::from_bytes([0x33; 20]),
             call(SET_APPROVAL_FOR_ALL, &[addr_word(*talis::seaport().as_bytes()), yes]),
         ));
-        assert!(rules_of(&elsewhere).contains(&"nft_approval_seaport"), "{:?}", rules_of(&elsewhere));
+        assert!(
+            rules_of(&elsewhere).contains(&"nft_approval_seaport"),
+            "{:?}",
+            rules_of(&elsewhere)
+        );
     }
 
     /// Liquidity added: info, its caps counted as leaving; the review names the manager as a
