@@ -14,6 +14,7 @@ import { cw721Moves } from "../src/host/dapp/cosmos";
 import { chainFloors } from "../src/host/dapp/evm";
 import { chainCoin, CHAINS, chainUsdc } from "@choice-wallet/chain";
 import { BASE_USDC, base58Decode, BLOCKED_COSMOS_SITE, BLOCKED_SITE, bs58, callVault, chain, CHOICE_ROUTES, code, ERC20, exchangeDeposits, handle, INJ, INJ_PERP, INJ_USDT_MARKET, ME, ME_EVM, ME_SOL, ME_SOL_USDC, ok, PASSWORD, PHRASE, SOL_USDC, solTransfer, THEM, THEM_EVM, THEM_SOL, USDT, USDT_ERC20, wallet } from "./fake";
+import { notifyConnected } from "../src/notify";
 
 const SITE = "https://app.example";
 const OTHER = "https://other.example";
@@ -216,8 +217,17 @@ test("a site on a phishing blocklist isn't connected, and its requests are Block
   // On Base before the listing (run-8: its pick kept answering after it).
   assert.deepEqual(await s.page(SITE)("wallet_switchEthereumChain", [{ chainId: "0x2105" }]), { result: null });
   assert.deepEqual(await s.page(SITE)("eth_chainId"), { result: "0x2105" });
+  // Who hears "changed" (lock, unlock, switches, other sites' connects): run-9, the fan-out
+  // read the grants directly, so a site listed after it connected still heard every one.
+  const told: string[] = [];
+  const io = { connected: () => s.service.connectedOrigins(), tabs: async () => [1], originOf: async () => SITE, tell: (_: number, o: string) => void told.push(o) };
+  await notifyConnected(io);
+  assert.deepEqual(told, [SITE]);
   fresh.state.blocklists.down = false;
   fresh.state.blocklists.keplr.push("app.example");
+  assert.deepEqual(await s.service.connectedOrigins(), []);
+  await notifyConnected(io);
+  assert.deepEqual(told, [SITE], "a listed site hears nothing");
   assert.deepEqual([await s.page(SITE)("eth_chainId"), await s.page(SITE)("net_version")], [{ result: "0x6f0" }, { result: "1776" }]);
   assert.equal((await s.page(SITE)("personal_sign", ["0x6869", ME_EVM])).error?.code, 4100);
   assert.deepEqual(await s.page(SITE)("eth_accounts"), { result: [] });

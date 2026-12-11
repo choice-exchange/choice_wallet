@@ -93,6 +93,15 @@ export function createDapps(h: DappHost) {
     return (await grants())[origin] !== undefined && !(await onBlocklist(origin));
   }
 
+  /** The origins served as connected, who hear "changed": grants no phishing blocklist names,
+   *  as every request path decides (run-9: a site listed after it connected still heard every
+   *  lock, unlock, account and network switch). */
+  async function connectedOrigins(): Promise<string[]> {
+    const origins = Object.keys(await grants());
+    const listed = await Promise.all(origins.map((o) => onBlocklist(o)));
+    return origins.filter((_, i) => !listed[i]);
+  }
+
   /** Put a request in front of the user. Resolves when they answer or close the window. */
   async function ask(w: Omit<Waiting, "req" | "resolve">, req: Omit<DappRequest, "id">): Promise<DappReply> {
     const site = [...waiting.values()].filter((x) => x.req.origin === req.origin);
@@ -645,7 +654,7 @@ export function createDapps(h: DappHost) {
     for (const w of [...waiting.values()]) settle(w.req.id, no(USER_REJECTED, message), false);
   }
 
-  return { handle, request, review, answer, deviceSigned, connections, disconnect, windowClosed, rejectAll };
+  return { handle, request, review, answer, deviceSigned, connections, connectedOrigins, disconnect, windowClosed, rejectAll };
 }
 
 /** The tokens an approval screen names: what a Cosmos tx moves, what simulation says moves,

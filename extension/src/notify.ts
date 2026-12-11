@@ -3,7 +3,7 @@
 // nothing, so it can't watch the user lock, unlock, switch accounts or connect elsewhere.
 
 export type NotifyIo = {
-  /** The connected origins (the grants' keys). */
+  /** The connected origins: the grants' keys that no phishing blocklist names (run-9). */
   connected(): Promise<string[]>;
   /** Every tab's ID. */
   tabs(): Promise<number[]>;

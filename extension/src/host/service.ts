@@ -1128,6 +1128,8 @@ export function createService(d: Deps) {
     status,
     dapp,
     windowClosed: dapps.windowClosed,
+    /** The sites served as connected, who hear "changed" (a blocklisted one is not). */
+    connectedOrigins: dapps.connectedOrigins,
     /** The background watcher's check (the alarm's), and whether it is on. */
     async watch() {
       await added.load();
