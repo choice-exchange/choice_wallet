@@ -715,6 +715,31 @@ fn position_handover(
             ));
             true
         }
+        // An operator over every position the account holds, Seaport included: red, as an
+        // approval of one is and as PermitForAll at the manager is (run-9). A revoke stays the
+        // ordinary NFT rule's Info.
+        SET_APPROVAL_FOR_ALL if data.len() == 68 => {
+            let (Some(operator), Some(flag)) = (address_arg(data, 0), uint_arg(data, 1)) else {
+                return false;
+            };
+            if flag.is_zero() {
+                return false;
+            }
+            let who = if operator == talis::seaport() {
+                "Seaport".to_owned()
+            } else {
+                short(&operator.to_checksum_hex())
+            };
+            out.push(finding(
+                "position_approve",
+                Level::Red,
+                format!(
+                    "Lets {who} take every position this account holds in Choice's pools, now and later, with all their liquidity and fees."
+                ),
+                json!({ "collection": manager, "operator": operator.to_checksum_hex() }),
+            ));
+            true
+        }
         APPROVE => {
             let (Some(spender), Some(id)) = (address_arg(data, 0), uint_arg(data, 1)) else {
                 return false;
@@ -4158,6 +4183,26 @@ mod tests {
         assert!(!rules_of(&home).contains(&"position_give"));
         let theirs = grade(&req(pm, call(TRANSFER_FROM, &[addr_word(them), addr_word(FROM), id])));
         assert!(!rules_of(&theirs).contains(&"position_give"));
+        // Run-9: an operator over every position, Seaport included, is red; its revoke is the
+        // ordinary Info. At another collection, Seaport's grant stays the listing amber.
+        let mut yes = [0u8; 32];
+        yes[31] = 1;
+        for operator in [*talis::seaport().as_bytes(), them] {
+            let a = grade(&req(pm, call(SET_APPROVAL_FOR_ALL, &[addr_word(operator), yes])));
+            assert_eq!(
+                (a.level, rules_of(&a).contains(&"position_approve")),
+                (Level::Red, true),
+                "{:?}",
+                rules_of(&a)
+            );
+        }
+        let off = grade(&req(pm, call(SET_APPROVAL_FOR_ALL, &[addr_word(*talis::seaport().as_bytes()), [0; 32]])));
+        assert_eq!((off.level, off.findings[0].rule), (Level::Info, "nft_approval_revoke"));
+        let elsewhere = grade(&req(
+            EthAddress::from_bytes([0x33; 20]),
+            call(SET_APPROVAL_FOR_ALL, &[addr_word(*talis::seaport().as_bytes()), yes]),
+        ));
+        assert!(rules_of(&elsewhere).contains(&"nft_approval_seaport"), "{:?}", rules_of(&elsewhere));
     }
 
     /// Liquidity added: info, its caps counted as leaving; the review names the manager as a
