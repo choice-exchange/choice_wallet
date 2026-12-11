@@ -1607,6 +1607,8 @@ test("signArbitrary (ADR-036): the window shows the text; the page gets injectiv
   assert.deepEqual([w.req.kind, w.req.method], ["sign", "cosmos_arbitrary"]);
   const review = ok<{ digest: string; display: { text: string; signer: string }; risk: { level: string } }>(await service.handle({ type: "dapp_review", id: w.id }));
   assert.deepEqual([review.display.text, review.display.signer], [text, ME]);
+  // Run-9: 32 bytes are a digest's size, so this text is graded as a hash (still shown).
+  assert.equal(review.risk.level, "red");
   ok(await service.handle({ type: "dapp_answer", id: w.id, approve: true, digest: review.digest }));
   const got = (await asked).result as { pub_key: { type: string; value: string }; signature: string };
   // The same signature injective-ts makes (crates/injective/tests/vectors/adr36.json, "text").
