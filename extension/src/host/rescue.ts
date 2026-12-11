@@ -17,9 +17,12 @@
 //
 // - **What the chain refuses is left out.** Anyone can send a coin to the account, and one
 //   the chain won't move (a denom whose sends are blocked, a paused CW20) would stop the whole
-//   transaction. When the rescue doesn't simulate, each coin and CW20 is simulated alone in
-//   halves (the wallet's own tokens first, at most `MAX_SIMULATIONS`), and only those shown
-//   to pass go; the rest are named in the review. INJ, rewards, stakes and revokes always go.
+//   transaction. When the rescue doesn't simulate, coins and CW20s are added to it in halves
+//   (the wallet's own tokens first, at most `MAX_SIMULATIONS`), each group kept only if the
+//   rescue's own messages, what is kept so far and the group simulate together within the gas
+//   cap, as the final transaction must (run-9: groups tested alone could fail together); the
+//   rest are named in the review. If that still doesn't build, the wallet's own tokens alone
+//   go, then none. INJ, rewards, stakes and revokes always go.
 //
 // Not moved here (phase 2, Rescue Mode): stakes once they finish unbonding, NFTs, EVM-only
 // tokens, orderbook subaccounts and liquidity positions.
@@ -27,7 +30,7 @@
 import { isObject, NETWORKS, shortDenom, type NetworkId } from "@choice-wallet/chain";
 import type { AccountInfo, Coin, RescueSummary, Result, SendReview } from "@choice-wallet/ui/protocol";
 
-import type { createSender } from "./send";
+import { withinGas, type createSender } from "./send";
 import type { Store } from "./service";
 import { fail, ownTurn, type Turn } from "./util";
 
@@ -230,24 +233,45 @@ export function createRescue(d: RescueDeps) {
         });
       let kept = items;
       let review = await build(kept);
-      // (A refusal can read as anything, "insufficient funds" included: a CW20's own error.)
-      if (!review.ok && (review.error.code === "chain" || review.error.code === "insufficient") && items.length > 0) {
-        // Refused: find what the chain won't move, by simulating the items alone in halves.
-        // The wallet's own tokens first, so dust sent here can't spend the budget before them.
-        const simulates = await d.sender.simulator(network, account, useGrant ? to : null);
+      // (A refusal can read as anything, "insufficient funds" included: a CW20's own error; a
+      // gas estimate over the cap is "chain" too.)
+      const refused = (r: typeof review) => !r.ok && (r.error.code === "chain" || r.error.code === "insufficient");
+      if (refused(review) && items.length > 0) {
+        // Refused: grow what goes in halves, each group kept only if the rescue's own messages,
+        // what is kept so far and the group simulate together within the gas cap: the final
+        // transaction's own test. The wallet's own tokens first, so dust sent here can't spend
+        // the budget before them.
+        const simulate = await d.sender.simulator(network, account, useGrant ? to : null);
+        const fits = async (xs: Item[]) => {
+          const used = await simulate([...base, ...moves(xs, 0n)]);
+          return used !== null && withinGas(used);
+        };
         let budget = MAX_SIMULATIONS;
-        const sendable = async (xs: Item[]): Promise<Item[]> => {
-          if (xs.length === 0 || budget <= 0) return [];
+        let fitted: Item[] = [];
+        const grow = async (xs: Item[]): Promise<void> => {
+          if (xs.length === 0 || budget <= 0) return;
           budget--;
-          if (await simulates(moves(xs, 0n))) return xs;
-          if (xs.length === 1) return [];
+          if (await fits([...fitted, ...xs])) {
+            fitted = [...fitted, ...xs];
+            return;
+          }
+          if (xs.length === 1) return;
           const mid = xs.length >> 1;
-          return [...(await sendable(xs.slice(0, mid))), ...(await sendable(xs.slice(mid)))];
+          await grow(xs.slice(0, mid));
+          await grow(xs.slice(mid));
         };
         const known = new Set(held.ok ? held.result.balances.filter((b) => b.known).map((b) => b.denom) : []);
-        const passed = new Set([...(await sendable(items.filter((x) => known.has(x.denom)))), ...(await sendable(items.filter((x) => !known.has(x.denom))))]);
-        kept = items.filter((x) => passed.has(x));
+        await grow(items.filter((x) => known.has(x.denom)));
+        await grow(items.filter((x) => !known.has(x.denom)));
+        kept = items.filter((x) => fitted.includes(x));
         review = await build(kept);
+        // Still refused (the node answered the build otherwise): the wallet's own tokens alone,
+        // then only what no one else can add to, never no rescue for a coin sent here.
+        for (const fallback of [kept.filter((x) => known.has(x.denom)), []]) {
+          if (!refused(review) || fallback.length === kept.length) continue;
+          kept = fallback;
+          review = await build(kept);
+        }
       }
       const named = new Map(held.ok ? held.result.balances.map((b) => [b.denom, b]) : []);
       const skipped = items.filter((x) => !kept.includes(x)).map((x) => (named.get(x.denom)?.known ? named.get(x.denom)!.symbol : shortDenom(x.denom)));

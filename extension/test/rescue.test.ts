@@ -120,4 +120,30 @@ test("a rescue leaves out what the chain refuses to move, and names it", async (
   assert.deepEqual(moved.map((c) => c.denom).sort(), ["inj", USDT].sort());
   assert.equal(flood.rescue?.skipped?.length, 60);
   assert.ok(net.state.simulations - before <= 2 + 40, `${net.state.simulations - before} simulations`);
+
+  // Run-9: each group was tested alone, apart from the transaction it ends up in. Two coins the
+  // chain refuses only together, and one refused only beside the rescue's own undelegate,
+  // blocked the whole rescue; so did dust that passes alone but goes over the gas cap together.
+  const [A, B, C] = ["factory/inj1junkjunkjunkjunk/pa", "factory/inj1junkjunkjunkjunk/pb", "factory/inj1junkjunkjunkjunk/pc"];
+  net.state.balances = { inj: 3n * INJ, [USDT]: 2_500_000n, [A]: 1n, [B]: 1n, [C]: 1n };
+  net.state.simulateRefuses = [];
+  net.state.simulateRefusesTogether = [[A, B], [C, "MsgUndelegate"]];
+  const pair = ok<Review>(await service.handle({ type: "prepare_rescue" }));
+  const pairSent = (pair.display.messages.at(-1)!["amount"] as { denom: string }[]).map((c) => c.denom);
+  assert.ok(pairSent.includes("inj") && pairSent.includes(USDT), pairSent.join());
+  assert.ok(!(pairSent.includes(A) && pairSent.includes(B)), pairSent.join());
+  assert.ok(!pairSent.includes(C), pairSent.join());
+  assert.ok(pair.display.messages.some((m) => m.type === "undelegate"));
+  assert.equal(pair.rescue?.skipped?.length, 2);
+  // Dust over the gas cap together: what fits goes, the rest is named.
+  net.state.simulateRefusesTogether = [];
+  const heavy = Array.from({ length: 40 }, (_, i) => `factory/inj1junkjunkjunkjunk/g${String(i).padStart(2, "0")}`);
+  net.state.balances = { inj: 3n * INJ, [USDT]: 2_500_000n, ...Object.fromEntries(heavy.map((d) => [d, 1n])) };
+  net.state.simulateGas = Object.fromEntries(heavy.map((d) => [d, 100_000]));
+  const gas = ok<Review>(await service.handle({ type: "prepare_rescue" }));
+  const gasSent = (gas.display.messages.at(-1)!["amount"] as { denom: string }[]).map((c) => c.denom);
+  assert.ok(gasSent.includes("inj") && gasSent.includes(USDT), gasSent.join());
+  assert.ok(gasSent.length - 2 > 0 && gasSent.length - 2 < 40, `${gasSent.length - 2} of the dust`);
+  assert.equal(gas.rescue?.skipped?.length, 40 - (gasSent.length - 2));
+  net.state.simulateGas = {};
 });
