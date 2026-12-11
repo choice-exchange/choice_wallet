@@ -267,7 +267,9 @@ pub(crate) fn permit2_approve(
         finding(
             "allowance_over_balance",
             Level::Red,
-            format!("{name} could spend this token through Permit2, and the wallet couldn't read how much you hold, {until}."),
+            format!(
+                "{name} could spend this token through Permit2, and the wallet couldn't read how much you hold, {until}."
+            ),
             params,
         )
     } else if own && choice.and_then(|c| known_name(c, spender)).is_some() {

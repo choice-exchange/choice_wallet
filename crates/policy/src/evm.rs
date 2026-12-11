@@ -4389,7 +4389,11 @@ mod tests {
             };
             let a = evm_transaction(&p2(small, soon), &side, &unread);
             assert_eq!((a.level, a.findings[0].rule), (Level::Red, "allowance_over_balance"));
-            assert!(a.findings[0].message.contains("couldn't read how much you hold"), "{}", a.findings[0].message);
+            assert!(
+                a.findings[0].message.contains("couldn't read how much you hold"),
+                "{}",
+                a.findings[0].message
+            );
             let erc20 = evm_transaction(
                 &req(
                     EthAddress::from_bytes([0x11; 20]),
@@ -4535,10 +4539,20 @@ mod tests {
             );
             assert!(!rules_of(&forward).contains(&"bridge_to_self"));
         }
-        let stranger = with(&burn_req(5, [7; 32], cctp::Hook::ForwardWithAccount { owner: [8; 32] }, 300_000));
+        let stranger = with(&burn_req(
+            5,
+            [7; 32],
+            cctp::Hook::ForwardWithAccount { owner: [8; 32] },
+            300_000,
+        ));
         assert!(rules_of(&stranger).contains(&"bridge_recipient"));
         assert!(rules_of(&stranger).contains(&"bridge_solana_account"));
-        let honest = with(&burn_req(5, ata, cctp::Hook::ForwardWithAccount { owner: [9; 32] }, 300_000));
+        let honest = with(&burn_req(
+            5,
+            ata,
+            cctp::Hook::ForwardWithAccount { owner: [9; 32] },
+            300_000,
+        ));
         assert!(rules_of(&honest).contains(&"bridge_to_self"), "{:?}", rules_of(&honest));
         // Nobody delivers; a chain Circle doesn't forward to; an unknown domain; an EVM
         // recipient no address can be; Circle keeping all of it, or more than 5%.
