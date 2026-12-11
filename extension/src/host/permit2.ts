@@ -39,8 +39,9 @@ export interface Permit2Permit {
   expiration?: number;
 }
 
-/** Until when a record can matter: an allowance permit's allowance outlives its signature. */
-const lastUse = (p: Permit2Permit) => Math.max(p.deadline, p.kind === "allowance" ? (p.expiration ?? 0) : 0);
+/** Until when a record can matter: an allowance permit's allowance outlives its signature.
+ *  Stored fields are read as numbers, since forgetGone reads records it didn't type. */
+export const lastUse = (p: Pick<Permit2Permit, "deadline" | "kind" | "expiration">) => Math.max(Number(p.deadline), p.kind === "allowance" ? Number(p.expiration ?? 0) : 0);
 
 type Records = Record<string, Permit2Permit[]>;
 const key = (chain: string, owner: string) => `${chain} ${owner}`.toLowerCase();

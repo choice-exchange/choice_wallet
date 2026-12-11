@@ -34,7 +34,7 @@ import { createStaking } from "./staking";
 import { createBlocklist } from "./blocklist";
 import { createBridge } from "./bridge";
 import { createSolana } from "./solana";
-import { createPermit2 } from "./permit2";
+import { createPermit2, lastUse, type Permit2Permit } from "./permit2";
 import { createSeaport } from "./seaport";
 import { createSwaps } from "./swap";
 import { createWallets, isWatch, safetyWordsOn } from "./wallets";
@@ -386,20 +386,22 @@ export function createService(d: Deps) {
     // permit2_signed and seaport_signed["<chain> <0x>"]: the Permit2 permits and Seaport
     // listings an account signed, which the chain doesn't show until used. They outlive the
     // account: added back, the address would read as checked with none. A removed address's
-    // stay until each ends, and its overflow markers until theirs do (run-8).
+    // stay until each ends, and its overflow markers until theirs do (run-8). A used allowance
+    // permit ends with its allowance, not its signature, as the records measure it everywhere
+    // else (run-8 NV14, run-9).
     const at = Math.floor(Date.now() / 1000);
-    const open = (o: unknown, field: "deadline" | "end") =>
+    const open = (o: unknown, until: (x: Record<string, unknown>) => number) =>
       Object.fromEntries(
         Object.entries(isObject(o) ? o : {}).flatMap(([k, v]) => {
           if (has(k.split(" ")[1])) return [[k, v]];
-          const left = Array.isArray(v) ? v.filter((x: unknown) => isObject(x) && Number(x[field]) >= at) : [];
+          const left = Array.isArray(v) ? v.filter((x: unknown) => isObject(x) && until(x) >= at) : [];
           return left.length > 0 ? [[k, left]] : [];
         }),
       );
     const marked = (o: unknown) => Object.fromEntries(Object.entries(isObject(o) ? o : {}).filter(([k, v]) => has(k.split(" ")[1]) || Number(v) >= at));
-    if (isObject(got["permit2_signed"])) next["permit2_signed"] = open(got["permit2_signed"], "deadline");
+    if (isObject(got["permit2_signed"])) next["permit2_signed"] = open(got["permit2_signed"], (x) => lastUse(x as unknown as Permit2Permit));
     if (isObject(got["permit2_overflow"])) next["permit2_overflow"] = marked(got["permit2_overflow"]);
-    if (isObject(got["seaport_signed"])) next["seaport_signed"] = open(got["seaport_signed"], "end");
+    if (isObject(got["seaport_signed"])) next["seaport_signed"] = open(got["seaport_signed"], (x) => Number(x["end"]));
     if (isObject(got["seaport_overflow"])) next["seaport_overflow"] = marked(got["seaport_overflow"]);
     // talis_scans["<network> <inj1>"]: the Talis collections an account was found to hold (run-8).
     if (isObject(got["talis_scans"])) next["talis_scans"] = only(got["talis_scans"], (k) => has(k.split(" ")[1]));
