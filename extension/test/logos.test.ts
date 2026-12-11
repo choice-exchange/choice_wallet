@@ -81,6 +81,39 @@ test("logos come from Choice's whole lists, drawn and kept; the UI reads only wh
   assert.equal(c.asked.length, before);
 });
 
+// Run-9: a logo vetted under an empty fold (an emoji name, a verified non-Latin one) showed
+// beside any name the fold can't read, such as a token renamed ᑌᔕᗪᑕ. It shows only beside the
+// exact name it was vetted under.
+test("a logo vetted under a name the fold can't read shows only beside that exact name", async () => {
+  const FROG = "factory/inj1x/FROG";
+  const DOGE = "factory/inj1x/DOGE";
+  const images: Record<string, Uint8Array> = { [img("frog")]: png(64), [img("doge")]: png(64) };
+  const fetch = async (input: string | URL | Request): Promise<Response> => {
+    const url = String(input);
+    const u = new URL(url);
+    if (u.pathname === "/registry")
+      return Response.json({
+        entries: [
+          { denom: FROG, address: null, symbol: "🐸", logo: img("frog"), verification: "unverified" },
+          { denom: DOGE, address: null, symbol: "ドージ", logo: img("doge"), verification: "verified" },
+        ],
+      });
+    if (u.pathname === "/tokens" || u.pathname === "/route/tokens") return new Response("down", { status: 503 });
+    const bytes = images[url];
+    return bytes ? new Response(bytes, { headers: { "content-type": "image/png" } }) : new Response("no", { status: 404 });
+  };
+  const logos = createLogos({ fetch, local: memory(), allowed: async () => true });
+  await logos.logos("mainnet", [{ denom: FROG, symbol: "🐸" }]);
+  await logos.settled("mainnet");
+  const shown = async (denom: string, symbol: string) => Object.keys((await logos.logos("mainnet", [{ denom, symbol }])).logos);
+  assert.deepEqual(await shown(FROG, "🐸"), [logoMark(FROG, "🐸")]);
+  assert.deepEqual(await shown(DOGE, "ドージ"), [logoMark(DOGE, "ドージ")]);
+  for (const renamed of ["ᑌᔕᗪᑕ", "ᑌᔕᗪㄒ", "🐶", ""]) {
+    assert.deepEqual(await shown(FROG, renamed), [], renamed);
+    assert.deepEqual(await shown(DOGE, renamed), [], renamed);
+  }
+});
+
 test("with USD values off, Choice isn't asked", async () => {
   const c = choice();
   const logos = createLogos({ fetch: c.fetch, local: memory(), allowed: async () => false });
