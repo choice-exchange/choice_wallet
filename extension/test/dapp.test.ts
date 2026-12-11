@@ -13,7 +13,7 @@ import { shown } from "../../ui/src/review";
 import { cw721Moves } from "../src/host/dapp/cosmos";
 import { chainFloors } from "../src/host/dapp/evm";
 import { chainCoin, CHAINS, chainUsdc } from "@choice-wallet/chain";
-import { BASE_USDC, base58Decode, BLOCKED_COSMOS_SITE, BLOCKED_SITE, bs58, callVault, chain, CHOICE_ROUTES, code, ERC20, exchangeDeposits, handle, INJ, INJ_PERP, INJ_USDT_MARKET, ME, ME_EVM, ME_SOL, ME_SOL_USDC, ok, PASSWORD, PHRASE, SOL_USDC, solTransfer, THEM, THEM_EVM, THEM_SOL, USDT, USDT_ERC20, wallet } from "./fake";
+import { BASE_USDC, base58Decode, BLOCKED_COSMOS_SITE, BLOCKED_SITE, bs58, callVault, chain, CHOICE_ROUTES, code, ERC20, exchangeDeposits, handle, INJ, INJ_PERP, INJ_USDT_MARKET, ME, ME_EVM, ME_SOL, ME_SOL_USDC, ok, PASSWORD, PHRASE, SOL_USDC, solTransfer, THEM, THEM_EVM, THEM_SOL, THEM_SOL_USDC, USDT, USDT_ERC20, wallet } from "./fake";
 import { notifyConnected } from "../src/notify";
 
 const SITE = "https://app.example";
@@ -996,6 +996,38 @@ test("a Solana approve over the balance is red even when the site makes the simu
     const review = ok<DappReview>(await service.handle({ type: "dapp_review", id: w.id }));
     assert.ok(review.risk.findings.some((f) => f.rule === rule), `${amount}: ${JSON.stringify(review.risk)}`);
     if (level) assert.equal(review.risk.level, level);
+    ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+    assert.equal(((await signing) as Reply).error?.code, 4001);
+  }
+});
+
+// Run-9: a site's token transfer was never weighed against what the account holds (only SOL
+// was): sending all of its USDC read as Info. It is weighed as the wallet's own send is.
+test("a Solana site's token transfer is weighed against the account's balance of it", async () => {
+  const net = chain();
+  const { page, window, service } = await setup(net);
+  const site = page(SITE);
+  const asked = site("solana_connect", {});
+  ok(await service.handle({ type: "dapp_answer", id: (await window()).id, approve: true }));
+  await asked;
+  const token = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+  const keys = [ME_SOL, ME_SOL_USDC, THEM_SOL_USDC, SOL_USDC, token].map(base58Decode);
+  const transfer = (amount: bigint) => {
+    const data = new Uint8Array(10);
+    data[0] = 12; // TransferChecked
+    new DataView(data.buffer).setBigUint64(1, amount, true);
+    data[9] = 6;
+    const message = Uint8Array.from([...[1, 0, 2, 5], ...keys.flatMap((k) => [...k]), ...new Uint8Array(32).fill(9), ...[1, 4, 4, 1, 3, 2, 0, data.length, ...data]]);
+    return Uint8Array.from([1, ...new Uint8Array(64), ...message]);
+  };
+  // ME_SOL_USDC holds 5 USDC on the fake.
+  for (const [amount, rule] of [[5_000_000n, "most_of_balance"], [6_000_000n, "more_than_balance"], [1_000_000n, null]] as const) {
+    const signing = site("solana_signTransaction", { account: ME_SOL, transaction: hexOf(transfer(amount)) });
+    const w = await window();
+    const review = ok<DappReview>(await service.handle({ type: "dapp_review", id: w.id }));
+    const rules = review.risk.findings.map((f) => f.rule);
+    if (rule) assert.ok(rules.includes(rule) && review.risk.level !== "info", `${amount}: ${JSON.stringify(review.risk)}`);
+    else assert.ok(!rules.includes("most_of_balance") && !rules.includes("more_than_balance"), `${amount}: ${JSON.stringify(review.risk)}`);
     ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
     assert.equal(((await signing) as Reply).error?.code, 4001);
   }
