@@ -1062,13 +1062,101 @@ fn clmm_position(
                 #[serde(default)]
                 recipient: Option<String>,
             }
+            /// The manager's `mint_position`: a new position, minted to `recipient` or else to
+            /// the sender, with what the sender puts in (run-9).
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            #[allow(dead_code)] // read for its exact shape; only the recipient is graded
+            struct Mint {
+                token0: serde_json::Value,
+                token1: serde_json::Value,
+                fee: u32,
+                tick_lower: i32,
+                tick_upper: i32,
+                amount0_desired: String,
+                amount1_desired: String,
+                amount0_min: String,
+                amount1_min: String,
+                #[serde(default)]
+                recipient: Option<String>,
+                deadline: u64,
+            }
+            /// The manager's `increase_liquidity`: the owner, or anyone it approved, adds to a
+            /// position, and what is added becomes the owner's (run-9).
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            #[allow(dead_code)] // read for its exact shape; only the position is graded
+            struct Increase {
+                token_id: String,
+                amount0_desired: String,
+                amount1_desired: String,
+                amount0_min: String,
+                amount1_min: String,
+                deadline: u64,
+            }
             #[derive(serde::Deserialize)]
             #[serde(rename_all = "snake_case")]
             enum Call {
                 Collect(Collect),
+                MintPosition(Mint),
+                IncreaseLiquidity(Increase),
             }
-            let Ok(Call::Collect(c)) = serde_json::from_str::<Call>(json) else {
-                return false;
+            let c = match serde_json::from_str::<Call>(json) {
+                Ok(Call::Collect(c)) => c,
+                // A mint for another account: what the signer puts in becomes theirs, as the
+                // EVM manager's mint to another recipient is. To the signer: graded as before.
+                Ok(Call::MintPosition(m)) => {
+                    let Some(to) = m.recipient.as_deref().filter(|to| !same(to, signer)) else {
+                        return false;
+                    };
+                    recipient(ctx, to, Some(memo), out);
+                    out.push(finding(
+                        "position_recipient",
+                        Level::Red,
+                        format!(
+                            "This mints a position in Choice's pools with what you put in, for {}, not this account.",
+                            short(to)
+                        ),
+                        json!({ "collection": manager, "recipient": to }),
+                    ));
+                    return true;
+                }
+                // A site's add is checked against who holds the position, as on the EVM
+                // manager (run-8): the host reads its owner from the user's endpoint. The
+                // signer's own, or the wallet's own add: graded as before.
+                Ok(Call::IncreaseLiquidity(i)) => {
+                    if ctx.origin.is_none() {
+                        return false;
+                    }
+                    let id = nft_name(&i.token_id);
+                    match ctx.cl_position_owners.get(&i.token_id) {
+                        Some(owner) if same(owner, signer) => return false,
+                        Some(owner) => {
+                            out.push(finding(
+                                "position_not_owned",
+                                Level::Red,
+                                format!(
+                                    "Position {id} in Choice's pools belongs to {}: what you add becomes theirs.",
+                                    short(owner)
+                                ),
+                                json!({ "collection": manager, "token_id": i.token_id, "owner": owner }),
+                            ));
+                            return true;
+                        }
+                        None => {
+                            out.push(finding(
+                                "position_owner_unread",
+                                Level::Amber,
+                                format!(
+                                    "The wallet couldn't check who holds position {id} in Choice's pools: what you add goes to whoever does."
+                                ),
+                                json!({ "collection": manager, "token_id": i.token_id }),
+                            ));
+                            return false;
+                        }
+                    }
+                }
+                Err(_) => return false,
             };
             let id = nft_name(&c.token_id);
             match c.recipient.as_deref() {
@@ -1261,6 +1349,64 @@ mod tests {
         let m = exec(MANAGER, give());
         let a = cosmos(&[m], ME, "", CosmosFee::default(), &unpinned);
         assert_eq!((a.level, a.findings[0].rule), (Level::Info, "nft_send"));
+    }
+
+    /// Run-9: a site's mint at Choice's CLMM manager for another account, and its add into a
+    /// position another account holds, pay that account with what the signer puts in: red, as
+    /// on the EVM manager. The signer's own are graded as before (the generic unread amber).
+    #[test]
+    fn clmm_mints_and_adds_for_others() {
+        const MANAGER: &str = "inj1eag2kjzs5ma5sflxvlhaacdxxpvdjg4ny7yg3g";
+        let site = |owners: &[(&str, &str)]| Context {
+            origin: Some("https://app.example".into()),
+            origin_known: true,
+            clmm_manager: Some(MANAGER),
+            cl_position_owners: owners.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+            ..Default::default()
+        };
+        let at = |ctx: &Context, json: &str| {
+            let m = Msg::ExecuteContract {
+                sender: ME.into(),
+                contract: MANAGER.into(),
+                funds: vec![Coin::new("inj", "5000000000000000000").unwrap()],
+                compat: false,
+                json: json.into(),
+                call: ContractCall::Other,
+            };
+            let a = cosmos(&[m], ME, "", CosmosFee::default(), ctx);
+            (a.level, a.findings.iter().map(|f| f.rule).collect::<Vec<_>>())
+        };
+        let native = r#"{"native_token":{"denom":"inj"}}"#;
+        let usdt = r#"{"native_token":{"denom":"peggy0xdAC17F958D2ee523a2206206994597C13D831ec7"}}"#;
+        let mint = |recipient: &str| {
+            format!(
+                r#"{{"mint_position":{{"token0":{native},"token1":{usdt},"fee":3000,"tick_lower":-600,"tick_upper":600,"amount0_desired":"5000000000000000000","amount1_desired":"0","amount0_min":"0","amount1_min":"0",{recipient}"deadline":1893456000}}}}"#
+            )
+        };
+        let (level, rules) = at(&site(&[]), &mint(&format!(r#""recipient":"{OTHER}","#)));
+        assert_eq!(level, Level::Red, "{rules:?}");
+        assert!(rules.contains(&"position_recipient"), "{rules:?}");
+        for own in [String::new(), format!(r#""recipient":"{ME}","#)] {
+            let (level, rules) = at(&site(&[]), &mint(&own));
+            assert_eq!(level, Level::Amber, "{own}: {rules:?}");
+            assert!(rules.contains(&"contract_call_unread"), "{rules:?}");
+            assert!(!rules.contains(&"position_recipient"), "{rules:?}");
+        }
+        // Another shape (an extra field) is not read as a mint: the generic unread amber.
+        let (level, rules) = at(&site(&[]), &mint(&format!(r#""recipient":"{OTHER}","to":"x","#)));
+        assert_eq!(level, Level::Amber, "{rules:?}");
+        // An add: into another account's position, red; the owner unread, amber naming it;
+        // into the signer's own, as before.
+        let add = r#"{"increase_liquidity":{"token_id":"1234","amount0_desired":"5000000000000000000","amount1_desired":"0","amount0_min":"0","amount1_min":"0","deadline":1893456000}}"#;
+        let (level, rules) = at(&site(&[("1234", OTHER)]), add);
+        assert_eq!(level, Level::Red, "{rules:?}");
+        assert!(rules.contains(&"position_not_owned"), "{rules:?}");
+        let (level, rules) = at(&site(&[]), add);
+        assert_eq!(level, Level::Amber, "{rules:?}");
+        assert!(rules.contains(&"position_owner_unread"), "{rules:?}");
+        let (level, rules) = at(&site(&[("1234", ME)]), add);
+        assert_eq!(level, Level::Amber, "{rules:?}");
+        assert!(!rules.iter().any(|r| r.starts_with("position_")), "{rules:?}");
     }
 
     /// F3, F6: a redeem is graded by its effects. Paying someone else is a send to them; a

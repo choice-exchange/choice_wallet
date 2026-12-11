@@ -35,6 +35,8 @@ const MAX_WAITING = 10;
 const MAX_PER_SITE = 3;
 /** Tokens a site's review describes, at most: any more are shown by denom and base units. */
 const MAX_REVIEW_TOKENS = 64;
+/** The most positions at Choice's CLMM manager whose owner one review reads (run-9). */
+const MAX_POSITION_READS = 8;
 /** A review that weighed an order against the market lapses after this: the market moves,
  *  and the window reads it again (the wallet's own trade screen allows less). */
 const ORDER_REVIEW_TTL_MS = 60_000;
@@ -280,6 +282,14 @@ export function createDapps(h: DappHost) {
         const facts = await h.sender.riskFacts(network, paid);
         Object.assign(more, { memo_addresses: facts.memo_addresses, memo_unchecked: facts.memo_unchecked });
       }
+      // Whose position a site's add at Choice's CLMM manager pays into: the manager lets anyone
+      // the owner approved add, and what is added becomes the owner's (run-9; run-8 for EVM).
+      // An owner not read here is said as unread.
+      const adds = clmmAddsOf(network, d.result.display);
+      if (adds.length > 0) {
+        const owners = await clmmOwners(network, adds.slice(0, MAX_POSITION_READS));
+        if (Object.keys(owners).length > 0) more["cl_position_owners"] = owners;
+      }
       // A site's swap is weighed as the wallet's own are: its minimum against Choice's prices.
       // A sale through the swap precompile names only its market: the market's tokens come
       // from the user's LCD, for the window and the weighing (run-6).
@@ -433,6 +443,24 @@ export function createDapps(h: DappHost) {
       contracts.forEach((c, i) => {
         const b = got[i];
         if (typeof b === "bigint") out[c] = b.toString();
+      });
+    } catch (e) {
+      if (!(e instanceof Unreachable || e instanceof ChainError)) throw e;
+    }
+    return out;
+  }
+
+  /** Who holds each of these positions at Choice's CLMM manager, from the user's endpoint;
+   *  one it doesn't answer is left out. */
+  async function clmmOwners(network: NetworkId, ids: string[]): Promise<Record<string, string>> {
+    const out: Record<string, string> = {};
+    try {
+      const lcd = await h.sender.lcd(network);
+      const manager = NETWORKS[network].choice.clmmManager;
+      const got = await Promise.all(ids.map((token_id) => lcd.smart(manager, { owner_of: { token_id } }).catch(() => null)));
+      ids.forEach((id, i) => {
+        const r = got[i];
+        if (isObject(r) && typeof r["owner"] === "string" && /^inj1[02-9ac-hj-np-z]{38}$/.test(r["owner"])) out[id] = r["owner"];
       });
     } catch (e) {
       if (!(e instanceof Unreachable || e instanceof ChainError)) throw e;
@@ -645,6 +673,26 @@ function cw20sOf(display: unknown): string[] {
   const out = new Set<string>();
   for (const m of Array.isArray(messages) ? messages : []) {
     if (isObject(m) && m["type"] === "execute_contract" && typeof m["contract"] === "string" && isObject(m["call"]) && CW20_SPENDS.has(m["call"]["type"])) out.add(m["contract"]);
+  }
+  return [...out];
+}
+
+/** The positions a request adds to at Choice's CLMM manager on its network (run-9). */
+function clmmAddsOf(network: NetworkId, display: unknown): string[] {
+  const d = isObject(display) ? display : {};
+  const tx = d["injective_tx"];
+  const messages = d["kind"] === "cosmos_direct" || d["kind"] === "cosmos_amino" ? d["messages"] : isObject(tx) ? tx["messages"] : null;
+  const manager = NETWORKS[network].choice.clmmManager.toLowerCase();
+  const out = new Set<string>();
+  for (const m of Array.isArray(messages) ? messages : []) {
+    if (!isObject(m) || m["type"] !== "execute_contract" || typeof m["contract"] !== "string" || m["contract"].toLowerCase() !== manager || typeof m["json"] !== "string") continue;
+    try {
+      const j: unknown = JSON.parse(m["json"]);
+      const add = isObject(j) ? j["increase_liquidity"] : null;
+      if (isObject(add) && typeof add["token_id"] === "string") out.add(add["token_id"]);
+    } catch {
+      // Not JSON: the vault grades it as it reads it.
+    }
   }
   return [...out];
 }

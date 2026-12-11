@@ -389,6 +389,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     cw20Allowances: {} as Record<string, { spender: string; allowance: string }[]>,
     /** CW721 collections: the tokens ME holds, its operators, and each token's approvals. */
     cw721: {} as Record<string, { tokens: string[]; operators: string[]; approvals: Record<string, string[]> }>,
+    /** Who holds each position at a CLMM manager, by contract then token ID (`owner_of`). */
+    positionOwners: {} as Record<string, Record<string, string>>,
     /** Contracts asked which tokens an account holds (`tokens`), each time; and those that
      *  fail every query. Any other contract holds none of anyone's. */
     cw721Asked: [] as string[],
@@ -878,6 +880,12 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       const asked = JSON.parse(atob(decodeURIComponent(smart[2]!))) as { tokens?: { owner?: string } };
       if (asked.tokens?.owner) state.cw721Asked.push(smart[1]!);
       if (state.cw721Down.includes(smart[1]!)) return json(500, { code: 2, message: "query wasm contract failed: out of gas", details: [] });
+      const ownerOf = (asked as { owner_of?: { token_id: string } }).owner_of;
+      const owners = state.positionOwners[smart[1]!];
+      if (owners && ownerOf) {
+        const owner = owners[ownerOf.token_id];
+        return owner ? json(200, { data: { owner, approvals: [] } }) : json(500, { code: 2, message: "query wasm contract failed: token not found", details: [] });
+      }
       if (!nft && asked.tokens?.owner && !CW20[smart[1]!]) return json(200, { data: { tokens: [] } });
       if (nft) {
         const q = JSON.parse(atob(decodeURIComponent(smart[2]!))) as { tokens?: { owner: string }; all_operators?: { owner: string }; approvals?: { token_id: string } };
