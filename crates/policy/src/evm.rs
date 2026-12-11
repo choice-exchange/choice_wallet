@@ -4489,6 +4489,24 @@ mod tests {
         // Someone else's: a warning, as before.
         let theirs = with(&burn_req(5, [7; 32], cctp::Hook::Forward, 300_000));
         assert!(rules_of(&theirs).contains(&"bridge_recipient"));
+        // Run-9: a ForwardWithAccount hook doesn't skip that check. The own wallet named as
+        // the mint recipient is red whoever the hook opens an account for; a stranger's
+        // account stays the warning, and the honest hook (the owner's USDC account) is fine.
+        for owner in [[7; 32], [9; 32]] {
+            let forward = with(&burn_req(5, [9; 32], cctp::Hook::ForwardWithAccount { owner }, 300_000));
+            assert_eq!(
+                (forward.level, forward.findings[0].rule),
+                (Level::Red, "bridge_recipient_unusable"),
+                "{:?}",
+                rules_of(&forward)
+            );
+            assert!(!rules_of(&forward).contains(&"bridge_to_self"));
+        }
+        let stranger = with(&burn_req(5, [7; 32], cctp::Hook::ForwardWithAccount { owner: [8; 32] }, 300_000));
+        assert!(rules_of(&stranger).contains(&"bridge_recipient"));
+        assert!(rules_of(&stranger).contains(&"bridge_solana_account"));
+        let honest = with(&burn_req(5, ata, cctp::Hook::ForwardWithAccount { owner: [9; 32] }, 300_000));
+        assert!(rules_of(&honest).contains(&"bridge_to_self"), "{:?}", rules_of(&honest));
         // Nobody delivers; a chain Circle doesn't forward to; an unknown domain; an EVM
         // recipient no address can be; Circle keeping all of it, or more than 5%.
         assert!(rules_of(&grade(&burn_req(6, me, cctp::Hook::None, 0))).contains(&"bridge_claim"));
