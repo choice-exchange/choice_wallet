@@ -213,6 +213,18 @@ pub(crate) fn until(expiration: u64) -> String {
     i64::try_from(expiration).map_or_else(|_| "for good".to_owned(), |t| format!("until {}", date(t)))
 }
 
+/// How a grant stands against what the account holds of its token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// Within the balance read, or no balance asked for.
+    Within,
+    /// More than the balance read.
+    Over,
+    /// The host asked for the balance and couldn't read it: weighed as unknown, never as
+    /// within (run-8 NV12, run-9).
+    Unread,
+}
+
 /// Findings about `Permit2.approve(token, spender, amount, expiration)`.
 pub(crate) fn permit2_approve(
     choice: Option<&Choice>,
@@ -221,7 +233,7 @@ pub(crate) fn permit2_approve(
     amount: U256,
     expiration: u64,
     own: bool,
-    over_balance: bool,
+    held: Held,
 ) -> Finding {
     let s = spender.to_checksum_hex();
     let name = choice
@@ -244,11 +256,18 @@ pub(crate) fn permit2_approve(
             format!("{name} could take ALL of this token through Permit2, {until}."),
             params,
         )
-    } else if over_balance {
+    } else if held == Held::Over {
         finding(
             "allowance_over_balance",
             Level::Red,
             format!("{name} could take more of this token through Permit2 than you hold now, {until}."),
+            params,
+        )
+    } else if held == Held::Unread {
+        finding(
+            "allowance_over_balance",
+            Level::Red,
+            format!("{name} could spend this token through Permit2, and the wallet couldn't read how much you hold, {until}."),
             params,
         )
     } else if own && choice.and_then(|c| known_name(c, spender)).is_some() {

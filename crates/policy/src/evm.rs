@@ -1362,11 +1362,18 @@ fn contract_call(
                 let expiration = expiration.to_u64().expect("48 bits");
                 if !amount.is_zero() || tx.to == permit2() {
                     // Over what the account holds of the token: red, as the same grant made by
-                    // an ERC20 approve is, from a site or the wallet's own (run-8).
-                    let over_balance =
-                        crate::amounts::balance(ctx, &token.to_checksum_hex()).is_some_and(|b| amount > b);
-                    let own = ctx.origin.is_none() && !over_balance;
-                    let mut f = swap::permit2_approve(choice, &token, &spender, amount, expiration, own, over_balance);
+                    // an ERC20 approve is, from a site or the wallet's own (run-8). A balance the
+                    // host asked for and couldn't read is weighed as unknown, as erc20_allowance
+                    // weighs it (run-8 NV12), never as within it (run-9).
+                    let key = token.to_checksum_hex();
+                    let held = match crate::amounts::balance(ctx, &key) {
+                        Some(b) if amount > b => swap::Held::Over,
+                        Some(_) => swap::Held::Within,
+                        None if crate::amounts::balance_unread(ctx, &key) => swap::Held::Unread,
+                        None => swap::Held::Within,
+                    };
+                    let own = ctx.origin.is_none() && held == swap::Held::Within;
+                    let mut f = swap::permit2_approve(choice, &token, &spender, amount, expiration, own, held);
                     // Turbo: the wallet's own, all of the token, to one of Choice's swap
                     // contracts (not its position manager), ending no later than Turbo does.
                     if ctx.origin.is_none()
@@ -4219,7 +4226,7 @@ mod tests {
             U256::from_u128(5),
             1_893_456_000,
             false,
-            false,
+            crate::swap::Held::Within,
         );
         assert!(
             named.message.starts_with("Choice's position manager could spend"),
@@ -4373,7 +4380,33 @@ mod tests {
             };
             let a = evm_transaction(&p2(small, soon), &side, &rich);
             assert_eq!((a.level, a.findings[0].rule), (Level::Amber, "permit2_limited"));
+            // Run-9: a balance the host asked for and couldn't read is weighed as unknown, as
+            // the ERC20 approve twin weighs it (run-8 NV12): red, never the amber it was.
+            let unread = Context {
+                balances: Default::default(),
+                balances_unread: vec![EthAddress::from_bytes([0x11; 20]).to_checksum_hex()],
+                ..poor_site.clone()
+            };
+            let a = evm_transaction(&p2(small, soon), &side, &unread);
+            assert_eq!((a.level, a.findings[0].rule), (Level::Red, "allowance_over_balance"));
+            assert!(a.findings[0].message.contains("couldn't read how much you hold"), "{}", a.findings[0].message);
+            let erc20 = evm_transaction(
+                &req(
+                    EthAddress::from_bytes([0x11; 20]),
+                    call(APPROVE, &[addr_word(*aggregator.as_bytes()), small]),
+                ),
+                &side,
+                &unread,
+            );
+            assert_eq!((erc20.level, erc20.findings[0].rule), (a.level, a.findings[0].rule));
         }
+        // Nor is it the wallet's own Info step: an unread balance is never within the amount.
+        let own_unread = Context {
+            balances_unread: vec![EthAddress::from_bytes([0x11; 20]).to_checksum_hex()],
+            ..Context::default()
+        };
+        let a = evm_transaction(&p2(small, soon), &EvmSide::injective(&MAINNET), &own_unread);
+        assert_eq!((a.level, a.findings[0].rule), (Level::Red, "allowance_over_balance"));
         // To a spender that isn't Choice's: amber, the wallet's own or not.
         let other = req(
             permit2,

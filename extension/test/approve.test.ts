@@ -305,6 +305,13 @@ test("a site's Permit2 approve is weighed against what the account holds of its 
   const rules = (r: DappReview) => r.risk.findings.map((f) => f.rule);
   const net = chain({ evm: { [USDT_ERC20]: 1_000_000n } });
   net.state.base.usdc = 1_000_000n;
+  // Run-9: the token's balanceOf refused (its fill and simulation still answer).
+  const real = net.fetch;
+  let balanceOfDown = false;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    if (balanceOfDown && init?.method === "POST" && String(init.body).includes("0x70a08231")) return new Response("rate limited", { status: 429 });
+    return real(input, init);
+  };
   const { review, site } = await evmConnected(net);
   const permit2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
   const weigh = async (token: string) => {
@@ -313,6 +320,11 @@ test("a site's Permit2 approve is weighed against what the account holds of its 
     assert.deepEqual([over.risk.level, rules(over).includes("allowance_over_balance")], ["red", true], JSON.stringify(over.risk));
     const under = await review("eth_sendTransaction", [{ from: ME_EVM, to: permit2, data: approve(100_000n) }]);
     assert.ok(rules(under).includes("permit2_limited") && !rules(under).includes("allowance_over_balance"), JSON.stringify(under.risk));
+    // Unread, the same amount is weighed as unknown, as the ERC20 approve twin is (run-8 NV12).
+    balanceOfDown = true;
+    const unread = await review("eth_sendTransaction", [{ from: ME_EVM, to: permit2, data: approve(100_000n) }]);
+    balanceOfDown = false;
+    assert.deepEqual([unread.risk.level, rules(unread).includes("allowance_over_balance")], ["red", true], JSON.stringify(unread.risk));
   };
   await weigh(USDT_ERC20);
   assert.deepEqual(await site("wallet_switchEthereumChain", [{ chainId: "0x2105" }]), { result: null });
