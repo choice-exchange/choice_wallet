@@ -9,7 +9,7 @@
 // size, never an SVG (as an added chain's logo, run-2 NV1), and kept only as the small WebP the
 // wallet draws of it.
 
-import { bytesToBase64, choiceLogos, choiceLogoSymbols, choiceNames, cleanText, confusableKey, imageSize, isTokenLogo, listedTokens, listTrust, logoKey, MAX_IMAGE_SIDE, MAX_TOKEN_KEYS, MAX_TRUST, NETWORKS, registryLogos, routeLogos, tokenLogos, type Fetch, type ListTrust, type NetworkId } from "@choice-wallet/chain";
+import { bytesToBase64, choiceLogoNames, choiceLogos, choiceLogoSymbols, choiceNames, cleanText, confusableKey, exactName, imageSize, isTokenLogo, listedTokens, listTrust, logoKey, MAX_IMAGE_SIDE, MAX_TOKEN_KEYS, MAX_TRUST, NETWORKS, registryLogos, routeLogos, tokenLogos, type Fetch, type ListTrust, type NetworkId } from "@choice-wallet/chain";
 
 import { capped } from "./addedchains";
 import type { Store } from "./service";
@@ -40,13 +40,14 @@ const WIDTH = 64;
  *  the lists say of each token beyond its logo (`listTrust`), for the swap picker. */
 type Named = { symbol: string; name: string };
 /** `symbols`: the folded name (`confusableKey`) each key's logo was vetted under. */
-type Kept = { at: number; keys: Record<string, string>; symbols?: Record<string, string>; images: Record<string, string>; names?: Record<string, Named>; trust?: ListTrust; trustAt?: number; rules?: number };
+type Kept = { at: number; keys: Record<string, string>; symbols?: Record<string, string>; exact?: Record<string, string>; images: Record<string, string>; names?: Record<string, Named>; trust?: ListTrust; trustAt?: number; rules?: number };
 
 /** How `choiceLogos` matches logos to tokens. A list kept under other rules is read again at
  *  once rather than after its day (2: a CW20 by its adapter denom, #43; 3: launch names; 4:
  *  the lists' flags kept for the swap picker; 5: names compared as they look, and the lists'
- *  shared names; 6: each logo shown only beside the name it was vetted under, run-8). */
-const LOGO_RULES = 6;
+ *  shared names; 6: each logo shown only beside the name it was vetted under, run-8; 7: one
+ *  vetted under an empty fold only beside its exact name, run-9). */
+const LOGO_RULES = 7;
 /** The first rules the lists' flags were kept under as they are now. */
 const TRUST_RULES = 5;
 /** The fewest tokens each list counts with for the flags (mainnet's have about 35, 1,100 and
@@ -93,6 +94,8 @@ export function createLogos(d: LogosDeps) {
     for (const [k, u] of Object.entries((o["keys"] ?? {}) as Record<string, unknown>)) if (typeof u === "string" && u.startsWith("https://")) out.keys[k] = u;
     out.symbols = {};
     for (const [k, f] of Object.entries((o["symbols"] ?? {}) as Record<string, unknown>)) if (typeof f === "string" && /^[A-Z0-9]{0,64}$/.test(f)) out.symbols[k] = f;
+    out.exact = {};
+    for (const [k, n] of Object.entries((o["exact"] ?? {}) as Record<string, unknown>)) if (typeof n === "string" && n.length <= 64) out.exact[k] = n;
     for (const [u, img] of Object.entries((o["images"] ?? {}) as Record<string, unknown>)) if (isTokenLogo(img)) out.images[u] = img;
     out.names = {};
     for (const [dn, n] of Object.entries((o["names"] ?? {}) as Record<string, unknown>)) {
@@ -131,7 +134,7 @@ export function createLogos(d: LogosDeps) {
 
   async function save(network: NetworkId, k: Kept) {
     memory.set(network, Promise.resolve(k));
-    await d.local.set({ [item(network)]: { at: k.at, keys: k.keys, symbols: k.symbols ?? {}, images: k.images, names: k.names ?? {}, ...(k.trust ? { trust: k.trust, trustAt: k.trustAt ?? 0 } : {}), rules: LOGO_RULES } });
+    await d.local.set({ [item(network)]: { at: k.at, keys: k.keys, symbols: k.symbols ?? {}, exact: k.exact ?? {}, images: k.images, names: k.names ?? {}, ...(k.trust ? { trust: k.trust, trustAt: k.trustAt ?? 0 } : {}), rules: LOGO_RULES } });
   }
 
   /** A list's body. */
@@ -182,6 +185,9 @@ export function createLogos(d: LogosDeps) {
     const keys = Object.fromEntries([...choiceLogos(network, answered)].slice(0, MAX_LOGOS));
     const folds = choiceLogoSymbols(network, answered);
     const symbols = Object.fromEntries(Object.keys(keys).map((k) => [k, folds.get(k) ?? ""]));
+    // A logo vetted under an empty fold matches only the exact name it was vetted under (run-9).
+    const exactNames = choiceLogoNames(network, answered);
+    const exact = Object.fromEntries(Object.keys(keys).filter((k) => symbols[k] === "").map((k) => [k, exactNames.get(k) ?? ""]));
     const names = Object.fromEntries([...choiceNames(network, answered)].slice(0, MAX_LOGOS));
     // The flags count only from a whole reading: every list answered with as many tokens as it
     // plausibly has (an impersonator flagged on one that didn't would pass), and none past what
@@ -192,7 +198,7 @@ export function createLogos(d: LogosDeps) {
     const trustAt = reading ? now() : before.trustAt;
     const wanted = new Set(Object.values(keys));
     const images = Object.fromEntries(Object.entries(before.images).filter(([u]) => wanted.has(u)));
-    const k: Kept = { at: now(), keys, symbols, images, names, ...(trust && trustAt !== undefined ? { trust, trustAt } : {}), rules: LOGO_RULES };
+    const k: Kept = { at: now(), keys, symbols, exact, images, names, ...(trust && trustAt !== undefined ? { trust, trustAt } : {}), rules: LOGO_RULES };
     await save(network, k);
     const todo = [...wanted].filter((u) => !images[u]);
     let since = 0;
@@ -237,7 +243,11 @@ export function createLogos(d: LogosDeps) {
       if (typeof m?.denom !== "string" || typeof m.symbol !== "string") continue;
       const key = logoKey(m.denom);
       const u = k.keys[key];
-      if (!u || k.symbols?.[key] !== confusableKey(m.symbol)) continue;
+      const fold = confusableKey(m.symbol);
+      if (!u || k.symbols?.[key] !== fold) continue;
+      // An empty fold is no name: letters the fold can't read never match it, and a logo vetted
+      // under one shows only beside the exact name it was vetted under (run-9).
+      if (fold === "" && (k.exact?.[key] === undefined || k.exact[key] !== exactName(m.symbol))) continue;
       const img = k.images[u];
       if (img) out[logoMark(m.denom, m.symbol)] = img;
     }

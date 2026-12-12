@@ -140,6 +140,32 @@ test("a site's give-away of a Choice CLMM position is red", async () => {
   assert.ok(own.risk.findings.some((f) => f.rule === "position_collect" && f.level === "info"), JSON.stringify(own.risk));
 });
 
+// Run-9: a site's mint for another account at Choice's CLMM manager, or its add into a position
+// another account holds, pays that account with what the user puts in: red, as on EVM. The host
+// reads the position's owner from the user's endpoint; unread, the review says so.
+test("a site's CLMM mint or add that pays another account is red", async () => {
+  const net = chain();
+  const MANAGER = "inj1eag2kjzs5ma5sflxvlhaacdxxpvdjg4ny7yg3g";
+  net.state.positionOwners[MANAGER] = { "1234": THEM, "77": ME };
+  const { review } = await connected(net);
+  const inj5 = [{ amount: "5000000000000000000", denom: "inj" }];
+  const sign = (msg: unknown) => review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([execute(MANAGER, msg, inj5)]) });
+  const rules = (r: DappReview) => r.risk.findings.map((f) => f.rule);
+  const native = (denom: string) => ({ native_token: { denom } });
+  const mint = (recipient?: string) => ({ mint_position: { token0: native("inj"), token1: native("peggy0xdAC17F958D2ee523a2206206994597C13D831ec7"), fee: 3000, tick_lower: -600, tick_upper: 600, amount0_desired: "5000000000000000000", amount1_desired: "0", amount0_min: "0", amount1_min: "0", ...(recipient ? { recipient } : {}), deadline: 1893456000 } });
+  const add = (token_id: string) => ({ increase_liquidity: { token_id, amount0_desired: "5000000000000000000", amount1_desired: "0", amount0_min: "0", amount1_min: "0", deadline: 1893456000 } });
+  const theirs = await sign(mint(THEM));
+  assert.deepEqual([theirs.risk.level, rules(theirs).includes("position_recipient")], ["red", true], JSON.stringify(theirs.risk));
+  const self = await sign(mint());
+  assert.deepEqual([self.risk.level, rules(self).includes("position_recipient")], ["amber", false], JSON.stringify(self.risk));
+  const into = await sign(add("1234"));
+  assert.deepEqual([into.risk.level, rules(into).includes("position_not_owned")], ["red", true], JSON.stringify(into.risk));
+  const mine = await sign(add("77"));
+  assert.ok(!rules(mine).some((r) => r.startsWith("position_")), JSON.stringify(mine.risk));
+  const unread = await sign(add("999"));
+  assert.ok(rules(unread).includes("position_owner_unread"), JSON.stringify(unread.risk));
+});
+
 /** A wallet with `SITE` connected through EIP-1193, and a review helper as above. */
 async function evmConnected(net = chain()) {
   const w = await wallet(net);

@@ -309,6 +309,8 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
   // in place of the payout it brought back.
   const side = a.ok && a.perp && !a.perp.close ? (a.perp.long ? " long" : " short") : "";
   const pnl = a.ok ? a.perp?.fill?.pnl : undefined;
+  // A resting fill whose payout the node's receive confirmed: it carries that transaction.
+  const confirmedFill = a.perp?.resting !== undefined && !unkeyed(a);
   const state = a.ok ? perpState(a) : null;
   return (
     <button className={dim ? "activity is-hidden" : "activity"} data-hash={a.evmHash ?? a.hash} onClick={onOpen}>
@@ -334,7 +336,9 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
         </span>
       </span>
       <span className="value">
-        {!pnl && lines.map((c) => (
+        {/* A resting fill the node's receive confirmed keeps what the node moved beside the
+            indexer's PnL (run-9). */}
+        {(!pnl || confirmedFill) && lines.map((c) => (
           <span key={c.denom} className={c.amount.startsWith("-") ? "amount" : "amount in"}>
             {/* A token off the wallet's list keeps its address, under the amount so the row
                 doesn't squeeze. */}
@@ -342,7 +346,11 @@ export function ActivityRow({ a, tokens, validators, network, dim, onOpen }: { a
             {amountLabel(c, tokens).includes(" · ") && <span className="amount-addr">{amountLabel(c, tokens).split(" · ")[1]}</span>}
           </span>
         ))}
-        {pnl && <span className={pnl.amount.startsWith("-") ? "amount down" : "amount in"}>{amountLabel(pnl, tokens)}</span>}
+        {pnl && (
+          <span className={`${pnl.amount.startsWith("-") ? "amount down" : "amount in"}${confirmedFill ? " dim" : ""}`} title={confirmedFill ? "PnL, as the indexer reports it" : undefined}>
+            {amountLabel(pnl, tokens)}
+          </span>
+        )}
         {/* Between two of its trading accounts: still the account's, so no sign. */}
         {lines.length === 0 &&
           (a.moved ?? []).slice(0, 2).map((c) => (

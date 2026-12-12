@@ -38,7 +38,14 @@ pub fn typed_data(td: &TypedData, injective_tx: Option<&Web3Tx>, signer: &EthAdd
     let mut out = site(ctx);
     let app = td.domain().get("name").and_then(Value::as_str).unwrap_or("");
     if app == "Seaport" && td.primary_type() == "OrderComponents" {
-        out.extend(seaport_order(td.message(), signer, ctx, on_talis(td)));
+        // Choice's CL position manager on the chain signed for: a position offered there is
+        // a position whatever item type names it (run-9).
+        let manager = td
+            .chain_id()
+            .and_then(|c| c.to_u64())
+            .and_then(|id| NETWORKS.iter().find(|n| n.evm_chain_id == id))
+            .and_then(|n| n.choice.cl_position_manager());
+        out.extend(seaport_order(td.message(), signer, ctx, on_talis(td), manager));
     } else {
         out.push(rule(td, signer));
     }
@@ -82,7 +89,13 @@ fn on_talis(td: &TypedData) -> bool {
 /// (`consideration`). Signing one lets anyone fulfil it until it ends, so it is never below
 /// Amber; it is Red when the signer's items leave and nothing comes back to them (how a fake
 /// "listing" drains a wallet), or when it gives away any NFT of a collection (criteria).
-fn seaport_order(msg: &Value, signer: &EthAddress, ctx: &Context, talis: bool) -> Vec<Finding> {
+fn seaport_order(
+    msg: &Value,
+    signer: &EthAddress,
+    ctx: &Context,
+    talis: bool,
+    position_manager: Option<EthAddress>,
+) -> Vec<Finding> {
     let unreadable = || {
         vec![finding(
             "marketplace_listing",
@@ -141,6 +154,27 @@ fn seaport_order(msg: &Value, signer: &EthAddress, ctx: &Context, talis: bool) -
         "you_get": back.iter().map(|g| g.describe(coin, ctx)).collect::<Vec<_>>(),
         "others_get": others.iter().map(|g| json!({ "item": g.describe(coin, ctx), "to": g.recipient })).collect::<Vec<_>>(),
     });
+    // A position at Choice's CL position manager carries all its liquidity and fees, which the
+    // wallet can't weigh against what comes back: red, as giving it away is (run-8), whatever
+    // item type the order gives it (run-9). Typed as an ERC20, Seaport's transferFrom moves the
+    // position whose ID is the amount.
+    let manager = position_manager.map(|m| m.to_checksum_hex().to_lowercase());
+    if let Some(p) = gives.iter().find(|g| manager.as_deref() == Some(g.token.as_str())) {
+        let which = if p.criteria {
+            "any position in Choice's pools the buyer picks".to_owned()
+        } else {
+            format!(
+                "position #{} in Choice's pools",
+                if p.kind == 1 { p.amount } else { p.id }
+            )
+        };
+        out.push(finding(
+            "position_give",
+            Level::Red,
+            format!("Offers {which}, with all its liquidity and fees: the wallet can't weigh a position against what comes back."),
+            json!({ "collection": manager, "kind": p.kind }),
+        ));
+    }
     if let Some(c) = gives.iter().find(|g| g.criteria) {
         out.push(finding(
             "seaport_criteria",
@@ -1121,5 +1155,74 @@ mod tests {
         // A fair priced part with something unpriced given beside it isn't a loss.
         let a = give(json!([usdt_item, junk_item]), json!([token(usdt, "990000000", me)]));
         assert_eq!((a.level, lost(&a)), (Level::Amber, None));
+    }
+
+    /// Run-9: a Seaport order offering a position at Choice's CL position manager (on the chain
+    /// the domain names) is red, whatever item type names it: as an ERC20, Seaport's
+    /// transferFrom moves the position whose ID is the amount. The same items at another
+    /// collection, or at the manager on a chain where it isn't Choice's, stay the listing.
+    #[test]
+    fn seaport_positions_at_the_manager() {
+        use choice_wallet_injective::chain::MAINNET;
+        let me = "0x1111111111111111111111111111111111111111";
+        let pm = MAINNET.choice.cl_position_manager().expect("pinned").to_checksum_hex();
+        let types = json!({
+            "OrderComponents": [
+                { "name": "offerer", "type": "address" }, { "name": "zone", "type": "address" },
+                { "name": "offer", "type": "OfferItem[]" }, { "name": "consideration", "type": "ConsiderationItem[]" },
+                { "name": "orderType", "type": "uint8" }, { "name": "startTime", "type": "uint256" }, { "name": "endTime", "type": "uint256" },
+                { "name": "zoneHash", "type": "bytes32" }, { "name": "salt", "type": "uint256" }, { "name": "conduitKey", "type": "bytes32" },
+                { "name": "counter", "type": "uint256" }
+            ],
+            "OfferItem": [
+                { "name": "itemType", "type": "uint8" }, { "name": "token", "type": "address" }, { "name": "identifierOrCriteria", "type": "uint256" },
+                { "name": "startAmount", "type": "uint256" }, { "name": "endAmount", "type": "uint256" }
+            ],
+            "ConsiderationItem": [
+                { "name": "itemType", "type": "uint8" }, { "name": "token", "type": "address" }, { "name": "identifierOrCriteria", "type": "uint256" },
+                { "name": "startAmount", "type": "uint256" }, { "name": "endAmount", "type": "uint256" }, { "name": "recipient", "type": "address" }
+            ]
+        });
+        let zero = format!("0x{}", "00".repeat(20));
+        let word = format!("0x{}", "00".repeat(32));
+        let signer = EthAddress::parse_hex(me).unwrap();
+        let ctx = Context {
+            symbols: [("native".to_owned(), "INJ".to_owned())].into(),
+            ..Context::default()
+        };
+        // A position offered for $1 of INJ to the seller.
+        let grade = |chain: u64, kind: u8, token: &str, id: &str, amount: &str| {
+            let item = json!({ "itemType": kind, "token": token, "identifierOrCriteria": id, "startAmount": amount, "endAmount": amount });
+            let pay = json!({ "itemType": 0, "token": zero, "identifierOrCriteria": "0", "startAmount": "40000000000000000", "endAmount": "40000000000000000", "recipient": me });
+            let order = json!({ "offerer": me, "zone": zero, "offer": [item], "consideration": [pay], "orderType": 0, "startTime": "0", "endTime": "9999999999",
+                    "zoneHash": word, "salt": "1", "conduitKey": word, "counter": "0" });
+            let domain = json!({ "name": "Seaport", "chainId": chain, "verifyingContract": "0x0000000000000068F116a894984e2DB1123eB395" });
+            typed_data(
+                &td(domain, "OrderComponents", types.clone(), order),
+                None,
+                &signer,
+                &ctx,
+            )
+        };
+        for (kind, id, amount, named) in [
+            (2, "77", "1", "#77"),
+            (3, "77", "1", "#77"),
+            (1, "0", "77", "#77"),
+            (4, "0", "1", "any position"),
+        ] {
+            let a = grade(1776, kind, &pm, id, amount);
+            let f = a.findings.iter().find(|f| f.rule == "position_give");
+            assert_eq!(a.level, Level::Red, "kind {kind}: {:?}", a.findings);
+            assert!(
+                f.is_some_and(|f| f.message.contains(named)),
+                "kind {kind}: {:?}",
+                a.findings
+            );
+        }
+        let nft = "0x4444444444444444444444444444444444444444";
+        let elsewhere = grade(1776, 2, nft, "77", "1");
+        assert_eq!(elsewhere.level, Level::Amber, "{:?}", elsewhere.findings);
+        let testnet = grade(1439, 2, &pm, "77", "1");
+        assert!(!testnet.findings.iter().any(|f| f.rule == "position_give"));
     }
 }

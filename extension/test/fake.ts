@@ -296,6 +296,10 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     /** Text whose presence in a simulated transaction makes the chain refuse it (a coin or
      *  CW20 whose sends are blocked). */
     simulateRefuses: [] as string[],
+    /** Sets the chain refuses only together: a simulation naming every one of a set fails. */
+    simulateRefusesTogether: [] as string[][],
+    /** Gas a simulation uses beyond its base for each of these it names. */
+    simulateGas: {} as Record<string, number>,
     priceCalls: 0,
     /** Choice's whole-list day reads (host/spot.ts), by path. */
     spotAsks: [] as string[],
@@ -389,6 +393,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     cw20Allowances: {} as Record<string, { spender: string; allowance: string }[]>,
     /** CW721 collections: the tokens ME holds, its operators, and each token's approvals. */
     cw721: {} as Record<string, { tokens: string[]; operators: string[]; approvals: Record<string, string[]> }>,
+    /** Who holds each position at a CLMM manager, by contract then token ID (`owner_of`). */
+    positionOwners: {} as Record<string, Record<string, string>>,
     /** Contracts asked which tokens an account holds (`tokens`), each time; and those that
      *  fail every query. Any other contract holds none of anyone's. */
     cw721Asked: [] as string[],
@@ -878,6 +884,12 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       const asked = JSON.parse(atob(decodeURIComponent(smart[2]!))) as { tokens?: { owner?: string } };
       if (asked.tokens?.owner) state.cw721Asked.push(smart[1]!);
       if (state.cw721Down.includes(smart[1]!)) return json(500, { code: 2, message: "query wasm contract failed: out of gas", details: [] });
+      const ownerOf = (asked as { owner_of?: { token_id: string } }).owner_of;
+      const owners = state.positionOwners[smart[1]!];
+      if (owners && ownerOf) {
+        const owner = owners[ownerOf.token_id];
+        return owner ? json(200, { data: { owner, approvals: [] } }) : json(500, { code: 2, message: "query wasm contract failed: token not found", details: [] });
+      }
       if (!nft && asked.tokens?.owner && !CW20[smart[1]!]) return json(200, { data: { tokens: [] } });
       if (nft) {
         const q = JSON.parse(atob(decodeURIComponent(smart[2]!))) as { tokens?: { owner: string }; all_operators?: { owner: string }; approvals?: { token_id: string } };
@@ -1149,15 +1161,16 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       // A bank send's events, as mainnet's simulate returns them: the fee, then the send.
       const { tx_bytes } = JSON.parse(String(init?.body)) as { tx_bytes: string };
       const raw = Buffer.from(tx_bytes, "base64").toString("latin1");
-      const refused = state.simulateRefuses.find((x) => raw.includes(x));
+      const refused = state.simulateRefuses.find((x) => raw.includes(x)) ?? state.simulateRefusesTogether.find((set) => set.every((x) => raw.includes(x)))?.join(" with ");
       if (refused) return json(400, { code: 3, message: `failed to execute message; message index: 0: ${refused} sends are disabled: unauthorized`, details: [] });
+      const extraGas = Object.entries(state.simulateGas).reduce((g, [x, n]) => (raw.includes(x) ? g + BigInt(n) : g), 0n);
       const sendsTo = raw.includes(THEM);
       const events = [
         ...moved(ME, FEE_COLLECTOR, "16000000000000inj"),
         { type: "tx", attributes: attrs({ fee: "16000000000000inj", fee_payer: ME }) },
         ...(sendsTo ? moved(ME, THEM, "1000000000000000000inj") : []),
       ];
-      return json(200, { gas_info: { gas_wanted: "150000000", gas_used: opts.gasUsed ?? "82771" }, result: { data: "", log: "", events } });
+      return json(200, { gas_info: { gas_wanted: "150000000", gas_used: (BigInt(opts.gasUsed ?? "82771") + extraGas).toString() }, result: { data: "", log: "", events } });
     }
     if (p === "/cosmos/tx/v1beta1/txs" && init?.method === "POST") {
       const { tx_bytes, mode } = JSON.parse(String(init.body)) as { tx_bytes: string; mode: string };

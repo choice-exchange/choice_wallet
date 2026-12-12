@@ -705,6 +705,14 @@ export function createSolana(d: SolanaDeps) {
       const t = before[i] ? tokenAccountOf(before[i]!) : null;
       if (t && !accounts[a]) accounts[a] = { owner: t.owner, mint: t.mint, amount: t.amount.toString() };
     });
+    // What the account holds of each token in the token accounts it writes, by mint (the key
+    // the rules weigh a transfer or burn under), so a site's is weighed as the wallet's own
+    // send is (run-9: only SOL was, so sending all of a token read as Info).
+    const held = new Map<string, bigint>();
+    watched.forEach((_, i) => {
+      const t = before[i] ? tokenAccountOf(before[i]!) : null;
+      if (t && t.owner === owner) held.set(t.mint, (held.get(t.mint) ?? 0n) + t.amount);
+    });
     const sol: TokenInfo = { denom: SOL, symbol: "SOL", name: "Solana", decimals: 9, known: true, chain: net.solana.caip2 };
     const mints = [...new Set(Object.values(accounts).map((t) => t.mint))];
     const tokens: Record<string, TokenInfo> = { [SOL]: sol, ...Object.fromEntries(await Promise.all(mints.map(async (m) => [splDenom(m), await token(network, m)] as const))) };
@@ -713,7 +721,7 @@ export function createSolana(d: SolanaDeps) {
       simulation,
       tokens,
       context: {
-        balances: { native: (before[0]?.lamports ?? 0n).toString() },
+        balances: { native: (before[0]?.lamports ?? 0n).toString(), ...Object.fromEntries([...held].map(([mint, amount]) => [mint, amount.toString()])) },
         symbols: Object.fromEntries(Object.values(tokens).map((t) => [t.denom === SOL ? "native" : (splMint(t.denom) ?? t.denom), t.symbol])),
         solana_token_accounts: accounts,
         solana_handovers: handovers,

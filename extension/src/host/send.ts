@@ -197,6 +197,8 @@ const SIMULATION_GAS = 200_000n;
 const MIN_GAS = 50_000n;
 /** Above this a simulation result is not believed (a bank send uses about 83k). */
 const MAX_GAS = 3_000_000n;
+/** Whether a simulation's gas builds within the cap, as prepareCosmos builds it. */
+export const withinGas = (used: bigint) => (used * 13n) / 10n + 1n <= MAX_GAS;
 
 
 export function createSender(d: SendDeps) {
@@ -393,16 +395,16 @@ export function createSender(d: SendDeps) {
     }
   }
 
-  /** Whether messages simulate for this account, each set built as prepareCosmos builds it
+  /** The gas messages use for this account, each set built as prepareCosmos builds it
    *  (provisional fee and gas, the fee from `feeGranter` if given). Nothing is signed or
-   *  kept. The account and gas price are read once. A chain refusal is false; a network
+   *  kept. The account and gas price are read once. A chain refusal is null; a network
    *  failure throws. */
-  async function simulator(network: NetworkId, account: AccountInfo, feeGranter: string | null): Promise<(messages: unknown[]) => Promise<boolean>> {
+  async function simulator(network: NetworkId, account: AccountInfo, feeGranter: string | null): Promise<(messages: unknown[]) => Promise<bigint | null>> {
     const net = NETWORKS[network];
     const client = await lcd(network);
     const [acct, price] = await Promise.all([client.account(cosmosAddress(network, account)), client.gasPrice()]);
     return async (messages) => {
-      if (!acct) return false;
+      if (!acct) return null;
       const sim = await d.vault<{ simulate_tx: string }>("build_cosmos", {
         chain: net.cosmos,
         signer: account.public_key,
@@ -413,12 +415,11 @@ export function createSender(d: SendDeps) {
         memo: "",
         ...(isLedger(account) ? { sign_mode: "amino_json" } : {}),
       });
-      if (!sim.ok) return false;
+      if (!sim.ok) return null;
       try {
-        await client.simulate(sim.result.simulate_tx);
-        return true;
+        return await client.simulate(sim.result.simulate_tx);
       } catch (e) {
-        if (e instanceof ChainError) return false;
+        if (e instanceof ChainError) return null;
         throw e;
       }
     };

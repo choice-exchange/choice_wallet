@@ -737,12 +737,20 @@ export function createHoldings(d: HoldingsDeps) {
             }),
           )
         ).filter((a): a is Activity => a !== null);
+        // Bound to the fill (run-9: any exchange-module receive at that height took the fill's
+        // place, so another payout, or a deposit's return, read as this fill confirmed): a
+        // receive folds in only when it is one coin of the payout's denom paying exactly the
+        // payout, and only one default-account close at that height pays in that denom. The
+        // chain banks only the integer part of a default deposit, so an honest fill can stay
+        // Unconfirmed: that fails closed.
         const folded = new Set<string>();
-        for (const r of rows) {
-          const p = r.perp!;
-          if (p.resting?.account !== 0 || !p.close || !p.fill?.payout) continue;
-          const denom = p.fill.payout.denom;
-          const paid = items.find((a) => !folded.has(a.hash) && a.height === r.height && a.kind === "receive" && !a.signed && a.counterparty === EXCHANGE_MODULE && a.changes.length > 0 && a.changes.every((c) => c.denom === denom && !c.amount.startsWith("-")));
+        const closes = rows.filter((r) => r.perp!.resting?.account === 0 && r.perp!.close && r.perp!.fill?.payout);
+        const slot = (r: Activity) => `${r.height} ${r.perp!.fill!.payout!.denom}`;
+        const shared = new Set(closes.map(slot).filter((k, i, all) => all.indexOf(k) !== i));
+        for (const r of closes) {
+          if (shared.has(slot(r))) continue;
+          const want = r.perp!.fill!.payout!;
+          const paid = items.find((a) => !folded.has(a.hash) && a.height === r.height && a.kind === "receive" && !a.signed && a.counterparty === EXCHANGE_MODULE && a.changes.length === 1 && a.changes[0]!.denom === want.denom && a.changes[0]!.amount === want.amount);
           if (!paid) continue;
           folded.add(paid.hash);
           r.changes = paid.changes;

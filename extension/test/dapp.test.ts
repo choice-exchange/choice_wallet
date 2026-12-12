@@ -13,7 +13,8 @@ import { shown } from "../../ui/src/review";
 import { cw721Moves } from "../src/host/dapp/cosmos";
 import { chainFloors } from "../src/host/dapp/evm";
 import { chainCoin, CHAINS, chainUsdc } from "@choice-wallet/chain";
-import { BASE_USDC, base58Decode, BLOCKED_COSMOS_SITE, BLOCKED_SITE, bs58, callVault, chain, CHOICE_ROUTES, code, ERC20, exchangeDeposits, handle, INJ, INJ_PERP, INJ_USDT_MARKET, ME, ME_EVM, ME_SOL, ME_SOL_USDC, ok, PASSWORD, PHRASE, SOL_USDC, solTransfer, THEM, THEM_EVM, THEM_SOL, USDT, USDT_ERC20, wallet } from "./fake";
+import { BASE_USDC, base58Decode, BLOCKED_COSMOS_SITE, BLOCKED_SITE, bs58, callVault, chain, CHOICE_ROUTES, code, ERC20, exchangeDeposits, handle, INJ, INJ_PERP, INJ_USDT_MARKET, ME, ME_EVM, ME_SOL, ME_SOL_USDC, ok, PASSWORD, PHRASE, SOL_USDC, solTransfer, THEM, THEM_EVM, THEM_SOL, THEM_SOL_USDC, USDT, USDT_ERC20, wallet } from "./fake";
+import { notifyConnected } from "../src/notify";
 
 const SITE = "https://app.example";
 const OTHER = "https://other.example";
@@ -216,8 +217,17 @@ test("a site on a phishing blocklist isn't connected, and its requests are Block
   // On Base before the listing (run-8: its pick kept answering after it).
   assert.deepEqual(await s.page(SITE)("wallet_switchEthereumChain", [{ chainId: "0x2105" }]), { result: null });
   assert.deepEqual(await s.page(SITE)("eth_chainId"), { result: "0x2105" });
+  // Who hears "changed" (lock, unlock, switches, other sites' connects): run-9, the fan-out
+  // read the grants directly, so a site listed after it connected still heard every one.
+  const told: string[] = [];
+  const io = { connected: () => s.service.connectedOrigins(), tabs: async () => [1], originOf: async () => SITE, tell: (_: number, o: string) => void told.push(o) };
+  await notifyConnected(io);
+  assert.deepEqual(told, [SITE]);
   fresh.state.blocklists.down = false;
   fresh.state.blocklists.keplr.push("app.example");
+  assert.deepEqual(await s.service.connectedOrigins(), []);
+  await notifyConnected(io);
+  assert.deepEqual(told, [SITE], "a listed site hears nothing");
   assert.deepEqual([await s.page(SITE)("eth_chainId"), await s.page(SITE)("net_version")], [{ result: "0x6f0" }, { result: "1776" }]);
   assert.equal((await s.page(SITE)("personal_sign", ["0x6869", ME_EVM])).error?.code, 4100);
   assert.deepEqual(await s.page(SITE)("eth_accounts"), { result: [] });
@@ -991,6 +1001,38 @@ test("a Solana approve over the balance is red even when the site makes the simu
   }
 });
 
+// Run-9: a site's token transfer was never weighed against what the account holds (only SOL
+// was): sending all of its USDC read as Info. It is weighed as the wallet's own send is.
+test("a Solana site's token transfer is weighed against the account's balance of it", async () => {
+  const net = chain();
+  const { page, window, service } = await setup(net);
+  const site = page(SITE);
+  const asked = site("solana_connect", {});
+  ok(await service.handle({ type: "dapp_answer", id: (await window()).id, approve: true }));
+  await asked;
+  const token = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+  const keys = [ME_SOL, ME_SOL_USDC, THEM_SOL_USDC, SOL_USDC, token].map(base58Decode);
+  const transfer = (amount: bigint) => {
+    const data = new Uint8Array(10);
+    data[0] = 12; // TransferChecked
+    new DataView(data.buffer).setBigUint64(1, amount, true);
+    data[9] = 6;
+    const message = Uint8Array.from([...[1, 0, 2, 5], ...keys.flatMap((k) => [...k]), ...new Uint8Array(32).fill(9), ...[1, 4, 4, 1, 3, 2, 0, data.length, ...data]]);
+    return Uint8Array.from([1, ...new Uint8Array(64), ...message]);
+  };
+  // ME_SOL_USDC holds 5 USDC on the fake.
+  for (const [amount, rule] of [[5_000_000n, "most_of_balance"], [6_000_000n, "more_than_balance"], [1_000_000n, null]] as const) {
+    const signing = site("solana_signTransaction", { account: ME_SOL, transaction: hexOf(transfer(amount)) });
+    const w = await window();
+    const review = ok<DappReview>(await service.handle({ type: "dapp_review", id: w.id }));
+    const rules = review.risk.findings.map((f) => f.rule);
+    if (rule) assert.ok(rules.includes(rule) && review.risk.level !== "info", `${amount}: ${JSON.stringify(review.risk)}`);
+    else assert.ok(!rules.includes("most_of_balance") && !rules.includes("more_than_balance"), `${amount}: ${JSON.stringify(review.risk)}`);
+    ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+    assert.equal(((await signing) as Reply).error?.code, 4001);
+  }
+});
+
 // Run-2 C3: a native stake account the account controls is as much its own as a token
 // account. Handing its withdrawer away is red with GIVE, read from the Stake instruction or
 // from the simulation of a program the wallet can't read; its SOL leaving is shown leaving.
@@ -1607,6 +1649,8 @@ test("signArbitrary (ADR-036): the window shows the text; the page gets injectiv
   assert.deepEqual([w.req.kind, w.req.method], ["sign", "cosmos_arbitrary"]);
   const review = ok<{ digest: string; display: { text: string; signer: string }; risk: { level: string } }>(await service.handle({ type: "dapp_review", id: w.id }));
   assert.deepEqual([review.display.text, review.display.signer], [text, ME]);
+  // Run-9: 32 bytes are a digest's size, so this text is graded as a hash (still shown).
+  assert.equal(review.risk.level, "red");
   ok(await service.handle({ type: "dapp_answer", id: w.id, approve: true, digest: review.digest }));
   const got = (await asked).result as { pub_key: { type: string; value: string }; signature: string };
   // The same signature injective-ts makes (crates/injective/tests/vectors/adr36.json, "text").

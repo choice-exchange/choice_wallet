@@ -189,6 +189,22 @@ export function choiceLogoSymbols(network: NetworkId, lists: readonly (readonly 
   return out;
 }
 
+/** For each logo of `choiceLogos` accepted under an empty fold (a name with no Latin letter or
+ *  digit the fold reads: emoji, no symbol, a verified non-Latin name), the exact name it was
+ *  accepted under, cleaned and NFKC: an empty fold is no name, so only that one matches
+ *  (run-9: any name the fold can't read, like a renamed ᑌᔕᗪᑕ, folded to it too). */
+export function choiceLogoNames(network: NetworkId, lists: readonly (readonly ListedLogo[])[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const { entries, barred } = accepted(network, lists);
+  for (const { keys, l } of entries) for (const k of keys) if (!barred.has(k) && !out.has(k) && confusableKey(l.symbol) === "") out.set(k, exactName(l.symbol));
+  return out;
+}
+
+/** A name as an empty-fold logo is matched by: cleaned as the display cleans it, NFKC. */
+export function exactName(s: string): string {
+  return cleanText(s, 64).normalize("NFKC");
+}
+
 /** A launchpad token's symbol and name as its launch gave them, by bank denom, for a token the
  *  chain names only by its denom (Sprout's first launchpad: `factory/…/shroom_11_…` is BERB).
  *  Taken only where its logo would be: not barred, not named like a verified token or one on

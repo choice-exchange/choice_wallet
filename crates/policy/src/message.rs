@@ -28,7 +28,9 @@ fn as_text(message: &[u8]) -> Option<&str> {
 /// Grade an ADR-036 message (`signArbitrary`). The signature covers a sign doc that wraps
 /// the data and can't be broadcast, but data shaped like a transaction (a Cosmos or EVM
 /// transaction's bytes, or amino or protobuf JSON) has no business here: a site that asks
-/// for it is likely dressing one up.
+/// for it is likely dressing one up. Any other 32 bytes are a digest's size, graded as a hash
+/// whatever they decode as (a site can grind a free field of what it hashes until it reads as
+/// text), with the text still shown, as for personal_sign (run-8 C6, run-9).
 pub fn arbitrary_message(data: &[u8], ctx: &Context) -> Assessment {
     let mut out = site(ctx);
     if let Some(shape) = tx_shaped(data) {
@@ -38,7 +40,7 @@ pub fn arbitrary_message(data: &[u8], ctx: &Context) -> Assessment {
             "This message is shaped like a transaction. Sites have no reason to ask for that here.".into(),
             json!({ "shape": shape }),
         ));
-    } else if as_text(data).is_none() {
+    } else if data.len() == 32 || as_text(data).is_none() {
         binary(data, &mut out);
     }
     Assessment::from(out)
@@ -340,7 +342,24 @@ mod tests {
             .first()
             .map(|f| f.rule)
         };
-        assert_eq!(rule(b"Sign in to example.org\nNonce: 42"), None);
+        // Run-9: 32 bytes are a digest's size, red however they decode (as personal_sign's,
+        // run-8 C6): a 32-byte sign-in text, and a digest ground until it reads as text.
+        assert_eq!(rule(b"Sign in to example.org\nNonce: 42"), Some("hash_signature"));
+        assert_eq!(rule(b"Sign in to example.com: 7f3a9b2c"), Some("hash_signature"));
+        let ground: Vec<u8> = (0..32)
+            .map(|i| {
+                u8::from_str_radix(
+                    &"f0a49d9ef3a0bc8ff1a28d9df0b3aa86f2bf9aa0f19c8c8cf3b09faaf093b1b3"[2 * i..2 * i + 2],
+                    16,
+                )
+                .unwrap()
+            })
+            .collect();
+        assert!(std::str::from_utf8(&ground).is_ok());
+        assert_eq!(rule(&ground), Some("hash_signature"));
+        // 31 and 33 bytes of text are text.
+        assert_eq!(rule(b"Sign in to example.org\nNonce: 4"), None);
+        assert_eq!(rule(b"Sign in to example.org\nNonce: 421"), None);
         assert_eq!(rule(&[0xab; 32]), Some("hash_signature"));
         assert_eq!(rule(&[0xff, 0xfe, 0]), Some("binary_message"));
         // Shaped like transactions: amino and protobuf JSON, a TxRaw, EVM transactions.
