@@ -333,6 +333,21 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
           )}
         </>
       )}
+      {/* Nothing open: the way to open something. Perps trade from the balance itself, so a
+          trading account of its own isn't a step to get there. Where the
+          positions would be: above the resting orders, not under them. */}
+      {inv && held.length === 0 && (
+        <div className="empty-card">
+          <strong>{scope === "all" || scope === 0 ? "No open positions" : `No open positions in ${tradingShort(scope)}`}</strong>
+          <span>Go long or short on a market, with leverage, straight from your balance.</span>
+          {onPerps && (
+            <button type="button" className="btn btn-gold" onClick={onPerps}>
+              <TrendIcon size={16} />
+              Trade perps
+            </button>
+          )}
+        </div>
+      )}
       <OrderList
         rows={(orders ?? []).filter((o) => {
           if (scope !== "all" && o.nonce !== scope) return false;
@@ -350,20 +365,6 @@ export function TradingPane({ canSign, active, onActive, onMove, onReview, onMar
           if (r) onReview(r);
         }}
       />
-      {/* Nothing open: the way to open something. Perps trade from the balance itself, so a
-          trading account of its own isn't a step to get there. */}
-      {inv && held.length === 0 && (
-        <div className="empty-card">
-          <strong>{scope === "all" || scope === 0 ? "No open positions" : `No open positions in ${tradingShort(scope)}`}</strong>
-          <span>Go long or short on a market, with leverage, straight from your balance.</span>
-          {onPerps && (
-            <button type="button" className="btn btn-gold" onClick={onPerps}>
-              <TrendIcon size={16} />
-              Trade perps
-            </button>
-          )}
-        </div>
-      )}
       {/* One account picked: what it holds and what can be done with it, empty or not. All of
           them: none, the positions are the point; the bar picks one. The default only with
           coins free in it to move back: it trades from the balance, so it has nothing else. */}
