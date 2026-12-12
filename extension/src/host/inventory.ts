@@ -85,7 +85,7 @@ export function createInventory(d: { sender: Sender; filter: (network: NetworkId
       const clmmSeen: { incomplete?: boolean } = {};
       const [subs, xyk, clmm, cl] = await Promise.all([
         trading ? subaccounts(lcd, owner0x, SUBACCOUNTS, at) : [],
-        liquidity ? lcd.balances(me).then((c) => xykPositions(lcd, c, at)) : [],
+        liquidity ? lcd.balances(me).then((c) => xykPositions(lcd, c, net.choice.xykFactory, at)) : [],
         liquidity ? clmmPositions(lcd, net.choice.clmmManager, me, { seen: clmmSeen }, at) : [],
         // Choice's EVM pools answer on other endpoints: when they don't, the rest still shows.
         liquidity ? evmPositions(network, owner0x, evmSeen).catch(() => ((evmDown = true), [])) : [],

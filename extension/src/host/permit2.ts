@@ -34,7 +34,14 @@ export interface Permit2Permit {
   deadline: number;
   /** What it lets the spender take, base units (decimal). */
   amount: string;
+  /** An allowance permit's own end (unix seconds): once used, the allowance it set stands
+   *  until then, past its sigDeadline (run-8 NV14). */
+  expiration?: number;
 }
+
+/** Until when a record can matter: an allowance permit's allowance outlives its signature.
+ *  Stored fields are read as numbers, since forgetGone reads records it didn't type. */
+export const lastUse = (p: Pick<Permit2Permit, "deadline" | "kind" | "expiration">) => Math.max(Number(p.deadline), p.kind === "allowance" ? Number(p.expiration ?? 0) : 0);
 
 type Records = Record<string, Permit2Permit[]>;
 const key = (chain: string, owner: string) => `${chain} ${owner}`.toLowerCase();
@@ -76,9 +83,9 @@ export function permitsOf(typed: unknown): { chain: string; permits: Permit2Perm
     if (deadline === null || !details || details.length === 0 || details.length > MAX_DETAILS) return "unreadable";
     for (const d of details) {
       if (!isObject(d)) return "unreadable";
-      const [token, amount, nonce] = [addr(d["token"]), uint(d["amount"]), uint(d["nonce"])];
+      const [token, amount, nonce, expiration] = [addr(d["token"]), uint(d["amount"]), uint(d["nonce"]), uint(d["expiration"])];
       if (!token || amount === null || nonce === null) return "unreadable";
-      out.push({ token, spender, kind: "allowance", nonce: nonce.toString(), deadline: seconds(deadline), amount: amount.toString() });
+      out.push({ token, spender, kind: "allowance", nonce: nonce.toString(), deadline: seconds(deadline), amount: amount.toString(), ...(expiration === null ? {} : { expiration: seconds(expiration) }) });
     }
   } else {
     // SignatureTransfer: one nonce for every token it permits.
@@ -126,13 +133,13 @@ export function createPermit2(local: Store, now: () => number = () => Math.floor
       const records = await all();
       const k = key(got.chain, owner);
       const at = now();
-      const kept = [...(records[k] ?? []).filter((p) => p.deadline >= at), ...got.permits];
+      const kept = [...(records[k] ?? []).filter((p) => lastUse(p) >= at), ...got.permits];
       // Past the cap the oldest go, and until the last of them ends the wallet says it can't
       // tell no one else holds one: an unexpired permit is never dropped unsaid.
       const dropped = kept.slice(0, Math.max(0, kept.length - MAX_RECORDS));
       const { permit2_overflow } = await local.get(["permit2_overflow"]);
       const over = isObject(permit2_overflow) ? (permit2_overflow as Record<string, number>) : {};
-      const until = Math.max(over[k] ?? 0, ...dropped.map((p) => p.deadline));
+      const until = Math.max(over[k] ?? 0, ...dropped.map(lastUse));
       await local.set({
         permit2_signed: { ...records, [k]: kept.slice(-MAX_RECORDS) },
         ...(dropped.length > 0 ? { permit2_overflow: { ...over, [k]: until } } : {}),
@@ -153,7 +160,7 @@ export function createPermit2(local: Store, now: () => number = () => Math.floor
   async function live(chain: string, owner: string, rpc: EvmRpc | null, token?: string): Promise<{ permits: Permit2Permit[]; unchecked: boolean }> {
     const at = now();
     const t = token?.toLowerCase();
-    const mine = ((await all())[key(chain, owner)] ?? []).filter((p) => p.deadline >= at && (t === undefined || p.token === t));
+    const mine = ((await all())[key(chain, owner)] ?? []).filter((p) => lastUse(p) >= at && (t === undefined || p.token === t));
     let unchecked = await overflowed(chain, owner);
     if (mine.length === 0) return { permits: [], unchecked };
     if (!rpc) return { permits: mine, unchecked: true };
@@ -173,7 +180,10 @@ export function createPermit2(local: Store, now: () => number = () => Math.floor
         if (!a) {
           unchecked = true;
           out.push(p);
-        } else if (BigInt(p.nonce) >= BigInt(a.nonce) && BigInt(p.nonce) < BigInt(a.nonce) + NONCE_REACH) out.push(p);
+        } else if (p.deadline >= at && BigInt(p.nonce) >= BigInt(a.nonce) && BigInt(p.nonce) < BigInt(a.nonce) + NONCE_REACH) out.push(p);
+        // Used (or past its signature), the allowance the pair holds still lets its spender
+        // take: kept while Permit2 shows it, not left to the EVM index catching up (run-8 NV14).
+        else if (a.amount > 0n && a.expiration >= at) out.push(p);
       });
       for (const p of transfers) {
         const b = bitmaps[words.indexOf(BigInt(p.nonce) >> 8n)];

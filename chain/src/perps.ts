@@ -27,7 +27,7 @@
 
 import type { Lcd } from "./lcd.ts";
 import type { NetworkId } from "./networks.ts";
-import { isObject, type Fetch } from "./pool.ts";
+import { ChainError, isObject, readJson, type Fetch } from "./pool.ts";
 import { cleanText } from "./tokens.ts";
 
 export type PerpMarket = {
@@ -166,6 +166,43 @@ export function parseMarket(m: unknown, nowSec: number): PerpMarket | null {
   };
 }
 
+/** The trading accounts (subaccount IDs) among `ids` the chain holds in cross margin, and
+ *  those whose mode couldn't be read. The wallet models every position as isolated: in cross
+ *  margin an order holds no margin of its own, and every position and deposit in its quote
+ *  currency backs it, so the margin a review shows doesn't bound what it risks (run-8 NV5).
+ *  The default account (nonce 0) can't be switched, so it isn't read; a node without the query
+ *  has no cross margin. At most 8 are read. */
+export async function riskModes(lcd: Lcd, ids: readonly string[]): Promise<{ cross: string[]; unread: string[] }> {
+  const cross: string[] = [];
+  const unread: string[] = [];
+  const read = [...new Set(ids.map((i) => i.toLowerCase()))].filter((i) => /^0x[0-9a-f]{64}$/.test(i) && !/0{24}$/.test(i));
+  await Promise.all(
+    read.map(async (id, n) => {
+      if (n >= 8) {
+        unread.push(id);
+        return;
+      }
+      try {
+        const body = await lcd.get(`/injective/exchange/v2/exchange/subaccount_risk_profile/${id}`);
+        const profile = isObject(body) && isObject(body["profile"]) ? body["profile"] : null;
+        if (!profile) {
+          unread.push(id);
+          return;
+        }
+        const mode = profile["mode"];
+        if (mode === "RISK_MODE_ISOLATED" || mode === "RISK_MODE_UNSPECIFIED" || mode === undefined) return;
+        // Cross, and any mode this wallet doesn't know (portfolio, reserved): not isolated.
+        cross.push(id);
+      } catch (e) {
+        // Not implemented (gRPC 12): a node without cross margin.
+        if (e instanceof ChainError && e.code === 12) return;
+        unread.push(id);
+      }
+    }),
+  );
+  return { cross: cross.sort(), unread: unread.sort() };
+}
+
 /** Every active perpetual market. */
 export async function perpMarkets(lcd: Lcd, nowSec: number): Promise<PerpMarket[]> {
   const body = await lcd.get("/injective/exchange/v2/derivative/markets?status=Active&with_mid_price_and_tob=true");
@@ -262,7 +299,7 @@ export type PerpActivity = { trades: number; volumeUsd: number; traders: number 
 export async function fetchPerpActivity(fetch: Fetch, api: string): Promise<Map<string, PerpActivity>> {
   const r = await fetch(`${api}/markets?kind=perp`, { signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`Choice markets: HTTP ${r.status}`);
-  const body: unknown = await r.json();
+  const body: unknown = await readJson(r);
   const list = Array.isArray(body) ? body : isObject(body) && Array.isArray(body["markets"]) ? body["markets"] : [];
   const out = new Map<string, PerpActivity>();
   for (const x of list) {
@@ -279,7 +316,7 @@ export async function fetchPerpActivity(fetch: Fetch, api: string): Promise<Map<
 export async function fetchPerpStats(fetch: Fetch, url: string): Promise<Map<string, PerpDay>> {
   const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`market data: HTTP ${r.status}`);
-  const body: unknown = await r.json();
+  const body: unknown = await readJson(r);
   if (!Array.isArray(body)) throw new Error("market data: unexpected response");
   const out = new Map<string, PerpDay>();
   for (const x of body) {

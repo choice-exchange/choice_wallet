@@ -458,6 +458,74 @@ test("a site's EVM transaction is simulated: what leaves the account is shown an
   assert.equal(huge.simulation?.ok, false);
 });
 
+// Run-8's deferred Arc unit: Arc's coin is USDC, one balance the simulation names three ways
+// (its system emitter's Transfer logs at 18 decimals, its ERC20 face 0x3600… at 6, and the
+// node's transfer tracing). Netted apart, a move counted twice made a half drain read as a
+// fair trade, and a drain pulled through the face and passed on as the coin read as a
+// payment to the contract called. The coin is one balance, each move counted once.
+test("on Arc, the coin a simulation moves is one balance, each move counted once", async () => {
+  const net = chain();
+  const honest = net.fetch;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    const url = new URL(String(input));
+    // Arc's node, as the fake's Base answers but for its chain ID.
+    if (init?.method === "POST" && url.host === "rpc.mainnet.arc.io") {
+      const body = JSON.parse(String(init.body)) as { id: number; method: string } | { id: number; method: string }[];
+      const one = async (r: { id: number; method: string }) => (r.method === "eth_chainId" ? { jsonrpc: "2.0", id: r.id, result: "0x13b2" } : await (await honest("https://mainnet.base.org/", { ...init, body: JSON.stringify(r) })).json());
+      return new Response(JSON.stringify(Array.isArray(body) ? await Promise.all(body.map(one)) : await one(body)), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.host === "coins.llama.fi" && url.pathname.startsWith("/prices/current/")) {
+      const answer = (await (await honest(input, init)).json()) as { coins: Record<string, unknown> };
+      for (const k of decodeURIComponent(url.pathname.slice("/prices/current/".length)).split(",")) if (k.toLowerCase() === "arc:0x3600000000000000000000000000000000000000") answer.coins[k] = { price: 1, symbol: "USDC", confidence: 0.99 };
+      return new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return honest(input, init);
+  };
+  const { page, window, service } = await connected(net);
+  const site = page(SITE);
+  assert.deepEqual(await site("wallet_switchEthereumChain", [{ chainId: "0x13b2" }]), { result: null });
+  const router = `0x${"6f".repeat(20)}`;
+  const payee = `0x${"bb".repeat(20)}`;
+  const [EMITTER, FACE, TRACED] = ["0xfffffffffffffffffffffffffffffffffffffffe", "0x3600000000000000000000000000000000000000", "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"];
+  const topic = (a: string) => `0x${a.slice(2).toLowerCase().padStart(64, "0")}`;
+  // `usdc` whole USDC, from `from` to `to`, as each of the three logs it.
+  const log = (address: string, from: string, to: string, usdc: bigint) => ({ address, topics: ["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef", topic(from), topic(to)], data: `0x${(usdc * 10n ** (address === FACE ? 6n : 18n)).toString(16).padStart(64, "0")}` });
+  const [emitted, face, traced] = [EMITTER, FACE, TRACED].map((a) => (from: string, to: string, usdc: bigint) => log(a, from, to, usdc));
+  type Review = { risk: { level: string; findings: { rule: string }[] }; simulation?: { ok: boolean; changes?: { denom: string; amount: string }[] } };
+  const review = async (logs: ReturnType<typeof log>[]) => {
+    net.state.base.simulate = logs;
+    const asked = site("eth_sendTransaction", [{ from: ME_EVM, to: router, data: `0x3593564c${"00".repeat(32)}` }]);
+    const w = await window();
+    const r = ok<Review>(await service.handle({ type: "dapp_review", id: w.id }));
+    ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+    await asked;
+    return r;
+  };
+  const rules = (r: Review) => r.risk.findings.map((f) => f.rule);
+  const coin = (usdc: bigint) => [{ denom: "native:eip155:5042", amount: (usdc * 10n ** 18n).toString() }];
+  // The account's USDC drained through the face: the emitter logs it too. Red, and shown once.
+  const drained = await review([emitted(ME_EVM, payee, 5000n), face(ME_EVM, payee, 5000n)]);
+  assert.equal(drained.risk.level, "red", rules(drained).join());
+  assert.ok(rules(drained).includes("simulated_loss"), rules(drained).join());
+  assert.deepEqual(drained.simulation?.changes, coin(-5000n));
+  // Paid to the router, 4999 back as the coin: a payment of 1 USDC, one balance.
+  const paid = await review([emitted(ME_EVM, router, 5000n), face(ME_EVM, router, 5000n), emitted(router, ME_EVM, 4999n), traced(router, ME_EVM, 4999n)]);
+  assert.ok(rules(paid).includes("simulated_payment"), rules(paid).join());
+  assert.deepEqual(paid.simulation?.changes, coin(-1n));
+  // A node with no emitter logs: pulled through the face and passed on as the coin is a drain
+  // passed on, red.
+  const passedOn = await review([face(ME_EVM, router, 5000n), traced(router, payee, 5000n)]);
+  assert.equal(passedOn.risk.level, "red", rules(passedOn).join());
+  assert.ok(rules(passedOn).includes("simulated_loss"), rules(passedOn).join());
+  // A node whose tracing logs the face's moves too: 5000 sent, passed on, 2500 back. Each
+  // move once: a drain passed on, red, not a fair trade.
+  const traceAll = (from: string, to: string, usdc: bigint, viaFace: boolean) => [emitted(from, to, usdc), ...(viaFace ? [face(from, to, usdc)] : []), traced(from, to, usdc)];
+  const half = await review([...traceAll(ME_EVM, router, 5000n, false), ...traceAll(router, payee, 5000n, true), ...traceAll(router, ME_EVM, 2500n, true)]);
+  assert.equal(half.risk.level, "red", rules(half).join());
+  assert.ok(rules(half).includes("simulated_loss") && !rules(half).includes("simulated_trade"), rules(half).join());
+  assert.deepEqual(half.simulation?.changes, coin(-2500n));
+});
+
 // Run-5: a call that fails in the user's node's simulation is shown failing, not dropped:
 // red when the wallet can't read the call (it may act otherwise once signed).
 // Run-6 (run-4 C1's 0x68 half): a site's sale straight through Injective's swap precompile
@@ -515,6 +583,31 @@ test("a site's EVM call that fails in simulation says so", async () => {
   assert.deepEqual(r.simulation, { ok: false, error: "It fails: execution reverted" });
   assert.equal(r.risk.level, "red");
   assert.ok(r.risk.findings.some((f) => f.rule === "simulation_reverted"), JSON.stringify(r.risk));
+});
+
+// Run-8 NV11: geth answers a simulation past its time limit -32603, which the wallet read as
+// the network being down (amber, and asked of every endpoint). It is the node giving up on the
+// site's call: an unread simulation, as -32000's wording of the same limit already was.
+test("a site's EVM call the node gives up simulating is unread, not the network down", async () => {
+  const net = chain();
+  const { page, window, service } = await setup(net);
+  const site = page(SITE);
+  const asked = site("eth_requestAccounts");
+  ok(await service.handle({ type: "dapp_answer", id: (await window()).id, approve: true }));
+  await asked;
+  await site("wallet_switchEthereumChain", [{ chainId: "0x2105" }]);
+  for (const error of [{ code: -32603, message: "execution aborted (timeout = 5s)" }, { code: -32005, message: "limit exceeded" }, { code: -32000, message: "execution aborted (timeout = 5s)" }]) {
+    net.state.base.simulateError = error;
+    net.state.base.simulateAsks = 0;
+    const sending = site("eth_sendTransaction", [{ from: ME_EVM, to: `0x${"77".repeat(20)}`, data: `0x3593564c${"00".repeat(32)}` }]);
+    const w = await window();
+    const r = ok<DappReview>(await service.handle({ type: "dapp_review", id: w.id }));
+    ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+    await sending;
+    assert.equal(r.risk.level, "red", `${error.code}: ${JSON.stringify(r.risk)}`);
+    assert.ok(r.risk.findings.some((f) => f.rule === "simulation_unread"), `${error.code}: ${JSON.stringify(r.risk)}`);
+    assert.equal(net.state.base.simulateAsks, 1, `${error.code}: asked once`);
+  }
 });
 
 // Run-5: typed data the vault reads as an Injective transaction takes effect on Injective
@@ -1102,6 +1195,32 @@ test("a Solana transaction that changes another program's record of the account 
   // A pool account that never named the account, as every swap writes: as before.
   const pool = await review(POOL, new Uint8Array(64).fill(6));
   assert.deepEqual([pool.level, pool.partial], ["amber", false], JSON.stringify(pool));
+  // Run-8 NV15: Light Protocol's state trees hold ZK-compressed tokens as hashed leaves, no key
+  // in plain: one changing is a compressed tree changing, red and only partly read.
+  const LIGHT = bs58(new Uint8Array(32).fill(0x56));
+  net.state.solana.accounts[LIGHT] = raw("compr6CUsB5m2jS4Y3831ztGSTnDpnKJTKS95d64XVq", new Uint8Array(64).fill(1));
+  const light = await review(LIGHT, new Uint8Array(64).fill(4));
+  assert.deepEqual([light.level, light.partial], ["red", true], JSON.stringify(light));
+  assert.ok(light.rules.includes("solana_compressed_tree"), JSON.stringify(light));
+  // Run-8 NV17: a Token-2022 account of the account's whose extensions change (a confidential
+  // transfer's encrypted balances), its public amount the same: only partly read. Unchanged
+  // past its base bytes, as before.
+  const CT = bs58(new Uint8Array(32).fill(0x54));
+  const t22 = (fill: number) => {
+    const d = new Uint8Array(200);
+    d.set(new Uint8Array(32).fill(0x55), 0);
+    d.set(base58Decode(ME_SOL), 32);
+    new DataView(d.buffer).setBigUint64(64, 5n, true);
+    d[108] = 1;
+    d[165] = 2;
+    d.fill(fill, 170);
+    return d;
+  };
+  net.state.solana.accounts[CT] = raw("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", t22(1));
+  const confidential = await review(CT, t22(2));
+  assert.equal(confidential.partial, true, JSON.stringify(confidential));
+  const untouched = await review(CT, t22(1));
+  assert.equal(untouched.partial, false, JSON.stringify(untouched));
 
   // Run-6: a CLMM position held as an NFT (Raydium's personal position, Orca's Position) names
   // the NFT's mint, not the account, and the account passes the NFT read-only to withdraw from
@@ -1130,6 +1249,17 @@ test("a Solana transaction that changes another program's record of the account 
   ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
   assert.equal(((await signing) as Reply).error?.code, 4001);
   assert.equal((emptied.simulation as { partial?: boolean }).partial, true, JSON.stringify(emptied.simulation));
+  // Run-8 NV16: the read of the accounts it only reads failing (the node's error, an answer too
+  // large) or skipped (past the 100 the wallet reads) can't say no NFT it holds is among them:
+  // an emptied record is still only partly read.
+  net.state.solana.refuseReadOf = NFT_ACCOUNT;
+  const refused = site("solana_signTransaction", { account: ME_SOL, transaction: withdraw() });
+  const w2 = await window();
+  const unread2 = ok<DappReview>(await service.handle({ type: "dapp_review", id: w2.id }));
+  ok(await service.handle({ type: "dapp_answer", id: w2.id, approve: false }));
+  assert.equal(((await refused) as Reply).error?.code, 4001);
+  assert.equal((unread2.simulation as { partial?: boolean }).partial, true, JSON.stringify(unread2.simulation));
+  net.state.solana.refuseReadOf = null;
 });
 
 // Run-2 NV2: the review compares what a site's transaction writes before and after a

@@ -80,6 +80,24 @@ pub(crate) fn burn_findings(
         Hook::GasDrop { max_drop_fee, .. } => *max_drop_fee,
         _ => U256::ZERO,
     };
+    // On Solana CCTP mints to a USDC token account, never to a wallet (cctp.rs): one of the
+    // user's own wallets named as the mint recipient can't receive it, whatever the hook asks,
+    // so the USDC burned here is never minted there (run-8 NV3: it read "Arrives at your
+    // account"; run-9: a ForwardWithAccount hook skipped this check).
+    if matches!(domain.kind, AddressKind::Solana) && !matches!(b.hook, Hook::GasDrop { .. }) {
+        let named = base58::encode(&b.mint_recipient);
+        if let Some(name) = own_name(ctx, &named) {
+            out.push(finding(
+                "bridge_recipient_unusable",
+                Level::Red,
+                format!(
+                    "Names {name} on {chain} as the USDC account, but it's a wallet: CCTP can't deliver there, so the USDC would be lost."
+                ),
+                json!({ "chain": chain, "mint_recipient": named }),
+            ));
+            return None;
+        }
+    }
     // Who ends up with it: the hook's recipient for a gas drop through Choice's contract; on
     // Solana the wallet Circle opens the USDC account for, when the account is that wallet's;
     // otherwise the mint recipient.
@@ -118,7 +136,19 @@ pub(crate) fn burn_findings(
                 (Some(base58::encode(&b.mint_recipient)), None)
             }
         }
-        (_, AddressKind::Solana) => (Some(base58::encode(&b.mint_recipient)), None),
+        (_, AddressKind::Solana) => {
+            let named = base58::encode(&b.mint_recipient);
+            // The USDC account of one of the user's own wallets is that wallet's.
+            let mint = c.solana.usdc_mint();
+            let owner = ctx.address_book.iter().filter(|k| k.mine || k.rescue).find_map(|k| {
+                let w = base58::decode32(&k.address)?;
+                (pda::associated_token_address(&w, &mint, &TOKEN.key()) == b.mint_recipient).then(|| base58::encode(&w))
+            });
+            match owner {
+                Some(o) => (Some(o), Some(named)),
+                None => (Some(named), None),
+            }
+        }
     };
     let Some(to) = to else {
         out.push(finding(

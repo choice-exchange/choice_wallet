@@ -15,9 +15,14 @@ export const MAX_REVIEW_MARKETS = 8;
 
 /** The markets a request names, its orders' first; and whether it places an order (its review
  *  is then weighed against prices that move). */
-export type NamedMarkets = { perps: string[]; spots: string[]; orders: boolean };
+export type NamedMarkets = { perps: string[]; spots: string[]; orders: boolean; perpAccounts?: string[] };
 
-type Found = { perps: Set<string>; spots: Set<string>; orders: boolean };
+type Found = { perps: Set<string>; spots: Set<string>; orders: boolean; perpAccounts: Set<string> };
+
+/** A perp order's trading account, whose margin mode the review reads (run-8 NV5). */
+function account(f: Found, id: unknown): void {
+  if (typeof id === "string" && /^0x[0-9a-fA-F]{64}$/.test(id)) f.perpAccounts.add(id.toLowerCase());
+}
 
 function add(set: Set<string>, id: unknown): void {
   if (typeof id === "string" && MARKET.test(id)) set.add(id);
@@ -34,10 +39,12 @@ function walk(messages: unknown, f: Found, ordersOnly: boolean, depth = 0): void
       case "derivative_market_order":
         f.orders = true;
         add(f.perps, m["market_id"]);
+        account(f, m["subaccount_id"]);
         break;
       case "exchange_order":
         f.orders = true;
         add(book, m["market_id"]);
+        if (m["book"] !== "spot") account(f, m["subaccount_id"]);
         break;
       case "position_margin":
         add(f.perps, m["market_id"]);
@@ -62,10 +69,10 @@ function walk(messages: unknown, f: Found, ordersOnly: boolean, depth = 0): void
 export function marketsOf(display: unknown): NamedMarkets {
   const d = obj(display);
   const messages = d && (d["kind"] === "cosmos_direct" || d["kind"] === "cosmos_amino") ? d["messages"] : d?.["kind"] === "evm_typed_data" ? obj(d["injective_tx"])?.["messages"] : null;
-  const f: Found = { perps: new Set(), spots: new Set(), orders: false };
+  const f: Found = { perps: new Set(), spots: new Set(), orders: false, perpAccounts: new Set() };
   walk(messages, f, true);
   walk(messages, f, false);
-  return { perps: [...f.perps], spots: [...f.spots], orders: f.orders };
+  return { perps: [...f.perps], spots: [...f.spots], orders: f.orders, perpAccounts: [...f.perpAccounts] };
 }
 
 /** A token's symbol where the wallet lists it, else its denom (shortened): a market's own

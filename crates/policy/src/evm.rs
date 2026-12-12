@@ -11,7 +11,7 @@ use choice_wallet_injective::{choice, positions, talis};
 use serde_json::json;
 
 use crate::addresses::{known_contract, recipient};
-use crate::amounts::{Outflows, UNLIMITED, balance};
+use crate::amounts::{Outflows, UNLIMITED, balance, balance_unread};
 use crate::text::short;
 use crate::{Assessment, Context, Finding, Level, finding, site};
 use crate::{bridge, swap};
@@ -557,8 +557,8 @@ pub fn evm_transaction(req: &TxRequest, chain: &EvmSide<'_>, ctx: &Context) -> A
         ));
     }
     // The amount plus the most gas could cost, against the native balance.
+    let max_gas = U256::product(u128::from(tx.gas_limit), tx.max_fee_per_gas);
     if let Some(bal) = balance(ctx, "native") {
-        let max_gas = U256::product(u128::from(tx.gas_limit), tx.max_fee_per_gas);
         if tx.value.checked_add(&max_gas).is_none_or(|need| need > bal) {
             out.push(finding(
                 "gas_over_balance",
@@ -567,6 +567,14 @@ pub fn evm_transaction(req: &TxRequest, chain: &EvmSide<'_>, ctx: &Context) -> A
                 json!({ "value": tx.value.to_string(), "max_gas_cost": max_gas.to_string(), "balance": bal.to_string() }),
             ));
         }
+    } else if balance_unread(ctx, "native") && !out.iter().any(|f| f.rule == "balance_unread") {
+        // Unread, it is weighed as unknown, never as covered (run-8 NV12).
+        out.push(finding(
+            "balance_unread",
+            Level::Amber,
+            "The wallet couldn't read how much this account holds, so it can't tell whether it covers the amount and the maximum fee.".into(),
+            json!({ "token": "native", "value": tx.value.to_string(), "max_gas_cost": max_gas.to_string() }),
+        ));
     }
     Assessment::from(out)
 }
@@ -1354,11 +1362,18 @@ fn contract_call(
                 let expiration = expiration.to_u64().expect("48 bits");
                 if !amount.is_zero() || tx.to == permit2() {
                     // Over what the account holds of the token: red, as the same grant made by
-                    // an ERC20 approve is, from a site or the wallet's own (run-8).
-                    let over_balance =
-                        crate::amounts::balance(ctx, &token.to_checksum_hex()).is_some_and(|b| amount > b);
-                    let own = ctx.origin.is_none() && !over_balance;
-                    let mut f = swap::permit2_approve(choice, &token, &spender, amount, expiration, own, over_balance);
+                    // an ERC20 approve is, from a site or the wallet's own (run-8). A balance the
+                    // host asked for and couldn't read is weighed as unknown, as erc20_allowance
+                    // weighs it (run-8 NV12), never as within it (run-9).
+                    let key = token.to_checksum_hex();
+                    let held = match crate::amounts::balance(ctx, &key) {
+                        Some(b) if amount > b => swap::Held::Over,
+                        Some(_) => swap::Held::Within,
+                        None if crate::amounts::balance_unread(ctx, &key) => swap::Held::Unread,
+                        None => swap::Held::Within,
+                    };
+                    let own = ctx.origin.is_none() && held == swap::Held::Within;
+                    let mut f = swap::permit2_approve(choice, &token, &spender, amount, expiration, own, held);
                     // Turbo: the wallet's own, all of the token, to one of Choice's swap
                     // contracts (not its position manager), ending no later than Turbo does.
                     if ctx.origin.is_none()
@@ -1647,6 +1662,18 @@ pub(crate) fn erc20_allowance(
             format!("{} could take more of this token than you hold now.", capitalized(&s)),
             params,
         )
+    } else if balance(ctx, token).is_none() && balance_unread(ctx, token) {
+        // As a CW20's (run-7): a balance the wallet couldn't read is never below a read one
+        // (run-8 NV12: a refused balanceOf left it amber).
+        finding(
+            "allowance_over_balance",
+            Level::Red,
+            format!(
+                "{} could spend this token, and the wallet couldn't read how much you hold.",
+                capitalized(&s)
+            ),
+            params,
+        )
     } else {
         finding(
             "allowance",
@@ -1684,9 +1711,17 @@ pub fn read_orderbook_swap(data: &[u8]) -> Option<OrderbookSwap> {
         return None;
     }
     let v = abi::decode(&[Word, Bytes, Word, Word, Word, Word], &data[4..]).ok()?;
+    // Exactly a market ID, `0x` and 64 hex digits: what is shown and weighed is then the
+    // market the chain trades. A longer string was clipped to its first 66 characters for the
+    // review, while a parser that keeps the last 32 bytes would trade another (run-8 NV4).
+    let market = String::from_utf8(v[1].bytes().ok()?.to_vec()).ok()?;
+    let id = market.strip_prefix("0x")?;
+    if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     Some(OrderbookSwap {
         token_in: v[0].address().ok()?,
-        market: String::from_utf8(v[1].bytes().ok()?.to_vec()).ok()?,
+        market,
         amount_in: v[2].uint().ok()?,
         minimum_out: v[3].uint().ok()?,
         recipient: v[4].address().ok()?,
@@ -2900,6 +2935,9 @@ mod tests {
         );
     }
 
+    /// INJ/USDT's spot market ID.
+    const MARKET: &str = "0xa508cb32923323679f29a032c70342c147c17d0145625922b0ef22e955c844c0";
+
     /// Run-3: a swap sent straight to the spot swap precompile (0x68) is read: someone else
     /// as recipient or no minimum is red, and it is never below amber. Another Injective
     /// system address the wallet doesn't know is an unread call, red.
@@ -2936,7 +2974,7 @@ mod tests {
             let mut x = SWAP_EXACT_INPUT.to_vec();
             x.extend(abi::encode(&[
                 Val::Word(addr_word([0; 20])),
-                Val::Bytes(b"m".to_vec()),
+                Val::Bytes(MARKET.as_bytes().to_vec()),
                 Val::Word(U256::from_u128(10u128.pow(21)).to_be_bytes()),
                 Val::Word(U256::from_u128(1).to_be_bytes()),
                 Val::Word(addr_word(FROM)),
@@ -2974,7 +3012,34 @@ mod tests {
         assert!(says(&weighed(None)).ends_with("the wallet can't check it against prices."));
         // The reader the vault's display uses reads the same call.
         let read = read_orderbook_swap(&d.tx.data).unwrap();
-        assert_eq!((read.market.as_str(), read.minimum_out), ("m", U256::from_u128(1)));
+        assert_eq!((read.market.as_str(), read.minimum_out), (MARKET, U256::from_u128(1)));
+        // Run-8 NV4: the market is exactly an ID. Another market's ID after it, a byte after
+        // it, or a short name: unread, red, so the review never names a market the chain might
+        // not trade.
+        let other = "0x0611780ba69656949525013d947713300f56c37b6175e02f26bffa495c3208fe";
+        for market in [
+            format!("{MARKET}{}", &other[2..]),
+            format!("{MARKET}\0"),
+            "m".to_owned(),
+            MARKET[..65].to_owned(),
+        ] {
+            let mut x = SWAP_EXACT_INPUT.to_vec();
+            x.extend(abi::encode(&[
+                Val::Word(addr_word([0; 20])),
+                Val::Bytes(market.as_bytes().to_vec()),
+                Val::Word(U256::from_u128(10u128.pow(21)).to_be_bytes()),
+                Val::Word(U256::from_u128(1).to_be_bytes()),
+                Val::Word(addr_word(FROM)),
+                Val::Word([0; 32]),
+            ]));
+            assert!(read_orderbook_swap(&x).is_none(), "{market:?}");
+            let a = grade(&req(precompile(SWAP), x));
+            assert_eq!(
+                (a.level, a.findings[0].rule),
+                (Level::Red, "precompile_unknown"),
+                "{market:?}"
+            );
+        }
         // Unread forms, and an unknown Injective precompile: red.
         assert_eq!(grade(&req(precompile(SWAP), vec![1, 2, 3, 4])).level, Level::Red);
         assert_eq!(grade(&req(precompile(0x69), vec![1, 2, 3, 4])).level, Level::Red);
@@ -3863,6 +3928,57 @@ mod tests {
         assert_eq!(rules, ["most_of_balance", "gas_over_balance"]);
     }
 
+    /// Run-8 NV12: a native or ERC20 balance the host couldn't read is weighed as unknown:
+    /// the value, the fee and an approval aren't graded as covered by it.
+    #[test]
+    fn an_unread_balance_is_weighed_as_unknown() {
+        let rules = |r: &TxRequest, ctx: &Context| {
+            evm_transaction(r, &EvmSide::injective(&MAINNET), ctx)
+                .findings
+                .iter()
+                .map(|f| (f.rule, f.level))
+                .collect::<Vec<_>>()
+        };
+        // Injective's bank read failed: a value send, and a call paying only its fee.
+        let bank = Context {
+            bank_unread: true,
+            ..Default::default()
+        };
+        let mut send = req(EthAddress::from_bytes([0x55; 20]), vec![]);
+        send.tx.value = U256::from_u128(60);
+        assert_eq!(rules(&send, &bank), [("balance_unread", Level::Amber)]);
+        send.tx.value = U256::ZERO;
+        assert_eq!(rules(&send, &bank), [("balance_unread", Level::Amber)]);
+        // Elsewhere, its coin's read failed.
+        let native = Context {
+            balances_unread: vec!["native".into()],
+            ..Default::default()
+        };
+        assert_eq!(rules(&send, &native), [("balance_unread", Level::Amber)]);
+        // Read, or not asked for: as before.
+        assert_eq!(rules(&send, &Context::default()), []);
+        // An ERC20 whose balanceOf was refused: an approval is red, as over a read balance.
+        let token = EthAddress::from_bytes([0x44; 20]);
+        let approve = req(
+            token,
+            call(
+                APPROVE,
+                &[addr_word([0x66; 20]), U256::from_u128(5_000_000).to_be_bytes()],
+            ),
+        );
+        let unread = Context {
+            balances_unread: vec![token.to_checksum_hex().to_lowercase()],
+            ..Default::default()
+        };
+        let a = evm_transaction(&approve, &EvmSide::injective(&MAINNET), &unread);
+        assert_eq!((a.level, a.findings[0].rule), (Level::Red, "allowance_over_balance"));
+        let a = evm_transaction(&approve, &EvmSide::injective(&MAINNET), &Context::default());
+        assert_eq!((a.level, a.findings[0].rule), (Level::Amber, "allowance"));
+        // The bank's read says nothing of an ERC20's.
+        let a = evm_transaction(&approve, &EvmSide::injective(&MAINNET), &bank);
+        assert_eq!(a.findings[0].rule, "allowance");
+    }
+
     fn route(name: &str) -> (EthAddress, U256, Vec<u8>, EthAddress) {
         let v: serde_json::Value =
             serde_json::from_str(include_str!("../../injective/tests/choice_routes.json")).unwrap();
@@ -4110,7 +4226,7 @@ mod tests {
             U256::from_u128(5),
             1_893_456_000,
             false,
-            false,
+            crate::swap::Held::Within,
         );
         assert!(
             named.message.starts_with("Choice's position manager could spend"),
@@ -4264,7 +4380,37 @@ mod tests {
             };
             let a = evm_transaction(&p2(small, soon), &side, &rich);
             assert_eq!((a.level, a.findings[0].rule), (Level::Amber, "permit2_limited"));
+            // Run-9: a balance the host asked for and couldn't read is weighed as unknown, as
+            // the ERC20 approve twin weighs it (run-8 NV12): red, never the amber it was.
+            let unread = Context {
+                balances: Default::default(),
+                balances_unread: vec![EthAddress::from_bytes([0x11; 20]).to_checksum_hex()],
+                ..poor_site.clone()
+            };
+            let a = evm_transaction(&p2(small, soon), &side, &unread);
+            assert_eq!((a.level, a.findings[0].rule), (Level::Red, "allowance_over_balance"));
+            assert!(
+                a.findings[0].message.contains("couldn't read how much you hold"),
+                "{}",
+                a.findings[0].message
+            );
+            let erc20 = evm_transaction(
+                &req(
+                    EthAddress::from_bytes([0x11; 20]),
+                    call(APPROVE, &[addr_word(*aggregator.as_bytes()), small]),
+                ),
+                &side,
+                &unread,
+            );
+            assert_eq!((erc20.level, erc20.findings[0].rule), (a.level, a.findings[0].rule));
         }
+        // Nor is it the wallet's own Info step: an unread balance is never within the amount.
+        let own_unread = Context {
+            balances_unread: vec![EthAddress::from_bytes([0x11; 20]).to_checksum_hex()],
+            ..Context::default()
+        };
+        let a = evm_transaction(&p2(small, soon), &EvmSide::injective(&MAINNET), &own_unread);
+        assert_eq!((a.level, a.findings[0].rule), (Level::Red, "allowance_over_balance"));
         // To a spender that isn't Choice's: amber, the wallet's own or not.
         let other = req(
             permit2,
@@ -4355,6 +4501,59 @@ mod tests {
             .unwrap();
         assert_eq!(named.params["recipient"], cctp::base58(&[7; 32]));
         assert!(rules_of(&elsewhere).contains(&"bridge_solana_account"));
+        // Run-8 NV3: the user's own Solana wallet named as the mint recipient can't receive a
+        // CCTP mint (a USDC account must): red, never "arrives at your account". Its USDC
+        // account is that wallet's.
+        let mine = Context {
+            address_book: vec![crate::Contact {
+                address: cctp::base58(&[9; 32]),
+                name: "Main".into(),
+                mine: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let with = |r: &TxRequest| evm_transaction(r, &EvmSide::injective(&MAINNET), &mine);
+        let wallet = with(&burn_req(5, [9; 32], cctp::Hook::Forward, 300_000));
+        assert_eq!(
+            (wallet.level, wallet.findings[0].rule),
+            (Level::Red, "bridge_recipient_unusable")
+        );
+        let account = with(&burn_req(5, ata, cctp::Hook::Forward, 300_000));
+        assert_eq!(account.level, Level::Info, "{:?}", rules_of(&account));
+        let to_self = account.findings.iter().find(|f| f.rule == "bridge_to_self").unwrap();
+        assert_eq!(to_self.params["recipient"], cctp::base58(&[9; 32]));
+        // Someone else's: a warning, as before.
+        let theirs = with(&burn_req(5, [7; 32], cctp::Hook::Forward, 300_000));
+        assert!(rules_of(&theirs).contains(&"bridge_recipient"));
+        // Run-9: a ForwardWithAccount hook doesn't skip that check. The own wallet named as
+        // the mint recipient is red whoever the hook opens an account for; a stranger's
+        // account stays the warning, and the honest hook (the owner's USDC account) is fine.
+        for owner in [[7; 32], [9; 32]] {
+            let forward = with(&burn_req(5, [9; 32], cctp::Hook::ForwardWithAccount { owner }, 300_000));
+            assert_eq!(
+                (forward.level, forward.findings[0].rule),
+                (Level::Red, "bridge_recipient_unusable"),
+                "{:?}",
+                rules_of(&forward)
+            );
+            assert!(!rules_of(&forward).contains(&"bridge_to_self"));
+        }
+        let stranger = with(&burn_req(
+            5,
+            [7; 32],
+            cctp::Hook::ForwardWithAccount { owner: [8; 32] },
+            300_000,
+        ));
+        assert!(rules_of(&stranger).contains(&"bridge_recipient"));
+        assert!(rules_of(&stranger).contains(&"bridge_solana_account"));
+        let honest = with(&burn_req(
+            5,
+            ata,
+            cctp::Hook::ForwardWithAccount { owner: [9; 32] },
+            300_000,
+        ));
+        assert!(rules_of(&honest).contains(&"bridge_to_self"), "{:?}", rules_of(&honest));
         // Nobody delivers; a chain Circle doesn't forward to; an unknown domain; an EVM
         // recipient no address can be; Circle keeping all of it, or more than 5%.
         assert!(rules_of(&grade(&burn_req(6, me, cctp::Hook::None, 0))).contains(&"bridge_claim"));

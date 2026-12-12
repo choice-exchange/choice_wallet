@@ -259,6 +259,45 @@ test("a site's token approval or transfer is weighed against what the account ho
   assert.ok(rules(most).includes("most_of_balance"), JSON.stringify(most.risk));
 });
 
+// Run-8 NV12: a balance read that failed was weighed as nothing to weigh, so a site that could
+// fail it took most_of_balance and its kin off its review. Unread, it is weighed as unknown:
+// a bank send of most of INJ, an Injective EVM value send, an approval of an ERC20 whose
+// balanceOf is refused.
+test("a site's review weighs a balance it couldn't read as unknown", async () => {
+  const rules = (r: DappReview) => r.risk.findings.map((f) => f.rule);
+  const word = (n: bigint) => n.toString(16).padStart(64, "0");
+  const net = chain({ evm: { [USDT_ERC20]: 1_000_000n } });
+  const real = net.fetch;
+  let bankDown = false;
+  let balanceOfDown = false;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    if (bankDown && new URL(input).pathname === `/cosmos/bank/v1beta1/spendable_balances/${ME}`) return new Response("down", { status: 503 });
+    // The token's balanceOf only: its fill and simulation still answer.
+    if (balanceOfDown && init?.method === "POST" && String(init.body).includes("0x70a08231")) return new Response("rate limited", { status: 429 });
+    return real(input, init);
+  };
+  const cosmos = await connected(net);
+  const most = { chainId: "injective-1", signer: ME, signDoc: amino([bankSend(THEM, ((49n * INJ) / 10n).toString())]) };
+  const read = await cosmos.review("choice_signAmino", most);
+  assert.ok(rules(read).includes("most_of_balance"), JSON.stringify(read.risk.findings));
+  bankDown = true;
+  const unread = await cosmos.review("choice_signAmino", most);
+  assert.ok(rules(unread).includes("balance_unread") && !rules(unread).includes("most_of_balance"), JSON.stringify(unread.risk.findings));
+  assert.notEqual(unread.risk.level, "info");
+
+  const evm = await evmConnected(net);
+  const value = await evm.review("eth_sendTransaction", [{ from: ME_EVM, to: THEM_EVM, value: `0x${((49n * INJ) / 10n).toString(16)}` }]);
+  assert.ok(rules(value).includes("balance_unread"), JSON.stringify(value.risk.findings));
+  assert.notEqual(value.risk.level, "info");
+  bankDown = false;
+  balanceOfDown = true;
+  const approve = await evm.review("eth_sendTransaction", [{ from: ME_EVM, to: USDT_ERC20, data: `0x095ea7b3${THEM_WORD}${word(100_000n)}` }]);
+  assert.deepEqual([approve.risk.level, rules(approve).includes("allowance_over_balance")], ["red", true], JSON.stringify(approve.risk.findings));
+  balanceOfDown = false;
+  const answered = await evm.review("eth_sendTransaction", [{ from: ME_EVM, to: USDT_ERC20, data: `0x095ea7b3${THEM_WORD}${word(100_000n)}` }]);
+  assert.ok(rules(answered).includes("allowance") && !rules(answered).includes("allowance_over_balance"), JSON.stringify(answered.risk.findings));
+});
+
 // Run-8: Permit2's approve names its token in calldata, not as the contract called, so no
 // balance reached the rules and a site's over the balance read as capped. Injective EVM and Base.
 test("a site's Permit2 approve is weighed against what the account holds of its token", async () => {
@@ -266,6 +305,13 @@ test("a site's Permit2 approve is weighed against what the account holds of its 
   const rules = (r: DappReview) => r.risk.findings.map((f) => f.rule);
   const net = chain({ evm: { [USDT_ERC20]: 1_000_000n } });
   net.state.base.usdc = 1_000_000n;
+  // Run-9: the token's balanceOf refused (its fill and simulation still answer).
+  const real = net.fetch;
+  let balanceOfDown = false;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    if (balanceOfDown && init?.method === "POST" && String(init.body).includes("0x70a08231")) return new Response("rate limited", { status: 429 });
+    return real(input, init);
+  };
   const { review, site } = await evmConnected(net);
   const permit2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
   const weigh = async (token: string) => {
@@ -274,6 +320,11 @@ test("a site's Permit2 approve is weighed against what the account holds of its 
     assert.deepEqual([over.risk.level, rules(over).includes("allowance_over_balance")], ["red", true], JSON.stringify(over.risk));
     const under = await review("eth_sendTransaction", [{ from: ME_EVM, to: permit2, data: approve(100_000n) }]);
     assert.ok(rules(under).includes("permit2_limited") && !rules(under).includes("allowance_over_balance"), JSON.stringify(under.risk));
+    // Unread, the same amount is weighed as unknown, as the ERC20 approve twin is (run-8 NV12).
+    balanceOfDown = true;
+    const unread = await review("eth_sendTransaction", [{ from: ME_EVM, to: permit2, data: approve(100_000n) }]);
+    balanceOfDown = false;
+    assert.deepEqual([unread.risk.level, rules(unread).includes("allowance_over_balance")], ["red", true], JSON.stringify(unread.risk));
   };
   await weigh(USDT_ERC20);
   assert.deepEqual(await site("wallet_switchEthereumChain", [{ chainId: "0x2105" }]), { result: null });

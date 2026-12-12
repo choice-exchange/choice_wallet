@@ -24,6 +24,7 @@ import {
   MAX_CHAIN_ID,
   MAX_IMAGE_SIDE,
   Pool,
+  readJson,
   setAddedChains,
   type AddedChain,
   type Fetch,
@@ -36,6 +37,9 @@ import { fail, ownTurn, type Turn } from "./util";
 
 /** chainlist.org's list: every EVM chain it knows, with its endpoints' tracking. */
 export const DIRECTORY = "https://chainlist.org/rpcs.json";
+/** The most chainlist.org's list may be: generous, since every chain it knows is in it, yet
+ *  bounded (run-8: it was read whole, whatever its size). */
+const DIRECTORY_MAX = 32 * 1024 * 1024;
 /** DefiLlama's chain logos, by its name for the chain. */
 export const LLAMA_ICONS = "https://icons.llamao.fi/icons/chains/rsz_";
 /** ethereum-lists' icon records, by the list's icon name: an IPFS address and format. */
@@ -229,7 +233,7 @@ export function createAddedChains(d: AddedChainsDeps) {
     const p = (async () => {
       const res = await d.fetch(DIRECTORY, { signal: AbortSignal.timeout(20_000) });
       if (!res.ok) throw new Error(`chainlist.org answered ${res.status}`);
-      const body: unknown = await res.json();
+      const body: unknown = await readJson(res, DIRECTORY_MAX);
       if (!Array.isArray(body)) throw new Error("not a list");
       return body.map(listedChain).filter((c): c is ListedChain => c !== null);
     })();
@@ -312,7 +316,7 @@ export function createAddedChains(d: AddedChainsDeps) {
     if (!c.icon) return undefined;
     try {
       const res = await d.fetch(`${ICON_RECORDS}${c.icon}.json`, { signal: AbortSignal.timeout(10_000) });
-      const body: unknown = res.ok ? await res.json() : null;
+      const body: unknown = res.ok ? await readJson(res, 256 * 1024) : null;
       const raster = (Array.isArray(body) ? body : []).find((e) => isObject(e) && typeof e["format"] === "string" && /^(png|jpe?g|webp)$/i.test(e["format"]));
       const url = isObject(raster) ? raster["url"] : undefined;
       const cid = typeof url === "string" ? /^ipfs:\/\/([A-Za-z0-9]{46,64})$/.exec(url)?.[1] : undefined;

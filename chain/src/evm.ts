@@ -39,7 +39,7 @@ export class EvmRpc {
   readonly #timeoutMs: number | undefined;
 
   /** `budget`: what its answers count against, when not the wallet's own (a site's endpoints). */
-  constructor(network: Pick<Network, "evmChainId">, urls: readonly string[], fetch: Fetch, timeoutMs?: number, budget?: Budget) {
+  constructor(network: Pick<Network, "evmChainId">, urls: readonly string[], fetch: Fetch, timeoutMs?: number, budget?: Budget, refusalEnds = false) {
     this.network = network;
     this.#fetch = fetch;
     this.#timeoutMs = timeoutMs;
@@ -47,6 +47,7 @@ export class EvmRpc {
       fetch,
       ...(timeoutMs === undefined ? {} : { timeoutMs }),
       ...(budget ? { budget } : {}),
+      ...(refusalEnds ? { refusalEnds } : {}),
       identify: async (base) => {
         const served = await this.#send(base, { method: "eth_chainId", params: [] });
         if (typeof served !== "string" || BigInt(served) !== BigInt(network.evmChainId)) {
@@ -57,13 +58,14 @@ export class EvmRpc {
   }
 
   /** A client on the same endpoints whose answers count against `budget`: a site's own reads,
-   *  so what it asks for can't fill the wallet's (run-5). */
+   *  so what it asks for can't fill the wallet's (run-5). A read an endpoint refuses (a rate
+   *  limit) isn't sent to the others, which the wallet's own reads need (run-8 NV13). */
   withBudget(budget: Budget): EvmRpc {
-    return new EvmRpc(this.network, this.pool.urls, this.#fetch, this.#timeoutMs, budget);
+    return new EvmRpc(this.network, this.pool.urls, this.#fetch, this.#timeoutMs, budget, true);
   }
 
   /** One request to one endpoint (twice when the node answering is behind). */
-  async #send(base: string, call: Call): Promise<unknown> {
+  async #send(base: string, call: Call, nodeErrors = false): Promise<unknown> {
     for (let tries = 0; ; tries++) {
       const { status, body } = await this.pool.json(base, {
         method: "POST",
@@ -71,7 +73,7 @@ export class EvmRpc {
         body: JSON.stringify({ jsonrpc: "2.0", id: this.#id++, ...call }),
       }, { write: call.method === "eth_sendRawTransaction" });
       try {
-        return answer(status, body);
+        return answer(status, body, nodeErrors);
       } catch (e) {
         if (!behind(e)) throw e;
         if (tries > 0) throw new Down(`node behind: ${e.message}`);
@@ -102,10 +104,13 @@ export class EvmRpc {
     });
   }
 
-  /** One call, on whichever endpoint answers. */
-  call(method: string, params: unknown[] = []): Promise<unknown> {
+  /** One call, on whichever endpoint answers. `nodeErrors`: the node's own error (-32603,
+   *  -32005) is its answer to this call (a `ChainError`), not the endpoint failing: for a call
+   *  a site's request can make the node give up on, as a simulation's time limit (geth answers
+   *  -32603), which another endpoint would only give up on too (run-8 NV11). */
+  call(method: string, params: unknown[] = [], opts: { nodeErrors?: boolean } = {}): Promise<unknown> {
     // A raw transaction goes only to an endpoint known to serve this chain.
-    return this.pool.run((base) => this.#send(base, { method, params }), { write: method === "eth_sendRawTransaction" });
+    return this.pool.run((base) => this.#send(base, { method, params }, opts.nodeErrors ?? false), { write: method === "eth_sendRawTransaction" });
   }
 
   /** Several calls in batch requests, all on one endpoint. Each result is the call's value,
@@ -203,11 +208,12 @@ export class EvmRpc {
 }
 
 /** A JSON-RPC response: its result, or the chain's error. */
-function answer(status: number, body: unknown): unknown {
+function answer(status: number, body: unknown, nodeErrors = false): unknown {
   if (isObject(body) && "result" in body && body["result"] !== undefined) return body["result"];
   const err = isObject(body) ? body["error"] : undefined;
   if (isObject(err) && typeof err["code"] === "number" && typeof err["message"] === "string") {
-    if (NODE_TROUBLE.has(err["code"])) throw new Down(`code ${err["code"]}: ${err["message"]}`);
+    // -32005 is a limit: the node refused the request rather than failed it.
+    if (NODE_TROUBLE.has(err["code"]) && !nodeErrors) throw new Down(`code ${err["code"]}: ${err["message"]}`, { refused: err["code"] === -32005 });
     throw new ChainError(err["code"], err["message"].slice(0, 300));
   }
   throw new Down(`HTTP ${status}, not a JSON-RPC answer`, { refused: status >= 400 && status < 500 });

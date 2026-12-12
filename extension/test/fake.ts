@@ -327,6 +327,10 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     balanceAsked: [] as string[],
     /** Requests no route answered (501). */
     unhandled: [] as string[],
+    /** Trading accounts' margin modes by subaccount ID (none: the node has no such query, 501);
+     *  `riskModesDown`: the query answers 503. */
+    riskModes: {} as Record<string, string>,
+    riskModesDown: false,
     /** More indexed transactions in which ME received and spent coins (newest first). */
     receivedTxs: [] as unknown[],
     spentTxs: [] as unknown[],
@@ -454,6 +458,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       /** The blockhashes this cluster holds: the tests' (32 bytes of 9) and its latest. */
       blockhashes: new Set([bs58(new Uint8Array(32).fill(9)), "4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw"]),
       down: false,
+      /** A base64 getMultipleAccounts naming this account answers the node's error. */
+      refuseReadOf: null as string | null,
     },
     /** Base: ME's USDC and ETH there, what TokenMessengerV2 may take, what was broadcast. */
     base: {
@@ -466,6 +472,9 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       simulate: null as null | { address: string; topics: string[]; data: string }[],
       /** The simulated call reverts (with the logs above still null-or-not). */
       simulateReverted: false,
+      /** The node's error for eth_simulateV1 (a time limit, say), and how often it was asked. */
+      simulateError: null as null | { code: number; message: string },
+      simulateAsks: 0,
       /** Transactions on Base by hash, for history. */
       txs: {} as Record<string, { from: string; to: string; value: bigint; input: string; logs: { address: string; topics: string[]; data: string }[]; block: bigint }>,
       /** What a test's Base index finds: hashes of transactions and of token transfers. */
@@ -497,6 +506,8 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     if (r.method === "eth_maxPriorityFeePerGas") return answer("0xf4240");
     if (r.method === "eth_getBalance") return answer(r.params[0] as unknown as string === ME_EVM ? `0x${state.base.eth.toString(16)}` : "0x0");
     if (r.method === "eth_simulateV1") {
+      state.base.simulateAsks++;
+      if (state.base.simulateError) return { jsonrpc: "2.0", id: r.id, error: state.base.simulateError };
       if (state.base.simulateReverted) return answer([{ number: "0x1000", calls: [{ status: "0x0", returnData: "0x", gasUsed: "0x30000", logs: [], error: { code: 3, message: "execution reverted" } }] }]);
       return state.base.simulate ? answer([{ number: "0x1000", calls: [{ status: "0x1", returnData: "0x", gasUsed: "0x30000", logs: state.base.simulate }] }]) : { jsonrpc: "2.0", id: r.id, error: { code: -32601, message: "the method eth_simulateV1 does not exist" } };
     }
@@ -721,6 +732,12 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     }
     // Derivative markets, and ME's trading accounts (`subDeposits`, `perpPositions`).
     if (p === "/injective/exchange/v2/derivative/markets") return json(200, { markets: [{ ...INJ_PERP_JSON, mark_price: state.perpMark }] });
+    // Down on every LCD (cosmos.directory's paths carry a prefix).
+    if (state.riskModesDown && p.includes("/exchange/v2/exchange/subaccount_risk_profile/")) return new Response("down", { status: 503 });
+    if (p.startsWith("/injective/exchange/v2/exchange/subaccount_risk_profile/")) {
+      const mode = state.riskModes[p.split("/").pop()!];
+      if (mode) return json(200, { profile: { mode, reservation_policy: "RESERVATION_POLICY_UNSPECIFIED", credit_line_id: "" }, is_default: false });
+    }
     if (p === "/injective/exchange/v2/exchange/subaccountDeposits") {
       const id = url.searchParams.get("subaccount_id") ?? "";
       const nonce = id.slice(2, 42) === ME_EVM.slice(2).toLowerCase() ? parseInt(id.slice(42), 16) : -1;
@@ -974,6 +991,7 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
           // As publicnode: refused.
           return ok_err(body.id, -32602, "Request blocked");
         case "getMultipleAccounts":
+          if (sol.refuseReadOf && (body.params[0] as string[]).includes(sol.refuseReadOf)) return json(200, { jsonrpc: "2.0", id: body.id, error: { code: -32010, message: "excluded from account secondary indexes" } });
           if ((body.params[1] as { encoding?: string } | undefined)?.encoding === "base64") return ok({ ...ctx, value: (body.params[0] as string[]).map((a) => rawSolana(a, 0n)) });
           return ok({ ...ctx, value: (body.params[0] as string[]).map((a) => (a === ME_SOL_USDC && sol.usdc > 0n ? tokenAccount(ME_SOL, SOL_USDC, sol.usdc) : null)) });
         case "getLatestBlockhash":

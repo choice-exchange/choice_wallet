@@ -81,6 +81,10 @@ export interface PoolOptions {
   /** What this pool's answers are counted against: the wallet's own by default, a site's own
    *  for endpoints it supplied or reads it asks for (`siteBudget`). */
   budget?: Budget;
+  /** A refusal (a rate limit) ends the request instead of moving it to the next endpoint: a
+   *  site's own reads, so one refused read doesn't spend every endpoint's quota, the ones the
+   *  wallet's own reads and a review's simulation use (run-8 NV13). */
+  refusalEnds?: boolean;
 }
 
 /** Bytes of answers held at once, until each is parsed, against a cap. */
@@ -180,6 +184,20 @@ export function readAtMost(res: Response, max: number): Promise<string> {
   return bounded(res, max, { bytes: 0 }, null);
 }
 
+/** The most a fixed host's JSON answer may be (Choice's lists, prices and routes, Injective's
+ *  market data, DefiLlama's and Jupiter's prices): Choice's largest list, its perp markets, was
+ *  0.4 MB on 2026-12-11. */
+export const JSON_MAX = 4 * 1024 * 1024;
+
+/** A fixed host's JSON answer, parsed: read as a stream and cut off past `max` bytes as it
+ *  decodes (so a compressed body counts at its full size), and past `max / 4` values, as
+ *  `TooLarge`. An 8 KiB gzip body that decodes to 32 MiB is refused after `max` (run-8). */
+export async function readJson(res: Response, max = JSON_MAX): Promise<unknown> {
+  const text = await readAtMost(res, max);
+  if (values(text) > max / 4) throw new TooLarge();
+  return JSON.parse(text);
+}
+
 export class Pool {
   readonly urls: readonly string[];
   readonly #opts: PoolOptions;
@@ -251,6 +269,7 @@ export class Pool {
         }
         failures.push(`${base}: ${e.message}`);
         if (going && !e.refused) sent = true;
+        if (e.refused && this.#opts.refusalEnds && !sent) throw new Unreachable(failures);
       }
     }
     throw sent ? new Unconfirmed(failures) : new Unreachable(failures);

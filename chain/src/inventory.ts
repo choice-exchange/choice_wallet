@@ -150,33 +150,64 @@ export async function subaccounts(lcd: Lcd, owner0x: string, count = SUBACCOUNTS
   return read.filter((s) => s.deposits.length || s.positions.length);
 }
 
-/** The XYK shares among `held` (bank coins), each valued from its pair. */
-export async function xykPositions(lcd: Lcd, held: readonly { denom: string; amount: string }[], at: Limit = limit(READS_AT_ONCE)): Promise<XykPosition[]> {
+/** The XYK shares among `held` (bank coins), each valued from its pair. Anyone can deploy a
+ *  contract that answers `pair` and `pool` as a pair does and mint `factory/{it}/lp`, so a
+ *  share counts only when `factory` (Choice's XYK factory) lists its contract as the pair for
+ *  its two assets. Even then the pair's word is held to the bank: no more of a coin than the
+ *  contract holds, no more shares than were issued. With no factory pinned, none count. */
+export async function xykPositions(lcd: Lcd, held: readonly { denom: string; amount: string }[], factory: string | null, at: Limit = limit(READS_AT_ONCE)): Promise<XykPosition[]> {
+  if (!factory) return [];
   const shares = held.flatMap((c) => {
     const m = /^factory\/(inj1[02-9ac-hj-np-z]{38,58})\/lp$/.exec(c.denom);
     const amount = m ? BigInt(c.amount) : 0n;
     return m && amount > 0n ? [{ pool: m[1]!, share: c.denom, amount }] : [];
   });
+  const bank = async (path: string, key: string): Promise<bigint | null> => {
+    const body = await at(() => lcd.get(path));
+    const c = isObject(body) ? body[key] : undefined;
+    return isObject(c) && typeof c["amount"] === "string" && /^[0-9]{1,78}$/.test(c["amount"]) ? BigInt(c["amount"]) : null;
+  };
   const read = await Promise.all(
     shares.map(async ({ pool, share, amount }): Promise<XykPosition | null> => {
       const pair = await at(() => lcd.smart(pool, { pair: {} }));
       // The pair must name this share, or it's someone's token that only looks like one.
-      if (!isObject(pair) || pair["liquidity_token"] !== share) return null;
+      if (!isObject(pair) || pair["liquidity_token"] !== share || !Array.isArray(pair["asset_infos"]) || pair["asset_infos"].length !== 2) return null;
+      const infos = (pair["asset_infos"] as unknown[]).map(assetInfo);
+      if (infos.some((i) => i === null)) return null;
+      // And Choice's factory must say this contract is the pair for those two.
+      const listed = await at(() => lcd.smart(factory, { pair: { asset_infos: infos } }));
+      if (!isObject(listed) || listed["contract_addr"] !== pool || listed["liquidity_token"] !== share) return null;
       const p = await at(() => lcd.smart(pool, { pool: {} }));
-      if (!isObject(p) || !Array.isArray(p["assets"]) || typeof p["total_share"] !== "string" || !/^[0-9]{1,78}$/.test(p["total_share"])) return null;
+      if (!isObject(p) || !Array.isArray(p["assets"]) || p["assets"].length !== 2 || typeof p["total_share"] !== "string" || !/^[0-9]{1,78}$/.test(p["total_share"])) return null;
       const totalShare = BigInt(p["total_share"]);
       if (totalShare === 0n) return null;
-      const assets = (p["assets"] as unknown[]).flatMap((a) => {
-        if (!isObject(a) || typeof a["amount"] !== "string" || !/^[0-9]{1,78}$/.test(a["amount"]) || !isObject(a["info"])) return [];
-        const info = a["info"];
-        const denom = isObject(info["native_token"]) && typeof info["native_token"]["denom"] === "string" ? info["native_token"]["denom"] : isObject(info["token"]) && typeof info["token"]["contract_addr"] === "string" ? `cw20:${info["token"]["contract_addr"]}` : null;
-        return denom ? [{ denom, amount: (BigInt(a["amount"]) * amount) / totalShare }] : [];
-      });
-      return { pool, share, amount, totalShare, assets };
+      const assets: { denom: string; amount: bigint }[] = [];
+      for (const a of p["assets"] as unknown[]) {
+        if (!isObject(a) || typeof a["amount"] !== "string" || !/^[0-9]{1,78}$/.test(a["amount"])) return null;
+        const denom = tokenDenom(a["info"]);
+        if (!denom) return null;
+        assets.push({ denom, amount: BigInt(a["amount"]) });
+      }
+      const issued = await bank(`/cosmos/bank/v1beta1/supply/by_denom?denom=${encodeURIComponent(share)}`, "amount");
+      if (issued === null || totalShare > issued || amount > issued) return null;
+      for (const a of assets) {
+        if (a.denom.startsWith("cw20:")) continue;
+        const holds = await bank(`/cosmos/bank/v1beta1/balances/${encodeURIComponent(pool)}/by_denom?denom=${encodeURIComponent(a.denom)}`, "balance");
+        if (holds === null || a.amount > holds) return null;
+      }
+      return { pool, share, amount, totalShare, assets: assets.map((a) => ({ denom: a.denom, amount: (a.amount * amount) / totalShare })) };
     }),
   );
   return read.filter((x) => x !== null);
 }
+
+/** A pair's asset info, rebuilt from its parts (so the factory is asked only what it should
+ *  be), or null. */
+const assetInfo = (t: unknown): { native_token: { denom: string } } | { token: { contract_addr: string } } | null => {
+  const d = tokenDenom(t);
+  if (!d || d.length > 200) return null;
+  return d.startsWith("cw20:") ? { token: { contract_addr: d.slice(5) } } : { native_token: { denom: d } };
+};
 
 const tokenDenom = (t: unknown): string | null =>
   isObject(t) && isObject(t["native_token"]) && typeof t["native_token"]["denom"] === "string"

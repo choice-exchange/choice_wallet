@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { readdirSync, readFileSync } from "node:fs";
 
-import { chainList } from "@choice-wallet/chain";
+import { chainList, talisCw721 } from "@choice-wallet/chain";
 
 import { NOT_READ, STANDING_RULES } from "../src/host/approvals";
 import { createSeaport, orderHash, ordersOf, unkept as seaportUnkept } from "../src/host/seaport";
@@ -354,6 +354,20 @@ test("approvals on another EVM chain: only where the user looks, revoked there",
     await service.handle({ type: "prepare_revoke_evm", chain: "base", kind: "nft_all", contract: NFT, spender: "0x8888888888888888888888888888888888888888" }),
   );
   assert.deepEqual([r.display.chain, r.risk.level, r.risk.findings.map((f) => f.rule)], ["eip155:8453", "info", ["nft_approval_revoke"]]);
+});
+
+// Run-8 NV8: the NFT list finds held Talis CW721s by asking Talis's collections directly, the
+// tx index needn't have seen them; Approvals asked only the index's and those added by hand,
+// so an operator or approval there was neither listed nor named.
+test("approvals: CW721 permissions in the Talis collections the NFT list finds held", async () => {
+  const net = chain();
+  const TALIS = talisCw721("mainnet")[0]!;
+  net.state.cw721 = { [TALIS]: { tokens: ["5"], operators: [THEM], approvals: { "5": [THEM] } } };
+  const { service } = await wallet(net);
+  type Cw = { cw721Operators: { collection: string; operator: string }[]; cw721Approvals: { collection: string; tokenId: string; spender: string }[]; unchecked: string[] };
+  const s = ok<Cw>(await service.handle({ type: "approvals" }));
+  assert.deepEqual(s.cw721Operators, [{ collection: TALIS, operator: THEM }]);
+  assert.deepEqual(s.cw721Approvals, [{ collection: TALIS, tokenId: "5", spender: THEM }]);
 });
 
 test("approvals: CW721 operators and NFT approvals, read and revoked in one transaction", async () => {
@@ -756,11 +770,16 @@ test("a Seaport listing for dust gives the NFT away; a real price reads in whole
   };
   const usdt = (amount: string, to = ME_EVM) => ({ itemType: 1, token: "0x88f7F2b685F9692caf8c478f5BADF09eE9B1Cc13", identifierOrCriteria: "0", startAmount: amount, endAmount: amount, recipient: to });
   const inj = (amount: string) => ({ itemType: 0, token: ZERO, identifierOrCriteria: "0", startAmount: amount, endAmount: amount, recipient: ME_EVM });
+  // Run-8 NV10: WINJ, the account's own coin wrapped, is INJ at INJ's price when Choice's list
+  // has none of its own (the fake's has none): before, it had no floor past a millionth.
+  const winj = (amount: string) => ({ itemType: 1, token: "0x0000000088827d2d103ee2d9A6b781773AE03FfB", identifierOrCriteria: "0", startAmount: amount, endAmount: amount, recipient: ME_EVM });
   for (const [consideration, why] of [
     [[usdt("1")], "one base unit"],
     [[usdt("900000")], "under a dollar"],
     [[inj("1")], "1 wei"],
     [[inj("100000000000000000")], "0.1 INJ, under a dollar at $8"],
+    [[winj("1000000000001")], "a WINJ sliver"],
+    [[winj("100000000000000000")], "0.1 WINJ, under a dollar at INJ's $8"],
   ] as const) {
     const risk = await review([...consideration]);
     assert.deepEqual([risk.level, risk.findings.some((f) => f.rule === "seaport_nothing_back")], ["red", true], `${why}: ${JSON.stringify(risk)}`);

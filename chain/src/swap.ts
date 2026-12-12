@@ -8,8 +8,11 @@
 // CosmWasm aggregator keeps part of some orderbook fills without showing it in the quote.
 
 import { CLIENT } from "./prices.ts";
-import { isObject, type Fetch } from "./pool.ts";
+import { isObject, readJson, type Fetch } from "./pool.ts";
 import type { Network } from "./networks.ts";
+
+/** The most a route answer may be: a quote and its steps. */
+const ROUTE_MAX = 1024 * 1024;
 
 /** Native INJ, as the API and the aggregator name it. */
 export const NATIVE = "0x0000000000000000000000000000000000000000";
@@ -71,7 +74,7 @@ export async function fetchRoute(fetch: Fetch, net: Network, req: RouteRequest):
   const r = await fetch(`${net.choice.api}/route?${q}`, { headers: { "x-client": CLIENT, accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
   let body: unknown = null;
   try {
-    body = await r.json();
+    body = await readJson(r, ROUTE_MAX);
   } catch {
     // Read below as no route.
   }

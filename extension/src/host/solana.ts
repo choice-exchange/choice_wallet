@@ -559,7 +559,17 @@ export function createSolana(d: SolanaDeps) {
     // to any token accounts the caller names (run-6). So the mints of the NFTs the account holds
     // among the accounts the transaction reads count as its own keys in another program's record.
     const readOnly = [...new Set([...keys.keys.filter((_, i) => !keys.writable[i]), ...keys.lookups.flatMap((l, i) => l.readonly.map((j) => tables[i]!.addresses[j] ?? ""))])].filter((a) => a && a !== owner && !written.includes(a));
-    const read = readOnly.length <= SIMULATE_MAX_ACCOUNTS ? await r.rawAccounts(readOnly).catch(() => []) : [];
+    // Not read (past the accounts the wallet reads at once, or the read failing: an answer
+    // too large, the node's error), it can't say no NFT the account holds is among them: a
+    // changed record is then only partly read (run-8 NV16: a site could pad or break the read
+    // to switch the check off).
+    let nftsUnread = readOnly.length > SIMULATE_MAX_ACCOUNTS;
+    const read = nftsUnread
+      ? []
+      : await r.rawAccounts(readOnly).catch(() => {
+          nftsUnread = true;
+          return [];
+        });
     const heldNfts = [...before, ...read].flatMap((a) => {
       const t = a ? tokenAccountOf(a) : null;
       return t && t.owner === owner && t.amount === 1n ? [base58ToBytes(t.mint)] : [];
@@ -646,7 +656,7 @@ export function createSolana(d: SolanaDeps) {
             const is = post ? keyAt(post.data, ownerKey) : -1;
             if (was < 0 && is < 0) {
               // A record naming an NFT the account holds: a position of its, changed.
-              if (heldNfts.some((m) => (pre && keyAt(pre.data, m) >= 0) || (post && keyAt(post.data, m) >= 0))) partial = true;
+              if (nftsUnread || heldNfts.some((m) => (pre && keyAt(pre.data, m) >= 0) || (post && keyAt(post.data, m) >= 0))) partial = true;
               return;
             }
             partial = true;
@@ -662,6 +672,10 @@ export function createSolana(d: SolanaDeps) {
           }
           // Named by who owns it now, before the transaction.
           accounts[a] = { owner: t.owner, mint: t.mint, ...(t0 ? { amount: t0.amount.toString() } : {}) };
+          // A Token-2022 account's extensions, past its 165 base bytes, hold what the base
+          // layout doesn't (a confidential transfer's encrypted balances): changed on one of the
+          // account's own, the change list is only part of what moves (run-8 NV17).
+          if ((t0?.owner === owner || t1?.owner === owner) && pre && post && !equalBytes(pre.data.subarray(165), post.data.subarray(165))) partial = true;
           // What the account holds before and after, by ownership: a token account it owned
           // before but not after is its whole balance leaving.
           const had = t0?.owner === owner ? t0.amount : 0n;
@@ -774,8 +788,10 @@ function simulationReason(e: SolanaSimulationError): string {
   return "This would fail on Solana now. Check your balances and try again.";
 }
 
-/** SPL Account Compression and Metaplex's copy of it: the trees compressed NFTs live in. */
-const COMPRESSION_PROGRAMS = new Set(["cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK", "mcmt6YrQEMKw8Mw43FmpRLmf7BqRnFMKmAcbxE3xkAW"]);
+/** SPL Account Compression and Metaplex's copy of it, the trees compressed NFTs live in; and
+ *  Light Protocol's account compression, whose state trees and queues hold ZK-compressed
+ *  tokens and SOL as hashed leaves, with no owner key in plain (run-8 NV15). */
+const COMPRESSION_PROGRAMS = new Set(["cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK", "mcmt6YrQEMKw8Mw43FmpRLmf7BqRnFMKmAcbxE3xkAW", "compr6CUsB5m2jS4Y3831ztGSTnDpnKJTKS95d64XVq"]);
 
 const equalBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 

@@ -269,6 +269,9 @@ export interface ApprovalChains {
   session?: Store;
   /** The NFT collections added by hand on a network. */
   addedNfts?(network: NetworkId): Promise<string[]>;
+  /** The Talis collections the NFT list finds the account holding one in (its scan), and
+   *  whether the scan missed some. */
+  talisHeld?(network: NetworkId, owner: string): Promise<{ held: string[]; incomplete: boolean }>;
   /** The Permit2 permits this wallet signed, shown until used, cancelled or ended. */
   permit2?: Permit2Records;
   /** The Seaport listings this wallet signed, shown until filled, cancelled or ended. */
@@ -397,7 +400,12 @@ export function createApprovals(sender: Sender, chains: ApprovalChains) {
       }
 
       const manager = NETWORKS[network].choice.clmmManager || null;
-      const cw721 = await cw721Permissions(client, address, ((await chains.addedNfts?.(network)) ?? []).filter((a) => a.startsWith("inj1") && a !== manager), unchecked, manager);
+      // Talis's collections the NFT list finds held are asked too: the tx index may not name
+      // them, and the list shows them anyway (run-8 NV8).
+      const talis = chains.talisHeld ? await chains.talisHeld(network, address).catch(() => ({ held: [], incomplete: true })) : { held: [], incomplete: false };
+      if (talis.incomplete && !unchecked.includes("CW721 approvals in Talis collections the wallet couldn't scan in full")) unchecked.push("CW721 approvals in Talis collections the wallet couldn't scan in full");
+      const added = [...((await chains.addedNfts?.(network)) ?? []), ...talis.held];
+      const cw721 = await cw721Permissions(client, address, [...new Set(added)].filter((a) => a.startsWith("inj1") && a !== manager), unchecked, manager);
 
       // Other EVM chains: those with a history index are picked above; the rest are named,
       // since the screen can't check them at all (run-6: "pick one above" pointed at tabs

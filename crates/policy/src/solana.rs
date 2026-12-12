@@ -721,7 +721,7 @@ fn handovers(ctx: &Context, out: &mut Vec<Finding>) {
                 "solana_compressed_tree",
                 Level::Red,
                 format!(
-                    "Changes compressed NFT tree {}: an NFT of this account's there could leave.",
+                    "Changes compressed state tree {}: a compressed NFT or token of this account's there could leave.",
                     short(account.unwrap_or("?"))
                 ),
                 params,

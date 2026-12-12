@@ -1,6 +1,6 @@
 //! Amounts leaving the account, against its balances.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use choice_wallet_core::address::parse_injective;
 use choice_wallet_evm::U256;
@@ -81,11 +81,15 @@ fn key(token: &str) -> String {
     }
 }
 
-/// `ctx.balances` by normalized key, worked out once per context: the first entry for a key
-/// wins, as a scan in order would find it (run-8: each lookup normalized every key, so a
-/// site's long coin list times its own CW20 spends stalled the worker for seconds).
+/// `ctx.balances` by normalized key, and `ctx.balances_unread` as normalized keys, each worked
+/// out once per context: the first balance for a key wins, as a scan in order would find it
+/// (run-8: each lookup normalized every key, so a site's long coin list times its own CW20
+/// spends stalled the worker for seconds; run-9: the unread list did the same).
 #[derive(Default)]
-pub struct BalanceKeys(std::cell::OnceCell<BTreeMap<String, Option<U256>>>);
+pub struct BalanceKeys(
+    std::cell::OnceCell<BTreeMap<String, Option<U256>>>,
+    std::cell::OnceCell<BTreeSet<String>>,
+);
 
 // Derived data, as `AddressForms` is: a copy works it out again, and it never makes two
 // contexts differ.
@@ -115,6 +119,21 @@ pub(crate) fn balance(ctx: &Context, token: &str) -> Option<U256> {
         m
     });
     keyed.get(&key(token)).copied().flatten()
+}
+
+/// Whether the host asked for `token`'s balance and couldn't read it: weighed as unknown,
+/// never as nothing to weigh (run-7, run-8 NV12). A bank denom is unread with the bank's read;
+/// a CW20 or ERC20 contract (`inj1…`, `0x…`: no bank denom starts so) only by name, since each
+/// is read on its own.
+pub(crate) fn balance_unread(ctx: &Context, token: &str) -> bool {
+    let unread = ctx.balance_keys.1.get_or_init(|| {
+        ctx.balances_unread
+            .iter()
+            .map(|c| key(c).to_ascii_lowercase())
+            .collect()
+    });
+    unread.contains(&key(token).to_ascii_lowercase())
+        || (ctx.bank_unread && !token.starts_with("0x") && !token.starts_with("inj1"))
 }
 
 /// What a token's total is for, as the warnings name it: sent, or held by the orderbook
@@ -180,7 +199,7 @@ impl Outflows {
                 // A balance the host asked for and couldn't read (past the review's cap, or
                 // the read failed) is not one with nothing to weigh: run-7 said so for an
                 // allowance, run-8 for what is sent, burned or held too.
-                if *used != Use::Move && ctx.balances_unread.iter().any(|c| c == token) {
+                if *used != Use::Move && balance_unread(ctx, token) {
                     out.push(finding(
                         "balance_unread",
                         Level::Amber,
@@ -305,6 +324,44 @@ mod tests {
         );
     }
 
+    /// Run-9: the unread list is keyed once per context too. A site's CW20 spends past the
+    /// host's read cap make that list long, and each outflow without a read balance asks it.
+    #[test]
+    fn unread_balances_are_keyed_once() {
+        use choice_wallet_core::EthAddress;
+        let unread: Vec<String> = (0..1_000u32)
+            .map(|i| {
+                let mut b = [0u8; 20];
+                b[..4].copy_from_slice(&i.to_be_bytes());
+                EthAddress::from_bytes(b).to_inj()
+            })
+            .collect();
+        let a = EthAddress::from_bytes([0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let ctx = Context {
+            balances_unread: unread,
+            ..Default::default()
+        };
+        // Every form of a listed contract is unread; another isn't.
+        for form in [a.to_inj(), a.to_checksum_hex(), a.to_checksum_hex().to_lowercase()] {
+            assert!(balance_unread(&ctx, &form), "{form}");
+        }
+        assert!(!balance_unread(&ctx, &EthAddress::from_bytes([0xee; 20]).to_inj()));
+        // 20,000 coins without a read balance against those 1,000 keys: one set lookup each.
+        // Before, each lookup normalized all 1,000: tens of seconds here.
+        let mut o = Outflows::default();
+        for i in 0..20_000 {
+            o.add_str(&format!("factory/{}/t{i}", a.to_inj()), "1");
+        }
+        let started = std::time::Instant::now();
+        let mut out = vec![];
+        o.check(&ctx, &mut out);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
     /// Run-8: a token the host couldn't read the balance of is weighed as unknown, not as
     /// nothing to weigh, for what is sent as for an allowance (run-7).
     #[test]
@@ -330,6 +387,26 @@ mod tests {
         };
         assert_eq!(check(&read, sent), [("most_of_balance", Level::Amber)]);
         assert_eq!(check(&Context::default(), sent), []);
+        // Run-8 NV12: the bank's read failed: a bank denom, and Injective's coin, are unread;
+        // a CW20 is read on its own, so the bank's failure says nothing of it.
+        let bank = Context {
+            bank_unread: true,
+            ..Default::default()
+        };
+        let inj = |o: &mut Outflows| o.add_str("inj", "400");
+        let factory = |o: &mut Outflows| o.add_str("factory/inj1zz7ewwq7e5hr9jrz4mxhacgmhpqh3vk7tclw4w/t", "1");
+        let native = |o: &mut Outflows| o.add_str("native", "1");
+        for used in [inj, factory, native] {
+            assert_eq!(check(&bank, used), [("balance_unread", Level::Amber)]);
+        }
+        assert_eq!(check(&bank, sent), []);
+        // A contract named unread in another case or form is the same contract.
+        let upper = Context {
+            balances_unread: vec!["0xABCDEF0000000000000000000000000000000001".into()],
+            ..Default::default()
+        };
+        let erc20 = |o: &mut Outflows| o.add_str("0xabcdef0000000000000000000000000000000001", "1");
+        assert_eq!(check(&upper, erc20), [("balance_unread", Level::Amber)]);
     }
 
     #[test]

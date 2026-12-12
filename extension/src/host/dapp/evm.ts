@@ -37,6 +37,10 @@ export function dollar(price: string | undefined, decimals: number): string | nu
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 /** The address eth_simulateV1's transfer tracing logs coin moves from. */
 const NATIVE_MOVES = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+/** Where Arc logs every move of its coin (USDC) as a Transfer at the coin's 18 decimals: a
+ *  native send, a call's value, its ERC20 face's transfers, mints and burns (Arc's "USDC
+ *  system events"). No contract can log from it. */
+const COIN_EMITTER = "0xfffffffffffffffffffffffffffffffffffffffe";
 /** keccak256("TransferSingle(address,address,address,uint256,uint256)"): ERC-1155. */
 const TRANSFER_SINGLE = "0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62";
 /** keccak256("TransferBatch(address,address,address,uint256[],uint256[])"): ERC-1155. */
@@ -55,7 +59,7 @@ const MAX_SIMULATED_LOGS = 512;
 /** The most moves read from one simulation (an ERC-1155 batch log holds up to 256): past it,
  *  the rest aren't read, and the simulation is only part of what it moves (run-5). */
 const MAX_SIMULATED_MOVES = 4096;
-type EvmMove = { token: string; from: string; to: string; amount: string; nft: boolean; id?: string };
+export type EvmMove = { token: string; from: string; to: string; amount: string; nft: boolean; id?: string };
 /** A simulation as read: its moves, and whether that is all of them; or why it didn't run
  *  (`reverted`: the call itself failed in it). */
 /** `unread`: the simulation ran, or may have, and its answer couldn't be read (too large, garbled,
@@ -138,6 +142,40 @@ const FUNGIBLE_CALLS: ReadonlySet<string> = new Set(["0x095ea7b3", "0x39509351",
 /** Gas a dapp's EVM transaction may use, at most (Injective charges the whole limit). */
 const EVM_MAX_GAS = 10_000_000n;
 
+/** A simulation's moves with a USDC-gas chain's coin (Arc's) as the one balance it is. The
+ *  simulation names it three ways: the system emitter's Transfer logs, its ERC20 face's
+ *  (0x3600…, 6 decimals) and eth_simulateV1's transfer tracing. Netted apart, one move could
+ *  count twice, or a drain pulled through the face and passed on as the coin not be seen as
+ *  passed on (run-8's deferred Arc unit). Each emitter log is one move of the coin; a face log
+ *  or a traced move that twins one (same from, to and amount at the coin's decimals) is that
+ *  move again, and one without a twin is a move of its own, at the coin's decimals. Other
+ *  chains' moves are as read. */
+export function oneCoin(moves: readonly EvmMove[], chain: AnyChain): EvmMove[] {
+  if (chain.added || !chain.gasIsUsdc || !chain.usdc) return [...moves];
+  const face = chain.usdc.toLowerCase();
+  const scale = 10n ** BigInt(chain.native.decimals - 6);
+  const key = (m: EvmMove, amount: bigint) => `${m.from} ${m.to} ${amount}`;
+  const logged = new Map<string, number>();
+  for (const m of moves) if (m.token === COIN_EMITTER && !m.nft) logged.set(key(m, BigInt(m.amount)), (logged.get(key(m, BigInt(m.amount))) ?? 0) + 1);
+  // A face log and a traced move may each twin the same emitter log.
+  const [faceLeft, tracedLeft] = [new Map(logged), new Map(logged)];
+  const twin = (left: Map<string, number>, k: string) => {
+    const n = left.get(k) ?? 0;
+    if (n > 0) left.set(k, n - 1);
+    return n > 0;
+  };
+  return moves.flatMap((m): EvmMove[] => {
+    if (m.nft) return [m];
+    if (m.token === COIN_EMITTER) return [{ ...m, token: "native" }];
+    if (m.token === face) {
+      const amount = BigInt(m.amount) * scale;
+      return twin(faceLeft, key(m, amount)) ? [] : [{ ...m, token: "native", amount: amount.toString() }];
+    }
+    if (m.token === "native") return twin(tracedLeft, key(m, BigInt(m.amount))) ? [] : [m];
+    return [m];
+  });
+}
+
 /** The dollar floors of an EVM chain other than Injective's, from the wallet's prices by key:
  *  its coin (`native`) and, on a built-in chain, its USDC. On a chain whose coin is USDC
  *  (Arc) the coin is priced as the USDC it is, at the coin's decimals (run-8: it had no price,
@@ -155,7 +193,7 @@ export function chainFloors(chain: AnyChain, prices: ReadonlyMap<string, string>
 }
 
 export function createEvmSite(core: SiteCore) {
-  const { h, isConnected, connect, ask, sign, disconnect, inGrantTurn } = core;
+  const { h, isConnected, connect, ask, sign, disconnect, inGrantTurn, metered } = core;
 
   /** The EVM chain a site is on, on this network: a connected site's own pick, Injective's
    *  EVM side otherwise. The pick is part of the grant: a site without one is served as one
@@ -384,7 +422,9 @@ export function createEvmSite(core: SiteCore) {
   async function simulateMoves(rpc: EvmRpc, tx: { from: string; to: string; value: string; data: string }): Promise<Simulated | null> {
     const unreadable = { failed: "The node's simulation couldn't be read.", reverted: false, unread: true };
     try {
-      const out = await rpc.call("eth_simulateV1", [{ blockStateCalls: [{ calls: [{ from: tx.from, to: tx.to, value: tx.value, data: tx.data }] }], traceTransfers: true }, "latest"]);
+      // The node giving up on it (a time limit, -32603) is an unread simulation, as any other
+      // node error a site's call can cause: not the network down (run-8 NV11).
+      const out = await rpc.call("eth_simulateV1", [{ blockStateCalls: [{ calls: [{ from: tx.from, to: tx.to, value: tx.value, data: tx.data }] }], traceTransfers: true }, "latest"], { nodeErrors: true });
       const block = Array.isArray(out) && isObject(out[0]) ? out[0] : null;
       const call = block && Array.isArray(block["calls"]) && isObject(block["calls"][0]) ? block["calls"][0] : null;
       if (!call) return unreadable;
@@ -500,6 +540,8 @@ export function createEvmSite(core: SiteCore) {
       tokens,
       context: {
         balances: held === null ? {} : { native: held.toString() },
+        // Unread, weighed as unknown (run-8 NV12).
+        ...(held === null ? { balances_unread: ["native"] } : {}),
         symbols: { native: chain.native.symbol, ...(usdcKnown ? { [usdcKnown]: "USDC" } : {}) },
         ...(usdcKnown ? { decimals: { [usdcKnown]: 6 } } : {}),
         ...(from ? { endpoint_from: from } : {}),
@@ -552,6 +594,10 @@ export function createEvmSite(core: SiteCore) {
           const f = dollar(priced[t.denom]?.priceUsd, t.decimals);
           if (f) out[t.key] = f;
         }
+        // WINJ is the account's own coin wrapped (sameCoin): INJ's price when Choice's list has
+        // none of its own, so it isn't unpriced past a millionth (run-8 NV10).
+        const winj = net.choice.wrappedInj.toLowerCase();
+        if (coin && !out[winj]) out[winj] = coin;
       } else if (h.chainPrices) {
         // Read whatever the USD display says, as Injective's are (run-8: with it off, every
         // other chain lost its floors).
@@ -600,7 +646,8 @@ export function createEvmSite(core: SiteCore) {
           const filled = await fillEvmTx(network, chain, await me(), tx);
           const request = { evm_transaction: { chain: chain.caip2, tx: filled.tx } };
           const rpc = await rpcFor(network, chain);
-          const moves = await simulateMoves(rpc, filled.tx);
+          const read = await simulateMoves(rpc, filled.tx);
+          const moves = read && "moves" in read ? { ...read, moves: oneCoin(read.moves, chain) } : read;
           const from = filled.tx.from.toLowerCase();
           const coin = chain.kind === "injective" ? "inj" : `native:${chain.caip2}`;
           const sim: { extra?: Record<string, unknown>; simulation?: { ok: true; changes: { denom: string; amount: string }[]; partial?: boolean } | { ok: false; error: string } } = !moves
@@ -646,6 +693,8 @@ export function createEvmSite(core: SiteCore) {
           // Permit2's approve(token, spender, amount, expiration) names its token in calldata,
           // read in its exact form only (run-8: a site's over the balance read as capped).
           const held: Record<string, string> = {};
+          // A balance the read didn't answer is weighed as unknown (run-8 NV12).
+          const unread: string[] = [];
           const sel = filled.tx.data.slice(0, 10).toLowerCase();
           const arg0 = filled.tx.data.slice(10, 74);
           const permit2Token = sel === "0x87517c45" && /^0x[0-9a-fA-F]{264}$/.test(filled.tx.data) && /^0{24}/.test(arg0) ? `0x${arg0.slice(24)}` : null;
@@ -653,11 +702,15 @@ export function createEvmSite(core: SiteCore) {
           if (token) {
             const [b] = await rpc.erc20Balances([token], from).catch(() => [null]);
             if (typeof b === "bigint") held[token.toLowerCase()] = b.toString();
+            else unread.push(token.toLowerCase());
           }
+          const unreadCtx = unread.length > 0 ? { balances_unread: unread } : {};
           // What comes back counts only in a token the wallet lists here: name them for the rules.
-          if (chain.kind === "injective") return { request, checkedBy: filled.checkedBy, ...sim, extra: { ...sim.extra, ...signatureContext(network, chain).extra, ...funded, balances: held } };
+          if (chain.kind === "injective") return { request, checkedBy: filled.checkedBy, ...sim, extra: { ...sim.extra, ...signatureContext(network, chain).extra, ...funded, balances: held, ...unreadCtx } };
           const extra = await elsewhere(network, chain, rpc, filled.tx.to, filled.held);
           Object.assign(extra.context, funded, { balances: { ...extra.context.balances, ...held } });
+          const unreadAll = [...(extra.context.balances_unread ?? []), ...unread];
+          if (unreadAll.length > 0) Object.assign(extra.context, { balances_unread: unreadAll });
           // The tokens the simulation moves, named (a few: each is a read of the token).
           for (const c of sim.simulation?.ok ? sim.simulation.changes : []) {
             if (!c.denom.startsWith("evm:") || extra.tokens[c.denom] || Object.keys(extra.tokens).length >= 8) continue;
@@ -773,7 +826,11 @@ export function createEvmSite(core: SiteCore) {
         return evmSign(origin, method, params);
     }
     if (REFUSED[method]) return no(UNSUPPORTED, REFUSED[method]);
-    if (READS.has(method)) return { result: await (await readerFor(origin, network, await siteChain(origin, network))).call(method, Array.isArray(params) ? params : []) };
+    if (READS.has(method)) {
+      const args = Array.isArray(params) ? params : [];
+      // Counted before the chain is read: an over-share read costs nothing (run-8 NV9).
+      return { result: await metered(origin, JSON.stringify(args).length, async () => (await readerFor(origin, network, await siteChain(origin, network))).call(method, args)) };
+    }
     return null;
   }
 

@@ -8,7 +8,7 @@
 // the zero address); a bank denom maps to its address through the chain's erc20 module
 // (`Lcd.tokenPairs`), read from the user's own endpoints.
 
-import { isObject, type Fetch } from "./pool.ts";
+import { isObject, readJson, type Fetch } from "./pool.ts";
 import { formatUnits } from "./units.ts";
 
 export const CHOICE_PRICES = "https://evm-api.choice.exchange/prices";
@@ -28,7 +28,7 @@ export interface PriceList {
 export async function fetchPrices(fetch: Fetch, url = CHOICE_PRICES): Promise<PriceList> {
   const r = await fetch(url, { headers: { "x-client": CLIENT }, signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`prices: HTTP ${r.status}`);
-  const body: unknown = await r.json();
+  const body: unknown = await readJson(r);
   if (!isObject(body) || !Array.isArray(body["prices"])) throw new Error("prices: unexpected response");
   const prices = new Map<string, string>();
   const pooled = new Set<string>();
@@ -94,7 +94,7 @@ function decimal(v: unknown): string | null {
 export async function fetchJupiterPrices(fetch: Fetch, mints: readonly string[], url = JUPITER_PRICES): Promise<Map<string, string>> {
   const r = await fetch(`${url}?ids=${mints.map(encodeURIComponent).join(",")}`, { signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`Jupiter prices: HTTP ${r.status}`);
-  const body: unknown = await r.json();
+  const body: unknown = await readJson(r);
   if (!isObject(body)) throw new Error("Jupiter prices: unexpected response");
   const out = new Map<string, string>();
   for (const m of mints) {
@@ -110,7 +110,7 @@ export async function fetchJupiterPrices(fetch: Fetch, mints: readonly string[],
 export async function fetchLlamaPrices(fetch: Fetch, keys: readonly string[], url = LLAMA_PRICES): Promise<Map<string, string>> {
   const r = await fetch(`${url}/${keys.join(",")}`, { signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`DefiLlama prices: HTTP ${r.status}`);
-  const body: unknown = await r.json();
+  const body: unknown = await readJson(r);
   const coins = isObject(body) ? body["coins"] : null;
   if (!isObject(coins)) throw new Error("DefiLlama prices: unexpected response");
   // Keys come back as asked, though an address's case may not.
@@ -135,7 +135,7 @@ export const SOLANA_USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
 export async function fetchLlamaChanges(fetch: Fetch, keys: readonly string[], url = LLAMA_CHANGES): Promise<Map<string, number>> {
   const r = await fetch(`${url}/${keys.join(",")}?period=24h`, { signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`DefiLlama changes: HTTP ${r.status}`);
-  const body: unknown = await r.json();
+  const body: unknown = await readJson(r);
   const coins = isObject(body) ? body["coins"] : null;
   if (!isObject(coins)) throw new Error("DefiLlama changes: unexpected response");
   const lower = new Map(Object.entries(coins).map(([k, v]) => [k.toLowerCase(), v]));
@@ -172,7 +172,7 @@ export async function fetchLlamaChart(fetch: Fetch, keys: readonly string[], ran
   const { seconds, period, span } = RANGE[range];
   const r = await fetch(`${url}/${keys.join(",")}?start=${Math.floor(nowSec - seconds)}&span=${span}&period=${period}`, { signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error(`DefiLlama chart: HTTP ${r.status}`);
-  const body: unknown = await r.json();
+  const body: unknown = await readJson(r);
   const coins = isObject(body) ? body["coins"] : null;
   if (!isObject(coins)) throw new Error("DefiLlama chart: unexpected response");
   const lower = new Map(Object.entries(coins).map(([k, v]) => [k.toLowerCase(), v]));

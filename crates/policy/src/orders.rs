@@ -188,6 +188,28 @@ fn price_far(
 /// A derivative order: what it opens or closes, weighed against the market's mark price when
 /// the host read it (a stop or take against its trigger). Margin "0" only reduces a position
 /// (the chain's reduce-only order).
+/// An order from a trading account in cross margin: the wallet weighs margin and leverage as
+/// isolated, while there the order holds nothing of its own and every position and deposit in
+/// its quote currency backs it, so the margin shown doesn't bound what it risks (run-8 NV5).
+fn cross_margin(ctx: &Context, subaccount: &str, params: &serde_json::Value, out: &mut Vec<Finding>) {
+    let s = subaccount.to_ascii_lowercase();
+    if ctx.cross_margin_subaccounts.contains(&s) {
+        out.push(finding(
+            "cross_margin",
+            Level::Amber,
+            "Trades from an account in cross margin: everything held there in this currency backs it, not only the margin shown.".into(),
+            params.clone(),
+        ));
+    } else if ctx.risk_modes_unread.contains(&s) {
+        out.push(finding(
+            "cross_margin_unread",
+            Level::Amber,
+            "The wallet couldn't read whether this trading account is in cross margin, where more than the margin shown backs it.".into(),
+            params.clone(),
+        ));
+    }
+}
+
 pub(crate) fn derivative_order(ctx: &Context, o: &PerpOrder, outflows: Option<&mut Outflows>, out: &mut Vec<Finding>) {
     let facts = ctx.perp_markets.get(o.market_id);
     let name = market_name(ctx, Book::Derivative, o.market_id);
@@ -210,6 +232,7 @@ pub(crate) fn derivative_order(ctx: &Context, o: &PerpOrder, outflows: Option<&m
     let (owner, _) = owner_and_nonce(o.subaccount_id);
     other_account(o.sender, o.subaccount_id, "Trades from", &params, out);
     unshown_order(o.sender, o.subaccount_id, &params, out);
+    cross_margin(ctx, o.subaccount_id, &params, out);
     let (p, q, m) = (
         num(o.price).unwrap_or(0.0),
         num(o.quantity).unwrap_or(0.0),
@@ -766,6 +789,33 @@ mod tests {
             let a = grade(O { nonce: 9, ..o.clone() }.msg(), &ctx());
             assert!(!rules(&a).contains(&"exchange_order_unshown"));
         }
+    }
+
+    /// Run-8 NV5: an order from a trading account in cross margin, or whose mode couldn't be
+    /// read, is amber: the margin shown doesn't bound what backs it there.
+    #[test]
+    fn orders_from_a_cross_margin_account() {
+        let o = O::perp(true, true, "1", "1", "1");
+        let id = sub(MY_HEX, 3).to_ascii_lowercase();
+        let base = grade(O { nonce: 3, ..o.clone() }.msg(), &ctx());
+        assert!(!rules(&base).contains(&"cross_margin"));
+        let cross = Context {
+            cross_margin_subaccounts: vec![id.clone()],
+            ..ctx()
+        };
+        let a = grade(O { nonce: 3, ..o.clone() }.msg(), &cross);
+        assert!(rules(&a).contains(&"cross_margin"), "{:?}", rules(&a));
+        assert!(a.level >= Level::Amber);
+        // Another account of the same owner is as it was.
+        let a = grade(O { nonce: 4, ..o.clone() }.msg(), &cross);
+        assert!(!rules(&a).contains(&"cross_margin"));
+        let unread = Context {
+            risk_modes_unread: vec![id],
+            ..ctx()
+        };
+        let a = grade(O { nonce: 3, ..o }.msg(), &unread);
+        assert!(rules(&a).contains(&"cross_margin_unread"), "{:?}", rules(&a));
+        assert!(a.level >= Level::Amber);
     }
 
     #[test]

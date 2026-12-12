@@ -282,6 +282,37 @@ test("Permit2 permits are read exactly, or not signed", async () => {
   assert.equal(after.unchecked, true);
 });
 
+// Run-8 NV14: a used PermitSingle's record was dropped once the pair's nonce passed it, though
+// the same Permit2 answer showed the allowance it set still standing; others() then rested on
+// the EVM index having its Permit log. It is kept while Permit2 shows the allowance, past the
+// signature's own deadline up to the allowance's end.
+test("a used Permit2 allowance permit is kept while its allowance stands", async () => {
+  const local = new Map<string, unknown>();
+  const store = { get: async (keys: string[]) => Object.fromEntries(keys.filter((k) => local.has(k)).map((k) => [k, local.get(k)])), set: async (items: Record<string, unknown>) => void Object.entries(items).forEach(([k, v]) => local.set(k, v)), remove: async (keys: string[]) => void keys.forEach((k) => local.delete(k)) };
+  let t = 1000;
+  const p2 = createPermit2(store, () => t);
+  const owner = "0x9858effd232b4033e47d90003d41ec34ecaeda94";
+  const spender = "0x5555555555555555555555555555555555555555";
+  const domain = { name: "Permit2", chainId: 1776, verifyingContract: PERMIT2 };
+  await p2.record(owner, { domain, primaryType: "PermitSingle", message: { details: { token: USDT_ERC20, amount: "10000000", expiration: "90000", nonce: "0" }, spender, sigDeadline: "2000" } });
+  let answer = { amount: 10_000_000n, expiration: 90_000, nonce: 1 };
+  const rpc = { permit2Allowances: async () => [answer], permit2NonceBitmaps: async () => [] } as unknown as Parameters<typeof p2.live>[2];
+  // An index that hasn't caught up: complete, and no pair.
+  const index = { permit2Approvals: async () => ({ pairs: [], complete: true }) } as unknown as Parameters<typeof p2.others>[4];
+  const spenders = async () => (await p2.others("eip155:1776", owner, USDT_ERC20, [], index, rpc!)).spenders;
+  // Used (the nonce moved on), its allowance standing: still someone who can take it.
+  assert.deepEqual(await spenders(), [spender]);
+  // Past its signature's deadline, the allowance still standing until 90000.
+  t = 5000;
+  assert.deepEqual(await spenders(), [spender]);
+  // Spent or revoked, or ended: gone.
+  answer = { amount: 0n, expiration: 90_000, nonce: 1 };
+  assert.deepEqual(await spenders(), []);
+  answer = { amount: 10_000_000n, expiration: 90_000, nonce: 1 };
+  t = 90_001;
+  assert.deepEqual(await spenders(), []);
+});
+
 test("refusals: no route, an answer for another pair, an old quote, more than held", async () => {
   const net = chain({ balances: { inj: 3n * INJ } });
   const { service, session } = await wallet(net);

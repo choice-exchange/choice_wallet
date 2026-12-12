@@ -15,6 +15,7 @@ import { createService, dappOrigin, fromOwnPage, type Store } from "./host/servi
 import { callVault } from "./host/vault";
 import { MAX_REQUEST } from "./limits";
 import { notifyConnected } from "./notify";
+import { guarded } from "./storageGuard";
 import { APPROVAL, APPROVAL_CONNECT_HEIGHT, APPROVAL_LOCKED_HEIGHT } from "./approvalSize";
 
 /** Set by build.mjs: true only in a build for testing sites on this machine (`--local-sites`,
@@ -22,8 +23,9 @@ import { APPROVAL, APPROVAL_CONNECT_HEIGHT, APPROVAL_LOCKED_HEIGHT } from "./app
 declare const LOCAL_SITES: boolean;
 
 // Content scripts never read the wallet's storage (the vault, sealed secrets, grants,
-// endpoints): only the extension's own pages and this worker.
-void chrome.storage.local.setAccessLevel({ accessLevel: chrome.storage.AccessLevel.TRUSTED_CONTEXTS }).catch(() => {});
+// endpoints): only the extension's own pages and this worker. Until the browser has set that,
+// the storage isn't used, and if it refuses, never (./storageGuard.ts).
+const storageProtected = chrome.storage.local.setAccessLevel({ accessLevel: chrome.storage.AccessLevel.TRUSTED_CONTEXTS });
 
 let ready: Promise<unknown> | null = null;
 const vaultReady = () => (ready ??= init({ module_or_path: chrome.runtime.getURL("vault/choice_wallet_wasm_bg.wasm") }));
@@ -68,7 +70,7 @@ const service = createService({
       throw e;
     }
   },
-  local: store(chrome.storage.local),
+  local: guarded(store(chrome.storage.local), storageProtected),
   session: store(chrome.storage.session),
   fetch: (input, init) => fetch(input, init),
   scheduleLock(minutes) {

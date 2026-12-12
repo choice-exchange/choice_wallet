@@ -197,10 +197,13 @@ test("a removed account's open permits and listings stay until they end", async 
   const b = two[1]!.addresses["eip155:1776"]!.toLowerCase();
   const later = Math.floor(Date.now() / 1000) + 3600;
   const past = Math.floor(Date.now() / 1000) - 3600;
-  const permit = (deadline: number, nonce: string) => ({ token: "0x" + "11".repeat(20), spender: "0x" + "22".repeat(20), kind: "allowance", nonce, deadline, amount: "1" });
+  const permit = (deadline: number, nonce: string, expiration?: number) => ({ token: "0x" + "11".repeat(20), spender: "0x" + "22".repeat(20), kind: "allowance", nonce, deadline, amount: "1", ...(expiration === undefined ? {} : { expiration }) });
   const listing = (end: number, hash: string) => ({ hash, order: {}, end, counter: "0", offer: [] });
+  // Run-9: a used allowance permit (its signature's deadline past, its allowance's expiration
+  // ahead) stays while its allowance does (run-8 NV14); one whose expiration has passed goes.
+  const used = permit(past, "4", later);
   await local.set({
-    permit2_signed: { [`eip155:1776 ${b}`]: [permit(past, "1"), permit(later, "2")], [`eip155:8453 ${b}`]: [permit(past, "3")] },
+    permit2_signed: { [`eip155:1776 ${b}`]: [permit(past, "1"), permit(later, "2"), used, permit(past, "5", past)], [`eip155:8453 ${b}`]: [permit(past, "3")] },
     permit2_overflow: { [`eip155:1776 ${b}`]: later, [`eip155:8453 ${b}`]: past },
     seaport_signed: { [`eip155:1776 ${b}`]: [listing(later, "0xaa"), listing(past, "0xbb")], [`eip155:8453 ${b}`]: [listing(past, "0xcc")] },
     seaport_overflow: { [`eip155:1776 ${b}`]: later, [`eip155:8453 ${b}`]: past },
@@ -208,7 +211,7 @@ test("a removed account's open permits and listings stay until they end", async 
   ok(await service.handle({ type: "remove_account", index: 1 }));
   await service.settled();
   const got = (await local.get(["permit2_signed", "permit2_overflow", "seaport_signed", "seaport_overflow"])) as Record<string, Record<string, unknown>>;
-  assert.deepEqual(got["permit2_signed"], { [`eip155:1776 ${b}`]: [permit(later, "2")] });
+  assert.deepEqual(got["permit2_signed"], { [`eip155:1776 ${b}`]: [permit(later, "2"), used] });
   assert.deepEqual(got["permit2_overflow"], { [`eip155:1776 ${b}`]: later });
   assert.deepEqual(got["seaport_signed"], { [`eip155:1776 ${b}`]: [listing(later, "0xaa")] });
   assert.deepEqual(got["seaport_overflow"], { [`eip155:1776 ${b}`]: later });

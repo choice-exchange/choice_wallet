@@ -14,7 +14,7 @@
 // Each chain's requests are handled in its own file (./evm.ts, ./cosmos.ts, ./solana.ts);
 // this one keeps the grants, the requests waiting and the approval window's side.
 
-import { boundErc20, chainByCaip2, ChainError, evmAddress, evmDenom, isObject, knownToken, knownTokens, NETWORKS, Unreachable, valueLost, type Coin, type NetworkId } from "@choice-wallet/chain";
+import { boundErc20, chainByCaip2, ChainError, riskModes, evmAddress, evmDenom, isObject, knownToken, knownTokens, NETWORKS, Unreachable, valueLost, type Coin, type NetworkId } from "@choice-wallet/chain";
 import type { AccountInfo, Connection, CosmosDisplay, DappRequest, DappReview, DeviceRequest, Result, Risk } from "@choice-wallet/ui/protocol";
 
 import { permitsOf } from "../permit2";
@@ -22,7 +22,8 @@ import { displayDenoms } from "../send";
 import { fail, randomId, turns, type Turn } from "../util";
 import { createCosmosSite } from "./cosmos";
 import { createEvmSite } from "./evm";
-import { INTERNAL, INVALID_PARAMS, no, PENDING, UNAUTHORIZED, UNSUPPORTED, USER_REJECTED, type DappHost, type DappReply, type Grants, type Named, type Waiting } from "./shared";
+import { createMeter, Limited } from "./meter";
+import { INTERNAL, INVALID_PARAMS, LIMIT_EXCEEDED, no, PENDING, UNAUTHORIZED, UNSUPPORTED, USER_REJECTED, type DappHost, type DappReply, type Grants, type Named, type Waiting } from "./shared";
 import { createSolanaSite } from "./solana";
 import { marketFacts, marketsOf } from "./markets";
 import { recipientsOf } from "./recipients";
@@ -184,7 +185,8 @@ export function createDapps(h: DappHost) {
     return ask({ build, finish, ...(named ? { named } : {}) }, { origin, network, kind: "sign", method });
   }
 
-  const core = { h, isConnected, connect, ask, sign, disconnect, inGrantTurn };
+  const metered = createMeter();
+  const core = { h, isConnected, connect, ask, sign, disconnect, inGrantTurn, metered };
   const sites = [createEvmSite(core), createCosmosSite(core), createSolanaSite(core)];
 
   /** Handle one message from a page, at `origin`. */
@@ -200,6 +202,7 @@ export function createDapps(h: DappHost) {
       return no(UNSUPPORTED, `${method} isn't supported.`);
     } catch (e) {
       if (e instanceof ChainError) return no(INTERNAL, e.message);
+      if (e instanceof Limited) return no(LIMIT_EXCEEDED, e.message);
       if (e instanceof Unreachable) return no(INTERNAL, "Couldn't reach the network.");
       if (e instanceof RangeError) return no(INVALID_PARAMS, e.message);
       throw e;
@@ -296,6 +299,13 @@ export function createDapps(h: DappHost) {
           Object.assign(more, { perp_markets: facts.perp_markets, spot_markets: facts.spot_markets, symbols: { ...symbols, ...facts.symbols } });
         } catch (e) {
           if (!(e instanceof Unreachable || e instanceof ChainError)) throw e;
+        }
+        // Which of its trading accounts are in cross margin, where the margin shown doesn't
+        // bound what an order risks (run-8 NV5).
+        if (named.perpAccounts?.length) {
+          const modes = await riskModes(await h.sender.lcd(network), named.perpAccounts);
+          if (modes.cross.length) more["cross_margin_subaccounts"] = modes.cross;
+          if (modes.unread.length) more["risk_modes_unread"] = modes.unread;
         }
         priced = named.orders;
       }
@@ -433,15 +443,19 @@ export function createDapps(h: DappHost) {
   async function reviewContext(network: NetworkId, account: AccountInfo, origin: string, known: boolean) {
     const net = NETWORKS[network];
     const balances: Record<string, string> = {};
+    // Unread, the rules weigh every bank denom as unknown, not as nothing to weigh (run-8 NV12:
+    // a site that could fail this read took most_of_balance and its kin off its review).
+    let bank_unread = false;
     try {
       const me = account.addresses[net.cosmos]!;
       for (const c of await (await h.sender.lcd(network)).balances(me)) balances[c.denom] = c.amount;
       if (balances["inj"]) balances["native"] = balances["inj"];
     } catch (e) {
       if (!(e instanceof Unreachable || e instanceof ChainError)) throw e;
+      bank_unread = true;
     }
     // The pinned CW20 adapter is the wallet's conversion; any other redeem-shaped contract is new.
-    return { origin, origin_known: known, balances, known_contracts: [net.cw20Adapter], symbols: { native: "INJ", inj: "INJ" }, ...(await h.sender.riskFacts(network, null)) };
+    return { origin, origin_known: known, balances, ...(bank_unread ? { bank_unread } : {}), known_contracts: [net.cw20Adapter], symbols: { native: "INJ", inj: "INJ" }, ...(await h.sender.riskFacts(network, null)) };
   }
 
   /** Whether request `w` is still waiting: nothing has ended it since it was claimed. */
@@ -613,7 +627,9 @@ const balancesIn = (c: unknown): Record<string, string> => (isObject(c) && isObj
 /** A review context with a builder's extra facts added: its balances join the context's
  *  rather than replace them. */
 function withExtra(base: Record<string, unknown>, extra: Record<string, unknown> | undefined): Record<string, unknown> {
-  return { ...base, ...extra, balances: { ...balancesIn(base), ...balancesIn(extra) } };
+  // What either couldn't read stays unread: the other's list doesn't replace it (run-8 NV12).
+  const unread = [...new Set([base, extra ?? {}].flatMap((x) => (Array.isArray(x["balances_unread"]) ? x["balances_unread"].filter((t): t is string => typeof t === "string") : [])))];
+  return { ...base, ...extra, balances: { ...balancesIn(base), ...balancesIn(extra) }, ...(unread.length > 0 ? { balances_unread: unread } : {}) };
 }
 
 /** CW20 calls that spend the signer's own tokens, or let someone else take them. */
