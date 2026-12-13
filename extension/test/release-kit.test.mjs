@@ -278,3 +278,49 @@ test("the store may add only its signed hashes and its own update URL", () => {
   assert.deepEqual(compare([...release, ["_metadata/verified_contents.json", Buffer.from("[]")]], release), []);
   assert.deepEqual(compare([...release, ["_metadata/abc", Buffer.from("console.log(2)")]], release), ["not in the release: _metadata/abc"]);
 });
+
+// Run-10 (run-8 NV19): the watchdog's second-maintainer check excluded only who last ran the
+// release, so a re-run by anyone let the tag pusher's own approval count, and approvals of any
+// attempt counted. The step runs here as written, against a fake `gh` answering from fixtures.
+test("the watchdog counts only a second maintainer's approval of a first attempt", async (t) => {
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync, readFileSync, writeFileSync, chmodSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  if (spawnSync("jq", ["--version"]).status !== 0) return t.skip("no jq here");
+  const wf = readFileSync(new URL("../../.github/workflows/watchdog.yml", import.meta.url), "utf8").split("\n");
+  const from = wf.findIndex((l) => l.includes("uri=$(jq -r"));
+  const to = wf.findIndex((l, i) => i > from && l.includes("second maintainer\"; exit 1"));
+  assert.ok(from > 0 && to > from, "the step's lines");
+  const step = wf.slice(from, to + 2).map((l) => l.replace(/^ {10}/, "")).join("\n");
+  const dir = mkdtempSync(join(tmpdir(), "watchdog-"));
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/usr/bin/env bash
+path=$2; shift 2; filter=.
+while [ $# -gt 0 ]; do case $1 in --jq) filter=$2; shift 2;; *) shift;; esac; done
+case $path in */approvals) f=${dir}/approvals.json ;; */actions/runs/*) f=${dir}/run.json ;; *) exit 2 ;; esac
+jq -r "$filter" "$f"
+`,
+  );
+  chmodSync(join(dir, "gh"), 0o755);
+  const approval = (state, login) => ({ state, user: { login }, environments: [{ name: "release" }] });
+  const passes = (attempt, run, approvals) => {
+    writeFileSync(join(dir, "run.json"), JSON.stringify(run));
+    writeFileSync(join(dir, "approvals.json"), JSON.stringify(approvals));
+    const attested = JSON.stringify([{ x: { runInvocationURI: `https://github.com/o/r/actions/runs/4242/attempts/${attempt}` } }]);
+    const env = { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", version: "9.9.9", attested };
+    return spawnSync("bash", ["-c", `set -eu\n${step}`], { env }).status === 0;
+  };
+  const run = (actor, triggering, attempt = 1) => ({ actor: { login: actor }, triggering_actor: { login: triggering }, run_attempt: attempt });
+  // A second maintainer approved the pusher's run: passes.
+  assert.equal(passes(1, run("p", "p"), [approval("approved", "q")]), true);
+  // The pusher's own approval, however the run was re-run, or by a later attempt: never.
+  assert.equal(passes(1, run("p", "p"), [approval("approved", "p")]), false);
+  assert.equal(passes(1, run("p", "q", 2), [approval("approved", "p")]), false);
+  assert.equal(passes(1, run("p", "github-actions[bot]", 2), [approval("approved", "p")]), false);
+  assert.equal(passes(2, run("p", "q", 2), [approval("approved", "r")]), false);
+  // Whoever re-ran or pushed doesn't count either; nor does a rejection.
+  assert.equal(passes(1, run("q", "p"), [approval("approved", "p")]), false);
+  assert.equal(passes(1, run("p", "p"), [approval("rejected", "q")]), false);
+});
