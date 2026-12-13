@@ -194,7 +194,11 @@ fn seaport_order(
                 "Offers NFT #{} of collection {} named as a token amount{}.",
                 n.amount,
                 short(&n.token),
-                if partial { ", and others of it as the order is partly filled" } else { "" }
+                if partial {
+                    ", and others of it as the order is partly filled"
+                } else {
+                    ""
+                }
             ),
             json!({ "collection": n.token, "token_id": n.amount.to_string(), "partial": partial }),
         ));
@@ -1277,6 +1281,10 @@ mod tests {
             );
         }
         let plain = order(1, 0, &ctx);
-        assert!(!plain.findings.iter().any(|f| f.rule == "seaport_nft_as_token"), "{:?}", plain.findings);
+        assert!(
+            !plain.findings.iter().any(|f| f.rule == "seaport_nft_as_token"),
+            "{:?}",
+            plain.findings
+        );
     }
 }

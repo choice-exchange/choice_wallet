@@ -1185,7 +1185,10 @@ fn clmm_position(
                         .ok()
                         .filter(|m| m.len() == 1)
                         .and_then(|m| m.keys().next().cloned());
-                    if !matches!(named.as_deref(), Some("collect" | "mint_position" | "increase_liquidity")) {
+                    if !matches!(
+                        named.as_deref(),
+                        Some("collect" | "mint_position" | "increase_liquidity")
+                    ) {
                         return false;
                     }
                     out.push(finding(
@@ -1371,8 +1374,14 @@ mod tests {
             assert_eq!((level, rules), (Level::Info, vec!["position_collect"]), "{own}");
         }
         // Run-10: a field the manager ignores is ignored here too (it was the generic amber).
-        let (level, rules) = collect(&format!(r#"{{"collect":{{"token_id":"1234","recipient":"{OTHER}","memo":"x"}}}}"#));
-        assert_eq!((level, rules.contains(&"position_recipient")), (Level::Red, true), "{rules:?}");
+        let (level, rules) = collect(&format!(
+            r#"{{"collect":{{"token_id":"1234","recipient":"{OTHER}","memo":"x"}}}}"#
+        ));
+        assert_eq!(
+            (level, rules.contains(&"position_recipient")),
+            (Level::Red, true),
+            "{rules:?}"
+        );
         let (level, rules) = collect(r#"{"collect":{"token_id":"1234","to":"x"}}"#);
         assert_eq!((level, rules), (Level::Info, vec!["position_collect"]));
         // One the reader can't read, which the manager may still run: never the generic amber.
