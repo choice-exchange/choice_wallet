@@ -99,10 +99,12 @@ const service = createService({
   notify(also) {
     // Pages ask again for what they may see; nothing about other sites goes out. Only
     // connected sites' tabs (and `also`, a site just disconnected) are told (./notify.ts):
-    // connected as every request path decides, so a site a blocklist names is not (run-9).
+    // connected as every request path decides, so a site a blocklist names is not (run-9), even
+    // as `also` (run-10).
     void notifyConnected(
       {
         connected: () => service.connectedOrigins(),
+        blocked: (origin) => service.blockedOrigin(origin),
         tabs: async () => (await chrome.tabs.query({})).flatMap((t) => (t.id === undefined ? [] : [t.id])),
         originOf: async (tab) => {
           const o: unknown = await chrome.tabs.sendMessage(tab, { choice: "origin" }, { frameId: 0 });

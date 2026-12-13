@@ -11,7 +11,7 @@ import type { AccountInfo, NewChain, TokenInfo } from "@choice-wallet/ui/protoco
 
 import { cleanName } from "../addedchains";
 import { MAX_DETAILS, PERMIT2, permitsOf } from "../permit2";
-import { cancelAllState, seaportOrder, unkept as seaportUnkept } from "../seaport";
+import { cancelAllState, seaportOrder, seaportTokenGives, unkept as seaportUnkept } from "../seaport";
 import { CHAIN_DISCONNECTED, INVALID_PARAMS, MAX_ARBITRARY, MAX_TYPED, no, quantity, UNAUTHORIZED, UNRECOGNIZED_CHAIN, UNSUPPORTED, type DappReply, type Named, type SiteCore } from "./shared";
 
 /** The least base-unit amount worth a dollar at `price` (USD per whole token, as a decimal
@@ -191,6 +191,14 @@ export function chainFloors(chain: AnyChain, prices: ReadonlyMap<string, string>
   }
   return out;
 }
+
+/** The most tokens of a Seaport order checked for being NFT collections (`nftCollections`). */
+const MAX_NFT_CHECKS = 16;
+/** How long a price floor read before stands in while prices can't be read (`priceFloors`):
+ *  a dollar's worth, which a week's price moves barely shift. */
+const FLOORS_KEPT_MS = 7 * 24 * 3_600_000;
+/** A floor read again unchanged is written back at most this often. */
+const FLOORS_WRITE_MS = 3_600_000;
 
 export function createEvmSite(core: SiteCore) {
   const { h, isConnected, connect, ask, sign, disconnect, inGrantTurn, metered } = core;
@@ -502,7 +510,9 @@ export function createEvmSite(core: SiteCore) {
       if (e instanceof TooLarge) return { failed: "The simulation moves more than the wallet can read.", reverted: false, unread: true };
       // The site's own read budget full: its requests did that, not the network.
       if (e instanceof Busy) return { failed: "The site is asking the wallet to read too much at once.", reverted: false, unread: true };
-      if (e instanceof Unreachable) return { failed: "Couldn't reach the network to simulate it.", reverted: false };
+      // An endpoint that refused it (a rate limit, whatever its answer's form) is the request's
+      // doing, which the site's own requests can cause, as with -32005: unread (run-10).
+      if (e instanceof Unreachable) return e.refused ? { failed: "The node refused to simulate it.", reverted: false, unread: true } : { failed: "Couldn't reach the network to simulate it.", reverted: false };
       if (e instanceof SyntaxError || e instanceof RangeError) return unreadable;
       throw e;
     }
@@ -574,11 +584,61 @@ export function createEvmSite(core: SiteCore) {
     return { context: { balances: {}, symbols, decimals } };
   }
 
+  /** Which of `tokens` say they are ERC-721 collections (ERC-165) on the user's node; one it
+   *  doesn't answer for is left out. */
+  async function nftCollections(network: NetworkId, chain: AnyChain, tokens: string[]): Promise<string[]> {
+    if (tokens.length === 0) return [];
+    try {
+      const rpc = await rpcFor(network, chain);
+      // supportsInterface(0x80ac58cd), ERC-721's interface ID.
+      const data = `0x01ffc9a7${"80ac58cd".padEnd(64, "0")}`;
+      const got = await rpc.batch(tokens.map((to) => ({ method: "eth_call", params: [{ to, data }, "latest"] })));
+      return tokens.filter((_, i) => typeof got[i] === "string" && /^0x0*1$/.test(got[i] as string));
+    } catch (e) {
+      if (!(e instanceof Unreachable || e instanceof ChainError)) throw e;
+      return [];
+    }
+  }
+
   /** The least amount of the chain's coin and each listed token that is a dollar's worth at
    *  the price the wallet has (Choice's on Injective, DefiLlama's elsewhere), by the keys
    *  `symbols` uses: under it a Seaport order's payment counts as nothing (run-5). A token
-   *  without a price has no floor here; the rules still count a millionth of one as nothing. */
+   *  without a price has no floor here; the rules still count a millionth of one as nothing.
+   *  A floor read before stands for up to `FLOORS_KEPT_MS` while its price can't be read now:
+   *  a site whose own requests make the price source refuse the user would otherwise take the
+   *  floors off its own review (run-10). */
   async function priceFloors(network: NetworkId, chain: AnyChain): Promise<Record<string, string>> {
+    return keptFloors(`${network} ${chain.caip2}`, await freshFloors(network, chain));
+  }
+
+  /** `fresh` with each floor it lacks taken from those kept for `id`; what it has is kept. */
+  async function keptFloors(id: string, fresh: Record<string, string>): Promise<Record<string, string>> {
+    const now = Date.now();
+    try {
+      const all = ((await h.local.get(["cache_price_floors"]))["cache_price_floors"] ?? {}) as Record<string, Record<string, [string, number]>>;
+      const kept = isObject(all[id]) ? all[id] : {};
+      const out: Record<string, string> = {};
+      const next: Record<string, [string, number]> = {};
+      for (const [key, v] of Object.entries(kept)) {
+        if (Array.isArray(v) && typeof v[0] === "string" && /^[0-9]{1,80}$/.test(v[0]) && typeof v[1] === "number" && now - v[1] < FLOORS_KEPT_MS) {
+          out[key] = v[0];
+          next[key] = v;
+        }
+      }
+      let changed = false;
+      for (const [key, floor] of Object.entries(fresh)) {
+        out[key] = floor;
+        if (next[key]?.[0] !== floor || now - next[key]![1] > FLOORS_WRITE_MS) changed = true;
+        next[key] = [floor, now];
+      }
+      if (changed) await h.local.set({ cache_price_floors: { ...all, [id]: next } });
+      return out;
+    } catch {
+      return fresh;
+    }
+  }
+
+  async function freshFloors(network: NetworkId, chain: AnyChain): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
     try {
       if (chain.kind === "injective") {
@@ -771,7 +831,10 @@ export function createEvmSite(core: SiteCore) {
         // A Seaport order's payment is weighed against a dollar's worth (run-5), at whichever
         // Seaport address it names (run-6).
         const floors = seaportOrder(typed) ? await priceFloors(network, chain) : {};
-        const add = Object.keys(floors).length > 0 ? { price_floors: floors } : {};
+        // And an NFT collection it gives as an ERC20 is said as the NFT that moves (run-10).
+        const listed = { ...(named.context?.["symbols"] as object | undefined), ...(named.extra?.["symbols"] as object | undefined) };
+        const nfts = seaportOrder(typed) ? await nftCollections(network, chain, seaportTokenGives(typed, MAX_NFT_CHECKS).filter((a) => !(a in listed))) : [];
+        const add = { ...(Object.keys(floors).length > 0 ? { price_floors: floors } : {}), ...(nfts.length > 0 ? { nft_collections: nfts } : {}) };
         return {
           request: { evm_typed_data: { chain: chain.caip2, signer: await me(), typed_data: typed } },
           ...(named.extra ? { extra: { ...named.extra, ...add } } : {}),

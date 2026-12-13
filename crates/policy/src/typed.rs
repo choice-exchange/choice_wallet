@@ -175,6 +175,34 @@ fn seaport_order(
             json!({ "collection": manager, "kind": p.kind }),
         ));
     }
+    // An ERC-721 collection given as an ERC20 (item type 1): Seaport's ERC20 transfer calls its
+    // transferFrom(from, to, amount), which moves the NFT whose ID is the amount, and a partly
+    // filled order moves another for each fill (run-10). No marketplace names an NFT so.
+    if let Some(n) = gives
+        .iter()
+        .find(|g| g.kind == 1 && manager.as_deref() != Some(g.token.as_str()) && ctx.nft_collections.contains(&g.token))
+    {
+        let partial = msg
+            .get("orderType")
+            .and_then(parse)
+            .and_then(|t| t.to_u64())
+            .is_some_and(|t| t == 1 || t == 3);
+        out.push(finding(
+            "seaport_nft_as_token",
+            Level::Red,
+            format!(
+                "Offers NFT #{} of collection {} named as a token amount{}.",
+                n.amount,
+                short(&n.token),
+                if partial {
+                    ", and others of it as the order is partly filled"
+                } else {
+                    ""
+                }
+            ),
+            json!({ "collection": n.token, "token_id": n.amount.to_string(), "partial": partial }),
+        ));
+    }
     if let Some(c) = gives.iter().find(|g| g.criteria) {
         out.push(finding(
             "seaport_criteria",
@@ -365,6 +393,7 @@ impl SeaportItem {
     fn describe(&self, coin: &str, ctx: &Context) -> String {
         match self.kind {
             0 => format!("{} {coin}", crate::evm::coin_units(&self.amount)),
+            1 if ctx.nft_collections.contains(&self.token) => format!("NFT #{} of {}", self.amount, short(&self.token)),
             1 => match ctx.symbols.get(&self.token) {
                 Some(symbol) => match ctx.decimals.get(&self.token) {
                     Some(d) => format!(
@@ -1224,5 +1253,38 @@ mod tests {
         assert_eq!(elsewhere.level, Level::Amber, "{:?}", elsewhere.findings);
         let testnet = grade(1439, 2, &pm, "77", "1");
         assert!(!testnet.findings.iter().any(|f| f.rule == "position_give"));
+
+        // Run-10: any other ERC-721 collection offered as an ERC20 (the host checks ERC-165):
+        // Seaport moves NFT #amount, and one more per fill of a partial order. Red, named as the
+        // NFT; the same item at a token the host didn't find to be a collection is as before.
+        let order = |kind: u8, order_type: u8, ctx: &Context| {
+            let item = json!({ "itemType": kind, "token": nft, "identifierOrCriteria": "0", "startAmount": "1234", "endAmount": "1234" });
+            let pay = json!({ "itemType": 0, "token": zero, "identifierOrCriteria": "0", "startAmount": "40000000000000000", "endAmount": "40000000000000000", "recipient": me });
+            let o = json!({ "offerer": me, "zone": zero, "offer": [item], "consideration": [pay], "orderType": order_type, "startTime": "0", "endTime": "9999999999",
+                    "zoneHash": word, "salt": "1", "conduitKey": word, "counter": "0" });
+            let domain = json!({ "name": "Seaport", "chainId": 8453, "verifyingContract": "0x0000000000000068F116a894984e2DB1123eB395" });
+            typed_data(&td(domain, "OrderComponents", types.clone(), o), None, &signer, ctx)
+        };
+        let collection = Context {
+            nft_collections: [nft.to_owned()].into(),
+            symbols: ctx.symbols.clone(),
+            ..Context::default()
+        };
+        for (order_type, partly) in [(0, false), (1, true)] {
+            let a = order(1, order_type, &collection);
+            let f = a.findings.iter().find(|f| f.rule == "seaport_nft_as_token");
+            assert_eq!(a.level, Level::Red, "{:?}", a.findings);
+            assert!(
+                f.is_some_and(|f| f.message.contains("NFT #1234") && f.message.contains("partly") == partly),
+                "{:?}",
+                a.findings
+            );
+        }
+        let plain = order(1, 0, &ctx);
+        assert!(
+            !plain.findings.iter().any(|f| f.rule == "seaport_nft_as_token"),
+            "{:?}",
+            plain.findings
+        );
     }
 }

@@ -37,6 +37,8 @@ const MAX_PER_SITE = 3;
 const MAX_REVIEW_TOKENS = 64;
 /** The most positions at Choice's CLMM manager whose owner one review reads (run-9). */
 const MAX_POSITION_READS = 8;
+/** A position the CLMM manager says doesn't exist (`clmmOwners`). */
+const ABSENT = Symbol("absent");
 /** A review that weighed an order against the market lapses after this: the market moves,
  *  and the window reads it again (the wallet's own trade screen allows less). */
 const ORDER_REVIEW_TTL_MS = 60_000;
@@ -293,11 +295,16 @@ export function createDapps(h: DappHost) {
       }
       // Whose position a site's add at Choice's CLMM manager pays into: the manager lets anyone
       // the owner approved add, and what is added becomes the owner's (run-9; run-8 for EVM).
-      // An owner not read here is said as unread.
+      // An owner not read here is said as unread. One the manager says doesn't exist yet goes
+      // to whoever creates it first, and adds past the reads were never checked: the site's
+      // order chose them, so both are weighed as another account's (run-10).
       const adds = clmmAddsOf(network, d.result.display);
       if (adds.length > 0) {
-        const owners = await clmmOwners(network, adds.slice(0, MAX_POSITION_READS));
-        if (Object.keys(owners).length > 0) more["cl_position_owners"] = owners;
+        const read = await clmmOwners(network, adds.slice(0, MAX_POSITION_READS));
+        if (Object.keys(read.owners).length > 0) more["cl_position_owners"] = read.owners;
+        if (read.absent.length > 0) more["cl_positions_absent"] = read.absent;
+        const skipped = adds.slice(MAX_POSITION_READS);
+        if (skipped.length > 0) more["cl_positions_skipped"] = skipped;
       }
       // A site's swap is weighed as the wallet's own are: its minimum against Choice's prices.
       // A sale through the swap precompile names only its market: the market's tokens come
@@ -459,22 +466,35 @@ export function createDapps(h: DappHost) {
     return out;
   }
 
-  /** Who holds each of these positions at Choice's CLMM manager, from the user's endpoint;
-   *  one it doesn't answer is left out. */
-  async function clmmOwners(network: NetworkId, ids: string[]): Promise<Record<string, string>> {
-    const out: Record<string, string> = {};
+  /** Who holds each of these positions at Choice's CLMM manager, from the user's endpoint, and
+   *  which the manager says don't exist. One it doesn't answer is in neither. An owner may be
+   *  a 32-byte account (an interchain account, which Injective hosts with contract calls). */
+  async function clmmOwners(network: NetworkId, ids: string[]): Promise<{ owners: Record<string, string>; absent: string[] }> {
+    const owners: Record<string, string> = {};
+    const absent: string[] = [];
     try {
       const lcd = await h.sender.lcd(network);
-      const manager = NETWORKS[network].choice.clmmManager;
-      const got = await Promise.all(ids.map((token_id) => lcd.smart(manager, { owner_of: { token_id } }).catch(() => null)));
+      const manager = encodeURIComponent(NETWORKS[network].choice.clmmManager);
+      const ownerOf = (token_id: string) => `/cosmwasm/wasm/v1/contract/${manager}/smart/${encodeURIComponent(btoa(JSON.stringify({ owner_of: { token_id } })))}`;
+      const got = await Promise.all(
+        ids.map((token_id) =>
+          lcd.get(ownerOf(token_id)).then(
+            (body) => (isObject(body) && isObject(body["data"]) ? body["data"] : null),
+            // The manager's own "no such token" (cw721's storage miss), not a node's failure
+            // (out of gas, an outage): the position doesn't exist yet.
+            (e: unknown) => (e instanceof ChainError && /\bnot found\b/i.test(e.message) ? ABSENT : null),
+          ),
+        ),
+      );
       ids.forEach((id, i) => {
         const r = got[i];
-        if (isObject(r) && typeof r["owner"] === "string" && /^inj1[02-9ac-hj-np-z]{38}$/.test(r["owner"])) out[id] = r["owner"];
+        if (r === ABSENT) absent.push(id);
+        else if (isObject(r) && typeof r["owner"] === "string" && /^inj1([02-9ac-hj-np-z]{38}|[02-9ac-hj-np-z]{58})$/.test(r["owner"])) owners[id] = r["owner"];
       });
     } catch (e) {
       if (!(e instanceof Unreachable || e instanceof ChainError)) throw e;
     }
-    return out;
+    return { owners, absent };
   }
 
   async function reviewContext(network: NetworkId, account: AccountInfo, origin: string, known: boolean) {
@@ -654,7 +674,7 @@ export function createDapps(h: DappHost) {
     for (const w of [...waiting.values()]) settle(w.req.id, no(USER_REJECTED, message), false);
   }
 
-  return { handle, request, review, answer, deviceSigned, connections, connectedOrigins, disconnect, windowClosed, rejectAll };
+  return { handle, request, review, answer, deviceSigned, connections, connectedOrigins, onBlocklist, disconnect, windowClosed, rejectAll };
 }
 
 /** The tokens an approval screen names: what a Cosmos tx moves, what simulation says moves,

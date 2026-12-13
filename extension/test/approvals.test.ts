@@ -50,7 +50,7 @@ const ONE_OFF_RED = new Set([
   "bridge_fee_all", "bridge_gas_drop_wrong", "bridge_receive_elsewhere", "bridge_recipient_unusable", "bridge_token", "bridge_unknown_chain", "bridge_unreadable",
   "chain_system_contract", "contract_admin", "contract_owner", "denom_admin", "token_minter", "transfer_stake",
   "exchange_deposit_other", "exchange_subaccount_other", "order_unweighed", "precompile_value", "subaccount_transfer_other",
-  "memo_missing", "memo_unsupported", "position_give", "position_not_owned", "position_recipient", "sign_in_wrong_account", "sign_in_wrong_site",
+  "memo_missing", "memo_unsupported", "position_absent", "position_give", "position_not_owned", "position_owner_unchecked", "position_recipient", "sign_in_wrong_account", "sign_in_wrong_site",
   "simulated_loss", "simulation_partial", "simulation_unread", "solana_close_elsewhere",
   "swap_adapter", "swap_fee_elsewhere", "swap_no_minimum", "swap_recipient", "swap_unreadable", "swap_value", "swap_value_lost",
 ]);
@@ -788,6 +788,47 @@ test("a Seaport listing for dust gives the NFT away; a real price reads in whole
   assert.equal(real.level, "amber", JSON.stringify(real));
   assert.ok(real.findings.some((f) => f.rule === "marketplace_order" && f.message.includes("for 9.7 USDT (0x88f7…cc13) to you")), JSON.stringify(real));
   assert.equal((await review([inj("200000000000000000")])).level, "amber");
+});
+
+// Run-10 (run-9 NV): an ERC-721 collection offered as an ERC20 (item type 1) read as "base
+// units of an unlisted token", but Seaport's ERC20 transfer moves the NFT whose ID is the
+// amount (and one more per fill of a partial order). The host asks the user's node whether
+// such a token is an ERC-721 collection: it is said as the NFT, red.
+test("a Seaport order giving an NFT collection as a token amount is red, named as the NFT", async () => {
+  const net = chain();
+  const COLLECTION = "0x4545454545454545454545454545454545454545";
+  net.state.erc721[`${COLLECTION} 1234`] = ME_EVM.toLowerCase();
+  const { service, ui } = await wallet(net);
+  const site = (method: string, params?: unknown) => service.dapp("https://app.example", { method, params });
+  let seen = 0;
+  const window = async () => {
+    for (let i = 0; i < 200 && ui.opened.length <= seen; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(ui.opened.length > seen, "no approval window opened");
+    seen = ui.opened.length;
+    return ui.opened.at(-1)!;
+  };
+  const connecting = site("eth_requestAccounts");
+  ok(await service.handle({ type: "dapp_answer", id: await window(), approve: true }));
+  await connecting;
+  type Risk = { level: string; findings: { rule: string; message: string }[] };
+  const review = async (token: string, orderType: number) => {
+    const offer = [{ itemType: 1, token, identifierOrCriteria: "0", startAmount: "1234", endAmount: "1234" }];
+    const asked = site("eth_signTypedData_v4", [ME_EVM, JSON.stringify(seaportTyped({ ...listingOrder, offer, orderType }))]);
+    const w = await window();
+    const r = ok<{ risk: Risk }>(await service.handle({ type: "dapp_review", id: w }));
+    ok(await service.handle({ type: "dapp_answer", id: w, approve: false }));
+    await asked;
+    return r.risk;
+  };
+  for (const orderType of [0, 1]) {
+    const risk = await review(COLLECTION, orderType);
+    const f = risk.findings.find((x) => x.rule === "seaport_nft_as_token");
+    assert.equal(risk.level, "red", JSON.stringify(risk));
+    assert.ok(f?.message.includes("NFT #1234"), JSON.stringify(risk));
+  }
+  // A token that isn't a collection: as before.
+  const plain = await review("0x4646464646464646464646464646464646464646", 0);
+  assert.ok(!plain.findings.some((x) => x.rule === "seaport_nft_as_token"), JSON.stringify(plain));
 });
 
 // Run-5's open item: Aave credit delegations were only named as not checked. The index names

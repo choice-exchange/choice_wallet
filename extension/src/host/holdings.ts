@@ -224,15 +224,20 @@ export function createHoldings(d: HoldingsDeps) {
       const c = cw20Address(dn);
       return c ? adapterDenom(network, c) : null;
     };
+    // WINJ is the account's own coin wrapped one to one: INJ's price when Choice's list has none
+    // of its own, as the rules' floors take it (run-8 NV10), so a site's swap with a WINJ leg is
+    // weighed like its INJ twin (run-10; Choice prices WINJ itself, checked 2026-12-13).
+    const winj = NETWORKS[network].choice.wrappedInj.toLowerCase();
+    const priceOf = (a: string) => list?.prices.get(a) ?? (a === winj ? list?.prices.get(priceAddress("inj", pairs)!) : undefined);
     for (const dn of denoms) {
       const a = priceAddress(dn, pairs, bankForm);
       if (a === undefined) continue;
-      const p = list?.prices.get(a);
+      const p = priceOf(a);
       if (p) out.prices.set(dn, p);
       if (p || seen[a] !== undefined) out.onChoice.add(dn);
     }
     out.seen = new Set(Object.keys(seen));
-    out.priceOf = (a) => list?.prices.get(a.toLowerCase());
+    out.priceOf = (a) => priceOf(a.toLowerCase());
     return out;
   }
 

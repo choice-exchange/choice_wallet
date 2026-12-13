@@ -1054,9 +1054,10 @@ fn clmm_position(
         }
         ContractCall::Other => {
             /// The manager's `collect`: what the position is owed, to `recipient` or else to
-            /// its owner. Read only in exactly this shape.
+            /// its owner.
+            // Each read as the manager's own ExecuteMsg reads it: a field the shape doesn't name
+            // is ignored there, so here too; a duplicate or mistyped field fails in both (run-10).
             #[derive(serde::Deserialize)]
-            #[serde(deny_unknown_fields)]
             struct Collect {
                 token_id: String,
                 #[serde(default)]
@@ -1065,8 +1066,7 @@ fn clmm_position(
             /// The manager's `mint_position`: a new position, minted to `recipient` or else to
             /// the sender, with what the sender puts in (run-9).
             #[derive(serde::Deserialize)]
-            #[serde(deny_unknown_fields)]
-            #[allow(dead_code)] // read for its exact shape; only the recipient is graded
+            #[allow(dead_code)] // read for its shape; only the recipient is graded
             struct Mint {
                 token0: serde_json::Value,
                 token1: serde_json::Value,
@@ -1084,8 +1084,7 @@ fn clmm_position(
             /// The manager's `increase_liquidity`: the owner, or anyone it approved, adds to a
             /// position, and what is added becomes the owner's (run-9).
             #[derive(serde::Deserialize)]
-            #[serde(deny_unknown_fields)]
-            #[allow(dead_code)] // read for its exact shape; only the position is graded
+            #[allow(dead_code)] // read for its shape; only the position is graded
             struct Increase {
                 token_id: String,
                 amount0_desired: String,
@@ -1143,6 +1142,28 @@ fn clmm_position(
                             ));
                             return true;
                         }
+                        None if ctx.cl_positions_absent.contains(&i.token_id) => {
+                            out.push(finding(
+                                "position_absent",
+                                Level::Red,
+                                format!(
+                                    "Position {id} doesn't exist in Choice's pools yet: whoever creates it before this goes through gets what you add."
+                                ),
+                                json!({ "collection": manager, "token_id": i.token_id }),
+                            ));
+                            return true;
+                        }
+                        None if ctx.cl_positions_skipped.contains(&i.token_id) => {
+                            out.push(finding(
+                                "position_owner_unchecked",
+                                Level::Red,
+                                format!(
+                                    "This adds to more positions than the wallet checks: it didn't check who holds position {id}, and what you add goes to whoever does."
+                                ),
+                                json!({ "collection": manager, "token_id": i.token_id }),
+                            ));
+                            return true;
+                        }
                         None => {
                             out.push(finding(
                                 "position_owner_unread",
@@ -1156,7 +1177,29 @@ fn clmm_position(
                         }
                     }
                 }
-                Err(_) => return false,
+                // One of these calls the reader can't read (a wrong type, a duplicate field): the
+                // manager may still run it, so it is never the generic unread call, as on the
+                // EVM manager (run-10).
+                Err(_) => {
+                    let named = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json)
+                        .ok()
+                        .filter(|m| m.len() == 1)
+                        .and_then(|m| m.keys().next().cloned());
+                    if !matches!(
+                        named.as_deref(),
+                        Some("collect" | "mint_position" | "increase_liquidity")
+                    ) {
+                        return false;
+                    }
+                    out.push(finding(
+                        "position_unreadable",
+                        Level::Red,
+                        "Calls Choice's position manager in a way the wallet can't read. It can pay your positions or what you put in to anyone."
+                            .into(),
+                        json!({ "collection": manager }),
+                    ));
+                    return true;
+                }
             };
             let id = nft_name(&c.token_id);
             match c.recipient.as_deref() {
@@ -1330,10 +1373,27 @@ mod tests {
             let (level, rules) = collect(&own);
             assert_eq!((level, rules), (Level::Info, vec!["position_collect"]), "{own}");
         }
-        // A collect in another shape is read as before: never Info.
+        // Run-10: a field the manager ignores is ignored here too (it was the generic amber).
+        let (level, rules) = collect(&format!(
+            r#"{{"collect":{{"token_id":"1234","recipient":"{OTHER}","memo":"x"}}}}"#
+        ));
+        assert_eq!(
+            (level, rules.contains(&"position_recipient")),
+            (Level::Red, true),
+            "{rules:?}"
+        );
         let (level, rules) = collect(r#"{"collect":{"token_id":"1234","to":"x"}}"#);
-        assert_ne!(level, Level::Info, "{rules:?}");
-        assert!(!rules.contains(&"position_collect"));
+        assert_eq!((level, rules), (Level::Info, vec!["position_collect"]));
+        // One the reader can't read, which the manager may still run: never the generic amber.
+        for odd in [
+            r#"{"collect":{"token_id":1234}}"#,
+            r#"{"collect":{"token_id":"1234","token_id":"77"}}"#,
+            r#"{"mint_position":{"recipient":"x"}}"#,
+            r#"{"increase_liquidity":{"token_id":"1234"}}"#,
+        ] {
+            let (level, rules) = collect(odd);
+            assert_eq!((level, rules), (Level::Red, vec!["position_unreadable"]), "{odd}");
+        }
         // To the signer itself: an ordinary NFT move. The same give-away at another
         // collection, or with no manager pinned for the chain: the ordinary NFT gift.
         let home = ContractCall::NftTransfer {
@@ -1392,9 +1452,11 @@ mod tests {
             assert!(rules.contains(&"contract_call_unread"), "{rules:?}");
             assert!(!rules.contains(&"position_recipient"), "{rules:?}");
         }
-        // Another shape (an extra field) is not read as a mint: the generic unread amber.
+        // Run-10: an extra field, which the manager ignores, is ignored here too (it was the
+        // generic unread amber).
         let (level, rules) = at(&site(&[]), &mint(&format!(r#""recipient":"{OTHER}","to":"x","#)));
-        assert_eq!(level, Level::Amber, "{rules:?}");
+        assert_eq!(level, Level::Red, "{rules:?}");
+        assert!(rules.contains(&"position_recipient"), "{rules:?}");
         // An add: into another account's position, red; the owner unread, amber naming it;
         // into the signer's own, as before.
         let add = r#"{"increase_liquidity":{"token_id":"1234","amount0_desired":"5000000000000000000","amount1_desired":"0","amount0_min":"0","amount1_min":"0","deadline":1893456000}}"#;
@@ -1407,6 +1469,28 @@ mod tests {
         let (level, rules) = at(&site(&[("1234", ME)]), add);
         assert_eq!(level, Level::Amber, "{rules:?}");
         assert!(!rules.iter().any(|r| r.starts_with("position_")), "{rules:?}");
+        // Run-10: with a field the manager ignores, still read as the add it is.
+        let memo = add.replace(r#""deadline""#, r#""memo":"x","deadline""#);
+        let (level, rules) = at(&site(&[("1234", OTHER)]), &memo);
+        assert_eq!(level, Level::Red, "{rules:?}");
+        assert!(rules.contains(&"position_not_owned"), "{rules:?}");
+        // Run-10: a position the manager says doesn't exist goes to whoever creates it first; one
+        // past the host's reads was never checked. Both red; an outage stays amber (above).
+        let mut absent = site(&[]);
+        absent.cl_positions_absent.insert("1234".into());
+        let (level, rules) = at(&absent, add);
+        assert_eq!(level, Level::Red, "{rules:?}");
+        assert!(rules.contains(&"position_absent"), "{rules:?}");
+        let mut skipped = site(&[]);
+        skipped.cl_positions_skipped.insert("1234".into());
+        let (level, rules) = at(&skipped, add);
+        assert_eq!(level, Level::Red, "{rules:?}");
+        assert!(rules.contains(&"position_owner_unchecked"), "{rules:?}");
+        // A 32-byte owner (an interchain account) is another account like any.
+        let ica = "inj1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5z5tpwxqergd3c8g7rusqmy7zjc";
+        let (level, rules) = at(&site(&[("1234", ica)]), add);
+        assert_eq!(level, Level::Red, "{rules:?}");
+        assert!(rules.contains(&"position_not_owned"), "{rules:?}");
     }
 
     /// F3, F6: a redeem is graded by its effects. Paying someone else is a send to them; a

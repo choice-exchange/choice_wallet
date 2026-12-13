@@ -119,6 +119,23 @@ export function seaportOrder(typed: unknown): boolean {
   return !!td && (td["domain"] as Record<string, unknown>)["name"] === "Seaport" && (td["primaryType"] === "OrderComponents" || td["primaryType"] === "BulkOrder");
 }
 
+/** The tokens a Seaport signature's orders give as ERC20s (item type 1), lowercase, at most
+ *  `max`: an ERC721 named so moves the NFT whose ID is the amount (Seaport's ERC20 transfer
+ *  takes an empty return from a contract), which the host checks for (run-10). */
+export function seaportTokenGives(typed: unknown, max: number): string[] {
+  const td = parsed(typed);
+  const leaves = td ? leavesOf(td) : null;
+  const out = new Set<string>();
+  for (const m of leaves ?? []) {
+    const offer = isObject(m) && Array.isArray(m["offer"]) ? m["offer"] : [];
+    for (const i of offer) {
+      const a = isObject(i) && uint(i["itemType"]) === 1n ? addr(i["token"]) : null;
+      if (a && out.size < max) out.add(a);
+    }
+  }
+  return [...out];
+}
+
 /** Seaport 1.6 caps a bulk signature's tree at this height. */
 const MAX_HEIGHT = 24;
 

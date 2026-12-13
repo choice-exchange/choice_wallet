@@ -77,13 +77,21 @@ jobs:
             --deny-self-hosted-runners --format json)
           # The run that attested it passed the release environment's review, by someone other
           # than who pushed the tag: that gate is in release.yml's own copy, which the tagged
-          # commit chooses, so it is checked here from the run itself (run-6).
+          # commit chooses, so it is checked here from the run itself (run-6). Neither who pushed
+          # the tag (the run's actor) nor who last re-ran it counts, and the run must be on its
+          # first attempt: GitHub's approvals list doesn't say which attempt each was for, so a
+          # re-run could stand on an earlier attempt's approval (run-10). A re-run release is
+          # tagged again.
           uri=$(jq -r '[.. | objects | .runInvocationURI? // empty] | first // ""' <<<"$attested")
-          run=$(sed -nE 's#^https://github\.com/[^/]+/[^/]+/actions/runs/([0-9]+)/attempts/[0-9]+$#\1#p' <<<"$uri")
-          if [ -z "$run" ]; then echo "::error::v$version's attestation names no workflow run"; exit 1; fi
-          actor=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .triggering_actor.login)
+          run=$(sed -nE 's#^https://github\.com/[^/]+/[^/]+/actions/runs/([0-9]+)/attempts/1$#\1#p' <<<"$uri")
+          if [ -z "$run" ]; then echo "::error::v$version's attestation names no first attempt of a workflow run ($uri)"; exit 1; fi
+          read -r pusher rerunner attempt < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+            --jq '"\(.actor.login) \(.triggering_actor.login) \(.run_attempt)"')
+          if [ "$attempt" != "1" ]; then
+            echo "::error::v$version was built by run $run, which was re-run (attempt $attempt): tag the release again"; exit 1
+          fi
           approved=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/approvals" \
-            --jq "[.[] | select(.state == \"approved\" and .user.login != \"$actor\" and any(.environments[]; .name == \"release\"))] | length")
+            --jq "[.[] | select(.state == \"approved\" and .user.login != \"$pusher\" and .user.login != \"$rerunner\" and any(.environments[]; .name == \"release\"))] | length")
           if [ "$approved" -lt 1 ]; then
             echo "::error::v$version was built by run $run with no approval of the release environment by a second maintainer"; exit 1
           fi

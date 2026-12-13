@@ -221,7 +221,9 @@ export type UiRequest =
   | { type: "rescue" }
   | { type: "set_rescue"; address: string | null }
   | { type: "prepare_rescue_grant" }
-  | { type: "prepare_rescue" }
+  /** `others`: the coins and CW20s not on the wallet's list, which the rescue leaves for a
+   *  second transaction so none can stop it (run-10). */
+  | { type: "prepare_rescue"; others?: boolean }
   /** Trading accounts and liquidity; a trading account's free coins back to the balance. */
   /** `part`: only the trading accounts, or only the liquidity (each screen waits only for its
    *  own reads); both when absent. */
@@ -618,7 +620,7 @@ export type SendReview = {
   /** A rescue: where everything goes, and how many messages didn't fit (run it again).
    *  `unrevocable`: grants that name no message type the wallet can tell, so stay.
    *  `skipped`: the coins and CW20s left out because the chain refuses to move them. */
-  rescue?: { to: string; rest: number; unrevocable?: number; skipped?: string[] };
+  rescue?: { to: string; rest: number; unrevocable?: number; skipped?: string[]; others?: string[]; second?: boolean };
   /** One step of a bridge transfer: where it goes, as the quote said (the vault's reading in
    *  `display` is held to it). */
   bridge?: BridgeStepInfo;
