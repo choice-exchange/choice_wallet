@@ -624,6 +624,78 @@ test("a site's EVM call the node gives up simulating is unread, not the network 
   }
 });
 
+// Run-10 (run-9 NV): an eth_simulateV1 every endpoint refused in a form other than JSON-RPC (a
+// 429 in text, a 403 page) read as the network being down (amber), where the same limit as
+// -32005 is red. The site's own requests can trip such a limit; an outage stays amber.
+test("a site's EVM call every endpoint refuses to simulate is unread, not the network down", async () => {
+  const net = chain();
+  const real = net.fetch;
+  let mode: null | "429" | "403" | "503" = null;
+  net.fetch = async (input: string, init?: RequestInit) => {
+    if (mode && init?.method === "POST" && String(init.body ?? "").includes('"eth_simulateV1"')) {
+      if (mode === "429") return new Response("Too Many Requests", { status: 429 });
+      if (mode === "403") return new Response("<html><body>Access denied</body></html>", { status: 403, headers: { "content-type": "text/html" } });
+      return new Response("Service Unavailable", { status: 503 });
+    }
+    return real(input, init);
+  };
+  const { page, window, service } = await connected(net);
+  const site = page(SITE);
+  await site("wallet_switchEthereumChain", [{ chainId: "0x2105" }]);
+  net.state.base.simulate = [];
+  for (const [m, level] of [["429", "red"], ["403", "red"], ["503", "amber"]] as const) {
+    mode = m;
+    const sending = site("eth_sendTransaction", [{ from: ME_EVM, to: `0x${"77".repeat(20)}`, data: `0x3593564c${"00".repeat(32)}` }]);
+    const w = await window();
+    const r = ok<DappReview>(await service.handle({ type: "dapp_review", id: w.id }));
+    ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+    await sending;
+    assert.equal(r.risk.level, level, `${m}: ${JSON.stringify(r.risk)}`);
+    assert.equal(r.risk.findings.some((f) => f.rule === "simulation_unread"), level === "red", `${m}: ${JSON.stringify(r.risk)}`);
+  }
+});
+
+// Run-10 (run-9 NV): a price read that failed at review time took the dollar floors off, so a
+// drain paying back a sliver of the coin dropped from red to amber; a site's own requests can
+// make the price source refuse the user. A floor read before stands in for a week.
+test("a sliver drain stays red while the price source refuses, on floors read before", async () => {
+  const usdc = BASE_USDC.toLowerCase();
+  const topic = (a: string) => `0x${a.slice(2).toLowerCase().padStart(64, "0")}`;
+  const transfer = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+  const drain = { address: usdc, topics: [transfer, topic(ME_EVM), topic(`0x${"bb".repeat(20)}`)], data: `0x${(5_000_000n).toString(16).padStart(64, "0")}` };
+  const sliver = { address: "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", topics: [transfer, topic(`0x${"6f".repeat(20)}`), topic(ME_EVM)], data: `0x${(10n ** 12n + 1n).toString(16).padStart(64, "0")}` };
+  const review = async (refused: boolean, kept?: unknown) => {
+    const net = chain();
+    net.state.base.usdc = 10_000_000n;
+    const real = net.fetch;
+    net.fetch = async (input: string, init?: RequestInit) => {
+      if (refused && new URL(String(input)).host === "coins.llama.fi") return new Response("Too Many Requests", { status: 429 });
+      return real(input, init);
+    };
+    const s = await connected(net);
+    if (kept) await s.local.set({ cache_price_floors: kept });
+    await s.page(SITE)("wallet_switchEthereumChain", [{ chainId: "0x2105" }]);
+    net.state.base.simulate = [drain, sliver];
+    const sending = s.page(SITE)("eth_sendTransaction", [{ from: ME_EVM, to: `0x${"6f".repeat(20)}`, data: `0x3593564c${"00".repeat(32)}` }]);
+    const w = await s.window();
+    const r = ok<DappReview>(await s.service.handle({ type: "dapp_review", id: w.id }));
+    ok(await s.service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+    await sending;
+    return { r, kept: (await s.local.get(["cache_price_floors"]))["cache_price_floors"] };
+  };
+  const answered = await review(false);
+  assert.equal(answered.r.risk.level, "red", JSON.stringify(answered.r.risk));
+  assert.ok(answered.r.risk.findings.some((f) => f.rule === "simulated_loss"));
+  // Another worker (nothing in memory), the price source refusing: the floors kept stand in.
+  const refused = await review(true, answered.kept);
+  assert.equal(refused.r.risk.level, "red", JSON.stringify(refused.r.risk));
+  assert.ok(refused.r.risk.findings.some((f) => f.rule === "simulated_loss"), JSON.stringify(refused.r.risk));
+  // Kept longer than a week, they don't.
+  const old = JSON.parse(JSON.stringify(answered.kept).replace(/,(\d{13})\]/g, (_, t: string) => `,${Number(t) - 8 * 24 * 3_600_000}]`)) as unknown;
+  const stale = await review(true, old);
+  assert.equal(stale.r.risk.level, "amber", JSON.stringify(stale.r.risk));
+});
+
 // Run-5: typed data the vault reads as an Injective transaction takes effect on Injective
 // whichever chain asked, so it is weighed against Injective's balances from Base too.
 test("an Injective EIP-712 transaction asked from Base is weighed on Injective", async () => {

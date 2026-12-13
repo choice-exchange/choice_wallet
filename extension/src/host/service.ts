@@ -98,7 +98,7 @@ const WALLET_KEYS = ["vault", "wallets", "keystore", "kind", "accounts", "active
  *  pairs, prices, the phishing lists). Everything else in local storage goes. The lists' last
  *  copy stands in when a fetch fails, so erasing them would let a listed site connect while
  *  GitHub is out of reach (run-7). */
-const DEVICE_KEYS = new Set(["network", "chain", "endpoints", "evm_endpoints", "evm_index", "solana_endpoints", "chain_endpoints", "chain_history", "added_chains", "auto_lock", "notify", "liq_alert", "prices", "dev_reopen", "cache_tokens", "cache_erc20", "cache_pairs", "cache_prices", "cache_solana_tokens", "cache_blocklist_metamask", "cache_blocklist_keplr", "choice_seen", "anti_phishing", "safety_words"]);
+const DEVICE_KEYS = new Set(["network", "chain", "endpoints", "evm_endpoints", "evm_index", "solana_endpoints", "chain_endpoints", "chain_history", "added_chains", "auto_lock", "notify", "liq_alert", "prices", "dev_reopen", "cache_tokens", "cache_erc20", "cache_pairs", "cache_prices", "cache_price_floors", "cache_solana_tokens", "cache_blocklist_metamask", "cache_blocklist_keplr", "choice_seen", "anti_phishing", "safety_words"]);
 /** Solana token descriptions, one item per mint, before they moved into a bounded cache:
  *  removed on the next start (run-2 C12). */
 const OLD_SOLANA_TOKENS = "solana_token:";

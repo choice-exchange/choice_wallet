@@ -21,13 +21,17 @@ export class Down extends Error {
   }
 }
 
-/** No endpoint answered. `attempts` says what each one did. */
+/** No endpoint answered. `attempts` says what each one did. `refused`: one answered that it
+ *  didn't take the request (a rate limit), which a site's own requests from the same browser
+ *  can cause, so a review reads it as unread rather than as the network down (run-10). */
 export class Unreachable extends Error {
   override name = "Unreachable";
   readonly attempts: readonly string[];
-  constructor(attempts: readonly string[]) {
+  readonly refused: boolean;
+  constructor(attempts: readonly string[], opts: { refused?: boolean } = {}) {
     super(`no endpoint answered (${attempts.join("; ")})`);
     this.attempts = attempts;
+    this.refused = opts.refused ?? false;
   }
 }
 
@@ -238,6 +242,8 @@ export class Pool {
     const failures: string[] = [];
     /** A write went out to an endpoint that then gave no answer. */
     let sent = false;
+    /** An endpoint said it didn't take the request. */
+    let refused = false;
     for (let i = 0; i < this.urls.length; i++) {
       const index = (this.#preferred + i) % this.urls.length;
       const base = this.urls[index]!;
@@ -269,10 +275,11 @@ export class Pool {
         }
         failures.push(`${base}: ${e.message}`);
         if (going && !e.refused) sent = true;
-        if (e.refused && this.#opts.refusalEnds && !sent) throw new Unreachable(failures);
+        if (e.refused) refused = true;
+        if (e.refused && this.#opts.refusalEnds && !sent) throw new Unreachable(failures, { refused });
       }
     }
-    throw sent ? new Unconfirmed(failures) : new Unreachable(failures);
+    throw sent ? new Unconfirmed(failures) : new Unreachable(failures, { refused });
   }
 
   /** Fetch and parse JSON. Throws `Down` if nothing parseable came back in time, `Busy` when

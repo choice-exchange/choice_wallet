@@ -192,6 +192,12 @@ export function chainFloors(chain: AnyChain, prices: ReadonlyMap<string, string>
   return out;
 }
 
+/** How long a price floor read before stands in while prices can't be read (`priceFloors`):
+ *  a dollar's worth, which a week's price moves barely shift. */
+const FLOORS_KEPT_MS = 7 * 24 * 3_600_000;
+/** A floor read again unchanged is written back at most this often. */
+const FLOORS_WRITE_MS = 3_600_000;
+
 export function createEvmSite(core: SiteCore) {
   const { h, isConnected, connect, ask, sign, disconnect, inGrantTurn, metered } = core;
 
@@ -502,7 +508,9 @@ export function createEvmSite(core: SiteCore) {
       if (e instanceof TooLarge) return { failed: "The simulation moves more than the wallet can read.", reverted: false, unread: true };
       // The site's own read budget full: its requests did that, not the network.
       if (e instanceof Busy) return { failed: "The site is asking the wallet to read too much at once.", reverted: false, unread: true };
-      if (e instanceof Unreachable) return { failed: "Couldn't reach the network to simulate it.", reverted: false };
+      // An endpoint that refused it (a rate limit, whatever its answer's form) is the request's
+      // doing, which the site's own requests can cause, as with -32005: unread (run-10).
+      if (e instanceof Unreachable) return e.refused ? { failed: "The node refused to simulate it.", reverted: false, unread: true } : { failed: "Couldn't reach the network to simulate it.", reverted: false };
       if (e instanceof SyntaxError || e instanceof RangeError) return unreadable;
       throw e;
     }
@@ -577,8 +585,42 @@ export function createEvmSite(core: SiteCore) {
   /** The least amount of the chain's coin and each listed token that is a dollar's worth at
    *  the price the wallet has (Choice's on Injective, DefiLlama's elsewhere), by the keys
    *  `symbols` uses: under it a Seaport order's payment counts as nothing (run-5). A token
-   *  without a price has no floor here; the rules still count a millionth of one as nothing. */
+   *  without a price has no floor here; the rules still count a millionth of one as nothing.
+   *  A floor read before stands for up to `FLOORS_KEPT_MS` while its price can't be read now:
+   *  a site whose own requests make the price source refuse the user would otherwise take the
+   *  floors off its own review (run-10). */
   async function priceFloors(network: NetworkId, chain: AnyChain): Promise<Record<string, string>> {
+    return keptFloors(`${network} ${chain.caip2}`, await freshFloors(network, chain));
+  }
+
+  /** `fresh` with each floor it lacks taken from those kept for `id`; what it has is kept. */
+  async function keptFloors(id: string, fresh: Record<string, string>): Promise<Record<string, string>> {
+    const now = Date.now();
+    try {
+      const all = ((await h.local.get(["cache_price_floors"]))["cache_price_floors"] ?? {}) as Record<string, Record<string, [string, number]>>;
+      const kept = isObject(all[id]) ? all[id] : {};
+      const out: Record<string, string> = {};
+      const next: Record<string, [string, number]> = {};
+      for (const [key, v] of Object.entries(kept)) {
+        if (Array.isArray(v) && typeof v[0] === "string" && /^[0-9]{1,80}$/.test(v[0]) && typeof v[1] === "number" && now - v[1] < FLOORS_KEPT_MS) {
+          out[key] = v[0];
+          next[key] = v;
+        }
+      }
+      let changed = false;
+      for (const [key, floor] of Object.entries(fresh)) {
+        out[key] = floor;
+        if (next[key]?.[0] !== floor || now - next[key]![1] > FLOORS_WRITE_MS) changed = true;
+        next[key] = [floor, now];
+      }
+      if (changed) await h.local.set({ cache_price_floors: { ...all, [id]: next } });
+      return out;
+    } catch {
+      return fresh;
+    }
+  }
+
+  async function freshFloors(network: NetworkId, chain: AnyChain): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
     try {
       if (chain.kind === "injective") {
