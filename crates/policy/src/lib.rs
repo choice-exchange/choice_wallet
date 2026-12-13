@@ -31,7 +31,7 @@ mod swap;
 mod text;
 mod typed;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -267,6 +267,15 @@ pub struct Context {
     /// hold pays whoever does.
     #[serde(default)]
     pub cl_position_owners: BTreeMap<String, String>,
+    /// Positions a site's add to Choice's CLMM manager names that the manager says don't exist
+    /// (run-10): whoever creates one before the transaction lands, and approves the signer,
+    /// gets what is added.
+    #[serde(default)]
+    pub cl_positions_absent: BTreeSet<String>,
+    /// Positions a site's add to Choice's CLMM manager names past those whose owner the host
+    /// reads (run-10): the site's message order chose which go unread.
+    #[serde(default)]
+    pub cl_positions_skipped: BTreeSet<String>,
     /// Choice's CLMM position manager on the chain the transaction is signed for. Set by the
     /// vault from the signed chain ID, never by the host (run-8).
     #[serde(skip)]

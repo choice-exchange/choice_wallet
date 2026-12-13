@@ -162,8 +162,34 @@ test("a site's CLMM mint or add that pays another account is red", async () => {
   assert.deepEqual([into.risk.level, rules(into).includes("position_not_owned")], ["red", true], JSON.stringify(into.risk));
   const mine = await sign(add("77"));
   assert.ok(!rules(mine).some((r) => r.startsWith("position_")), JSON.stringify(mine.risk));
-  const unread = await sign(add("999"));
-  assert.ok(rules(unread).includes("position_owner_unread"), JSON.stringify(unread.risk));
+  // Run-10: a position the manager says doesn't exist goes to whoever creates it first (and
+  // approves the signer) before this lands: red. The owner unread (the node fails), amber.
+  const absent = await sign(add("999"));
+  assert.deepEqual([absent.risk.level, rules(absent).includes("position_absent")], ["red", true], JSON.stringify(absent.risk));
+  net.state.cw721Down.push(MANAGER);
+  const unread = await sign(add("1234"));
+  assert.deepEqual([unread.risk.level, rules(unread).includes("position_owner_unread")], ["amber", true], JSON.stringify(unread.risk));
+  net.state.cw721Down.length = 0;
+  // Run-10: one field the manager ignores no longer drops these to the generic amber.
+  const memo = (m: Record<string, Record<string, unknown>>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, { ...v, memo: "x" }]));
+  for (const [msg, rule] of [
+    [memo(mint(THEM)), "position_recipient"],
+    [memo(add("1234")), "position_not_owned"],
+    [memo({ collect: { token_id: "77", recipient: THEM } }), "position_recipient"],
+  ] as const) {
+    const r = await (rule === "position_recipient" && "collect" in msg ? review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino([execute(MANAGER, msg, [])]) }) : sign(msg));
+    assert.deepEqual([r.risk.level, rules(r).includes(rule)], ["red", true], JSON.stringify(r.risk));
+  }
+  // Run-10: an add into another account's position is red even after eight of the signer's own
+  // (the host reads eight owners; the site's order chose which go unread).
+  const many = Array.from({ length: 9 }, (_, i) => (i < 8 ? `${100 + i}` : "1234"));
+  for (const id of many.slice(0, 8)) net.state.positionOwners[MANAGER]![id] = ME;
+  const ninth = await review("choice_signAmino", { chainId: "injective-1", signer: ME, signDoc: amino(many.map((id) => execute(MANAGER, add(id), inj5))) });
+  assert.deepEqual([ninth.risk.level, rules(ninth).includes("position_owner_unchecked")], ["red", true], JSON.stringify(ninth.risk));
+  // A 32-byte owner (an interchain account) is read, not left unread.
+  net.state.positionOwners[MANAGER]!["555"] = "inj1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5z5tpwxqergd3c8g7rusqmy7zjc";
+  const ica = await sign(add("555"));
+  assert.deepEqual([ica.risk.level, rules(ica).includes("position_not_owned")], ["red", true], JSON.stringify(ica.risk));
 });
 
 /** A wallet with `SITE` connected through EIP-1193, and a review helper as above. */
