@@ -267,6 +267,11 @@ pub struct Context {
     /// hold pays whoever does.
     #[serde(default)]
     pub cl_position_owners: BTreeMap<String, String>,
+    /// Tokens a Seaport order gives as ERC20s that the user's node says are ERC-721 collections
+    /// (ERC-165), lowercase (run-10): Seaport's ERC20 transfer moves the NFT whose ID is the
+    /// amount.
+    #[serde(default)]
+    pub nft_collections: BTreeSet<String>,
     /// Positions a site's add to Choice's CLMM manager names that the manager says don't exist
     /// (run-10): whoever creates one before the transaction lands, and approves the signer,
     /// gets what is added.

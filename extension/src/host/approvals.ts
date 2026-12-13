@@ -84,6 +84,7 @@ export const STANDING_RULES: Readonly<Record<string, string>> = {
   marketplace_listing: "section: Seaport listings signed here",
   seaport_criteria: "section: Seaport listings signed here",
   seaport_nothing_back: "section: Seaport listings signed here",
+  seaport_nft_as_token: "section: Seaport listings signed here",
   seaport_call: "Seaport listings signed outside this wallet or validated on chain",
   token_operator: "ERC-777 operators",
   erc6909_operator: "ERC-6909 operators and allowances",
