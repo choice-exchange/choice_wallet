@@ -38,6 +38,7 @@ import {
   TOKEN_2022_PROGRAM,
   TOKEN_PROGRAM,
   ChainError,
+  TooLarge,
   Unconfirmed,
   Unreachable,
   type Fetch,
@@ -126,6 +127,10 @@ export function wire(message: Uint8Array, signers: readonly string[], sigs: Read
  *  failed write costs only a lookup later (run-2 C12: one item per mint, unbounded, could
  *  fill the storage the vault and the account records share). */
 const TOKENS_KEPT = 500;
+
+/** The one endpoint the bridge package is given: the wallet's own client stands behind it
+ *  (`viaWallet`). */
+const WALLET_CLIENT = "https://wallet-client.invalid/";
 
 export function createSolana(d: SolanaDeps) {
   const tokensDisk = diskCache<TokenInfo>(d.local, "cache_solana_tokens", { fresh: Infinity, stale: Infinity, max: TOKENS_KEPT });
@@ -225,6 +230,24 @@ export function createSolana(d: SolanaDeps) {
     }
   }
 
+  /** The bridge package's Solana calls, answered by the wallet's own client on the user's
+   *  endpoints: its per-request deadline, answer and value caps, genesis check, and failover on
+   *  a node's trouble (run-10; the package's own client has none of them). The package sees one
+   *  endpoint, `WALLET_CLIENT`, that answers in JSON-RPC's form, or a failed fetch. */
+  function viaWallet(client: SolanaRpc): typeof fetch {
+    const reply = (id: unknown, body: Record<string, unknown>) => new Response(JSON.stringify({ jsonrpc: "2.0", id, ...body }), { status: 200, headers: { "content-type": "application/json" } });
+    return (async (_url: unknown, init?: RequestInit) => {
+      const req = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { id?: unknown; method?: unknown; params?: unknown };
+      if (typeof req.method !== "string") return reply(req.id ?? null, { error: { code: -32600, message: "invalid request" } });
+      try {
+        return reply(req.id ?? null, { result: await client.call(req.method, Array.isArray(req.params) ? req.params : []) });
+      } catch (e) {
+        if (e instanceof ChainError) return reply(req.id ?? null, { error: { code: e.code, message: e.message } });
+        throw e;
+      }
+    }) as typeof fetch;
+  }
+
   /** Build, simulate and price `instructions` (the account pays), have the vault read them,
    *  and keep the transaction for `confirm`. `context` adds to the risk rules' facts;
    *  `cosigner` is a CCTP burn record's one-off key. */
@@ -252,14 +275,15 @@ export function createSolana(d: SolanaDeps) {
     let prepared: Awaited<ReturnType<typeof prepareSolanaTransaction>>;
     try {
       prepared = await prepareSolanaTransaction({
-        rpcUrls: await d.endpoints(network),
+        rpcUrls: [WALLET_CLIENT],
         payer: owner,
         instructions: spec.instructions,
         priorityAccounts: spec.priorityAccounts,
-        fetchImpl: d.fetch as typeof fetch,
+        fetchImpl: viaWallet(await rpc(network)),
       });
     } catch (e) {
       if (e instanceof SolanaSimulationError) return fail("reverts", simulationReason(e));
+      if (e instanceof TooLarge) return fail("chain", `${net.solana.name}'s answer is larger than the wallet reads.`);
       return fail("chain", `${net.solana.name} couldn't be reached. Try again.`);
     }
     const message = prepared.message;

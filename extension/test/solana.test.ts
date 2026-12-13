@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { metadataName } from "../src/host/solana";
-import { chain, code, INJ, ME_SOL, ME_SOL_USDC, ok, PASSWORD, SOLANA_MAINNET, SOL_USDC, THEM_SOL, THEM_SOL_USDC, wallet } from "./fake";
+import { base58Decode, chain, code, INJ, ME_SOL, ME_SOL_USDC, ok, PASSWORD, SOLANA_MAINNET, SOL_USDC, THEM_SOL, THEM_SOL_USDC, wallet } from "./fake";
 
 type Review = {
   digest: string;
@@ -194,4 +194,46 @@ test("a Solana token's Metaplex name and symbol are cleaned like the wallet's ow
   };
   const account = Buffer.concat([Buffer.alloc(65, 4), field("USD\u2066 Coin\u2069"), field("U\u200bSD\u200fC")]);
   assert.deepEqual(metadataName(new Uint8Array(account)), { name: "USD Coin", symbol: "USDC" });
+});
+
+// Run-10 (run-9 NV): the wallet's own Solana sends were prepared through injective-usdc-bridge's
+// Solana client on the user's endpoints: no genesis check, no failover on a node's trouble, no
+// cap on what an answer decodes to. They now go through the wallet's own client.
+test("a Solana send is prepared through the wallet's own client: genesis, failover, caps", async () => {
+  const net = chain({ balances: { inj: INJ } });
+  const real = net.fetch;
+  const GOOD = "https://solana-rpc.publicnode.com";
+  const OTHER = "https://other-sol.example";
+  const WRONG = "GHtXQBsoZHVnNFa9YevAzFr17DJjgHXk3ycTKD5xD3Zi";
+  let mode: "wrong-genesis" | "limited" | "huge" = "wrong-genesis";
+  const asked: string[] = [];
+  net.fetch = async (input: string, init?: RequestInit) => {
+    if (new URL(String(input)).host === "other-sol.example" && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { id: number; method: string };
+      asked.push(body.method);
+      const reply = (x: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, ...(x as object) }), { status: 200 });
+      if (body.method === "getGenesisHash") return reply({ result: mode === "wrong-genesis" ? "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG" : "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d" });
+      if (mode === "limited") return reply({ error: { code: -32005, message: "rate limited" } });
+      if (mode === "huge") return reply({ result: { context: { slot: 1 }, value: Array.from({ length: 600_000 }, () => 0) } });
+      return reply({ result: { context: { slot: 1 }, value: { blockhash: WRONG, lastValidBlockHeight: 1 } } });
+    }
+    return real(input, init);
+  };
+  const { service, local, session } = await wallet(net);
+  await local.set({ solana_endpoints: { mainnet: [OTHER, GOOD] } });
+  const send = () => service.handle({ type: "prepare_send", denom: "sol", to: THEM_SOL, amount: "1000" });
+  // An endpoint serving another cluster: its answers are thrown away, the next one's used.
+  const r = ok<Review>(await send());
+  assert.equal(r.display.kind, "solana_transaction");
+  assert.ok(asked.includes("getGenesisHash"), asked.join());
+  const pending = (await session.get(["pending_send"]))["pending_send"] as { solana: { message: string } };
+  assert.ok(!pending.solana.message.includes(Buffer.from(base58Decode(WRONG)).toString("hex")), "the wrong cluster's blockhash isn't used");
+  // A node's limit (-32005) moves on to the next endpoint rather than failing the send.
+  mode = "limited";
+  ok<Review>(await send());
+  // An answer that decodes to more values than the wallet reads is refused, and nothing waits.
+  mode = "huge";
+  await local.set({ solana_endpoints: { mainnet: [OTHER] } });
+  await session.remove(["pending_send"]);
+  assert.equal(code(await send()), "chain");
 });
