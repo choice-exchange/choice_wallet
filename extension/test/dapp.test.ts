@@ -1857,6 +1857,32 @@ test("a site's swap is weighed against Choice's prices", async () => {
   }
 });
 
+// Run-10 (run-9 NV): a site's swap with a WINJ leg was never weighed when Choice's list had no
+// WINJ entry of its own, so a dust minimum stayed amber where its INJ twin is red. WINJ is INJ
+// wrapped one to one: INJ's price stands in (the fake list has no WINJ entry).
+test("a site's swap with a WINJ leg is weighed at INJ's price", async () => {
+  const s = await connected();
+  const WINJ = "0000000088827d2d103ee2d9a6b781773ae03ffb";
+  const route = (k: string) => CHOICE_ROUTES[k]!["tx"] as { to: string; data: string; value: string };
+  const word = (data: string, i: number, w: string) => data.slice(0, 10 + 64 * i) + w.padStart(64, "0") + data.slice(10 + 64 * (i + 1));
+  const review = async (t: { to: string; data: string; value: string }) => {
+    const asked = s.page(SITE)("eth_sendTransaction", [{ from: ME_EVM, to: t.to, data: t.data, value: `0x${BigInt(t.value).toString(16)}` }]);
+    const w = await s.window();
+    const r = ok<DappReview>(await s.service.handle({ type: "dapp_review", id: w.id }));
+    ok(await s.service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+    await asked;
+    return { level: r.risk.level, rules: r.risk.findings.map((f) => f.rule) };
+  };
+  const sell = route(`0x${WINJ} ${USDT_ERC20} 1000000000000000000`);
+  const buy = route(`${USDT_ERC20} 0x0000000000000000000000000000000000000000 5000000`);
+  const fair = await review(sell);
+  assert.ok(!fair.rules.includes("swap_value_lost") && !fair.rules.includes("swap_unweighed"), fair.rules.join());
+  const dust = await review({ ...sell, data: word(sell.data, 4, "1") });
+  assert.deepEqual([dust.level, dust.rules.includes("swap_value_lost")], ["red", true], dust.rules.join());
+  const buyDust = await review({ ...buy, data: word(word(buy.data, 2, WINJ), 4, "1") });
+  assert.deepEqual([buyDust.level, buyDust.rules.includes("swap_value_lost")], ["red", true], buyDust.rules.join());
+});
+
 // Run-3: a site's review describes a bounded number of tokens, however many it names, and a
 // few at a time.
 test("a site's review looks up at most a bounded number of tokens", async () => {
