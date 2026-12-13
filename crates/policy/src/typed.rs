@@ -493,6 +493,43 @@ fn rule(td: &TypedData, signer: &EthAddress) -> Finding {
             json!({ "marketplace": contract }),
         );
     }
+    // A Safe's message (its fallback handler's `SafeMessage(bytes message)`): once enough
+    // owners sign one, the Safe answers EIP-1271 for it as its own signature, so a site can
+    // wrap anything the Safe can sign (a Permit2 permit or a Seaport order for what it holds)
+    // as the hash inside. The Safe hashes this exact type, so its name is the one it checks.
+    // Red unless the message is text, which is quoted; 32 bytes are a hash whatever they
+    // decode as, as for personal_sign (run-10 NV3).
+    if primary == "SafeMessage" {
+        let safe = contract.map_or_else(|| "a Safe".to_owned(), |c| format!("the Safe at {}", short(c)));
+        let inner = text(msg, "message")
+            .and_then(|m| m.strip_prefix("0x"))
+            .and_then(|h| choice_wallet_core::hexutil::decode(h).ok());
+        let words = inner
+            .as_deref()
+            .filter(|b| b.len() != 32)
+            .and_then(crate::message::as_text)
+            .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|t| !t.is_empty());
+        return match words {
+            Some(t) => finding(
+                "safe_message",
+                Level::Amber,
+                format!(
+                    "Signs this text as {safe}: \"{}\". Once enough owners sign, the Safe has signed it.",
+                    clip(&t, 80)
+                ),
+                json!({ "safe": contract, "bytes": inner.as_ref().map(Vec::len) }),
+            ),
+            None => finding(
+                "safe_message",
+                Level::Red,
+                format!(
+                    "Signs a message as {safe}. Once enough owners sign, the Safe has approved it. The wallet can't read what it allows."
+                ),
+                json!({ "safe": contract, "bytes": inner.as_ref().map(Vec::len) }),
+            ),
+        };
+    }
     // Run-4: more that moves assets once anyone submits it. A Safe transaction is a call
     // from the Safe; a Polygon-style meta-transaction is a call as the signer.
     if primary == "SafeTx" {
@@ -627,6 +664,50 @@ mod tests {
         ));
         assert_eq!(a.level, Level::Red);
         assert!(a.findings.iter().any(|f| f.rule == "forward_request"));
+    }
+
+    /// Run-10 NV3: a Safe's message, in the domain and type its fallback handler hashes. Once
+    /// enough owners sign it, the Safe has signed what is inside, a hash of a Permit2 permit
+    /// for its tokens among others: red. Text inside is quoted, amber, but 32 bytes are a hash
+    /// whatever they decode as.
+    #[test]
+    fn a_safe_message_is_the_safes_signature() {
+        let safe_message = |message: &str| {
+            TypedData::parse(
+                &json!({
+                    "types": {
+                        "EIP712Domain": [{ "name": "chainId", "type": "uint256" }, { "name": "verifyingContract", "type": "address" }],
+                        "SafeMessage": [{ "name": "message", "type": "bytes" }],
+                    },
+                    "primaryType": "SafeMessage",
+                    "domain": { "chainId": 1776, "verifyingContract": TOKEN },
+                    "message": { "message": message },
+                })
+                .to_string(),
+            )
+            .unwrap()
+        };
+        let one = |message: &str| {
+            let a = grade(&safe_message(message));
+            let f = a.findings.iter().find(|f| f.rule == "safe_message").cloned();
+            (a.level, f.map(|f| f.message))
+        };
+        // A Permit2 permit's digest, or any hash: red, naming the Safe.
+        let (level, message) = one(&format!("0x{}", "ab".repeat(32)));
+        assert_eq!(level, Level::Red);
+        assert!(message.unwrap().contains(&format!("the Safe at {}", short(TOKEN))));
+        // 32 bytes that decode as text are still a hash.
+        assert_eq!(
+            one(&format!("0x{}", hex::encode("Sign in to example.org, nonce 42"))).0,
+            Level::Red
+        );
+        // Bytes that aren't text, or none (bytes that aren't hex never parse).
+        assert_eq!(one("0x00ff00ff00ff").0, Level::Red);
+        assert_eq!(one("0x").0, Level::Red);
+        // Text is quoted, on one line.
+        let (level, message) = one(&format!("0x{}", hex::encode("I agree to the terms\nof example.org")));
+        assert_eq!(level, Level::Amber);
+        assert!(message.unwrap().contains("\"I agree to the terms of example.org\""));
     }
 
     /// Run-4: typed data outside the short list that still moves assets: a Safe transaction,
