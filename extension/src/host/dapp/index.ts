@@ -654,7 +654,7 @@ export function createDapps(h: DappHost) {
     for (const w of [...waiting.values()]) settle(w.req.id, no(USER_REJECTED, message), false);
   }
 
-  return { handle, request, review, answer, deviceSigned, connections, connectedOrigins, disconnect, windowClosed, rejectAll };
+  return { handle, request, review, answer, deviceSigned, connections, connectedOrigins, onBlocklist, disconnect, windowClosed, rejectAll };
 }
 
 /** The tokens an approval screen names: what a Cosmos tx moves, what simulation says moves,

@@ -7,11 +7,15 @@ import { test } from "node:test";
 
 import { notifyConnected, type NotifyIo } from "../src/notify";
 
-function tabs(origins: Record<number, string | null>, connected: string[]) {
+function tabs(origins: Record<number, string | null>, connected: string[], listed: string[] = []) {
   const told: number[] = [];
   const said: string[] = [];
   const io: NotifyIo = {
     connected: async () => connected,
+    blocked: async (o) => {
+      if (o === "https://unchecked.example") throw new Error("no list");
+      return listed.includes(o);
+    },
     tabs: async () => Object.keys(origins).map(Number),
     originOf: async (t) => {
       if (origins[t] === null) throw new Error("no relay in this tab");
@@ -46,4 +50,15 @@ test("a site just disconnected (or every site a reset dropped) still hears it", 
   t = tabs({ 1: "https://a.example", 2: "https://b.example", 3: "https://tracker.example" }, []);
   await notifyConnected(t.io, ["https://a.example", "https://b.example"]);
   assert.deepEqual(t.told.sort(), [1, 2]);
+});
+
+test("a site a blocklist names hears nothing, even as one just disconnected or reset (run-10)", async () => {
+  // Reset and Forgot password pass every grant, and a removal its site, as `also`: the list
+  // applies to them as to the connected sites.
+  const t = tabs({ 1: "https://app.example", 2: "https://phish.example", 3: "https://unchecked.example" }, [], ["https://phish.example"]);
+  await notifyConnected(t.io, ["https://app.example", "https://phish.example", "https://unchecked.example"]);
+  assert.deepEqual(t.told, [1]);
+  const u = tabs({ 1: "https://phish.example" }, [], ["https://phish.example"]);
+  await notifyConnected(u.io, "https://phish.example");
+  assert.deepEqual(u.told, []);
 });

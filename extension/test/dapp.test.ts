@@ -220,7 +220,7 @@ test("a site on a phishing blocklist isn't connected, and its requests are Block
   // Who hears "changed" (lock, unlock, switches, other sites' connects): run-9, the fan-out
   // read the grants directly, so a site listed after it connected still heard every one.
   const told: string[] = [];
-  const io = { connected: () => s.service.connectedOrigins(), tabs: async () => [1], originOf: async () => SITE, tell: (_: number, o: string) => void told.push(o) };
+  const io = { connected: () => s.service.connectedOrigins(), blocked: (o: string) => s.service.blockedOrigin(o), tabs: async () => [1], originOf: async () => SITE, tell: (_: number, o: string) => void told.push(o) };
   await notifyConnected(io);
   assert.deepEqual(told, [SITE]);
   fresh.state.blocklists.down = false;
@@ -228,6 +228,10 @@ test("a site on a phishing blocklist isn't connected, and its requests are Block
   assert.deepEqual(await s.service.connectedOrigins(), []);
   await notifyConnected(io);
   assert.deepEqual(told, [SITE], "a listed site hears nothing");
+  // Nor as a site a reset, Forgot password or its removal names (run-10: `also` skipped the list).
+  await notifyConnected(io, SITE);
+  await notifyConnected(io, [SITE]);
+  assert.deepEqual(told, [SITE], "a listed site hears nothing, even as `also`");
   assert.deepEqual([await s.page(SITE)("eth_chainId"), await s.page(SITE)("net_version")], [{ result: "0x6f0" }, { result: "1776" }]);
   assert.equal((await s.page(SITE)("personal_sign", ["0x6869", ME_EVM])).error?.code, 4100);
   assert.deepEqual(await s.page(SITE)("eth_accounts"), { result: [] });

@@ -1130,6 +1130,8 @@ export function createService(d: Deps) {
     windowClosed: dapps.windowClosed,
     /** The sites served as connected, who hear "changed" (a blocklisted one is not). */
     connectedOrigins: dapps.connectedOrigins,
+    /** Whether a phishing blocklist names a site: it hears nothing (run-10). */
+    blockedOrigin: dapps.onBlocklist,
     /** The background watcher's check (the alarm's), and whether it is on. */
     async watch() {
       await added.load();
