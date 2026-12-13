@@ -1600,6 +1600,28 @@ try {
   await toWallet(p);
   await (await serviceWorker()).eval(`chrome.storage.local.remove("seaport_signed")`);
   console.log("approvals: an NFT collection's operator named Seaport; a listing signed here cancelled on its own where cancel-all moves nothing; an Aave borrow allowance");
+
+  // 7d. Rescue (run-10): a rescue address set; "Rescue now" moves INJ, rewards, stakes,
+  // revokes and the wallet's own tokens, and names the others (the look-alike USDT, unlisted),
+  // which "Rescue other tokens" moves in a transaction of their own. Both reviewed, cancelled.
+  await settings(p);
+  await p.click("Rescue address");
+  await p.waitText("Use this address", 20000);
+  await p.fill('input[aria-label="Rescue address"]', 0, FRIEND);
+  await p.click("Use this address");
+  await p.waitText("Rescue other tokens", 20000);
+  await p.shot("16r1-rescue");
+  await p.click("Rescue now");
+  await p.waitText("Everything below goes to your rescue address.", 20000);
+  await p.waitText("Next, with Rescue other tokens", 20000);
+  await p.shot("16r2-rescue-review");
+  await p.click("Cancel");
+  await p.click("Rescue other tokens");
+  await p.waitText("Tokens not on the wallet's list go to your rescue address.", 20000);
+  await p.shot("16r3-rescue-others");
+  await p.click("Cancel");
+  await toWallet(p);
+  console.log("rescue: the wallet's own tokens in the rescue, the others named and sent on their own");
   // NFTs, on the mock EVM endpoint: an ERC721 that doesn't enumerate, its NFT past the index's
   // spam. Added by contract alone it asks for the token ID; with an ID not held it says so; with
   // the ID held (ownerOf checks it) it is listed (run-6).
