@@ -728,6 +728,35 @@ test("an Injective EIP-712 transaction asked from Base is weighed on Injective",
   }
 });
 
+// Run-10 NV3: a Safe's message (Safe is deployed on Injective EVM) was the generic amber
+// "can't read it". Once enough owners sign it, the Safe has signed the hash inside, which may
+// be a Permit2 permit for everything it holds: red, through the real vault.
+test("a Safe's message over a hash is red", async () => {
+  const net = chain({ balances: { inj: 5n * INJ } });
+  const { page, window, service } = await setup(net);
+  const site = page(SITE);
+  const asked = site("eth_requestAccounts");
+  ok(await service.handle({ type: "dapp_answer", id: (await window()).id, approve: true }));
+  await asked;
+  await site("wallet_switchEthereumChain", [{ chainId: "0x6f0" }]);
+  const typed = JSON.stringify({
+    types: {
+      EIP712Domain: [{ name: "chainId", type: "uint256" }, { name: "verifyingContract", type: "address" }],
+      SafeMessage: [{ name: "message", type: "bytes" }],
+    },
+    primaryType: "SafeMessage",
+    domain: { chainId: 1776, verifyingContract: "0x5afe5afe5afe5afe5afe5afe5afe5afe5afe5afe" },
+    message: { message: `0x${"ab".repeat(32)}` },
+  });
+  const signing = site("eth_signTypedData_v4", [ME_EVM, typed]);
+  const w = await window();
+  const r = ok<DappReview>(await service.handle({ type: "dapp_review", id: w.id }));
+  ok(await service.handle({ type: "dapp_answer", id: w.id, approve: false }));
+  await signing;
+  assert.equal(r.risk.level, "red", JSON.stringify(r.risk));
+  assert.ok(r.risk.findings.some((f) => f.rule === "safe_message" && f.level === "red"), JSON.stringify(r.risk));
+});
+
 // Run-5: a site's Cosmos transaction that moves a CW721 NFT showed "No balance changes": the
 // simulation's wasm events name it now. One leaving names only the operator, so whose it was
 // comes from the collection; when that can't be read, the list is only partly read.

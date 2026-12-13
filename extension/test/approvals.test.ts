@@ -98,6 +98,8 @@ test("approvals: grants, fee grants, rewards address, CW20 and ERC20 allowances"
     "token permits and transfer authorizations (EIP-3009) signed but not used",
     "orders signed for other exchanges not yet filled",
     "Safe transactions signed but not executed",
+    // Run-10 NV3: a Safe answers EIP-1271 for a message its owners signed, and nothing logs it.
+    "Safe messages signed",
     // Run-7: a signed delegation leaves no log until it is used.
     "Aave credit delegations signed but not used",
     // Run-8: an operator permit leaves no log until it is used.

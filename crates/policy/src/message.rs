@@ -18,7 +18,7 @@ fn host(origin: &str) -> &str {
 }
 
 /// The message as text, if it is printable text.
-fn as_text(message: &[u8]) -> Option<&str> {
+pub(crate) fn as_text(message: &[u8]) -> Option<&str> {
     std::str::from_utf8(message).ok().filter(|t| {
         t.chars()
             .all(|c| !c.is_control() || c == '\n' || c == '\r' || c == '\t')
