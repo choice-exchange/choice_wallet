@@ -1,7 +1,9 @@
 // The rescue address: where this account's funds go if its key is ever lost or stolen, set
 // ahead of time, with gas from it so a rescue works even after a thief takes the INJ.
 // "Rescue now" moves what one transaction can: rewards and every stake (at once, no
-// unbonding wait), permissions this account gave, CW20s and bank tokens.
+// unbonding wait), permissions this account gave, and the CW20s and bank tokens on the
+// wallet's list. "Rescue other tokens" sends the rest, which anyone could have sent here, in
+// a transaction of their own (run-10).
 
 import { formatShort } from "@choice-wallet/chain";
 import { useEffect, useState, type FormEvent } from "react";
@@ -41,8 +43,8 @@ export function RescueView({ status, onReview, onBack }: { status: Status; onRev
     if (r) onReview(r);
   }
 
-  async function rescue() {
-    const r = await run({ type: "prepare_rescue" });
+  async function rescue(others = false) {
+    const r = await run({ type: "prepare_rescue", ...(others ? { others } : {}) });
     if (r) onReview(r);
   }
 
@@ -87,6 +89,9 @@ export function RescueView({ status, onReview, onBack }: { status: Status; onRev
             {error && <Callout level="red">{error}</Callout>}
             <button className="btn btn-danger" disabled={busy} onClick={() => void rescue()}>
               {busy ? "Checking…" : "Rescue now"}
+            </button>
+            <button className="btn btn-quiet" disabled={busy} onClick={() => void rescue(true)}>
+              Rescue other tokens
             </button>
           </>
         ) : undefined
@@ -136,7 +141,7 @@ export function RescueView({ status, onReview, onBack }: { status: Status; onRev
             {summary.stakesMove
               ? "Rescue now moves stakes at once, rewards, CW20s and bank tokens, and takes back permissions this account gave."
               : "Rescue now sends CW20s and bank tokens, sends rewards there from now on, starts unstaking everything (it returns here in 21 days: move it then), and takes back permissions this account gave."}{" "}
-            NFTs and EVM-only tokens stay.
+            NFTs and EVM-only tokens stay. Tokens not on the wallet&apos;s list go next, with Rescue other tokens, so none can stop the rescue.
           </Callout>
         </>
       )}

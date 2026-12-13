@@ -340,6 +340,9 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
     spentTxs: [] as unknown[],
     /** A broadcast's result as the chain gives it: failed with this code and log. */
     txFail: null as { code: number; raw_log: string } | null,
+    /** Denoms the chain refuses only when a transaction is delivered (a permissions hook that
+     *  reads the transaction, which a simulation doesn't carry): a broadcast naming one fails. */
+    deliveryRefuses: [] as string[],
     /** Transactions whose CW20 events moved tokens to ME (`wasm.to`). */
     cw20In: [] as unknown[],
     /** Other accounts' bank balances and received transactions, where set. */
@@ -1224,9 +1227,10 @@ export function chain(opts: { balances?: Record<string, bigint>; evm?: Record<st
       // A broadcast is in a block at once: a bank send of 1 INJ from ME to THEM, as the
       // index has it.
       const hash = p.split("/").pop()!;
-      const known = state.broadcasts.some((b) => createHash("sha256").update(Buffer.from(b, "base64")).digest("hex").toUpperCase() === hash);
-      return known
-        ? json(200, { tx_response: { ...sentTx(190861703, hash), raw_log: "", ...(state.txFail ?? {}) } })
+      const sent = state.broadcasts.find((b) => createHash("sha256").update(Buffer.from(b, "base64")).digest("hex").toUpperCase() === hash);
+      const hooked = sent !== undefined && state.deliveryRefuses.some((dn) => Buffer.from(sent, "base64").includes(Buffer.from(dn)));
+      return sent !== undefined
+        ? json(200, { tx_response: { ...sentTx(190861703, hash), raw_log: "", ...(state.txFail ?? {}), ...(hooked ? { code: 5, raw_log: "send blocked by the denom's permissions hook" } : {}) } })
         : json(404, { code: 5, message: `tx not found: ${hash}`, details: [] });
     }
     state.unhandled.push(`${init?.method ?? "GET"} ${url.host}${p}`);

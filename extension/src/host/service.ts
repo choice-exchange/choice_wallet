@@ -1082,7 +1082,7 @@ export function createService(d: Deps) {
         if (r.type === "rescue") return rescue.summary(a.net, a.account);
         if (r.type === "set_rescue") return rescue.set(a.account, r.address);
         if (r.type === "prepare_rescue_grant") return rescue.prepareGrant(a.net, a.account);
-        if (r.type === "prepare_rescue") return rescue.prepare(a.net, a.account);
+        if (r.type === "prepare_rescue") return rescue.prepare(a.net, a.account, r.others === true);
         if (r.type === "nfts") return nfts.list(a.net, a.account);
         if (r.type === "add_nft_collection") return nfts.add(a.net, a.account, r.address, r.tokenIds);
         if (r.type === "prepare_nft_send") return nfts.prepare(a.net, a.account, r);

@@ -791,9 +791,10 @@ export function Review({
     >
       {review.rescue && (
         <Callout level="amber">
-          Everything below goes to your rescue address.{review.rescue.rest > 0 ? ` ${review.rescue.rest} more ${review.rescue.rest === 1 ? "message didn't" : "messages didn't"} fit: rescue again after this one.` : ""}
+          {review.rescue.second ? "Tokens not on the wallet's list go to your rescue address." : "Everything below goes to your rescue address."}{review.rescue.rest > 0 ? ` ${review.rescue.rest} more ${review.rescue.rest === 1 ? "message didn't" : "messages didn't"} fit: rescue again after this one.` : ""}
           {review.rescue.unrevocable ? ` ${review.rescue.unrevocable === 1 ? "A permission the wallet can't read stays" : `${review.rescue.unrevocable} permissions the wallet can't read stay`}: it can't revoke ${review.rescue.unrevocable === 1 ? "it" : "them"}.` : ""}
           {review.rescue.skipped?.length ? ` Left out, as the chain won't move ${review.rescue.skipped.length === 1 ? "it" : "them"}: ${review.rescue.skipped.join(", ")}.` : ""}
+          {review.rescue.others?.length ? ` Next, with Rescue other tokens: ${review.rescue.others.length === 1 ? "1 token" : `${review.rescue.others.length} tokens`} not on the wallet's list, so none can stop this.` : ""}
         </Callout>
       )}
       {/* What the risk rules found comes first: it must never sit below the fold. */}

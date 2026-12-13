@@ -15,14 +15,20 @@
 //   fee comes from the balance if there's enough INJ, else from the rescue allowance. It
 //   goes through prepare, review and confirm like any send.
 //
-// - **What the chain refuses is left out.** Anyone can send a coin to the account, and one
-//   the chain won't move (a denom whose sends are blocked, a paused CW20) would stop the whole
-//   transaction. When the rescue doesn't simulate, coins and CW20s are added to it in halves
-//   (the wallet's own tokens first, at most `MAX_SIMULATIONS`), each group kept only if the
-//   rescue's own messages, what is kept so far and the group simulate together within the gas
-//   cap, as the final transaction must (run-9: groups tested alone could fail together); the
-//   rest are named in the review. If that still doesn't build, the wallet's own tokens alone
-//   go, then none. INJ, rewards, stakes and revokes always go.
+// - **What anyone can send goes on its own.** Anyone can send a coin or CW20 to the account,
+//   and one the chain won't move would stop the whole transaction: some refuse only when the
+//   transaction is delivered, never in its simulation (a denom whose permissions hook reads
+//   the transaction, which a simulation doesn't carry), so no simulation can find them
+//   (run-10). The rescue itself moves only INJ, rewards, stakes, revokes and the tokens on the
+//   wallet's own list; every other coin and CW20 goes in a second transaction ("other
+//   tokens"), where a refusal costs only that one. Its fee comes from the rescue allowance, or
+//   from INJ the rescue keeps back for it.
+// - **What the chain refuses is left out.** When either transaction doesn't simulate, its coins
+//   and CW20s are added in halves (at most `MAX_SIMULATIONS`), each group kept only if the
+//   transaction's own messages, what is kept so far and the group simulate together within the
+//   gas cap, as the final transaction must (run-9: groups tested alone could fail together);
+//   the rest are named in the review. If that still doesn't build, none go. INJ, rewards,
+//   stakes and revokes always go.
 //
 // Not moved here (phase 2, Rescue Mode): stakes once they finish unbonding, NFTs, EVM-only
 // tokens, orderbook subaccounts and liquidity positions.
@@ -163,8 +169,9 @@ export function createRescue(d: RescueDeps) {
     });
   }
 
-  /** Everything this transaction can move, to the rescue address. */
-  async function prepare(network: NetworkId, account: AccountInfo): Promise<Result<SendReview>> {
+  /** Everything this transaction can move, to the rescue address: the rescue itself, or with
+   *  `others`, the coins and CW20s not on the wallet's list, which it leaves for this. */
+  async function prepare(network: NetworkId, account: AccountInfo, others = false): Promise<Result<SendReview>> {
     const net = NETWORKS[network];
     const to = await addressFor(account);
     if (!to) return fail("no_rescue", "Set a rescue address first.");
@@ -185,29 +192,45 @@ export function createRescue(d: RescueDeps) {
       const held = await d.sender.balances(network, account);
       const cw20s = held.ok ? held.result.balances.filter((b) => b.denom.startsWith("cw20:") && BigInt(b.amount) > 0n) : [];
 
+      // The wallet's own tokens go in the rescue; any other coin or CW20, which anyone can send
+      // here, goes in the second transaction, so one the chain refuses can't stop the rescue
+      // (run-10). Balances unread, every token is another's.
+      const known = new Set(held.ok ? held.result.balances.filter((b) => b.known).map((b) => b.denom) : []);
+      const mine = (denom: string) => known.has(denom) !== others;
       const msgs: unknown[] = [];
-      if (withdrawTo !== to && (delegations.length > 0 || rewards.size > 0)) msgs.push({ type: "set_withdraw_address", to });
-      for (const [validator, amount] of rewards) if (amount > 0n) msgs.push({ type: "withdraw_rewards", validator });
-      for (const s of delegations) {
-        if (s.amount === 0n) continue;
-        const amount = { denom: net.feeDenom, amount: s.amount.toString() };
-        msgs.push(stakesMove ? { type: "transfer_delegation", validator: s.validator, to, amount } : { type: "undelegate", validator: s.validator, amount });
+      if (!others) {
+        if (withdrawTo !== to && (delegations.length > 0 || rewards.size > 0)) msgs.push({ type: "set_withdraw_address", to });
+        for (const [validator, amount] of rewards) if (amount > 0n) msgs.push({ type: "withdraw_rewards", validator });
+        for (const s of delegations) {
+          if (s.amount === 0n) continue;
+          const amount = { denom: net.feeDenom, amount: s.amount.toString() };
+          msgs.push(stakesMove ? { type: "transfer_delegation", validator: s.validator, to, amount } : { type: "undelegate", validator: s.validator, amount });
+        }
+        for (const g of grants) if (g.msgTypeUrl) msgs.push({ type: "authz_revoke", grantee: g.grantee, msg_type_url: g.msgTypeUrl });
+        for (const a of allowances) msgs.push({ type: "fee_revoke", grantee: a.grantee });
       }
-      for (const g of grants) if (g.msgTypeUrl) msgs.push({ type: "authz_revoke", grantee: g.grantee, msg_type_url: g.msgTypeUrl });
-      for (const a of allowances) msgs.push({ type: "fee_revoke", grantee: a.grantee });
-      for (const c of cw20s) msgs.push({ type: "cw20_transfer", contract: c.denom.slice(5), to, amount: c.amount });
-      const others: Coin[] = coins.filter((c) => c.denom !== net.feeDenom && BigInt(c.amount) > 0n);
+      for (const c of cw20s) if (mine(c.denom)) msgs.push({ type: "cw20_transfer", contract: c.denom.slice(5), to, amount: c.amount });
+      const bank: Coin[] = coins.filter((c) => c.denom !== net.feeDenom && BigInt(c.amount) > 0n);
+      const coinsHere = bank.filter((c) => mine(c.denom));
+      // What the second transaction moves, named in the rescue's review.
+      const left = others ? [] : [...bank.filter((c) => !mine(c.denom)).map((c) => c.denom), ...cw20s.filter((c) => !mine(c.denom)).map((c) => c.denom)];
       // Room for the bank send last.
       const fit = msgs.slice(0, MAX_MESSAGES - 1);
       const rest = msgs.length - fit.length;
       const inj = BigInt(coins.find((c) => c.denom === net.feeDenom)?.amount ?? "0");
-      if (fit.length === 0 && others.length === 0 && inj === 0n) return fail("nothing", "There's nothing here to rescue.");
+      if (fit.length === 0 && coinsHere.length === 0 && (others || inj === 0n)) {
+        if (others) return fail("nothing", "There are no other tokens to rescue.");
+        return left.length > 0 ? fail("nothing", "Only tokens not on the wallet's list are here. Use Rescue other tokens.") : fail("nothing", "There's nothing here to rescue.");
+      }
 
       // The fee: from the balance if there's enough INJ for it, else from the rescue
-      // allowance. (A rough bound: the simulation sets the real fee.)
-      const roughFee = BigInt(200_000 + 150_000 * (fit.length + 1)) * 2n * (await lcd.gasPrice());
+      // allowance. (A rough bound: the simulation sets the real fee.) With no allowance, the
+      // rescue keeps back enough INJ for the second transaction's fee.
+      const gasPrice = await lcd.gasPrice();
+      const roughFee = BigInt(200_000 + 150_000 * (fit.length + 1)) * 2n * gasPrice;
       const useGrant = inj < roughFee && gas !== null;
       if (inj < roughFee && !useGrant) return fail("no_gas", "Not enough INJ for the fee, and the rescue address hasn't given this account gas.");
+      const reserve = !others && !useGrant && gas === null && left.length > 0 ? BigInt(200_000 + 150_000 * Math.min(left.length + 1, MAX_MESSAGES)) * 2n * gasPrice : 0n;
 
       // Each coin and CW20 is an item the chain may refuse; the rest (the withdraw address,
       // rewards, stakes, revokes) no one else can add to, and always go.
@@ -215,7 +238,7 @@ export function createRescue(d: RescueDeps) {
       const isCw20 = (m: unknown) => isObject(m) && m["type"] === "cw20_transfer";
       const base = fit.filter((m) => !isCw20(m));
       const items: Item[] = [
-        ...others.map((coin) => ({ denom: coin.denom, coin })),
+        ...coinsHere.map((coin) => ({ denom: coin.denom, coin })),
         ...fit.filter(isCw20).map((m) => ({ denom: `cw20:${String((m as Record<string, unknown>)["contract"])}`, cw20: m })),
       ];
       const moves = (xs: Item[], amount: bigint) => {
@@ -225,11 +248,11 @@ export function createRescue(d: RescueDeps) {
       const build = (xs: Item[]) =>
         d.sender.prepareCosmos(network, account, {
           denom: net.feeDenom,
-          amount: "max",
-          allowZero: true,
+          // The other tokens' transaction moves no INJ: what is left pays its fee.
+          ...(others ? { amount: "0", noAmount: true } : { amount: "max", allowZero: true, ...(reserve > 0n && inj - reserve > roughFee ? { reserve } : {}) }),
           recipient: to,
           ...(useGrant ? { feeGranter: to } : {}),
-          messages: (amount) => [...base, ...moves(xs, amount)],
+          messages: (amount) => [...base, ...moves(xs, others ? 0n : amount)],
         });
       let kept = items;
       let review = await build(kept);
@@ -260,16 +283,14 @@ export function createRescue(d: RescueDeps) {
           await grow(xs.slice(0, mid));
           await grow(xs.slice(mid));
         };
-        const known = new Set(held.ok ? held.result.balances.filter((b) => b.known).map((b) => b.denom) : []);
-        await grow(items.filter((x) => known.has(x.denom)));
-        await grow(items.filter((x) => !known.has(x.denom)));
+        await grow(items);
         kept = items.filter((x) => fitted.includes(x));
+        if (others && kept.length === 0) return fail("chain", "The chain won't move any of these tokens.");
         review = await build(kept);
-        // Still refused (the node answered the build otherwise): the wallet's own tokens alone,
-        // then only what no one else can add to, never no rescue for a coin sent here.
-        for (const fallback of [kept.filter((x) => known.has(x.denom)), []]) {
-          if (!refused(review) || fallback.length === kept.length) continue;
-          kept = fallback;
+        // Still refused (the node answered the build otherwise): only what no one else can add
+        // to, never no rescue for a token that won't move.
+        if (refused(review) && kept.length > 0 && !others) {
+          kept = [];
           review = await build(kept);
         }
       }
@@ -277,7 +298,10 @@ export function createRescue(d: RescueDeps) {
       const skipped = items.filter((x) => !kept.includes(x)).map((x) => (named.get(x.denom)?.known ? named.get(x.denom)!.symbol : shortDenom(x.denom)));
       // A grant naming no message type the wallet can tell can't be revoked: said, not skipped silently.
       const unrevocable = grants.filter((g) => !g.msgTypeUrl).length;
-      return review.ok ? { ok: true, result: { ...review.result, rescue: { to, rest, ...(skipped.length ? { skipped } : {}), ...(unrevocable ? { unrevocable } : {}) } } } : review;
+      const later = left.map((denom) => (named.get(denom)?.known ? named.get(denom)!.symbol : shortDenom(denom)));
+      return review.ok
+        ? { ok: true, result: { ...review.result, rescue: { to, rest, ...(skipped.length ? { skipped } : {}), ...(unrevocable && !others ? { unrevocable } : {}), ...(later.length ? { others: later } : {}), ...(others ? { second: true } : {}) } } }
+        : review;
     } catch (e) {
       return d.sender.chainFailure(e);
     }
